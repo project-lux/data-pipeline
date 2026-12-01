@@ -9,14 +9,22 @@ record is the generator's own (`required_keys`, `optional_keys`).
 
 A generator reads public services or files, never a source's datacache, so
 an artifact does not depend on which sources an installation has. One that
-is by nature derived from a source's data names it in `needs_sources`, and
-`ArtifactCache.make` refuses to run it without that source.
+is by nature derived from a source's data names the sources in its record's
+``sources`` (the class's `needs_sources` is the default), and
+`ArtifactCache.make` refuses to run it unless each is configured and its
+datacache holds records; the generator gets their configurations as
+`self.sources` and opens their caches in `generate`, never in ``__init__``.
+
+An artifact that is downloaded rather than computed has no generator of its
+own: its record carries a source's download keys and gets
+`lux_pipeline.artifacts.download.Download`.
 
 Generators are built only when an artifact is made (`ArtifactCache.make`),
 never by `Config.instantiate_all`, and like every component their
 ``__init__`` opens nothing.
 """
 
+import gzip
 import json
 import logging
 import os
@@ -41,14 +49,18 @@ class ArtifactGenerator:
     required_keys = ()
     # {key: default} for the ones it reads when they are there
     optional_keys = {}
-    # the sources it reads, for an artifact derived from a source's data
+    # the sources it reads, for an artifact derived from a source's data:
+    # the default for a record with no "sources" of its own
     needs_sources = ()
 
-    def __init__(self, config, cfgs, progress=null_progress):
+    def __init__(self, config, cfgs, progress=null_progress, sources=None):
         self.config = config
         self.configs = cfgs
         self.progress = progress
         self.name = config.get("name")
+        # {name: source configuration} of the record's sources, checked to be
+        # configured and loaded (ArtifactCache.generator); nothing opened
+        self.sources = sources or {}
 
     def option(self, key):
         """The record's value for `key`, else the generator's default."""
@@ -113,13 +125,39 @@ def sparql_json(endpoint, query, timeout=600, attempts=3, pause=10):
 # --- counting rows, for the manifest and the shrink check -------------------------------------
 
 
+def _open_text(path):
+    return gzip.open(path, "rb") if str(path).endswith(".gz") else open(path, "rb")
+
+
 def line_rows(path):
-    """The lines in a text file (a CSV's rows, header included)."""
+    """The lines in a text file, gzipped or not (a CSV's rows, header
+    included)."""
     n = 0
-    with open(path, "rb") as fh:
+    with _open_text(path) as fh:
         for _ in fh:
             n += 1
     return n
+
+
+# the kinds of file whose rows are their lines
+LINE_SUFFIXES = (".csv", ".tsv", ".txt", ".nt", ".nq", ".jsonl", ".ndjson")
+
+
+def file_rows(path):
+    """The rows of a file whose kind its name says: lines for CSV, TSV,
+    N-Triples and JSON lines (also gzipped), `json_rows` for JSON, None for
+    anything else (an archive, a database)."""
+    name = str(path).lower()
+    if name.endswith(".gz"):
+        name = name[:-3]
+    if name.endswith(LINE_SUFFIXES):
+        return line_rows(path)
+    if name.endswith(".json") and not str(path).lower().endswith(".gz"):
+        try:
+            return json_rows(path)
+        except ValueError:
+            return None
+    return None
 
 
 def json_rows(path):

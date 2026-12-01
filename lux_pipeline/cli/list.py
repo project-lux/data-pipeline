@@ -117,14 +117,16 @@ def map_rows(cfgs):
 
 def artifact_rows(cfgs):
     """``[{"artifact", "class", "files", "state"}]`` for every configured
-    artifact (`ArtifactCache.status`); ``state`` is ``current`` or why it
-    is stale."""
+    artifact (`ArtifactCache.status`); ``state`` is ``current``, or
+    ``warning: why`` / ``error: why``; ``class`` its generator (a
+    downloaded artifact's is `Download`)."""
+    from lux_pipeline.artifacts.cache import generator_path
     rows = []
     for r in cfgs.artifacts_cache.status():
         rec = cfgs.artifacts.get(r["name"]) or {}
-        rows.append({"artifact": r["name"], "class": rec.get("generatorClass", ""),
+        rows.append({"artifact": r["name"], "class": generator_path(rec) or "",
                      "files": ", ".join(r["files"]),
-                     "state": "current" if r["stale"] is None else r["stale"]})
+                     "state": "current" if r["level"] is None else f"{r['level']}: {r['stale']}"})
     return rows
 
 

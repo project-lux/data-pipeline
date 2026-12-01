@@ -26,3 +26,19 @@ class Lines(ArtifactGenerator):
 
 class FromWikidata(Lines):
     needs_sources = ("wikidata",)
+
+
+class Lines2(Lines):
+    """Lines under another name: a changed generatorClass."""
+
+
+from lux_pipeline.process.base.downloader import BaseDownloader
+
+
+class SplashDownloader(BaseDownloader):
+    """Finds the real URL in the JSON at the record's `splash` (as the ror
+    and orcid downloaders find theirs on Zenodo or figshare)."""
+
+    def get_urls(self, type="all"):
+        real = self.fetch_json(self.config["splash"])["url"]
+        return [{"url": real, "path": self.resolve_path(self.config["files"][0])}]
