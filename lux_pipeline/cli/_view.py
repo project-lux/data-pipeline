@@ -21,6 +21,7 @@ and the view stays on them.
 """
 
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -54,31 +55,88 @@ LEVEL_NAMES = tuple(LEVEL_COLORS)
 # header (3) + progress rows + log panel worth showing (8)
 MIN_LOG_ROWS = 8
 
+# the time the workers' file handler starts each line with (%H:%M:%S)
+LINE_TIME = re.compile(r"(\d\d:\d\d:\d\d) ")
+# workers named on a repeated line before the rest are counted (+N)
+LABEL_WORKERS = 4
+
+
+class LogEntry:
+    """One line of the panel: a log line and how many times in a row it
+    came, from which workers (`DRIVER`, worker numbers, or None for this
+    process's own records), with the time of the latest."""
+
+    __slots__ = ("key", "body", "time", "workers", "count")
+
+    def __init__(self, body, worker=None, time=None):
+        self.body = body if isinstance(body, Text) else Text(body)
+        self.key = self.body.plain
+        self.time = time
+        self.workers = [] if worker is None else [worker]
+        self.count = 1
+
+    def repeat(self, worker, time):
+        self.count += 1
+        self.time = time or self.time
+        if worker is not None and worker not in self.workers:
+            self.workers.append(worker)
+
+    def label(self):
+        """``w3``, ``driver``, ``w9,w10,w23``, ``w1,w2,w3 +5``."""
+        names = [f"w{w}" for w in sorted(w for w in self.workers if w != DRIVER)]
+        if DRIVER in self.workers:
+            names.append("driver")
+        if len(names) > LABEL_WORKERS:
+            return ",".join(names[:LABEL_WORKERS - 1]) + f" +{len(names) - LABEL_WORKERS + 1}"
+        return ",".join(names)
+
+    def render(self):
+        text = Text()
+        if self.count > 1:
+            text.append(f"×{self.count} ", style="bold yellow")
+        if self.workers:
+            style = "magenta" if self.workers == [DRIVER] else "cyan"
+            text.append(self.label() + " ", style=style)
+        if self.time:
+            text.append(self.time + " ")
+        text.append(self.body)
+        return text
+
 
 class LogPanel:
     """Display-only view of the most recent log lines. Bounded, so render
     cost and memory stay constant however much is logged over the run; the
-    log of record is the per-worker files, not this panel."""
+    log of record is the per-worker files, not this panel.
+
+    A line the same as the one above it -- the same level and message,
+    whichever worker logged it and whenever -- is not added: the line above
+    counts it (``×12``) and names every worker it came from, so one error
+    in every worker is one line, not a screenful."""
 
     def __init__(self, max_lines=500):
         self.lines = deque(maxlen=max_lines)
         # appended from the main thread, rendered from Live's refresh thread
         self._lock = threading.Lock()
 
-    def add_line(self, line):
-        if isinstance(line, str):
-            line = Text(line)
+    def add_line(self, line, worker=None, time=None):
+        """`line` (str or Text) without its worker or time, which are
+        given apart so a repeat from another worker or second matches."""
+        entry = LogEntry(line, worker, time)
         with self._lock:
-            self.lines.append(line)
+            last = self.lines[-1] if self.lines else None
+            if last is not None and last.key == entry.key:
+                last.repeat(worker, time)
+            else:
+                self.lines.append(entry)
 
     def snapshot(self):
         """The current lines as plain strings (for tests and summaries)."""
         with self._lock:
-            return [l.plain for l in self.lines]
+            return [e.render().plain for e in self.lines]
 
     def __rich_console__(self, console, options):
         with self._lock:
-            lines = list(self.lines)
+            lines = [e.render() for e in self.lines]
         height = options.height or options.max_height or len(lines)
         for line in lines[-height:]:
             yield line
@@ -93,11 +151,10 @@ class PanelLogHandler(logging.Handler):
 
     def emit(self, record):
         line = Text()
-        line.append(datetime.fromtimestamp(record.created).strftime("%H:%M:%S") + " ")
         line.append(record.levelname.ljust(8), style=LEVEL_COLORS.get(record.levelname, "white"))
         line.append(" ")
         line.append(record.getMessage())
-        self.panel.add_line(line)
+        self.panel.add_line(line, time=datetime.fromtimestamp(record.created).strftime("%H:%M:%S"))
 
 
 class Header:
@@ -187,14 +244,14 @@ class BuildView:
         return None
 
     def add_worker_line(self, worker, line):
-        # already formatted (time/level) by the worker's file handler
-        text = Text()
-        if worker == DRIVER:
-            text.append("driver ", style="magenta")
+        # already formatted (time/level) by the worker's file handler; the
+        # time comes off so the same line from another worker or second
+        # counts on the line above
+        m = LINE_TIME.match(line)
+        if m:
+            self.log_panel.add_line(line[m.end():], worker, m.group(1))
         else:
-            text.append(f"w{worker} ", style="cyan")
-        text.append(line)
-        self.log_panel.add_line(text)
+            self.log_panel.add_line(line, worker)
 
     def set_visible(self, worker, visible):
         """Hide a worker that has nothing to do (fewer sources than workers)."""

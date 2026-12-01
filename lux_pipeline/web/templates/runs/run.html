@@ -76,7 +76,7 @@
     <button type="button" class="secondary" id="log-first-error">First error</button>
     <button type="button" class="secondary" id="log-earlier" title="Choose a worker first">Earlier lines</button>
   </div>
-  <div class="log" id="log" aria-live="off">{% for l in log.lines %}<div class="line level-{{ l.level }}{% if l.cont %} cont{% endif %}" data-worker="{{ l.worker }}" data-level="{{ l.level }}"><span class="t">{{ l.time or "" }}</span> <span class="lvl">{{ l.level if not l.cont else "" }}</span> <span class="w">{% if l.phase %}{{ l.phase }} {% endif %}{% if l.worker == "driver" %}driver{% else %}w{{ l.worker }}{% endif %}</span> <span class="msg">{{ l.text }}</span></div>{% endfor %}</div>
+  <div class="log" id="log" aria-live="off">{% for l in log.lines %}<div class="line level-{{ l.level }}{% if l.cont %} cont{% endif %}" data-workers="{{ l.worker }}" data-level="{{ l.level }}"{% if l.phase %} data-phase="{{ l.phase }}"{% endif %}><span class="t">{{ l.time or "" }}</span> <span class="lvl">{{ l.level if not l.cont else "" }}</span> <span class="w">{% if l.phase %}{{ l.phase }} {% endif %}{% if l.worker == "driver" %}driver{% else %}w{{ l.worker }}{% endif %}</span> <span class="msg">{{ l.text }}</span></div>{% endfor %}</div>
 </section>
 {% endif %}
 {% if r.stdout %}<p><a href="/api/runs/{{ r.rel }}/stdout">The command's own output</a></p>{% endif %}

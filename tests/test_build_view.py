@@ -17,7 +17,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import entry
 from lux_pipeline.cli._view import BuildView, LogPanel, LogTailer, clamp_level
 from lux_pipeline.cli.watch import count_workers, latest_prefix
-from lux_pipeline.progress import StatusWriter, log_path, status_path
+from lux_pipeline.progress import DRIVER, StatusWriter, log_path, status_path
 
 LOGGER = logging.getLogger("lux_pipeline")
 
@@ -259,3 +259,44 @@ def test_watch_needs_a_prefix_or_latest(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: None)
     assert run(["watch"], monkeypatch) == 1
     assert "--latest" in capsys.readouterr().err
+
+
+REIDENT = ("ERROR    !!! reidentifier couldn't find YUID for "
+           "https://data.example.org/vocabulary/datacite-missing-information/unav##quaType --> []")
+
+
+def test_a_repeated_line_counts_on_the_line_above_across_workers(tmp_path):
+    view = BuildView(str(tmp_path / "run"), 0, console=console(), auto_refresh=False)
+    view.add_worker_line(0, "15:41:29 INFO     starting")
+    for n, t in [(23, "15:41:30"), (23, "15:41:30"), (9, "15:41:30"), (10, "15:41:31"),
+                 (10, "15:41:31"), (19, "15:41:32")]:
+        view.add_worker_line(n, f"{t} {REIDENT}")
+    assert view.log_panel.snapshot() == [
+        "w0 15:41:29 INFO     starting",
+        f"×6 w9,w10,w19,w23 15:41:32 {REIDENT}",
+    ]
+    # a different line in between starts a new count
+    view.add_worker_line(DRIVER, "15:41:33 INFO     identify")
+    view.add_worker_line(3, f"15:41:34 {REIDENT}")
+    assert view.log_panel.snapshot()[-2:] == ["driver 15:41:33 INFO     identify",
+                                              f"w3 15:41:34 {REIDENT}"]
+
+
+def test_a_repeat_from_many_workers_names_the_first_and_counts_the_rest():
+    p = LogPanel()
+    for n in range(7):
+        p.add_line("ERROR    boom", n, "10:00:00")
+    p.add_line("ERROR    boom", DRIVER, "10:00:01")
+    assert p.snapshot() == ["×8 w0,w1,w2 +5 10:00:01 ERROR    boom"]
+
+
+def test_this_processs_own_repeats_count_too(tmp_path):
+    prefix = make_build(tmp_path)
+    runtime.configure_logging("INFO", stream=io.StringIO())
+    view = BuildView(prefix, 2, log_level="INFO", console=console(), auto_refresh=False)
+    with view:
+        for _ in range(3):
+            LOGGER.warning("same again")
+    lines = view.log_panel.snapshot()
+    assert sum("same again" in l for l in lines) == 1
+    assert any(l.startswith("×3 ") and l.endswith("WARNING  same again") for l in lines)

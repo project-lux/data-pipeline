@@ -3,6 +3,7 @@
 // Everything is built with DOM nodes and textContent: log lines are text
 // from the workers, never HTML.
 import { subscribe } from "./sse.js";
+import { joinWorkers, lineKey, workerLabel } from "./logfold.js";
 
 const page = JSON.parse(document.getElementById("run-page").textContent);
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -140,7 +141,7 @@ const follow = document.getElementById("log-follow");
 function shown(el) {
   const floor = LEVELS.indexOf(levelSelect ? levelSelect.value : "DEBUG");
   const worker = workerSelect ? workerSelect.value : "";
-  return LEVELS.indexOf(el.dataset.level) >= floor && (worker === "" || el.dataset.worker === worker);
+  return LEVELS.indexOf(el.dataset.level) >= floor && (worker === "" || workersOf(el).includes(worker));
 }
 
 function filter() {
@@ -149,19 +150,59 @@ function filter() {
   if (follow && follow.checked) log.scrollTop = log.scrollHeight;
 }
 
-// a worker's name as the page shows it: w3, driver, or "reconcile w3"
-// for a line of the step a build is on
-function who(l) {
-  const w = l.worker === "driver" ? "driver" : `w${l.worker}`;
-  return l.phase ? `${l.phase} ${w}` : w;
+// a line's workers as the page names them ("3", "driver"); one unless the
+// line counts repeats from several (logfold.js)
+function workersOf(el) { return el.dataset.workers.split(","); }
+
+// the workers' name as the page shows it: w3, driver, "w9,w10,w23", or
+// "reconcile w3" for a line of the step a build is on
+function who(phase, workers) {
+  const w = workerLabel(workers);
+  return phase ? `${phase} ${w}` : w;
+}
+
+function keyOf(el) {
+  return lineKey(el.dataset.phase, el.dataset.level, el.classList.contains("cont"),
+                 el.querySelector(".msg").textContent);
+}
+
+// `later` repeats `el`, the line above it: count it on `el`, which takes
+// its workers and its time
+function absorb(el, later) {
+  const count = Number(el.dataset.count || 1) + Number(later.dataset.count || 1);
+  el.dataset.count = String(count);
+  el.dataset.workers = joinWorkers(workersOf(el), workersOf(later)).join(",");
+  const t = later.querySelector(".t").textContent;
+  if (t) el.querySelector(".t").textContent = t;
+  el.querySelector(".w").textContent = who(el.dataset.phase, workersOf(el));
+  let n = el.querySelector(".n");
+  if (!n) {
+    n = document.createElement("span");
+    n.className = "n";
+    el.prepend(n, document.createTextNode(" "));
+  }
+  n.textContent = `×${count}`;
+  el.hidden = !shown(el);
+}
+
+// fold every run of the same line into its first, as appendLines does as
+// lines arrive: for the lines the server rendered and earlier lines
+function foldAll() {
+  let prev = null;
+  for (const el of [...log.children]) {
+    if (prev && keyOf(prev) === keyOf(el)) { absorb(prev, el); el.remove(); }
+    else prev = el;
+  }
 }
 
 function lineEl(l) {
   const div = document.createElement("div");
   div.className = `line level-${l.level}${l.cont ? " cont" : ""}${l.phase ? " step" : ""}`;
-  div.dataset.worker = String(l.worker);
+  div.dataset.workers = String(l.worker);
   div.dataset.level = l.level;
-  const parts = [["t", l.time || ""], ["lvl", l.cont ? "" : l.level], ["w", who(l)], ["msg", l.text]];
+  if (l.phase) div.dataset.phase = l.phase;
+  const parts = [["t", l.time || ""], ["lvl", l.cont ? "" : l.level], ["w", who(l.phase, [String(l.worker)])],
+                 ["msg", l.text]];
   parts.forEach(([cls, text], i) => {
     const span = document.createElement("span");
     span.className = cls;
@@ -175,7 +216,12 @@ function lineEl(l) {
 
 function appendLines(lines) {
   if (!log) return;
-  for (const l of lines) log.appendChild(lineEl(l));
+  for (const l of lines) {
+    const el = lineEl(l);
+    const last = log.lastElementChild;
+    if (last && keyOf(last) === keyOf(el)) absorb(last, el);
+    else log.appendChild(el);
+  }
   while (log.children.length > MAX_LINES) log.removeChild(log.firstChild);
   if (follow && follow.checked) log.scrollTop = log.scrollHeight;
 }
@@ -198,6 +244,7 @@ async function earlier() {
   page.starts[worker] = data.starts[worker];
   const first = log.firstChild;
   for (const l of data.lines) log.insertBefore(lineEl(l), first);
+  foldAll();
   if (follow) follow.checked = false;
 }
 
@@ -226,6 +273,7 @@ if (log) {
   follow?.addEventListener("change", filter);
   document.getElementById("log-first-error")?.addEventListener("click", firstError);
   document.getElementById("log-earlier")?.addEventListener("click", earlier);
+  foldAll();
   filter();
 }
 
