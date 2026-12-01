@@ -79,14 +79,25 @@ class GlobalIndexLoader(LmdbIndexLoader):
             eqindex = None
         return (index, eqindex)
 
+    @staticmethod
+    def close_storage(*indexes):
+        # LMDB refuses a second open of one environment in a process, so
+        # each call closes what it opened: `lux sheets` loads twice
+        for idx in indexes:
+            if idx is not None:
+                idx.close()
+
     def clear(self, which):
         (diffindex, eqindex) = self.get_storage()
-        if which == "equivs":
-            eqindex.clear()
-        elif which == "diffs":
-            diffindex.clear()
-        else:
-            logger.error(f"Unknown index to clear {which}; should be equivs or diffs")
+        try:
+            if which == "equivs":
+                eqindex.clear()
+            elif which == "diffs":
+                diffindex.clear()
+            else:
+                logger.error(f"Unknown index to clear {which}; should be equivs or diffs")
+        finally:
+            self.close_storage(diffindex, eqindex)
 
     def set(self, idx, key, vals):
         if type(vals) != list:
@@ -106,7 +117,12 @@ class GlobalIndexLoader(LmdbIndexLoader):
 
     def load(self, filename, which="equivs"):
         (diffindex, eqindex) = self.get_storage()
+        try:
+            return self._load(diffindex, eqindex, filename, which)
+        finally:
+            self.close_storage(diffindex, eqindex)
 
+    def _load(self, diffindex, eqindex, filename, which):
         if diffindex is None and eqindex is None:
             logger.warning(f"{self.name} has no indexes configured")
             return None

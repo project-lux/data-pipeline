@@ -218,6 +218,31 @@ def test_global_loader_and_reconciler_read_differents_from_the_block(tmp_path):
     assert r._index_paths["id"] == str(tmp_path / "equivs.lmdb")
 
 
+def test_global_loader_loads_twice_beside_a_built_reconciler(tmp_path):
+    """`lux sheets` builds the merged source (its reconciler) and then loads
+    same-as and different-from in one process: LMDB refuses a second open of
+    an environment in a process, so neither may hold one open."""
+    from lux_pipeline.sources.lux.final.index_loader import GlobalIndexLoader
+    from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
+    cfg = reader_config(tmp_path, name="merged",
+                        indexes={"differents": {"path": str(tmp_path / "diffs.lmdb")},
+                                 "reconcile_id": {"path": str(tmp_path / "equivs.lmdb")}})
+    cfg["all_configs"].canonicalize = lambda uri: uri
+    same = tmp_path / "same.csv"
+    same.write_text("http://a.org/1,http://b.org/1\n")
+    diff = tmp_path / "diff.csv"
+    diff.write_text("http://a.org/2,http://b.org/2\n")
+    for name in ("diffs.lmdb", "equivs.lmdb"):     # built by an earlier run
+        TabLmdb.open(str(tmp_path / name), "c").close()
+    r = GlobalReconciler(cfg)
+    ldr = GlobalIndexLoader(cfg)
+    ldr.load(str(same), "equivs")
+    ldr.load(str(diff), "diffs")
+    ldr.clear("nothing")
+    assert r.id_index["http://a.org/1"] == "http://b.org/1"
+    assert r.diff_index["http://b.org/2"] == "http://a.org/2"
+
+
 def test_identity_resolver_reads_differents_from_the_block(tmp_path, caplog):
     from lux_pipeline.process import identity_resolver as ir
     path = str(tmp_path / "global_diffs.lmdb")
