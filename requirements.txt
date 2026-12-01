@@ -3,7 +3,6 @@ psycopg2-binary
 cromulent>=1.0.1
 requests
 ujson
-SPARQLWrapper
 dateutils
 edtf
 dateparser
