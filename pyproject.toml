@@ -24,7 +24,7 @@ dependencies = [
     "jsonschema",
     "lmdb>=1.4.1",
     "numpy",
-    "bs4",
+    "beautifulsoup4",
     "python-dotenv",
     "pyluach",
     "PyYAML",
