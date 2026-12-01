@@ -1,8 +1,10 @@
 # Artifacts: generated files with a record of when and how
 
 Status: the framework, `getty_replacement_uris` and `type_overrides` (items
-1 and 2 of "The first artifacts") are implemented; items 3 and 4 are
-planned.
+1 and 2 of "The first artifacts") are implemented; items 3 to 5 are
+planned. Item 3 (downloads, linked sources, warning and error levels) was
+decided on 2026-12-01 and changes parts of the framework described below;
+the sections say which.
 
 ## Why
 
@@ -21,11 +23,17 @@ malformed id).
 An **artifact** is such a file (or a few files made together) with:
 
 * a configuration record saying how to make it, kept in pipeline-configs
-  beside the sources;
-* a generator class that makes it from that record;
+  beside the sources, so its URL, endpoint or query changes without a code
+  change;
+* a way to make it from that record: a generator class that computes it, or
+  a download, configured with the same keys a source's downloads use
+  ("Downloaded or generated");
+* the sources it is derived from, if any, named in the record and checked
+  to be loaded before it is made ("Sources an artifact needs");
 * an entry in a manifest saying when it was made, by which code and which
   configuration, and what it should checksum to;
-* an age after which it is stale.
+* an age after which it is stale enough to warn about, and one after which
+  it is an error ("Stale: warnings and errors").
 
 `lux artifact --type <name>` makes it again and updates the manifest.
 
@@ -71,13 +79,20 @@ Keys every artifact has:
 |---|---|
 | `name` | required; the record's key, as for sources |
 | `type` | `"artifact"` |
-| `generatorClass` | required; resolved with `importObject` like every `*Class` |
-| `files` | required; the files the generator writes, relative to `artifacts_dir`, unique across artifacts, no `..` |
-| `maxAgeDays` | optional; older than this is stale. Absent or `null`: never stale by age, only when its record changes |
+| `generatorClass` | the generator, resolved with `importObject` like every `*Class`. Required until item 3; from item 3, optional when the record has a download key (`input_files`, `remoteDumpFile`, `rsync`): it then defaults to `lux_pipeline.artifacts.download.Download` ("Downloaded or generated") |
+| `files` | required; the files the artifact is, relative to `artifacts_dir`, unique across artifacts, no `..` |
+| `sources` | item 3; optional: the sources the artifact is derived from, by name (`["wikidata"]`). Each must be configured and loaded before the artifact is made ("Sources an artifact needs") |
+| `maxAgeDays` | optional; older than this is stale, a warning. Absent or `null`: never stale by age |
+| `errorAgeDays` | item 3; optional; older than this is an error ("Stale: warnings and errors"). Absent or `null`: never an error by age |
 | `maxShrink` | optional, default `0.5`: refuse to replace a file whose row count drops by more than this fraction (a SPARQL endpoint that answers with nothing) unless `--force` |
 
 Everything else in the record is the generator's own: an endpoint, a query,
-a sheet id, which properties to keep. Each generator class lists its keys
+a sheet id, which properties to keep, or a download's URLs. Every setting a
+generator reads is written out in the pipeline-configs record, defaults
+included, so the record is where to look to see the URL or query in use and
+where to change it; the class's `optional_keys` defaults are only a
+fallback for a record that leaves one out (item 3 fills in the two records
+made so far). Each generator class lists its keys
 (`required_keys`, and `optional_keys` as `{key: default}`) and
 `lux config check` checks them (`config_store.artifact_problems`): a
 required key missing is an error; a key neither the generator nor the
@@ -101,17 +116,17 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/cache.py` | `ArtifactCache`: the files, `manifest.json`, staleness |
 | `artifacts/getty.py` | `ReplacementUris` (`getty_replacement_uris`) |
 | `artifacts/languages.py` | `LanguageTypes` (`type_overrides`) |
+| `artifacts/download.py` | `Download`, the generator of a downloaded artifact (item 3) |
 | `artifacts/sheets.py` | the Google Sheet generator, over `process/sheets.py`'s `SheetImport` |
 | `artifacts/differents.py` | `wikidata_differents`, over `lux build-differents` |
 
-An artifact does not need a configured source. A generator reads public
-services (SPARQL endpoints, downloads) or files, never a source's
-datacache, so an installation without Wikidata as a source still gets
-`type_overrides` for languages. The exception is an artifact that is by
-nature derived from a source's data (`wikidata_differents` is the
-`differentFrom` pairs in the wikidata datacache); its generator says which
-source it needs (`needs_sources`), `lux config check` warns when the record
-exists without that source, and `lux artifact` refuses to run it.
+An artifact does not need a configured source unless its record names one
+in `sources`. A generator without `sources` reads public services (SPARQL
+endpoints, downloads) or files, never a source's datacache, so an
+installation without Wikidata as a source still gets `type_overrides` for
+languages. An artifact that is by nature derived from a source's data
+(`wikidata_differents` is the `differentFrom` pairs in the wikidata
+datacache) names it ("Sources an artifact needs").
 
 The base class:
 
@@ -119,7 +134,7 @@ The base class:
 class ArtifactGenerator:
     required_keys = ()
     optional_keys = {}     # {key: default}
-    needs_sources = ()
+    needs_sources = ()     # until item 3; then the record's "sources"
 
     def __init__(self, config, cfgs, progress=null_progress): ...
 
@@ -130,6 +145,96 @@ class ArtifactGenerator:
 ```
 
 Generators log through `lux_pipeline` and never print.
+
+## Downloaded or generated
+
+Decided 2026-12-01 (item 3). An artifact is made in one of two ways, chosen
+by its record:
+
+* **generated**: `generatorClass` names a generator that computes the files
+  (a SPARQL query, a sheet, a pass over a datacache);
+* **downloaded**: the record has the download keys a source has, and the
+  files are fetched as they are.
+
+A downloaded artifact uses a source's download keys and code, not new ones:
+
+| Key | As for a source, except |
+|---|---|
+| `input_files` | `{type: [{"url", "path", "checksum"}]}`; each `path` is relative to `artifacts_dir` and must be one of `files`; the type (`records`, …) is not used |
+| `remoteDumpFile` + `dumpFilePath` | one URL and the file it is saved to, `dumpFilePath` being one of `files` |
+| `rsync` | the same entries; see below |
+| `download_verify_ssl` | the same, and the base configuration's applies too |
+| `downloaderClass` | optional, default `BaseDownloader`: a subclass finds the real URL behind a splash page (`get_urls`, `get_value_from_json`, …), as sources' do |
+
+`artifacts/download.py`'s `Download` is the generator a record with any of
+these keys and no `generatorClass` gets. It builds the record's
+`downloaderClass` (nothing opened in `__init__`), takes its `get_urls()`,
+points each entry's `path` into `make`'s temporary directory instead of
+`dumps_dir`, and runs `BaseDownloader.process` on each: streamed to
+`.part`, the `checksum` checked, the same `User-Agent`, the bar following
+the transfer. So everything `lux download` does for a source, an artifact
+download does too, and a fix to one is a fix to both. Rows are counted by
+the file's kind (`line_rows` for CSV, TSV, N-Triples and JSON lines, also
+gzipped; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
+download that comes back nearly empty.
+
+An `rsync` entry brings a directory, not a list of files known in advance,
+while an artifact's manifest has an entry per file. It is not supported in
+item 3 (`lux config check` says so) until an artifact needs it; then
+`files` would name the directory and the manifest list what arrived in it.
+
+`macs.nt` (DNB) and `lcsh/external_links.nt`, downloaded by hand today,
+become downloaded artifacts ("The other files").
+
+### Later: generated in one place, downloaded everywhere else
+
+The end state, to come back to once there is somewhere to publish to: one
+record says both how to generate an artifact and where its published copy
+is downloaded from. The build machine generates it and publishes the files
+with their manifest entry; every other installation (a laptop, a test
+instance, a new build machine) downloads the published copy instead of
+running the generator, so it needs no SPARQL endpoint, Google credentials
+or source data. Until then a record is one or the other. Open when we come
+back to it:
+
+* where artifacts are published (an S3 bucket, a GitHub release, an HTTP
+  directory) and which command publishes (`lux artifact --publish`?);
+* how an installation chooses: a base configuration key saying generate or
+  download, or download whenever the generator cannot run here (a missing
+  source, no credentials);
+* the published manifest entry goes with the files, so a downloading
+  installation gets the md5s to check against and the publisher's
+  `generated_at`: its age is the published copy's, not the download's, and
+  `record_sha256` says whether the publisher's record matches this one.
+
+## Sources an artifact needs
+
+Decided 2026-12-01 (item 3). A record names the sources it is derived from
+in `sources`, replacing the generator class's `needs_sources` (which the
+record's key overrides; a class may still give a default). The link is a
+checked dependency, not documentation:
+
+* `lux config check`: each named source must be configured (an error).
+* `lux artifact` making it: before the generator runs, each source must be
+  configured and its datacache loaded, meaning it holds at least one record
+  (`latest()` is not the empty cache's `0000-01-01T00:00:00`); otherwise an
+  error naming the source and how to load it (`lux load --source
+  wikidata`), and nothing is made. This is the early error: a global
+  `differentFrom` built from an empty wikidata datacache would be an empty
+  file, or worse a short one.
+* The generator is given the sources' configurations
+  (`self.sources`, `{name: config}`) and opens their caches in `generate`,
+  never in `__init__`.
+* Stale: a source whose datacache has records newer than the artifact
+  (`latest()` later than `generated_at`) makes the artifact a warning
+  ("Stale: warnings and errors"). `latest()` reads one entry off the
+  datacache's `insert_time` index, which data caches keep
+  (`TIME_INDEX = True`; `lux pg-maintain --drop-time-indexes` leaves it).
+
+Checking a source needs its datacache, so `lux artifact` builds the caches
+of the named sources (and only those) when an artifact has `sources`; an
+artifact without them still needs no database. Listing, when a datacache
+cannot be reached, reports the source check as unknown rather than failing.
 
 ## The cache and the manifest
 
@@ -143,7 +248,7 @@ through it too.
 |---|---|
 | `path(name, file=None)` | the artifact's file (`file` for one with several); `None` when missing |
 | `entry(name)` / `entries()` | manifest entries |
-| `stale(name)` | `None`, or why it is stale (see "Stale") |
+| `stale(name)` | `None`, or why it is stale; from item 3 `(level, why)` (see "Stale: warnings and errors") |
 | `set(name, files, config, generator=None, seconds=None, force=False)` | publish `files` (`{relative path: (temporary path, rows)}`) as artifact `name` |
 | `make(name, force=False)` | build the record's generator, run it into a temporary directory, `set` the result |
 | `check(name=None)` | recompute sizes and md5s against the manifest |
@@ -210,20 +315,53 @@ the other lazily opened stores.
 * `rows`: the generator's count (lines of a CSV, keys of a JSON object,
   bindings of a SPARQL result), for the shrink check and for `--list`.
 
-## Stale
+## Stale: warnings and errors
 
-An artifact is stale when any of:
+Until item 3 an artifact is either current or stale. From item 3 (decided
+2026-12-01) a stale artifact is a **warning** (it should be made again, and
+a build can still use it) or an **error** (a build should not start with
+it). `ArtifactCache.stale(name)` returns `(level, why)`, or None when the
+artifact is current; when several apply, the error is the one reported.
+
+Errors:
 
 * it has no manifest entry, or a listed file is missing;
+* `generated_at` is more than `errorAgeDays` ago (`errorAgeDays: 365`: a
+  year-old artifact is an error);
+* a source in its `sources` is not configured, or its datacache is empty:
+  it could not be made again here.
+
+Warnings:
+
 * `generated_at` is more than `maxAgeDays` ago;
-* its record's SHA-256 differs from `config.record_sha256` (the query, the
-  sheet, the filters changed);
-* `generatorClass` differs from `generator`.
+* its record's SHA-256 differs from `config.record_sha256` (the URL, the
+  query, the sheet, the filters changed);
+* `generatorClass` differs from `generator`;
+* a source in its `sources` has datacache records newer than
+  `generated_at`: the source was loaded or harvested since. A source kept
+  up to date by harvesting raises this after every harvest; `lux artifact
+  --stale` after the harvest clears it.
 
 A new code commit alone does not make an artifact stale (it changes on
 nearly every merge); the manifest records it so a file can be traced to the
 code that made it. A checksum that no longer matches is reported by
-`--check` as damaged, not stale.
+`--check` as damaged, an error.
+
+Where the levels count:
+
+| Where | A warning | An error |
+|---|---|---|
+| `lux artifact` (`--list`), `lux list --artifacts` | `warning: why` | `error: why` |
+| `lux artifact --stale` | made again | made again |
+| `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
+| `lux build`, before its first phase | logged | the build refuses to start (`--force` starts it); once `lux build` runs `lux artifact --stale` first (see "Not in these PRs"), only an artifact that could not be made again stops it |
+| `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
+
+A worker never stops for an artifact: by the time it reads one the build is
+under way, and the place to refuse is before it starts. Reading one not
+made yet but still found in `data_dir` stays the catch-up warning it is now
+(`LUX_ARTIFACT_WARNINGS=0` quiets it, and the age and record warnings, but
+never an error).
 
 ## Reading an artifact
 
@@ -262,9 +400,9 @@ A `BaseHandler` (sequential, one-shot; gets a run record from
 
 | Option | Does |
 |---|---|
-| (none), `--list` | every configured artifact: files, rows, age, max age, stale and why |
+| (none), `--list` | every configured artifact: files, rows, age, max age, current, or warning / error and why |
 | `--type NAME[,NAME…]` | make these again |
-| `--stale` | make every stale one again |
+| `--stale` | make every stale one again, warning or error |
 | `--all` | make every one again |
 | `--check` | recompute sizes and md5s against the manifest; exit 1 on a mismatch |
 | `--force` | past the shrink check and the build guard |
@@ -277,7 +415,7 @@ versions. Listing and checking never refuse.
 Also:
 
 * `lux testinstall`: a last check listing missing and stale artifacts (a
-  warning, not a failure).
+  warning, not a failure; from item 3, an error-level one fails it).
 * `lux list --artifacts`: `list.artifact_rows`, as `--maps` uses `map_rows`.
 * `lux config check`: the record checks above; `config_store` gets
   `ConfigError`s for an unknown generator key and an overlapping `files`
@@ -341,7 +479,30 @@ One PR each, in this order. Each adds its record to pipeline-configs (and the
 
    `maxAgeDays: 180`. The applying code is unchanged here (see "Not in
    these PRs").
-3. **`google_sheets`.** `SheetImport.fetch` becomes the generator: files
+3. **Downloads, linked sources, warning and error levels** (decided
+   2026-12-01). The framework changes in "Downloaded or generated",
+   "Sources an artifact needs" and "Stale: warnings and errors":
+   * `artifacts/download.py` `Download` over `BaseDownloader` and the
+     source download keys; `generatorClass` optional when a download key is
+     there; `rsync` refused by `lux config check` for now;
+   * the record's `sources`, checked by `lux config check` (configured) and
+     by `lux artifact` before generating (configured, datacache not
+     empty), handed to the generator; `needs_sources` becomes the class's
+     default for it;
+   * `errorAgeDays`; `stale` returns `(level, why)`; the source checks and
+     the newer-datacache warning; the levels in `lux artifact`,
+     `lux list --artifacts`, `lux testinstall`, `artifact_path`, and
+     `lux build` refusing on an error before its first phase;
+   * catalogue (`config_schema.ARTIFACT`: `sources`, `errorAgeDays`, the
+     download keys) and `config_store.artifact_problems`;
+   * pipeline-configs: the two records get every setting written out
+     (endpoints, queries, properties) and `errorAgeDays: 365`, and the
+     `config_cache` copies the same.
+
+   Tests with a filesystem datacache (`tests/webui_fixtures.py`): an empty
+   and a loaded source, a source loaded after the artifact, a download from
+   a local HTTP server (checksum, shrink, a missing file).
+4. **`google_sheets`.** `SheetImport.fetch` becomes the generator: files
    `sameAs/google.csv`, `differentFrom/google.csv`, `xpath_fixes.json`; the
    sheet id moves from `data_dir/google_sheet_id.txt` into the record
    (`sheet`), the file still read when the record has none. Credentials stay
@@ -349,10 +510,11 @@ One PR each, in this order. Each adds its record to pipeline-configs (and the
    options: fetch through the artifact, then load. How `lux sheets --file`
    (a local xlsx or CSV directory instead of the sheet the record names)
    relates to the manifest is decided in this PR.
-4. **`wikidata_differents`.** `lux build-differents` writes
+5. **`wikidata_differents`.** `lux build-differents` writes
    `differentFrom/wikidata.csv` through `ArtifactCache.set` when its
-   merge finishes; the generator (`needs_sources = ("wikidata",)`) runs the
-   command's manager. The 137 MB
+   merge finishes; the record has `"sources": ["wikidata"]` (so it is an
+   error to make it before wikidata is loaded, and a warning once wikidata
+   is loaded again), and the generator runs the command's manager. The 137 MB
    `differentFrom/wikidata_differents.csv` in today's `data_dir` is the
    older output under another name.
 
@@ -372,7 +534,7 @@ without a generator.
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a reconciliation run's output: Rob |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB), `sameAs/matches-llm.csv` (15 MB) | LLM runs | generator wrapping the run (`experiments/gemini-places.py`), `maxAgeDays: null`; or kept as data with a recorded origin: Rob |
-| `macs.nt` (DNB), `lcsh/external_links.nt` | downloaded by hand | generator that downloads the URL (or the source's own `lux download`) |
+| `macs.nt` (DNB), `lcsh/external_links.nt` | downloaded by hand | downloaded artifacts (item 3: `input_files` with the URL), unless the DNB / LC source's own `lux download` already fetches them |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generator, if they come from Getty data; `quick_differents.csv` (3 pairs): codebase or the sheet |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), or drop the key |
 | `all_aats.csv`, `all_ulans.csv`, `works-wiki-recon-old.csv`, `place-cycle-fixes.jsonl`, `results.jsonl.copy`, `populate-timestamps.txt` | | read by no pipeline code (`place-cycle-fixes.jsonl` by the untracked `merge_place_equivs.py`, `populate-timestamps.txt` by the root `populate-timestamps.py`): delete, or archive outside `data_dir` |
@@ -403,3 +565,9 @@ Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
   when a cluster mixes them.
 * The web UI artifacts page.
 * `lux build` running `lux artifact --stale` as a first step.
+* **To come back to:** one record both generated and downloaded, so an
+  artifact is generated on the build machine, published, and downloaded by
+  every other installation ("Later: generated in one place, downloaded
+  everywhere else"). Needs a place to publish to first; until then a record
+  is one or the other.
+* `rsync` downloads for an artifact that is a directory.
