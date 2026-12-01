@@ -1,7 +1,6 @@
 import logging
 import requests
 import ujson as json
-from requests_toolbelt.multipart import decoder
 import re
 import threading
 import time
@@ -57,7 +56,6 @@ class MarkLogicStore(object):
         self.search = config['search']
         self.sparql = config['sparql']
         self.rest = config['rest']
-        self.xquery = config['xquery']
         self.verify_ssl = config.get('verify_ssl', True)
 
         auth = config['auth']
@@ -159,26 +157,6 @@ class MarkLogicStore(object):
         js = json.text(resp.text)
         ids = [x['uri'] for x in js['results']]
         return ids
-
-    def do_eval(self, qry, which="javascript"):
-        # which in 'javascript' , 'xquery'
-        params = {'database':self.database}
-        resp = requests.post(self.xquery, params=params, auth=self.auth, data={which:qry}, \
-            timeout=3600, verify=self.verify_ssl)
-        if 'multipart/mixed' in resp.headers['Content-Type']:
-            parsed = decoder.MultipartDecoder.from_response(resp)
-            resp_js = {'vals':[]}
-            for p in parsed.parts:
-                try:
-                    resp_js['vals'].append(json.loads(p.text))
-                except:
-                    resp_js['vals'].append(p.text)
-            return resp_js
-        elif 'application/json' in resp.headers['Content-Type']:
-            return json.loads(resp.text)
-        else:
-            return resp.text
-
 
     def get_record(self, identifier):
         if not identifier.startswith("https://lux.collections.yale.edu/data/"):

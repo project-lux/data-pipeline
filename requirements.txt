@@ -2,7 +2,6 @@ redis
 psycopg2-binary
 cromulent>=1.0.1
 requests
-requests_toolbelt
 ujson
 SPARQLWrapper
 dateutils
