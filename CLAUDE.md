@@ -38,7 +38,7 @@ Per item, the workflow that has worked:
    ported, kept and deliberately not copied, ending with the Co-Authored-By
    line. Push the branch and open a PR against `main` titled `NN: <item name>`
    whose body covers what changed, deviations from the document, verification
-   (test counts, acceptance commands run), and the config-copies note.
+   (test counts, acceptance commands run), and the pipeline-configs note.
 6. Each item is its own PR straight against `main`; no integration branch.
 
 Ground rules from `refactor_docs/README.md` that matter most: one item per
@@ -74,17 +74,17 @@ Python, and POST to
 token from `printf "protocol=https\nhost=github.com\n" | git credential fill`
 as a Bearer token. PATCH the same URL plus `/<number>` to update a body.
 
-## Build-machine config copies
+## The live configuration: pipeline-configs
 
-`config_cache/config_cache/` (untracked, never committed) is a copy of the
-build machine's live configuration files. Any PR that adds, renames or
-retires a config key or `*Class` path must apply the same edit there, check
-the files still parse as JSON and every `*Class` value resolves through
-`lux_pipeline.config.importObject` without a legacy warning, and say so in
+The live configuration is the `pipeline-configs` repository
+(`project-lux/pipeline-configs`, checked out beside this one at
+`../pipeline-configs`; sources, maps and artifacts are sub-config stores
+under `configs/subs/`). Any PR that adds, renames or retires a config key or
+`*Class` path makes the same edit there in a companion PR, checks the files
+still parse as JSON and every `*Class` value resolves through
+`lux_pipeline.config.importObject` without a legacy warning, and says so in
 the PR description. Leave the local instance under
-`/Users/rs2668/Development/lux/instance` alone; Rob rebuilds it from the
-copies once the port is complete. The copies load as a full `Config` on this
-laptop (the validator reads its schemas on first use, not at construction).
+`/Users/rs2668/Development/lux/instance` alone.
 
 ## Environment and testing
 
@@ -106,7 +106,7 @@ laptop (the validator reads its schemas on first use, not at construction).
   whose caches and maps are all filesystem stores, `seed_records` puts
   records in it, `use_installation` points `runtime.get_configs()` at it
   (web UI item W00). Never build tests on `docs/sample_config` (out of
-  date) or `config_cache/` (untracked). Anything that needs the live instance
+  date) or pipeline-configs (the live configuration). Anything that needs the live instance
   (`manage-data.py --counts`, `run-reconcile.py --aat --recid ...`, a full
   build) is run by Rob on the build server; say so in the PR instead of
   claiming it was verified.
