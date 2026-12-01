@@ -175,13 +175,27 @@ ARTIFACT = {
     "name": _NAME,
     "type": _TYPE,
     "generatorClass": _k("class", "The generator that makes the artifact's files "
-                                  "(lux_pipeline.artifacts).", required=True),
-    "files": _k("list", "The files the generator writes, relative to artifacts_dir.",
+                                  "(lux_pipeline.artifacts); a record with input_files, "
+                                  "remoteDumpFile or downloaderClass and none is downloaded "
+                                  "(lux_pipeline.artifacts.download.Download)."),
+    "files": _k("list", "The artifact's files, relative to artifacts_dir.",
                 required=True),
-    "maxAgeDays": _k("int", "Older than this, the artifact is stale; absent or null: stale only "
-                            "when its record changes.", nullable=True),
+    "sources": _k("list", "The sources the artifact is made from: each must be configured and "
+                          "its datacache loaded before lux artifact makes it."),
+    "maxAgeDays": _k("int", "Older than this, the artifact is stale (a warning); absent or null: "
+                            "never by age.", nullable=True),
+    "errorAgeDays": _k("int", "Older than this, the artifact is an error: lux build refuses to "
+                              "start; absent or null: never by age.", nullable=True),
     "maxShrink": _k("any", "lux artifact refuses to replace a file whose row count drops by more "
                            "than this fraction (default 0.5) unless --force."),
+    "input_files": _k("dict", "A downloaded artifact's files: {type: [{url, path, checksum}]}, "
+                              "each path one of files (relative to artifacts_dir)."),
+    "remoteDumpFile": _k("url", "A downloaded artifact's one URL, saved to dumpFilePath."),
+    "dumpFilePath": _k("path", "Where remoteDumpFile is saved: one of files."),
+    "download_verify_ssl": _k("bool", "Verify the download's TLS certificate (default true)."),
+    "downloaderClass": _k("class", "The downloader of a downloaded artifact (default "
+                                   "BaseDownloader): a subclass finds the URL behind a splash "
+                                   "page. Naming one makes the record a download."),
     "*": _k("any", "The generator's own settings: see its required_keys and optional_keys."),
 }
 
@@ -333,7 +347,7 @@ TEMPLATES = {
                             "sparql": "", "auth": {}},
     "config": lambda n: {"name": n, "type": "config", "base_dir": ""},
     "artifact": lambda n: {"name": n, "type": "artifact", "generatorClass": "",
-                           "files": [], "maxAgeDays": 90},
+                           "files": [], "maxAgeDays": 90, "errorAgeDays": 365},
     "default": lambda n: {"name": n, "type": "default"},
     "globals": lambda n: {"type": "globals"},
     "caches": lambda n: {"name": "_caches", "type": "caches"},

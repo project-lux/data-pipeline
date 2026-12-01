@@ -18,10 +18,13 @@ call, so the manifest cannot drift from the files. Readers go through
 `path`, or `Config.artifact_path`, which adds the fallback to a file still
 in ``data_dir`` and a warning when an artifact is stale.
 
-An artifact is stale (`stale`) when it was never made, a file is missing,
-it is older than its record's ``maxAgeDays``, or its record or generator
-class changed since it was made. A new code commit alone does not make it
-stale.
+`stale` says whether an artifact is current, or stale at one of two levels
+("Stale: warnings and errors"): an **error** (never made, a file missing,
+older than its record's ``errorAgeDays``, a source in its ``sources`` not
+configured or with an empty datacache), which stops ``lux build`` and fails
+``lux testinstall``, or a **warning** (older than ``maxAgeDays``, its record
+or generator changed since it was made, a source loaded since), which says
+to make it again. A new code commit alone does not make it stale.
 """
 
 import datetime
@@ -49,6 +52,9 @@ DEFAULT_MAX_SHRINK = 0.5
 # the repository lux_pipeline was imported from (lux_pipeline/artifacts/cache.py)
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+ERROR, WARNING = "error", "warning"
+GROUPS = ("internal", "external", "results")
+
 _warned = set()
 
 # Set to 0 / false / no / off to log the warnings about artifacts not yet
@@ -64,17 +70,71 @@ def catch_up_warnings():
     return os.getenv(WARNINGS_ENV, "").strip().lower() not in ("0", "false", "no", "off")
 
 
-def warn_once(message, catch_up=False):
-    """Log `message` as a warning once per process: several mappers in each
-    of many workers read the same artifact. A `catch_up` message (the
-    artifact is stale, not made, or read from ``data_dir``) is logged at
-    debug level instead when `catch_up_warnings` is off."""
+def warn_once(message, catch_up=False, level=WARNING):
+    """Log `message` as a warning (`level` ``error``: an error) once per
+    process: several mappers in each of many workers read the same
+    artifact. A `catch_up` warning (the artifact is stale, not made, or
+    read from ``data_dir``) is logged at debug level instead when
+    `catch_up_warnings` is off; an error never is."""
     if message not in _warned:
         _warned.add(message)
-        if catch_up and not catch_up_warnings():
+        if level == ERROR:
+            logger.error(message)
+        elif catch_up and not catch_up_warnings():
             logger.debug(message)
         else:
             logger.warning(message)
+
+
+def generator_path(record):
+    """The generator an artifact record names: its ``generatorClass``, else
+    `Download` for a record with a download key, else None."""
+    from .download import GENERATOR, is_download
+    if record.get("generatorClass"):
+        return record["generatorClass"]
+    return GENERATOR if is_download(record) else None
+
+
+def _resolve(path):
+    """The class at `path`, or None when it cannot be imported."""
+    from lux_pipeline.config import resolve_object
+    if not path:
+        return None
+    obj, error, _ = resolve_object(path)
+    return None if error else obj
+
+
+def source_names(record):
+    """The sources an artifact record is made from: its ``sources`` (a name
+    or a list), else its generator class's `needs_sources`."""
+    names = record.get("sources")
+    if names is None:
+        names = getattr(_resolve(generator_path(record)), "needs_sources", ()) or ()
+    if isinstance(names, str):
+        names = [names]
+    return [n for n in names if isinstance(n, str) and n]
+
+
+def source_group(cfgs, name):
+    """The group (``internal``, ``external``, ``results``) source `name` is
+    configured in, or None."""
+    for group in GROUPS:
+        if name in (getattr(cfgs, group, None) or {}):
+            return group
+    return None
+
+
+def _latest_time(text):
+    """A datacache's `latest()` as an aware time; None for an empty cache
+    (``0000-01-01T00:00:00``). Caches write local naive times
+    (``datetime.now()``, file mtimes)."""
+    if not text or text.startswith("0000-"):
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.astimezone()
 
 
 def file_problem(rel):
@@ -186,6 +246,10 @@ class ArtifactCache:
         self.configs = cfgs
         self.directory = directory or cfgs.artifacts_dir
         self.manifest_path = os.path.join(self.directory, MANIFEST)
+        # {source: (latest insert time or None, problem or None)}, read once
+        self._source_states = {}
+        # {source: datacache} built here for a source that is not built
+        self._datacaches = {}
 
     # --- records and the manifest -----------------------------------------------------
 
@@ -227,6 +291,66 @@ class ArtifactCache:
         files = self.record(name).get("files") or []
         return [files] if isinstance(files, str) else list(files)
 
+    # --- the sources an artifact is made from ----------------------------------------
+
+    def sources(self, name):
+        """The sources artifact `name` is made from (`source_names`)."""
+        return source_names(self.record(name))
+
+    def datacache(self, source):
+        """Source `source`'s datacache: the built one when the source is
+        built, else just its datacache, built here (no other component, no
+        idmap) and kept."""
+        group = source_group(self.configs, source)
+        cfg = getattr(self.configs, group)[source]
+        if cfg.get("datacache") is not None:
+            return cfg["datacache"]
+        if source not in self._datacaches:
+            cls = importObject(cfg.get("datacacheClass", "storage.cache.postgres.DataCache"))
+            defaults = (getattr(self.configs, "defaults", {}) or {}).get("cache", {})
+            self._datacaches[source] = cls(self.configs.merge_configs(cfg, defaults))
+        return self._datacaches[source]
+
+    def close(self):
+        """Shut the datacaches built to check sources, and forget what was
+        read from them."""
+        for cache in self._datacaches.values():
+            try:
+                cache.shutdown()
+            except Exception as e:
+                logger.debug(f"closing a datacache: {type(e).__name__}: {e}")
+        self._datacaches = {}
+        self._source_states = {}
+
+    def source_state(self, source):
+        """``(latest, level, problem)`` for source `source`: when its
+        datacache was last written to (an aware time, None when empty), and
+        why an artifact cannot be made from it, or ``(.., None, None)``: an
+        error when it is not configured or its datacache is empty, a
+        warning when the datacache cannot be read (the check is unknown).
+        Read once per `ArtifactCache`."""
+        if source not in self._source_states:
+            if source_group(self.configs, source) is None:
+                state = (None, ERROR, f"source {source} is not configured")
+            else:
+                try:
+                    latest = _latest_time(self.datacache(source).latest())
+                except Exception as e:
+                    state = (None, WARNING, f"source {source}'s datacache cannot be read: "
+                                            f"{type(e).__name__}: {e}")
+                else:
+                    state = (latest, None, None) if latest else \
+                        (None, ERROR, f"source {source}'s datacache is empty: "
+                                      f"lux load --source {source}")
+            self._source_states[source] = state
+        return self._source_states[source]
+
+    def source_problems(self, name):
+        """``[(level, why)]`` for artifact `name`'s sources that it cannot be
+        made from (`source_state`)."""
+        return [(level, why) for _, level, why in map(self.source_state, self.sources(name))
+                if why]
+
     # --- reading -------------------------------------------------------------------
 
     def file_name(self, name, file=None):
@@ -247,35 +371,55 @@ class ArtifactCache:
         path = os.path.join(self.directory, self.file_name(name, file))
         return path if os.path.isfile(path) else None
 
-    def stale(self, name, entry=None, now=None):
-        """None when artifact `name` is current, else why it is not."""
+    def stale(self, name, entry=None, now=None, check_sources=True):
+        """None when artifact `name` is current, else ``(level, why)``,
+        `level` ``error`` or ``warning`` (docs/artifacts.md, "Stale:
+        warnings and errors"); an error when there is one. Without
+        `check_sources` its sources' datacaches are not read (a worker
+        reading the artifact: the build checked them before it started)."""
         rec = self.record(name)
         entry = self.entry(name) if entry is None else entry
+        now = now or _now()
         if not entry:
-            return "never made"
+            return (ERROR, "never made")
         missing = [f for f in self.files(name) if not os.path.isfile(os.path.join(self.directory, f))]
         if missing:
-            return f"{', '.join(missing)} missing"
-        generator = rec.get("generatorClass")
-        if generator != entry.get("generator"):
-            return f"its generator is now {generator}, not {entry.get('generator')}"
-        if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
-            return "its configuration record changed since it was made"
-        max_age = rec.get("maxAgeDays")
+            return (ERROR, f"{', '.join(missing)} missing")
         made = _parse_time(entry.get("generated_at"))
         if made is None:
-            return "the manifest does not say when it was made"
-        if max_age is not None:
-            age = ((now or _now()) - made).total_seconds() / 86400
-            if age > max_age:
-                return f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}"
+            return (ERROR, "the manifest does not say when it was made")
+        age = (now - made).total_seconds() / 86400
+        error_age = rec.get("errorAgeDays")
+        if error_age is not None and age > error_age:
+            return (ERROR, f"made {age:.0f} days ago, more than its errorAgeDays of {error_age}")
+        source_problems = self.source_problems(name) if check_sources else []
+        errors = [why for level, why in source_problems if level == ERROR]
+        if errors:
+            return (ERROR, "; ".join(errors))
+
+        max_age = rec.get("maxAgeDays")
+        if max_age is not None and age > max_age:
+            return (WARNING, f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}")
+        generator = generator_path(rec)
+        if generator != entry.get("generator"):
+            return (WARNING, f"its generator is now {generator}, not {entry.get('generator')}")
+        if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
+            return (WARNING, "its configuration record changed since it was made")
+        if source_problems:
+            return source_problems[0]
+        if check_sources:
+            newer = [s for s in self.sources(name)
+                     if (self.source_state(s)[0] or made) > made]
+            if newer:
+                return (WARNING, f"{', '.join(newer)} loaded since it was made")
         return None
 
     def status(self, now=None):
         """A row per configured artifact, then per manifest entry with no
         record: ``{"name", "configured", "files", "rows", "generated_at",
-        "age_days", "max_age_days", "stale"}`` (`stale` is None when
-        current)."""
+        "age_days", "max_age_days", "error_age_days", "sources", "level",
+        "stale"}``; `level` is ``error``, ``warning`` or None (current) and
+        `stale` why."""
         entries = self.entries()
         now = now or _now()
         rows = []
@@ -293,14 +437,17 @@ class ArtifactCache:
                 "generated_at": (entry or {}).get("generated_at"),
                 "age_days": round((now - made).total_seconds() / 86400, 1) if made else None,
                 "max_age_days": (rec or {}).get("maxAgeDays"),
+                "error_age_days": (rec or {}).get("errorAgeDays"),
+                "sources": source_names(rec) if rec is not None else [],
             }
             if rec is None:
-                row["stale"] = "no configuration record"
+                state = (WARNING, "no configuration record")
             else:
                 try:
-                    row["stale"] = self.stale(name, entry=entry or {}, now=now)
+                    state = self.stale(name, entry=entry or {}, now=now)
                 except ArtifactError as e:
-                    row["stale"] = str(e)
+                    state = (ERROR, str(e))
+            row["level"], row["stale"] = state if state else (None, None)
             rows.append(row)
         return rows
 
@@ -371,7 +518,7 @@ class ArtifactCache:
 
         origin = (getattr(self.configs, "record_origins", {}) or {}).get(name) or {}
         entry = {
-            "generator": generator or rec.get("generatorClass"),
+            "generator": generator or generator_path(rec),
             "generated_at": _now().isoformat(timespec="seconds"),
             "seconds": None if seconds is None else round(seconds, 1),
             "files": described,
@@ -403,24 +550,25 @@ class ArtifactCache:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
     def generator(self, name, progress=null_progress):
-        """Artifact `name`'s generator, built (nothing opened). Refuses when
-        a source it needs is not configured."""
+        """Artifact `name`'s generator, built (nothing opened). Refuses
+        before anything runs when a source it is made from is not
+        configured or its datacache is empty."""
         rec = self.record(name)
-        path = rec.get("generatorClass")
+        path = generator_path(rec)
         if not path:
-            raise ArtifactError(f"artifact {name} has no generatorClass")
+            raise ArtifactError(f"artifact {name} has no generatorClass and nothing to download "
+                                f"(input_files, remoteDumpFile or downloaderClass)")
         try:
             cls = importObject(path)
         except Exception as e:
             raise ArtifactError(f"artifact {name}: generatorClass {path}: {type(e).__name__}: {e}")
-        cfgs = self.configs
-        have = set(getattr(cfgs, "internal", {})) | set(getattr(cfgs, "external", {})) \
-            | set(getattr(cfgs, "results", {}))
-        missing = [s for s in getattr(cls, "needs_sources", ()) if s not in have]
-        if missing:
-            raise ArtifactError(f"artifact {name} is made from the source{'s' if len(missing) > 1 else ''} "
-                                f"{', '.join(missing)}, which this configuration does not have")
-        return cls(rec, cfgs, progress=progress)
+        names = self.sources(name)
+        problems = [why for _, why in self.source_problems(name)]
+        if problems:
+            raise ArtifactError(f"artifact {name} is made from {', '.join(names)}: "
+                                f"{'; '.join(problems)}")
+        sources = {s: getattr(self.configs, source_group(self.configs, s))[s] for s in names}
+        return cls(rec, self.configs, progress=progress, sources=sources)
 
     def make(self, name, force=False, progress=null_progress):
         """Make artifact `name` again: run its generator into a temporary
@@ -434,7 +582,7 @@ class ArtifactCache:
             logger.info(f"making artifact {name} with {type(gen).__name__}")
             rows = gen.generate(tmp) or {}
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
-            return self.set(name, files, generator=self.record(name).get("generatorClass"),
+            return self.set(name, files, generator=generator_path(self.record(name)),
                             seconds=time.time() - start, force=force)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

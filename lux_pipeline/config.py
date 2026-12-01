@@ -513,7 +513,8 @@ class Config(object):
         before artifacts (an artifact with one file needs it only for that).
 
         An artifact made by `lux artifact` is read from ``artifacts_dir``,
-        with a warning (once per process) when it is stale. Until it is made,
+        with a warning (once per process) when it is stale, logged as an
+        error when it is stale enough to be one; never raised. Until it is made,
         or when the configuration has no record for `name`, ``<data_dir>/
         <file>`` is read, with a warning, so nothing breaks before the
         configuration and the artifacts catch up."""
@@ -528,10 +529,13 @@ class Config(object):
                 return None
             path = cache.path(name, rel)
             if path:
-                why = cache.stale(name)
-                if why:
-                    warn_once(f"artifact {name} is stale ({why}): lux artifact --type {name} "
-                              f"makes it again", catch_up=True)
+                # its sources were checked before the build started; a worker
+                # does not open their datacaches to check them again
+                state = cache.stale(name, check_sources=False)
+                if state:
+                    level, why = state
+                    warn_once(f"artifact {name} is stale ({level}: {why}): lux artifact --type "
+                              f"{name} makes it again", catch_up=True, level=level)
                 return path
             legacy = os.path.join(self.data_dir, file or rel)
             if os.path.isfile(legacy):

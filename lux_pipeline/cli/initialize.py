@@ -670,5 +670,8 @@ class CommandHandler(BaseHandler):
         if problems:
             print(f"  start or configure {' and '.join(problems)} (the cache defaults and the map records in "
                   f"{basepath}/config_cache), then run lux initialize {root} again: it carries on from here")
+        if getattr(cfgs, "artifacts", None):
+            print(f"  cd {root} && lux artifact --stale   # the files a build reads "
+                  f"(docs/artifacts.md)")
         print(f"  cd {root} && lux testinstall")
         return basepath

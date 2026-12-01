@@ -227,16 +227,21 @@ class CommandHandler(BaseHandler):
         return f"{len(schema_names(v))} schemas under {v.schema_dir}"
 
     def check_artifacts(self):
-        """Every configured artifact made and current (docs/artifacts.md); a
-        missing or stale one is an `Advice`: the build reads a fallback or
-        an older file, or goes without."""
+        """Every configured artifact made and current (docs/artifacts.md):
+        an error-level stale one fails the check (``lux build`` would refuse
+        to start), a warning-level one is an `Advice`."""
         rows = [r for r in self.cfgs.artifacts_cache.status() if r["configured"]]
         if not rows:
             return "no artifacts configured"
-        stale = [r for r in rows if r["stale"]]
-        if stale:
-            shown = "; ".join(f"{r['name']} ({r['stale']})" for r in stale)
-            raise Advice(f"{len(stale)} of {len(rows)} stale: {shown}. "
+        errors = [r for r in rows if r["level"] == "error"]
+        warnings = [r for r in rows if r["level"] == "warning"]
+        if errors:
+            shown = "; ".join(f"{r['name']} ({r['stale']})" for r in errors)
+            raise RuntimeError(f"{len(errors)} of {len(rows)} not usable: {shown}. "
+                               f"lux artifact --stale makes them again")
+        if warnings:
+            shown = "; ".join(f"{r['name']} ({r['stale']})" for r in warnings)
+            raise Advice(f"{len(warnings)} of {len(rows)} stale: {shown}. "
                          f"lux artifact --stale makes them again")
         return f"{len(rows)} current in {self.cfgs.artifacts_dir}"
 
@@ -307,7 +312,7 @@ class CommandHandler(BaseHandler):
         if not getattr(args, "skip_pg_tune", False):
             steps.append(("postgres tuned for the build",
                           lambda: self.check_pg_tune(workers), False, "configs"))
-        steps.append(("artifacts made and current", self.check_artifacts, False, "configs"))
+        steps.append(("artifacts made and current", self.check_artifacts, True, "configs"))
         return steps
 
     def run_checks(self, args, out=None, stop_on_fail=True, cfgs=None, on_result=None):

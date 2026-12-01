@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
+from lux_pipeline.artifacts.cache import ArtifactCache
 from lux_pipeline.cli import build, entry
 from lux_pipeline.progress import read_run
 from lux_pipeline.cli._handler import BaseHandler
@@ -27,6 +28,10 @@ class Cfgs:
         os.makedirs(self.log_dir)
         self.internal = {"ycba": {}, "ypm": {}}
         self.external = {"aat": {}}
+        # no artifacts configured (test_artifact_levels covers the check)
+        self.artifacts = {}
+        self.artifacts_dir = str(tmp_path / "data" / "artifacts")
+        self.artifacts_cache = ArtifactCache(self)
 
 
 def parse(argv):

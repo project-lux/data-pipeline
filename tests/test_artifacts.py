@@ -114,7 +114,10 @@ def test_artifact_records_are_filed_and_never_instantiated(tmp_path, store):
 
 def test_the_catalogue_knows_artifact_records():
     assert "artifact" in config_schema.RECORD_TYPES
-    assert config_schema.keys_for("artifact")["generatorClass"].required
+    keys = config_schema.keys_for("artifact")
+    # a downloaded artifact has no generatorClass
+    assert not keys["generatorClass"].required and keys["files"].required
+    assert keys["errorAgeDays"].type == "int" and keys["sources"].type == "list"
     assert config_schema.keys_for("base")["artifacts_dir"].type == "path"
     rec = config_schema.template("artifact", "x")
     assert rec["type"] == "artifact" and rec["files"] == []
@@ -216,8 +219,8 @@ def test_set_publishes_what_a_command_wrote(tmp_path):
 def test_needs_sources_refuses_without_the_source(tmp_path):
     install(tmp_path, lines_record(generatorClass="artifact_fixtures.FromWikidata"))
     cache = make_configs(tmp_path).artifacts_cache
-    with pytest.raises(ArtifactError, match="made from the source wikidata, which this "
-                                            "configuration does not have"):
+    with pytest.raises(ArtifactError, match="made from wikidata: source wikidata is not "
+                                            "configured"):
         cache.make("lines")
     assert cache.entries() == {}
 
@@ -235,20 +238,23 @@ def test_stale_reasons(tmp_path):
     install(tmp_path, lines_record())
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    assert cache.stale("lines") == "never made"
+    assert cache.stale("lines") == ("error", "never made")
     cache.make("lines")
     assert cache.stale("lines") is None
     later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=31)
-    assert cache.stale("lines", now=later) == "made 31 days ago, more than its maxAgeDays of 30"
+    assert cache.stale("lines", now=later) == \
+        ("warning", "made 31 days ago, more than its maxAgeDays of 30")
     cfgs.artifacts["lines"]["maxAgeDays"] = None
-    assert cache.stale("lines", now=later) == "its configuration record changed since it was made"
+    assert cache.stale("lines", now=later) == \
+        ("warning", "its configuration record changed since it was made")
     cache.make("lines")
     assert cache.stale("lines", now=later) is None        # no maxAgeDays: never stale by age
-    cfgs.artifacts["lines"]["generatorClass"] = "artifact_fixtures.FromWikidata"
-    assert cache.stale("lines").startswith("its generator is now artifact_fixtures.FromWikidata")
+    cfgs.artifacts["lines"]["generatorClass"] = "artifact_fixtures.Lines2"
+    level, why = cache.stale("lines")
+    assert level == "warning" and why.startswith("its generator is now artifact_fixtures.Lines2")
     cfgs.artifacts["lines"]["generatorClass"] = LINES
     os.remove(cache.path("lines"))
-    assert cache.stale("lines") == "lines.txt missing"
+    assert cache.stale("lines") == ("error", "lines.txt missing")
 
 
 def test_a_new_code_commit_alone_is_not_stale(tmp_path):
@@ -270,8 +276,10 @@ def test_status_lists_configured_artifacts_and_entries_without_a_record(tmp_path
     del cfgs.artifacts["a"]
     rows = {r["name"]: r for r in cache.status()}
     assert rows["a"]["configured"] is False and rows["a"]["stale"] == "no configuration record"
+    assert rows["a"]["level"] == "warning"
     assert rows["a"]["rows"] == 10 and rows["a"]["files"] == ["a.txt"]
     assert rows["b"]["stale"] == "never made" and rows["b"]["generated_at"] is None
+    assert rows["b"]["level"] == "error"
     assert rows["b"]["max_age_days"] == 30
 
 
@@ -361,7 +369,8 @@ def test_artifact_path_reads_the_made_artifact(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         cfgs.artifact_path("lines")
         cfgs.artifact_path("lines")
-    assert caplog.text.count("artifact lines is stale (its configuration record changed") == 1
+    assert caplog.text.count("artifact lines is stale (warning: its configuration record "
+                             "changed") == 1
 
 
 @pytest.mark.parametrize("value", ["0", "false", "No", "off"])
@@ -515,10 +524,10 @@ def test_record_problems(tmp_path):
     ]
 
 
-def test_a_needed_source_missing_is_a_warning(tmp_path):
+def test_a_needed_source_missing_is_an_error(tmp_path):
     rec = lines_record(generatorClass="artifact_fixtures.FromWikidata")
     assert problems(tmp_path, "lines", rec) == [
-        "warning: FromWikidata is made from wikidata, which this configuration does not have: "
+        "made from wikidata, which this configuration does not have: "
         "lux artifact will refuse to make it"]
 
 
@@ -563,13 +572,13 @@ def test_lux_artifact_lists_makes_and_checks(tmp_path, monkeypatch, capsys):
     getty_answers(monkeypatch, sparql())
     assert run() == 0
     out = capsys.readouterr().out
-    assert "lines" in out and "stale: never made" in out and "getty_replacement_uris" in out
+    assert "lines" in out and "error: never made" in out and "getty_replacement_uris" in out
 
     assert run("--stale") == 0
     capsys.readouterr()
     assert run("--list", "--json") == 0
     rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
-    assert rows["lines"]["stale"] is None and rows["getty_replacement_uris"]["rows"] == 2
+    assert rows["lines"]["level"] is None and rows["getty_replacement_uris"]["rows"] == 2
 
     assert run("--check") == 0
     assert "Every file matches" in capsys.readouterr().out

@@ -319,11 +319,15 @@ def artifact_problems(key, data, cfgs=None):
     """What an artifact record's checks find beyond the schema's
     (docs/artifacts.md): its name is its key; ``files`` relative paths
     inside artifacts_dir, none listed twice nor by another artifact;
-    ``maxShrink`` a fraction and ``maxAgeDays`` not negative; the keys its
-    generator requires are there, and a key neither the catalogue nor the
-    generator knows is a warning (a typo would be ignored); a source the
-    generator needs that the configuration lacks is a warning."""
-    from lux_pipeline.artifacts.cache import file_problem
+    ``maxShrink`` a fraction, ``maxAgeDays`` and ``errorAgeDays`` not
+    negative (and the warning age before the error age); a generator or
+    something to download, and a download's files its ``files``
+    (`download_problems`); the keys its generator requires are there, and a
+    key neither the catalogue nor the generator knows is a warning (a typo
+    would be ignored); each of its ``sources`` configured."""
+    from lux_pipeline.artifacts.cache import file_problem, generator_path, source_group, \
+        source_names
+    from lux_pipeline.artifacts.download import download_problems, is_download
     problems = []
     if data.get("name") != key:
         problems.append(f"name is {data.get('name')!r}: an artifact's name must be its key {key!r}")
@@ -348,11 +352,38 @@ def artifact_problems(key, data, cfgs=None):
     if shrink is not None and (isinstance(shrink, bool) or not isinstance(shrink, (int, float))
                                or not 0 <= shrink <= 1):
         problems.append(f"maxShrink should be a fraction from 0 to 1, not {shrink!r}")
-    age = data.get("maxAgeDays")
-    if isinstance(age, int) and not isinstance(age, bool) and age < 0:
-        problems.append(f"maxAgeDays should not be negative, not {age}")
+    ages = {}
+    for k in ("maxAgeDays", "errorAgeDays"):
+        age = data.get(k)
+        if isinstance(age, (int, float)) and not isinstance(age, bool):
+            if age < 0:
+                problems.append(f"{k} should not be negative, not {age}")
+            ages[k] = age
+    if len(ages) == 2 and ages["errorAgeDays"] < ages["maxAgeDays"]:
+        problems.append(f"warning: errorAgeDays ({ages['errorAgeDays']}) is less than maxAgeDays "
+                        f"({ages['maxAgeDays']}): it is an error before it is a warning")
+    sources = data.get("sources")
+    if sources is not None and not (isinstance(sources, list)
+                                    and all(isinstance(s, str) and s for s in sources)):
+        problems.append(f"sources should be a list of source names, not {sources!r}")
 
-    cls, error, _ = resolve_class(data.get("generatorClass")) if data.get("generatorClass") \
+    if not generator_path(data):
+        if data.get("generatorClass") != "":    # an empty one: the schema says so
+            problems.append("generatorClass is missing, and there is nothing to download "
+                            "(input_files, remoteDumpFile or downloaderClass): nothing makes it")
+    elif data.get("generatorClass") and is_download(data):
+        problems.append("warning: both a generatorClass and something to download: the "
+                        "generator makes it and the download is not used (one record doing both "
+                        "waits for publishing, docs/artifacts.md)")
+    elif is_download(data):
+        problems.extend(download_problems(data))
+    if cfgs is not None:
+        missing = [s for s in source_names(data) if source_group(cfgs, s) is None]
+        if missing:
+            problems.append(f"made from {', '.join(missing)}, which this configuration does not "
+                            f"have: lux artifact will refuse to make it")
+
+    cls, error, _ = resolve_class(generator_path(data)) if generator_path(data) \
         else (None, None, None)
     if cls is None or error:
         return problems     # the *Class check reports it
@@ -365,13 +396,6 @@ def artifact_problems(key, data, cfgs=None):
         if k not in known:
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "
                             f"a typo is ignored")
-    if cfgs is not None:
-        have = set(getattr(cfgs, "internal", {})) | set(getattr(cfgs, "external", {})) \
-            | set(getattr(cfgs, "results", {}))
-        missing = [s for s in getattr(cls, "needs_sources", ()) or () if s not in have]
-        if missing:
-            problems.append(f"warning: {cls.__name__} is made from {', '.join(missing)}, which "
-                            f"this configuration does not have: lux artifact will refuse to make it")
     return problems
 
 

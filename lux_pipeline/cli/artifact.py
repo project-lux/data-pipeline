@@ -6,19 +6,22 @@
     lux artifact --all
     lux artifact --check                     # sizes and md5s against the manifest
 
-An artifact is a file a build reads that a generator makes from a
-configuration record (``"type": "artifact"``): the Getty replaced ids, the
-language type overrides, the Google Sheet's CSVs. Each is written to
-``artifacts_dir`` (default ``<data_dir>/artifacts``) with an entry in its
-``manifest.json`` saying when, by which code and configuration, and what
-it should checksum to. An artifact is stale when it is older than its
-record's ``maxAgeDays`` or its record changed since it was made
-(docs/artifacts.md).
+An artifact is a file a build reads that a generator makes, or a download
+fetches, from a configuration record (``"type": "artifact"``): the Getty
+replaced ids, the language type overrides, the Google Sheet's CSVs. Each is
+written to ``artifacts_dir`` (default ``<data_dir>/artifacts``) with an
+entry in its ``manifest.json`` saying when, by which code and
+configuration, and what it should checksum to. A stale artifact is a
+warning (older than its record's ``maxAgeDays``, its record changed, a
+source it is made from loaded since) or an error (never made, older than
+``errorAgeDays``, a source it is made from not loaded), and ``lux build``
+refuses to start on an error (docs/artifacts.md).
 
 Making one refuses while a build runs (mappers read these files as they
 start), and refuses to replace a file whose row count drops by more than
 its ``maxShrink``; ``--force`` overrides both. Listing and checking never
-refuse. Needs no database.
+refuse. Needs no database, except to check the datacaches of the sources
+an artifact names in ``sources``.
 """
 
 import json
@@ -43,7 +46,7 @@ def status_lines(rows):
         made = (r["generated_at"] or "never")[:19].replace("T", " ")
         age = "" if r["age_days"] is None else f"{r['age_days']:.0f}d"
         max_age = "" if r["max_age_days"] is None else f"{r['max_age_days']}d"
-        state = "current" if r["stale"] is None else f"stale: {r['stale']}"
+        state = "current" if r["level"] is None else f"{r['level']}: {r['stale']}"
         out.append(f"{r['name']:<{width}}  {rows_text:>10}  {made:<20}  {age:>7}  {max_age:>5}  {state}")
     return out
 
@@ -100,7 +103,7 @@ class CommandHandler(BaseHandler):
                 raise ArtifactError(f"no artifact record {', '.join(unknown)}; configured: "
                                     f"{', '.join(sorted(cache.records)) or 'none'}")
         elif args.stale:
-            names = [r["name"] for r in cache.status() if r["configured"] and r["stale"]]
+            names = [r["name"] for r in cache.status() if r["configured"] and r["level"]]
         else:
             names = sorted(cache.records)
         if not names:

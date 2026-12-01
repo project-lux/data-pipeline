@@ -24,7 +24,8 @@ Configuration keys, all per source and all optional:
             "export":  [{"url": "https://…/export.tgz"}]
         }
 
-    Each entry with a ``url`` is downloaded to its ``path``; an entry with
+    Each entry with a ``url`` is downloaded to its ``path``, its
+    ``checksum`` (if any) checked; an entry with
     no ``path`` is saved under the file name at the end of the URL. Entries
     without a ``url`` describe local files and are skipped here.
 
@@ -141,7 +142,10 @@ class BaseDownloader(Sliced):
                 path = entry.get("path") or url.rstrip("/").rsplit("/", 1)[-1]
                 if not path:
                     raise ValueError(f"{self.name}: cannot derive a file name for {url}")
-                urls.append({"url": url, "path": self.resolve_path(path)})
+                item = {"url": url, "path": self.resolve_path(path)}
+                if entry.get("checksum"):
+                    item["checksum"] = entry["checksum"]
+                urls.append(item)
         return urls
 
     # --- splash-page helpers ---------------------------------------------

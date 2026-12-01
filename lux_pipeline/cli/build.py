@@ -40,6 +40,12 @@ build. The files the phases hand to each other (``metatypes-*.json``,
 ``reference_uris.txt``) live under ``temp_dir``, so it may be run from any
 directory. Success and failure are appended, as by run-all.sh, to
 ``--status-file`` (default ``<log_dir>/pipeline_process_status.txt``).
+
+Before the first phase the build checks the artifacts (docs/artifacts.md):
+one stale enough to be an error (never made, older than its
+``errorAgeDays``, a source it is made from not loaded) stops the build from
+starting, unless ``--force``; a warning is logged. ``lux artifact --stale``
+makes them again.
 """
 
 import logging
@@ -64,6 +70,28 @@ logger = logging.getLogger("lux_pipeline")
 # alone, `lux build --from identify` is also how a build carries on after
 # an identify that failed: the assertions are kept for exactly that.
 PHASES = ("clear", "sheets", "reconcile", "identify", "merge", "portal", "export")
+
+
+def check_artifacts(cfgs, force=False):
+    """Log every configured artifact that is stale, and refuse (ValueError)
+    when one is an error, unless `force`. Returns the stale rows. The
+    datacaches opened to check the artifacts' sources are closed again."""
+    cache = cfgs.artifacts_cache
+    try:
+        rows = [r for r in cache.status() if r["configured"] and r["level"]]
+    finally:
+        cache.close()
+    for r in rows:
+        if r["level"] == "warning":
+            logger.warning(f"artifact {r['name']} is stale: {r['stale']}")
+    errors = [r for r in rows if r["level"] == "error"]
+    if errors:
+        shown = "; ".join(f"{r['name']} ({r['stale']})" for r in errors)
+        if not force:
+            raise ValueError(f"artifacts not usable: {shown}. lux artifact --stale makes them "
+                             f"again; --force builds without them")
+        logger.warning(f"building with --force although artifacts are not usable: {shown}")
+    return rows
 
 
 class CommandHandler(BaseHandler):
@@ -91,7 +119,8 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--dry-run", "--dry_run", dest="dry_run", action="store_true",
                         help="Print the steps and run nothing")
         ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
+                        help="Run even though a build looks to be running, or an artifact "
+                             "is not usable")
 
     # --- planning ----------------------------------------------------------
 
@@ -248,6 +277,7 @@ class CommandHandler(BaseHandler):
             return steps
 
         refuse_while_building(cfgs, "build", args.force)
+        check_artifacts(cfgs, args.force)
         self.build_prefix = prefix
         self.run_prefix = None      # a build has no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed
