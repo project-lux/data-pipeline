@@ -2,9 +2,7 @@ redis
 psycopg2-binary
 cromulent>=1.0.1
 requests
-requests_toolbelt
 ujson
-SPARQLWrapper
 dateutils
 edtf
 dateparser
@@ -13,7 +11,7 @@ lxml
 jsonschema
 lmdb>=1.4.1
 numpy
-bs4
+beautifulsoup4
 python-dotenv
 pyluach
 PyYAML
