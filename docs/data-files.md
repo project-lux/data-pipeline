@@ -27,10 +27,10 @@ differently with no warning.
 | `xpath_fixes.json` | `process/base/mapper.py:144` (every mapper) | **Generated** by `lux sheets` (`process/sheets.py:168`) from the "Fixes" tab of the Google Sheet. The sheet itself is curated by hand. |
 | `<source>_cycle_breaks.json` for aat, bne, bnf, dnb, geonames, lcnaf, lcsh, tgn, wikidata, wof (the source's `cycleBreakPath`, which `path_types` resolves under `data_dir`) | `process/base/mapper.py:121` | **Pre-built outside**: no writer |
 | `metatypes.json` | `sources/lux/final/mapper.py:32` (merge); checked by `process/tasks/merge_task.py:119` | **Generated** by `lux metatypes` and reconcile's final step (`process/reference_manager.py:143`) |
-| `periods_by_name.json` | `sources/lc/mapper.py:373` (`LcshMapper`) | **Pre-built outside** |
-| `parenthetical_places.json` | `sources/lc/mapper.py:561` (`LcnafMapper`), `sources/yale/library/mapper.py:92` | **Pre-built outside** |
+| `periods_by_name.json` | `sources/lc/mapper.py` (`LcshMapper`) | **Pre-built outside**: made by hand, and not good. To be generated with an AI model (docs/artifacts.md) |
+| `parenthetical_places.json` | `sources/lc/mapper.py` (`LcnafMapper`), `sources/yale/library/mapper.py` | **Pre-built outside**: made by hand. To be generated with an AI model (docs/artifacts.md) |
 | `stupid_table.json` | `sources/yale/library/mapper.py:51` | **Pre-built outside** |
-| `ils-exhs.csv`, `ils-objs.csv` | `sources/yale/library/mapper.py:60-61` | **Pre-built outside** |
+| `ils-exhs.csv`, `ils-objs.csv` | `sources/yale/library/mapper.py` | **Pre-built outside**: from YCBA, out of date. To be downloaded from a stable S3 location YCBA has been asked for |
 | `lib_okay_parts.json` | `sources/yale/library/mapper.py:77` | **Pre-built outside** |
 | `lib_enhance_places.json` | not read since 2026-12-02 (the library mapper read it until then) | **Pre-built outside**, from an LLM run (`experiments/gemini-places.py`). To be made again as an artifact. |
 | `macs.nt` | `sources/dnb/mapper.py:26` | **Pre-built outside**: downloaded by hand from DNB (`checkDataUpdates.py` only checks the URL) |
@@ -48,7 +48,7 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
 | `id_to_wikidata.lmdb` | same | **Generated**. `lux load` for wikidata writes `temp_dir/wd_equivs_<n>.csv` (`sources/wikidata/loader.py:68`), and `WdFileIndexLoader` turns them into the index (`sources/wikidata/index_loader.py:24`). |
 | `id_to_viaf.lmdb` | same | **Generated** the same way: `temp_dir/viaf_equivs_<n>.csv` (`sources/oclc/loader.py:29`), then `ViafIndexLoader` |
 | `global_equivs.lmdb` (merged, `reconcile_id`) | `sources/lux/final/reconciler.py` (`GlobalReconciler`) | **Generated** by `GlobalIndexLoader.load`, from the CSVs in `data_dir/sameAs/`. `google.csv` there comes from `lux sheets`, which loads every CSV in the directory (since 2026-12-02; before, only `google.csv`, the others by the root `load-csv-map2.py --all`). The others are **pre-built outside**: `yul-wiki-recon.csv` (library node to Wikidata, a reconciliation run's output; the library mapper read it from `data_dir` until 2026-12), `matches-llm.csv`. |
-| `global_diffs.lmdb` (merged, `differents`) | `sources/lux/final/reconciler.py:21`; identify (`process/identity_resolver.py:295`) | **Generated** from `data_dir/differentFrom/`. `google.csv` comes from `lux sheets` and `wikidata.csv` from `lux build-differents --load`. `lux sheets` loads every CSV in the directory. Other CSVs are **pre-built outside**, as with sameAs. |
+| `global_diffs.lmdb` (merged, `differents`) | `sources/lux/final/reconciler.py:21`; identify (`process/identity_resolver.py:295`) | **Generated** from `data_dir/differentFrom/`. `google.csv` comes from `lux sheets` and `wikidata.csv` from `lux build-differents --load`. `lux sheets` loads every CSV in the directory. Other CSVs are **pre-built outside**, as with sameAs; the origin of `aat_`, `tgn_` and `ulan_different_from.csv` is unknown. |
 | `yul_headings.lmdb` (ils `headingsPath`) | `sources/yale/library/mapper.py:155`, via `YulIndexLoader.load_index` | **Pre-built outside**. `experiments/create_precoordinated_headings.py` writes `precoordinated_headings.json` from the ils datacache, then `YulIndexLoader.update(file)` loads it. No command or build step runs either part. |
 
 ## 3. Other files
