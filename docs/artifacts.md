@@ -676,9 +676,9 @@ The first rules:
 
 | Rule | What | Table |
 |---|---|---|
-| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: curated, a sheet tab |
-| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper keeps a heading's components only when every one resolves; that all-or-nothing rule moves into the rule | `periods_by_name`: origin to find (Rob); generated if it comes from the ils datacache |
-| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: generated if derivable from the ycba / ils datacaches (Rob) |
+| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: hand-made; to be generated with an AI model (to look into), then its own artifact |
+| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper keeps a heading's components only when every one resolves; that all-or-nothing rule moves into the rule | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
+| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
 
 ### Pairs
@@ -702,8 +702,8 @@ Members:
 
 * the sheet's two tabs;
 * `wikidata_differents`;
-* the Getty different-from CSVs: a generator if they come from Getty's
-  data;
+* the Getty different-from CSVs: origin unknown; a generator if they
+  turn out to come from Getty's data;
 * `yul-wiki-recon.csv`;
 * `matches-llm.csv`;
 * `macs.nt`: DNB's MACS file, downloaded, its GND-to-LCSH `closeMatch`
@@ -866,18 +866,18 @@ names the family each belongs to ("Applied changes").
 
 | File | Looks like | Proposed |
 |---|---|---|
-| `parenthetical_places.json` (9 KB) | label to TGN URI, curated | the `ParentheticalPlace` rule's table, a sheet tab |
+| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table; to be generated with an AI model (to look into) |
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`) |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
-| `periods_by_name.json` (700 KB) | period label to YUL node | the `PeriodComponents` rule's table; generated from the ils datacache (`needs_sources`), if that is where it came from: Rob |
-| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA activity URIs | the `IdentifierLookup` rule's tables; generated from the ycba / ils datacaches (`needs_sources`), if derivable: Rob |
+| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
+| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a pairs member; in `data_dir/sameAs/` since 2026-12-02 (#432). Its origin, a reconciliation run, has no generator yet |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`); generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member; generator wrapping the run, `maxAgeDays: null`, or kept as data with a recorded origin: Rob |
 | `macs.nt` (DNB) | downloaded by hand | a downloaded artifact, a pairs member (its `closeMatch` lines) |
 | `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
-| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | pairs members. Getty ones: generator, if they come from Getty data; `quick_differents.csv` (3 pairs): into the sheet |
+| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | pairs members. Getty ones: origin unknown; a generator if they turn out to come from Getty's data. `quick_differents.csv` (3 pairs): into the sheet |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
 | `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |
