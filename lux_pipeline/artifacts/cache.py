@@ -441,7 +441,8 @@ class ArtifactCache:
     def stale(self, name, entry=None, now=None, check_sources=True):
         """None when artifact `name` is current, else ``(level, why)``,
         `level` ``error`` or ``warning`` (docs/artifacts.md, "Stale:
-        warnings and errors"); an error when there is one. Without
+        warnings and errors"); an error when there is one. Rows its
+        generator left out (the manifest's ``left_out``) are a warning. Without
         `check_sources` its sources' datacaches are not read (a worker
         reading the artifact: the build checked them before it started)."""
         rec = self.record(name)
@@ -477,6 +478,11 @@ class ArtifactCache:
         changed = self.members_changed(name, entry)
         if changed:
             return (WARNING, f"{', '.join(changed)} changed since it was compiled")
+        left_out = entry.get("left_out")
+        if left_out:
+            first = left_out[0]
+            return (WARNING, f"{len(left_out):,} left out when it was made, the first "
+                             f"{first.get('origin')}: {first.get('problem')}")
         if source_problems:
             return source_problems[0]
         if check_sources:
@@ -591,14 +597,16 @@ class ArtifactCache:
     # --- writing -------------------------------------------------------------------
 
     def set(self, name, files, generator=None, seconds=None, force=False, members=None,
-            made_from=None):
+            made_from=None, left_out=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
         `force`), move each into place and update the artifact's manifest
         entry. A store's `members` (`member_versions`) go into the entry as
         ``artifacts``; `made_from` (what the generator read, when the run
-        chose it: the sheet, or a file instead) as ``from``. Returns the
+        chose it: the sheet, or a file instead) as ``from``; `left_out`
+        (what the generator read and did not use, and why) as ``left_out``,
+        a warning (`stale`) until it is made without any. Returns the
         entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
@@ -645,6 +653,8 @@ class ArtifactCache:
             entry["artifacts"] = members
         if made_from is not None:
             entry["from"] = made_from
+        if left_out:
+            entry["left_out"] = left_out
         self._write_entry(name, entry)
         logger.info(f"artifact {name}: " + ", ".join(
             f"{f['path']} ({f['rows']:,} rows)" if f["rows"] is not None else f["path"]
@@ -724,6 +734,7 @@ class ArtifactCache:
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
             return self.set(name, files, generator=generator_path(self.record(name)),
                             seconds=time.time() - start, force=force, members=members,
-                            made_from=getattr(gen, "made_from", None))
+                            made_from=getattr(gen, "made_from", None),
+                            left_out=getattr(gen, "left_out", None))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

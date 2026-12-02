@@ -339,7 +339,10 @@ Warnings:
 * a source in its `sources` has datacache records newer than
   `generated_at`: the source was loaded or harvested since. A source kept
   up to date by harvesting raises this after every harvest; `lux artifact
-  --stale` after the harvest clears it.
+  --stale` after the harvest clears it;
+* its generator left something out when it was made (the entry's
+  `left_out`, `[{"origin", "problem"}]`: a store's bad rows), until it is
+  made without any.
 
 A new code commit alone does not make an artifact stale (it changes on
 nearly every merge); the manifest records it so a file can be traced to the
@@ -625,7 +628,10 @@ Every row is checked once, when the store is built:
 * every `UPDATE`, `APPEND` and `UNLINK` has an argument;
 * every row has an `identifier` or an `equivalent`.
 
-A bad row is an error naming its origin, and the store is not built.
+A bad row was planned as an error that stops the store being built. As
+built (item 7, then 2026-12-02 after the first live sheet had a typo) it is
+left out, logged as an error naming its origin, and listed in the manifest
+entry's `left_out`, a warning until it is corrected.
 Two members changing the same path of the same record is a warning.
 
 `Mapper.process_xpath_fixes` becomes `apply_record_fixes` and reads the
@@ -886,8 +892,16 @@ companion PR.
      the entity judgments, not zlib: the rows are small. Each row keeps
      `n`, its place across the store (member order, then row order), so
      a record found under several keys gets each row once, in order.
-   * Checked when compiled (`fix_row_problem`), an error naming the row
-     (`google_sheets row 12`):
+   * Checked when compiled (`fix_row_problem`). A bad row is left out and
+     logged as an error naming the row (`google_sheets row 12`); the store
+     is made with the rest. The first build-machine run stopped on row 101 of
+     the live sheet (a predicate never closed), which held back every other
+     fix, so this was changed from an error that made nothing (2026-12-02).
+     The rows left out are the manifest entry's `left_out`
+     (`[{"origin", "problem"}]`, from the generator's `left_out`), a warning
+     from `stale` (`lux artifact --list`, `lux build`) until the store is made
+     without any. Only a store with bad rows and no good one is not made. A
+     row is bad without:
      * a known operation (upper-cased);
      * a path that parses on a record;
      * `/` only with `DELETE`;
@@ -897,7 +911,8 @@ companion PR.
      * a `*` row with an equivalent and no identifier;
      * a known `class`;
      * an argument starting `{` that is JSON.
-   * Left out with a warning naming the rows, not an error:
+   * Left out with a warning naming the rows (and in `left_out` when the
+     whole row goes):
      * a row whose source the configuration does not have (decided
        2026-12-02; the live sheet has one, source `lux`);
      * an equivalent or `UNLINK` target the configuration cannot make
