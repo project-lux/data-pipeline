@@ -111,6 +111,19 @@ def test_validate_reports(cfgs, key, changes, expect):
     assert all(not p.startswith("warning:") for p in problems)
 
 
+def test_path_types_may_name_a_directory_the_dotenv_sets(cfgs, monkeypatch):
+    """The live system record names no directories: this machine's .env
+    (LUX_*) does, or the code defaults them."""
+    base = store.find(cfgs, "base").read("base")
+    base.pop("dumps_dir")
+    base["path_types"] = {"dumpFilePath": "dumps_dir", "x": "temp_dir"}
+    problems = store.find(cfgs, "base").validate("base", base)
+    assert any("maps dumpFilePath to dumps_dir, which this record does not set, nor "
+               "LUX_DUMPS_DIR in the .env" in p for p in problems), problems
+    monkeypatch.setenv("LUX_DUMPS_DIR", "/dumps")
+    assert not any("path_types" in p for p in store.find(cfgs, "base").validate("base", base))
+
+
 SAM = {"name": "sam", "type": "internal", "namespace": "https://data.example.org/datasets/source-records/"}
 
 

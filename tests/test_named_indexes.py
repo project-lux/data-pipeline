@@ -316,7 +316,7 @@ def test_counts_clear_and_list_see_both_forms(tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.skipif(not PIPELINE_CONFIGS.is_dir(), reason="pipeline-configs checkout not beside this repo")
-def test_pipeline_configs_index_blocks_resolve(tmp_path, caplog):
+def test_pipeline_configs_index_blocks_resolve(tmp_path, machine_settings, caplog):
     shutil.copytree(PIPELINE_CONFIGS, tmp_path / "configs")
     cc = tmp_path / "configs" / "system" / "config_cache"
     for fn in ("sources", "maps", "mls"):

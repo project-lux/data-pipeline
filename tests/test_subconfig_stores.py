@@ -185,7 +185,7 @@ def test_instantiate_config_is_idempotent(tmp_path):
 
 
 @pytest.mark.skipif(not PIPELINE_CONFIGS.is_dir(), reason="pipeline-configs checkout not beside this repo")
-def test_pipeline_configs_repository_loads_from_a_copy(tmp_path):
+def test_pipeline_configs_repository_loads_from_a_copy(tmp_path, machine_settings):
     """The sibling repository's files, copied, with its three store records
     pointed at ``../subs`` (the one edit the repository needs). No
     instantiation: that is what item 34 and the per-machine values are for."""
