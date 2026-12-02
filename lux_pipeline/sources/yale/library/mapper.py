@@ -83,14 +83,6 @@ class YulMapper(Mapper):
             self.parenthetical_places = {}
         self.parens_re = re.compile("^(.+) \((.+)\)$")
 
-        fn = os.path.join(data_dir, "lib_enhance_places.json")
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                data = fh.read()
-            self.gemini_place_data = json.loads(data)
-        else:
-            self.gemini_place_data = {}
-
     def walk_multi(self, node, top=False):
         for k, v in node.items():
             if k in multi_props and not type(v) == list:
@@ -322,57 +314,6 @@ class YulMapper(Mapper):
                 if parent:
                     uri = self.parenthetical_places[parent]
                     rec["data"]["part_of"] = [{"id": uri, "type": "Place", "_label": parent}]
-
-            uu = data["id"].split("/")[-1]
-            if uu in self.gemini_place_data:
-                info = self.gemini_place_data[uu]
-                del self.gemini_place_data[uu]
-                if "wd" in info:
-                    wd = "http://www.wikidata.org/entity/" + info["wd"]
-                    try:
-                        data["equivalent"].append({"id": wd, "type": "Place", "_label": data.get("_label", name)})
-                    except:
-                        data["equivalent"] = [{"id": wd, "type": "Place", "_label": data.get("_label", name)}]
-
-                    # Too often wp but no wd means invented wp URI :(
-                    if "wp" in info:
-                        page = {"id": "http://vocab.getty.edu/aat/300264578", "type": "Type", "_label": "Web Page"}
-                        wp = {
-                            "type": "LinguisticObject",
-                            "digitally_carried_by": [
-                                {
-                                    "type": "DigitalObject",
-                                    "classified_as": [page],
-                                    "access_point": [{"id": info["wp"], "type": "DigitalObject"}],
-                                }
-                            ],
-                        }
-                        try:
-                            data["subject_of"].append(wp)
-                        except:
-                            data["subject_of"] = [wp]
-
-                if "desc" in info:
-                    dt = {
-                        "id": "http://vocab.getty.edu/aat/300435416",
-                        "type": "Type",
-                        "classified_as": [{"id": "http://vocab.getty.edu/aat/300418049", "type": "Type"}],
-                    }
-                    lang = {
-                        "id": "http://vocab.getty.edu/aat/300388277",
-                        "type": "Language",
-                        "_label": "English",
-                    }
-                    desc = {
-                        "type": "LinguisticObject",
-                        "content": info["desc"] + " (AI generated)",
-                        "classified_as": [dt],
-                        "language": [lang],
-                    }
-                    try:
-                        data["referred_to_by"].append(desc)
-                    except:
-                        data["referred_to_by"] = [desc]
 
         # Swap MarcGT to AAT equivalents
         if "classified_as" in data:
