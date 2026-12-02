@@ -9,8 +9,10 @@ The spreadsheet has three tabs, each with a header row:
 `SheetImport` is the process, whatever the spreadsheet is kept in: `fetch`
 reads the tabs and writes ``<data_dir>/sameAs/google.csv``,
 ``<data_dir>/differentFrom/google.csv`` and ``<data_dir>/xpath_fixes.json``
-(read by every mapper); `load` adds the two CSVs to the merged source's
-equivalent / different indexes. A subclass only says how to read a tab's
+(read by every mapper); `load` adds every CSV in ``<data_dir>/sameAs`` and
+``<data_dir>/differentFrom`` (the sheet's and any other: Wikidata's from
+`lux build-differents`, curated lists) to the merged source's equivalent /
+different indexes. A subclass only says how to read a tab's
 rows (`read_rows`):
 
     GoogleSheetImport   the Google Sheet named by <data_dir>/google_sheet_id.txt
@@ -36,6 +38,26 @@ DIFFERENT_SHEET = "Different From"
 FIXES_SHEET = "Fixes"
 FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument")
 FIRST_ROW = 2  # row 1 is the header
+
+
+# the merged indexes each directory of <data_dir> is loaded into
+CSV_DIRS = (("equivs", "sameAs"), ("diffs", "differentFrom"))
+
+# CSVs of pairs once kept elsewhere in data_dir and read by a mapper;
+# `load` says to move them into sameAs/ or differentFrom/
+MOVED_CSVS = {"yul-wiki-recon.csv": "sameAs"}
+
+
+def csv_files(data_dir):
+    """``[(which, path)]``: every ``.csv`` in sameAs/ (``equivs``), then in
+    differentFrom/ (``diffs``), each directory in name order."""
+    out = []
+    for which, sub in CSV_DIRS:
+        d = os.path.join(data_dir, sub)
+        if os.path.isdir(d):
+            out.extend((which, os.path.join(d, fn)) for fn in sorted(os.listdir(d))
+                       if fn.endswith(".csv") and os.path.isfile(os.path.join(d, fn)))
+    return out
 
 
 def csv_paths(data_dir):
@@ -177,23 +199,33 @@ class SheetImport:
             logger.info(f"{FIXES_SHEET}: {len(fixes)} fixes written to {fixfn}")
         return counts
 
-    def load(self):
-        """Add the two CSVs to the merged source's indexes (adds, never
-        clears: other CSVs are loaded into the same indexes). Returns the
-        paths loaded."""
+    def load(self, clear=False):
+        """Add every CSV in sameAs/ and differentFrom/ to the merged
+        source's indexes (adds to what they hold: a URI's pairs from every
+        file are kept). With `clear`, empty both indexes first, so they
+        hold exactly what the directories do (a pair taken out of a file is
+        otherwise still in the index). Returns the paths loaded."""
         loader = self.configs.results["merged"].get("indexLoader")
         if loader is None:
             raise RuntimeError("the merged source has no indexLoader to load the sheet into")
+        for fn, sub in MOVED_CSVS.items():
+            if os.path.exists(os.path.join(self.data_dir, fn)):
+                logger.warning(f"{os.path.join(self.data_dir, fn)} is no longer read where it is: "
+                               f"move it into {os.path.join(self.data_dir, sub)}/ to load it")
+        files = csv_files(self.data_dir)
+        if clear:
+            for which, _ in CSV_DIRS:
+                logger.info(f"clearing the merged {which} index")
+                loader.clear(which)
+        for which, sub in CSV_DIRS:
+            if not any(w == which for w, _ in files):
+                logger.warning(f"no CSV in {os.path.join(self.data_dir, sub)}; nothing to load into {which}")
         loaded = []
-        for which, path in csv_paths(self.data_dir).items():
-            if not os.path.exists(path):
-                logger.warning(f"{path} does not exist; nothing to load into {which}")
-                continue
+        for which, path in files:
             logger.info(f"loading {path} into {which}")
             loader.load(path, which)
             loaded.append(path)
         return loaded
-
 
 class GoogleSheetImport(SheetImport):
     """The Google Sheet whose id is in ``<data_dir>/google_sheet_id.txt``.
