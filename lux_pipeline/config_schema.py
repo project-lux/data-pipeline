@@ -182,6 +182,9 @@ ARTIFACT = {
                 required=True),
     "sources": _k("list", "The sources the artifact is made from: each must be configured and "
                           "its datacache loaded before lux artifact makes it."),
+    "artifacts": _k("list", "A compiled store's members: the artifacts it is compiled from, in "
+                            "order (a later one wins); each configured, and made before lux "
+                            "artifact makes the store."),
     "maxAgeDays": _k("int", "Older than this, the artifact is stale (a warning); absent or null: "
                             "never by age.", nullable=True),
     "errorAgeDays": _k("int", "Older than this, the artifact is an error: lux build refuses to "

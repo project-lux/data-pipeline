@@ -85,6 +85,11 @@ class Acquirer(object):
                         return None
             if store:
                 if self.config["type"] == "external":
+                    # the class post_mapping left it with: an entity judgment
+                    # may have retyped it (a Place that is a concept)
+                    final = rec3["data"].get("type") if isinstance(rec3.get("data"), dict) else None
+                    if final in (getattr(self.configs, "ok_record_types", None) or {}):
+                        rectype = final
                     try:
                         qrecid = self.configs.make_qua(rec3["identifier"], rectype)
                     except:

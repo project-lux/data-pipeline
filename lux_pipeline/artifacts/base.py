@@ -22,6 +22,12 @@ own: its record carries a source's download keys and gets
 Generators are built only when an artifact is made (`ArtifactCache.make`),
 never by `Config.instantiate_all`, and like every component their
 ``__init__`` opens nothing.
+
+A generator may also say how its files become entries of the compiled stores
+(docs/artifacts.md, "Compiling"): `judgments`, `fix_rows`, `table_rows`,
+`pairs`, each given ``{relative path: absolute path}`` of the made files. A
+store (`lux_pipeline.artifacts.stores`) is an artifact whose record lists
+its members in ``artifacts``; its generator gets them as `self.members`.
 """
 
 import gzip
@@ -53,7 +59,7 @@ class ArtifactGenerator:
     # the default for a record with no "sources" of its own
     needs_sources = ()
 
-    def __init__(self, config, cfgs, progress=null_progress, sources=None):
+    def __init__(self, config, cfgs, progress=null_progress, sources=None, members=None):
         self.config = config
         self.configs = cfgs
         self.progress = progress
@@ -61,6 +67,10 @@ class ArtifactGenerator:
         # {name: source configuration} of the record's sources, checked to be
         # configured and loaded (ArtifactCache.generator); nothing opened
         self.sources = sources or {}
+        # a store's members, in the record's order: {name: (generator,
+        # {relative path: absolute path})}, each checked to be made
+        # (ArtifactCache.generator); nothing opened
+        self.members = members or {}
 
     def option(self, key):
         """The record's value for `key`, else the generator's default."""
@@ -82,6 +92,28 @@ class ArtifactGenerator:
         ``{relative path: row count}``; a count may be None when the format
         has no rows to speak of."""
         raise NotImplementedError
+
+    # --- what a member gives the compiled stores (docs/artifacts.md, "Compiling") ----------
+
+    def judgments(self, files):
+        """Yield ``(uri, judgment)`` for the entity judgments: a judgment is
+        a dict with any of ``id`` (a replacement URI, or None: links to the
+        URI are removed), ``type`` (a class) and ``replaces`` (the class
+        ``type`` replaces), and optionally ``origin`` (a dict saying where in
+        the member it came from, a sheet's row)."""
+        return ()
+
+    def fix_rows(self, files):
+        """Yield record_fixes rows (dicts)."""
+        return ()
+
+    def table_rows(self, files):
+        """Yield ``(key, value)`` for a rule's table."""
+        return ()
+
+    def pairs(self, files):
+        """Yield ``(which, a, b)``, `which` ``equivs`` or ``diffs``."""
+        return ()
 
 
 # --- asking SPARQL endpoints --------------------------------------------------------------------

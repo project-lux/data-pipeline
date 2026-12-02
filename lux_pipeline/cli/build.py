@@ -75,7 +75,9 @@ PHASES = ("clear", "sheets", "reconcile", "identify", "merge", "portal", "export
 def check_artifacts(cfgs, force=False):
     """Log every configured artifact that is stale, and refuse (ValueError)
     when one is an error, unless `force`. Returns the stale rows. The
-    datacaches opened to check the artifacts' sources are closed again."""
+    datacaches opened to check the artifacts' sources are closed again.
+    Making an artifact refuses while a build runs, so every record of the
+    build reads the versions the build's record names (`artifact_versions`)."""
     cache = cfgs.artifacts_cache
     try:
         rows = [r for r in cache.status() if r["configured"] and r["level"]]
@@ -92,6 +94,17 @@ def check_artifacts(cfgs, force=False):
                              f"again; --force builds without them")
         logger.warning(f"building with --force although artifacts are not usable: {shown}")
     return rows
+
+
+def artifact_versions(cfgs):
+    """``{name: {"generated_at", "md5"}}`` of every configured artifact made,
+    for the build's record: which version of each store its records were
+    mapped with. ``{}`` when the manifest cannot be read."""
+    try:
+        return cfgs.artifacts_cache.versions()
+    except Exception as e:
+        logger.warning(f"artifact versions not recorded: {type(e).__name__}: {e}")
+        return {}
 
 
 class CommandHandler(BaseHandler):
@@ -285,7 +298,8 @@ class CommandHandler(BaseHandler):
         self.run_record = RunRecord(prefix, "build", command_argv(args), engine=args.engine,
                                     workers=0, sources=[args.source or "all"],
                                     extra={**run_extra(), "phases": self.phases(args),
-                                           "current": None, "steps": []}).start()
+                                           "current": None, "steps": [],
+                                           "artifacts": artifact_versions(cfgs)}).start()
         try:
             current = None
             for phase, step in steps:

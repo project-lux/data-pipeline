@@ -25,7 +25,6 @@ from lux_pipeline.artifacts.base import ArtifactError, json_rows, line_rows
 from lux_pipeline.artifacts.cache import (code_version, config_version, file_problem,
                                           record_sha256)
 from lux_pipeline.cli import entry
-from lux_pipeline.process.reference_manager import load_redirects
 from webui_fixtures import add_subconfig_store, make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -380,12 +379,10 @@ def test_catch_up_warnings_can_be_turned_off(tmp_path, caplog, monkeypatch, valu
     cfgs = make_configs(tmp_path)
     Path(cfgs.data_dir, "lines.txt").write_text("old\n")
     Path(cfgs.data_dir, "other.txt").write_text("old\n")
-    Path(cfgs.data_dir, "replacements.json").write_text(sparql(ROWS[1:]))
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        # not made, no record, the Getty file under its old name
+        # not made, no record
         assert cfgs.artifact_path("lines") == os.path.join(cfgs.data_dir, "lines.txt")
         assert cfgs.artifact_path("other", "other.txt") == os.path.join(cfgs.data_dir, "other.txt")
-        assert load_redirects(cfgs) == dict(ROWS[1:])
         cfgs.artifacts_cache.make("lines")
         cfgs.artifacts["lines"]["rows"] = 11
         cfgs.artifact_path("lines")  # stale
@@ -444,8 +441,11 @@ def test_the_getty_generator_writes_the_sparql_result(tmp_path, monkeypatch):
     assert seen == [(getty.ENDPOINT, {"query": getty.QUERY})]
     assert entry["files"][0]["rows"] == 2
     assert Path(cfgs.artifacts_dir, "getty_replacement_uris.json").read_text() == sparql()
-    # what the reference manager and the fetcher read
-    assert load_redirects(cfgs) == dict(ROWS)
+    # what the entity judgments store reads
+    gen = cfgs.artifacts_cache.generator("getty_replacement_uris")
+    path = Path(cfgs.artifacts_dir, "getty_replacement_uris.json")
+    assert list(gen.judgments({"getty_replacement_uris.json": str(path)})) == [
+        (f, {"id": t}) for f, t in ROWS]
 
 
 def test_the_getty_generator_uses_the_records_endpoint_and_query(tmp_path, monkeypatch):
@@ -476,22 +476,6 @@ def test_a_bad_answer_from_getty_makes_nothing(tmp_path, monkeypatch, text, stat
     with pytest.raises(ArtifactError, match=message):
         cache.make("getty_replacement_uris")
     assert cache.entries() == {}
-
-
-def test_load_redirects_falls_back_to_data_dir_until_the_artifact_is_made(tmp_path, caplog):
-    install(tmp_path, getty_record())
-    cfgs = make_configs(tmp_path)
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        assert load_redirects(cfgs) == {}
-    assert "lux artifact --type getty_replacement_uris makes it" in caplog.text
-    Path(cfgs.data_dir, "getty_replacement_uris.json").write_text(sparql(ROWS[:1]))
-    assert load_redirects(cfgs) == dict(ROWS[:1])
-    Path(cfgs.data_dir, "getty_replacement_uris.json").unlink()
-    Path(cfgs.data_dir, "replacements.json").write_text(sparql(ROWS[1:]))
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        assert load_redirects(cfgs) == dict(ROWS[1:])
-    assert "replacements.json: rename it to" in caplog.text
 
 
 # --- the record checks -------------------------------------------------------------------------

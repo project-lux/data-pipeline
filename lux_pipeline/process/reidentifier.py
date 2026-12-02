@@ -1,6 +1,5 @@
 import logging
 
-from lux_pipeline.process.reference_manager import load_redirects
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -54,19 +53,6 @@ class Reidentifier(object):
             elif aat.startswith("http"):
                 self.preserve_equivalents[uu] = aat
 
-        self.redirects = self.read_redirects(configs)
-
-    @staticmethod
-    def read_redirects(configs):
-        """The replaced Getty ids reconcile redirected references through
-        (`load_redirects`): reconcile's reference walk changed only its own
-        copy of the record, so the stored record still names the old id,
-        which has no YUID. Reconcile warned when there is no file; a
-        configuration without a data directory (a test's stub) has none."""
-        if not (hasattr(configs, "artifact_path") or hasattr(configs, "data_dir")):
-            return {}
-        return load_redirects(configs, warn=False)
-
     def should_process_uri(self, uri):
         if uri.startswith("_") or not uri:
             # Don't process bnodes
@@ -106,10 +92,6 @@ class Reidentifier(object):
         for dnri in self.do_not_reidentify:
             if dnri in recid:
                 return (), True
-        if not top:
-            redir = self.redirects.get(recid)
-            if redir:
-                recid = redir
         if not top or not qcls:
             qcls = node.get("type", None)
             if not qcls:
@@ -217,12 +199,8 @@ class Reidentifier(object):
                 if dnri in recid:
                     # Don't try to rewrite them
                     return {"id": recid}
-            # pre-rewrite redirected uris: references only, as reconcile's
-            # reference walk does (ReferenceManager.walk_for_refs)
-            if not top:
-                redir = self.redirects.get(recid)
-                if redir:
-                    recid = redir
+            # replaced ids were rewritten as the record was mapped (entity
+            # judgments, Mapper.apply_judgments)
 
             if not top or not qcls:
                 qcls = record.get("type", None)

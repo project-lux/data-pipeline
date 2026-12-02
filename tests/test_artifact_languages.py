@@ -1,8 +1,9 @@
 """The type_overrides artifact (docs/artifacts.md, item 2): `LanguageTypes`
 asks Wikidata for the items with an ISO 639 code and their AAT, LC and LC
 vocabulary identifiers, keeps the AAT ones Getty has under its languages
-hierarchy, and writes {uri: "Language"}; the mappers read it through
-`Config.artifact_path`. Both SPARQL endpoints are stubbed."""
+hierarchy, and writes {uri: "Language"}; compiled into the entity judgments
+store, the mappers apply it as they map a record. Both SPARQL endpoints are
+stubbed."""
 
 import json
 import logging
@@ -18,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.process.base.mapper import read_type_overrides
 from webui_fixtures import make_configs, make_installation
 
 WD = "http://www.wikidata.org/entity/"
@@ -27,6 +27,9 @@ ESPERANTO, FRENCH, JIBU = WD + "Q143", WD + "Q150", WD + "Q3914448"
 RECORD = {"name": "type_overrides", "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.languages.LanguageTypes",
           "files": ["type_overrides.json"], "maxAgeDays": 180}
+STORE = {"name": "entity_judgments", "type": "artifact",
+         "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+         "files": ["entity_judgments.lmdb"], "artifacts": ["type_overrides"]}
 
 # what the stubbed endpoints know
 ITEMS = [ESPERANTO, FRENCH, JIBU]
@@ -162,60 +165,10 @@ def test_a_much_smaller_answer_is_refused(tmp_path, monkeypatch):
         cfgs.artifacts_cache.make("type_overrides")
 
 
-def test_the_mapper_reads_the_artifact(tmp_path, monkeypatch, caplog):
-    cfgs = install(tmp_path)
-    # before it is made: the old file in data_dir, with a warning
-    Path(cfgs.data_dir, "type_overrides.json").write_text(json.dumps({FRENCH: "Language"}))
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        assert read_type_overrides(cfgs) == {FRENCH: "Language"}
-    assert "artifact type_overrides has not been made" in caplog.text
-    endpoints(monkeypatch)
-    cfgs.artifacts_cache.make("type_overrides")
-    got = read_type_overrides(cfgs)
-    assert len(got) == 11 and got[ESPERANTO] == "Language"
-
-
-def test_the_mapper_without_artifacts(tmp_path):
-    stub = SimpleNamespace(data_dir=str(tmp_path))
-    assert read_type_overrides(stub) == {}
-    (tmp_path / "type_overrides.json").write_text(json.dumps({FRENCH: "Language"}))
-    assert read_type_overrides(stub) == {FRENCH: "Language"}
-    cfgs = make_configs(tmp_path / "inst")
-    assert read_type_overrides(cfgs) == {}            # no record, no file
-
-
-# --- applying them, as a record is mapped -------------------------------------------------------
-
-
-def bare_mapper(overrides):
-    from lux_pipeline.process.base.mapper import Mapper
-    m = Mapper.__new__(Mapper)
-    m.type_overrides = overrides
-    return m
-
-
-def test_apply_type_overrides():
-    m = bare_mapper({AAT + "300388306": "Language", WD + "Q150": "Language"})
-    by_equivalent = {"data": {"id": "https://example.org/1", "type": "Type", "equivalent": [
-        {"id": "http://id.worldcat.org/fast/1", "type": "Type"}, {"id": AAT + "300388306", "type": "Type"}]}}
-    assert m.apply_type_overrides(by_equivalent)["data"]["type"] == "Language"
-    # the equivalents say the same class
-    assert [e["type"] for e in by_equivalent["data"]["equivalent"]] == ["Language", "Language"]
-    by_own_id = {"data": {"id": WD + "Q150", "type": "Type"}}
-    assert m.apply_type_overrides(by_own_id)["data"]["type"] == "Language"
-    culture = {"data": {"id": "https://example.org/2", "type": "Type",
-                        "equivalent": [{"id": AAT + "300016098", "type": "Type"}]}}
-    assert m.apply_type_overrides(culture)["data"]["type"] == "Type"
-    # only a Type is given another class
-    place = {"data": {"id": WD + "Q150", "type": "Place"}}
-    assert m.apply_type_overrides(place)["data"]["type"] == "Place"
-    assert bare_mapper({}).apply_type_overrides(by_own_id) is by_own_id
-    assert m.apply_type_overrides(None) is None
-
-
 def test_post_reconcile_changes_nothing():
     """It used to apply the overrides to a copy nothing stored."""
-    m = bare_mapper({AAT + "300388306": "Language"})
+    from lux_pipeline.process.base.mapper import Mapper
+    m = Mapper.__new__(Mapper)
     rec = {"data": {"id": "x", "type": "Type", "equivalent": [{"id": AAT + "300388306"}]}}
     assert m.post_reconcile(rec) is None and rec["data"]["type"] == "Type"
 
@@ -234,12 +187,16 @@ def lcsh_record(ident, label, close=()):
 @pytest.fixture
 def built(tmp_path, monkeypatch):
     """An installation with ycba, aat, lcsh and lcnaf whose type_overrides
-    artifact is made (from the stubbed endpoints, plus Esperanto's LCSH id)
-    before the mappers are built."""
+    artifact (from the stubbed endpoints, plus Esperanto's LCSH id) and the
+    entity judgments store compiled from it are made before the mappers are
+    built."""
     root = make_installation(tmp_path, sources=("ycba", "aat", "lcsh", "lcnaf"))
     (root / "config_cache" / "type_overrides.json").write_text(json.dumps(RECORD))
+    (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(STORE))
     endpoints(monkeypatch)
-    make_configs(root).artifacts_cache.make("type_overrides")
+    cache = make_configs(root).artifacts_cache
+    cache.make("type_overrides")
+    cache.make("entity_judgments")
     cfgs = make_configs(root, instantiate=True)
     # merged's reconciler, which trash_different_from asks for known
     # different-from pairs: this installation has none configured
@@ -305,10 +262,12 @@ def test_a_known_different_equivalent_does_not_count(built):
     assert stored["data"]["type"] == "Type" and not stored["data"]["equivalent"]
 
 
-def test_the_overrides_are_read_once_per_process(built, monkeypatch):
-    a = built.external["lcsh"]["mapper"].type_overrides
-    b = built.internal["ycba"]["mapper"].type_overrides
-    assert a is b and len(a) == 11
+def test_the_store_is_opened_once_per_process(built):
+    from lux_pipeline.process.utils.judgments import judgment_store
+    a = judgment_store(built)
+    assert a is judgment_store(built)
+    # Wikidata is not a source here: only the AAT and LC ids are judged
+    assert len(a) == 6 and a.get(AAT + "300388306")["type"] == "Language"
 
 
 def test_the_record_checks_clean(tmp_path):

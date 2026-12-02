@@ -1,0 +1,248 @@
+"""Entity judgments applied as a record is mapped (docs/artifacts.md,
+"Entity judgments").
+
+The ``entity_judgments`` artifact (`lux_pipeline.artifacts.stores`) holds,
+per canonical URI, ``{"id": replacement or None, "type": class,
+"replaces": class}``. `Mapper.post_mapping` calls `apply` right after
+`fix_links`, so every id it meets is canonical:
+
+* the record's own URI judged with an ``id`` (a replacement, or null): the
+  record is dropped: references to it name the replacement, or nothing;
+* a class for the record (its own URI's judgment, else the first of its
+  equivalents' whose class applies to it): `retype`;
+* each equivalent: renamed to the replacement, removed for a null, given
+  the class;
+* each nested reference: renamed, its id removed for a null (it keeps its
+  label and class), given the class.
+
+A judgment's class applies to a node when it has no ``replaces`` or
+``replaces`` is the node's class (``type_overrides``: a ``Type`` that is a
+language becomes ``Language``; nothing else changes).
+"""
+
+import logging
+import os
+
+from cromulent import model
+
+logger = logging.getLogger("lux_pipeline")
+
+STORE = "entity_judgments"
+STORE_FILE = "entity_judgments.lmdb"
+
+# keys walked for nested references; equivalents are handled on their own,
+# access points and conformance are documents, not entities (as fix_links)
+SKIP = ("equivalent", "access_point", "conforms_to")
+# a record's own keys that are not Linked Art properties
+OWN = ("id", "type", "_label", "@context")
+
+# the property a record of a class names its parent with (break_cycles' table)
+PARENT_PROPERTY = {"Place": "part_of", "Group": "member_of", "Type": "broader",
+                   "Language": "broader", "Material": "broader", "MeasurementUnit": "broader",
+                   "Currency": "broader"}
+
+# {(pid, path): (mtime, JudgmentStore)}: one reader per process and file
+_stores = {}
+_class_properties = {}
+
+
+def judgment_store(configs):
+    """The entity judgments store `configs` has made, opened on first use in
+    this process (reopened when the file changes), or None: no
+    ``entity_judgments`` record (a warning once per process), not made
+    (`Config.artifact_path` warns), or a configuration with no artifacts (a
+    test's stub)."""
+    from lux_pipeline.artifacts.stores import JudgmentStore
+    if not callable(getattr(configs, "artifact_path", None)):
+        return None
+    if STORE not in (getattr(configs, "artifacts", None) or {}):
+        from lux_pipeline.artifacts.cache import warn_once
+        warn_once(f"no {STORE} artifact in the configuration: replaced Getty ids, language "
+                  f"types and other entity judgments are not applied (docs/artifacts.md)",
+                  catch_up=True)
+        return None
+    path = configs.artifact_path(STORE, STORE_FILE)
+    if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
+        return None
+    key = (os.getpid(), path)
+    mtime = os.path.getmtime(path)
+    hit = _stores.get(key)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    if hit is not None:
+        hit[1].close()
+    store = JudgmentStore(path)
+    _stores[key] = (mtime, store)
+    return store
+
+
+def class_properties(cls):
+    """Every property a record of class `cls` may have, per cromulent's
+    model (with what it inherits); None for a class it does not know."""
+    if cls not in _class_properties:
+        klass = getattr(model, cls, None)
+        if not isinstance(klass, type):
+            _class_properties[cls] = None
+        else:
+            props = set()
+            for k in klass.__mro__:
+                props.update(getattr(k, "_all_properties", None) or {})
+            _class_properties[cls] = props
+    return _class_properties[cls]
+
+
+def class_applies(judgment, node_type):
+    """The class `judgment` gives a node of class `node_type`, or None."""
+    if not judgment or "type" not in judgment:
+        return None
+    replaces = judgment.get("replaces")
+    if replaces is not None and replaces != node_type:
+        return None
+    return judgment["type"]
+
+
+def _walk_ids(node, out):
+    if "id" in node and isinstance(node["id"], str):
+        out.add(node["id"])
+    for k, v in node.items():
+        if k in SKIP:
+            continue
+        if isinstance(v, list):
+            for vi in v:
+                if isinstance(vi, dict):
+                    _walk_ids(vi, out)
+        elif isinstance(v, dict):
+            _walk_ids(v, out)
+
+
+def record_ids(data):
+    """Every id in a record that a judgment can be about: its own, its
+    equivalents', and every nested reference's."""
+    out = set()
+    _walk_ids(data, out)
+    for eq in data.get("equivalent", None) or []:
+        if isinstance(eq, dict) and isinstance(eq.get("id"), str):
+            out.add(eq["id"])
+    return out
+
+
+def retype(data, new, found, recid=None):
+    """RETYPE: record `data` becomes class `new`. Its parent property moves
+    when the classes name the parent differently (a Place's ``part_of``, a
+    Type's ``broader``): a parent judged to be of class `new` as well (in
+    `found`, the record's judgments) moves; any other is dropped, since a
+    place's parent place is not a concept. Then every property the new
+    class does not have is dropped (cromulent's model), and the equivalents
+    of the old class get the new one. Returns ``{"moved": n, "dropped":
+    [property, ...]}``."""
+    old = data.get("type")
+    data["type"] = new
+    out = {"moved": 0, "dropped": []}
+    old_p, new_p = PARENT_PROPERTY.get(old), PARENT_PROPERTY.get(new)
+    allowed = class_properties(new)
+    if old_p and new_p and old_p != new_p and old_p in data:
+        parents = data.pop(old_p)
+        parents = parents if isinstance(parents, list) else [parents]
+        keep = [p for p in parents if isinstance(p, dict)
+                and class_applies(found.get(p.get("id")), p.get("type")) == new]
+        if keep:
+            data.setdefault(new_p, [])
+            data[new_p].extend(keep)
+            out["moved"] = len(keep)
+        if len(keep) < len(parents):
+            out["dropped"].append(old_p)
+    if allowed is not None:
+        for k in list(data):
+            if k not in OWN and not k.startswith("_") and k not in allowed:
+                del data[k]
+                out["dropped"].append(k)
+    for eq in data.get("equivalent", None) or []:
+        if isinstance(eq, dict) and eq.get("type") == old:
+            eq["type"] = new
+    if out["dropped"]:
+        logger.debug(f"{recid or data.get('id')}: retyped {old} to {new}, dropped "
+                     f"{', '.join(out['dropped'])}")
+    return out
+
+
+def _apply_nested(node, found, counts):
+    j = found.get(node.get("id"))
+    if j is not None:
+        if "id" in j:
+            if j["id"] is None:
+                del node["id"]
+                counts["unlinked"] += 1
+            else:
+                node["id"] = j["id"]
+                counts["replaced"] += 1
+        cls = class_applies(j, node.get("type"))
+        if cls and cls != node.get("type"):
+            node["type"] = cls
+            counts["retyped"] += 1
+    for k, v in node.items():
+        if k in SKIP:
+            continue
+        if isinstance(v, list):
+            for vi in v:
+                if isinstance(vi, dict):
+                    _apply_nested(vi, found, counts)
+        elif isinstance(v, dict):
+            _apply_nested(v, found, counts)
+
+
+def apply(data, found):
+    """Apply `found` (``{uri: judgment}``, the record's) to record `data`, in
+    place. Returns None when the record is dropped (its own URI replaced or
+    judged null), else the counts of what changed: ``{"retyped",
+    "replaced", "unlinked", "record_class"}``."""
+    counts = {"replaced": 0, "unlinked": 0, "retyped": 0, "record_class": None}
+    if not found:
+        return counts
+    recid = data.get("id")
+    own = found.get(recid)
+    if own is not None and "id" in own:
+        return None
+
+    cls = class_applies(own, data.get("type"))
+    if not cls:
+        for eq in data.get("equivalent", None) or []:
+            cls = class_applies(found.get(eq.get("id")) if isinstance(eq, dict) else None,
+                                data.get("type"))
+            if cls:
+                break
+    if cls and cls != data.get("type"):
+        counts["record_class"] = (data.get("type"), cls)
+        retype(data, cls, found, recid)
+
+    if "equivalent" in data:
+        new_eqs, seen = [], {recid}
+        for eq in data["equivalent"]:
+            j = found.get(eq.get("id")) if isinstance(eq, dict) else None
+            if j is not None:
+                if "id" in j:
+                    if j["id"] is None:
+                        counts["unlinked"] += 1
+                        continue
+                    eq["id"] = j["id"]
+                    counts["replaced"] += 1
+                eq_cls = class_applies(j, eq.get("type"))
+                if eq_cls and eq_cls != eq.get("type"):
+                    eq["type"] = eq_cls
+                    counts["retyped"] += 1
+            if isinstance(eq, dict) and eq.get("id") in seen:
+                continue
+            if isinstance(eq, dict) and "id" in eq:
+                seen.add(eq["id"])
+            new_eqs.append(eq)
+        data["equivalent"] = new_eqs
+
+    for k, v in data.items():
+        if k in SKIP:
+            continue
+        if isinstance(v, list):
+            for vi in v:
+                if isinstance(vi, dict):
+                    _apply_nested(vi, found, counts)
+        elif isinstance(v, dict):
+            _apply_nested(v, found, counts)
+    return counts

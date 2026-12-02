@@ -324,7 +324,8 @@ def artifact_problems(key, data, cfgs=None):
     something to download, and a download's files its ``files``
     (`download_problems`); the keys its generator requires are there, and a
     key neither the catalogue nor the generator knows is a warning (a typo
-    would be ignored); each of its ``sources`` configured."""
+    would be ignored); each of its ``sources`` configured; a store's
+    ``artifacts`` (`store_problems`)."""
     from lux_pipeline.artifacts.cache import file_problem, generator_path, source_group, \
         source_names
     from lux_pipeline.artifacts.download import download_problems, is_download
@@ -387,6 +388,7 @@ def artifact_problems(key, data, cfgs=None):
         else (None, None, None)
     if cls is None or error:
         return problems     # the *Class check reports it
+    problems.extend(store_problems(key, data, cls, cfgs))
     required = tuple(getattr(cls, "required_keys", ()) or ())
     known = set(schema.ARTIFACT) | set(required) | set(getattr(cls, "optional_keys", ()) or ())
     for k in required:
@@ -396,6 +398,58 @@ def artifact_problems(key, data, cfgs=None):
         if k not in known:
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "
                             f"a typo is ignored")
+    return problems
+
+
+def store_problems(key, data, cls, cfgs=None):
+    """What a compiled store's record (docs/artifacts.md, "Compiling")
+    gets wrong: ``artifacts`` given to a generator that compiles nothing; a
+    member listed twice, itself, not configured, or whose generator does not
+    give what the store compiles (`ArtifactGenerator.judgments`, ...); a
+    member that is, through its own members, compiled from this store."""
+    from lux_pipeline.artifacts.base import ArtifactGenerator
+    from lux_pipeline.artifacts.cache import generator_path, member_names
+    members = data.get("artifacts")
+    compiles = getattr(cls, "compiles", None)
+    if members is None:
+        return []
+    if not (isinstance(members, list) and all(isinstance(m, str) and m for m in members)):
+        return [f"artifacts should be a list of artifact names, not {members!r}"]
+    if not compiles:
+        return [f"artifacts: {cls.__name__} is not a compiled store, so its members are not read"]
+    problems = []
+    twice = sorted({m for m in members if members.count(m) > 1})
+    if twice:
+        problems.append(f"artifacts: {', '.join(twice)} listed more than once")
+    if key in members:
+        problems.append("artifacts: a store cannot be compiled from itself")
+    if cfgs is None:
+        return problems
+    records = getattr(cfgs, "artifacts", {}) or {}
+    for m in dict.fromkeys(members):
+        if m == key:
+            continue
+        rec = records.get(m)
+        if rec is None:
+            problems.append(f"artifacts: {m} is not an artifact of this configuration")
+            continue
+        mcls, error, _ = resolve_class(generator_path(rec)) if generator_path(rec) \
+            else (None, None, None)
+        if mcls is not None and not error and \
+                getattr(mcls, compiles, None) is getattr(ArtifactGenerator, compiles):
+            problems.append(f"artifacts: {m}'s generator {mcls.__name__} gives no {compiles}: "
+                            f"it is not a member {cls.__name__} can read")
+    seen, stack = set(), [m for m in members if m != key]
+    while stack:
+        m = stack.pop()
+        if m in seen:
+            continue
+        seen.add(m)
+        inner = member_names(records.get(m))
+        if key in inner:
+            problems.append(f"artifacts: {m} is compiled from {key}: a cycle")
+            break
+        stack.extend(inner)
     return problems
 
 
