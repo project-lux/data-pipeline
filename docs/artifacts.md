@@ -305,8 +305,8 @@ the other lazily opened stores.
   checkout. `version` is the installed `lux-pipeline` version.
 * `config.commit` / `dirty`: the same for the record's file
   (`Config.record_origins`), `dirty` for that one file
-  (`git status --porcelain -- <file>`); `null` outside a checkout, as the
-  `config_cache` copies are.
+  (`git status --porcelain -- <file>`); `null` outside a checkout (a
+  configuration directory that is not a git repository).
 * `config.record_sha256`: SHA-256 of the record as read
   (`json.dumps(record, sort_keys=True, separators=(",", ":"))`). It catches
   a local edit the commit does not, and can be compared after the config
@@ -426,8 +426,8 @@ Also:
 
 ## The first artifacts
 
-One PR each, in this order. Each adds its record to pipeline-configs (and the
-`config_cache` copies) in a companion PR.
+One PR each, in this order. Each adds its record to pipeline-configs in a
+companion PR.
 
 1. **Framework and `getty_replacement_uris`.** `artifacts_dir`, the record
    type, catalogue and checks, `artifacts/base.py`, `ArtifactCache`,
@@ -494,8 +494,8 @@ One PR each, in this order. Each adds its record to pipeline-configs (and the
    * catalogue (`config_schema.ARTIFACT`: `sources`, `errorAgeDays`, the
      download keys) and `config_store.artifact_problems`;
    * pipeline-configs: the two records get every setting written out
-     (endpoints, queries, properties) and `errorAgeDays: 365`, and the
-     `config_cache` copies the same.
+     (endpoints, queries, properties) and `errorAgeDays: 365`
+     (pipeline-configs #16).
 
    Tests with a filesystem datacache (`tests/webui_fixtures.py`): an empty
    and a loaded source, a source loaded after the artifact, a download from

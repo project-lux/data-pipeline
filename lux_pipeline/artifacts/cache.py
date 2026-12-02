@@ -202,7 +202,7 @@ def config_version(path, record):
     """``{"commit", "dirty", "path", "record_sha256"}`` for an artifact's
     record read from `path`: the commit of the checkout the file is in and
     whether that one file differs from it (None for both outside a
-    checkout, as the build machine's configuration copies are)."""
+    checkout: a configuration directory that is not a git repository)."""
     commit = dirty = None
     if path:
         directory = os.path.dirname(path)
