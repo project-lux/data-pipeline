@@ -32,7 +32,7 @@ differently with no warning.
 | `stupid_table.json` | `sources/yale/library/mapper.py:51` | **Pre-built outside** |
 | `ils-exhs.csv`, `ils-objs.csv` | `sources/yale/library/mapper.py:60-61` | **Pre-built outside** |
 | `lib_okay_parts.json` | `sources/yale/library/mapper.py:77` | **Pre-built outside** |
-| `lib_enhance_places.json` | `sources/yale/library/mapper.py:101` | **Pre-built outside**. Probably from an LLM run (`experiments/gemini-places.py` writes a `results.jsonl`), but nothing turns that output into this file. |
+| `lib_enhance_places.json` | not read since 2026-12-02 (the library mapper read it until then) | **Pre-built outside**, from an LLM run (`experiments/gemini-places.py`). To be made again as an artifact. |
 | `macs.nt` | `sources/dnb/mapper.py:26` | **Pre-built outside**: downloaded by hand from DNB (`checkDataUpdates.py` only checks the URL) |
 | `unidentified_people_ulan.csv` | `sources/getty/fetcher.py:33` | **Pre-built outside** |
 | `indexes_dir/yuid_personname.lmdb` | `sources/lux/final/mapper.py:39` (merge) | **Pre-built outside**. `LlmNameIndexLoader` (`sources/lux/final/index_loader.py:16`) builds it from a JSONL of LLM-parsed names, but no config or command uses that class. The LMDB is keyed by YUID. |

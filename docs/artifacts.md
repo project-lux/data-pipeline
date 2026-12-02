@@ -716,7 +716,8 @@ without a generator.
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA activity URIs | generator from the ycba / ils datacaches (`needs_sources`), if derivable: Rob; then compiled into `record_fixes` (`APPEND`) |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | same-as pairs: moved into `data_dir/sameAs/` (2026-12-02) and loaded by `lux sheets` with every other CSV there; the library mapper no longer reads it. Its origin, a reconciliation run, has no generator yet |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | generator over Getty's SPARQL endpoint (by label or hierarchy) |
-| `lib_enhance_places.json` (14 MB), `sameAs/matches-llm.csv` (15 MB) | LLM runs | generator wrapping the run (`experiments/gemini-places.py`), `maxAgeDays: null`; or kept as data with a recorded origin: Rob |
+| `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02): the library mapper's code for it is removed, to be done again as an artifact (the Wikidata item as same-as pairs, the page and description as `record_fixes` rows) |
+| `sameAs/matches-llm.csv` (15 MB) | LLM run | generator wrapping the run, `maxAgeDays: null`; or kept as data with a recorded origin: Rob |
 | `macs.nt` (DNB), `lcsh/external_links.nt` | downloaded by hand | downloaded artifacts (`input_files` with the URL), unless the DNB / LC source's own `lux download` already fetches them |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generator, if they come from Getty data; `quick_differents.csv` (3 pairs): codebase or the sheet |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
