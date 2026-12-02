@@ -17,9 +17,10 @@ md5; made from the sheet again, it replaces a file's), and any compiled
 store it is a member of; then loads the sheet's two CSVs and every other
 CSV in ``<data_dir>/sameAs/`` and ``<data_dir>/differentFrom/`` (what
 ``load-csv-map2.py --all`` did; ``--clear`` is its ``--clear``). The sheet
-is the record's ``sheet``, else the id in ``<data_dir>/google_sheet_id.txt``.
-A configuration with no ``google_sheets`` record gets the three files in
-``data_dir``, as before. See `lux_pipeline.process.sheets` for the tabs and
+is ``LUX_GOOGLE_SHEET_ID`` (the ``.env``), else the id in
+``<data_dir>/google_sheet_id.txt`` (a warning).
+A configuration with no ``google_sheets`` record has no sheet: nothing is
+fetched (``--file`` refuses), and only the other CSVs are loaded. See `lux_pipeline.process.sheets` for the tabs and
 the formats. The Google Sheet needs ``pip install -e '.[google]'``, a
 workbook ``.[xlsx]``.
 
@@ -73,24 +74,25 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         if args.clear and args.fetch_only:
             raise SystemExit("lux sheets: --clear empties the indexes before loading; --fetch-only loads nothing")
-        importer = sheets.sheet_import(self.configs, args.file)
+        has_sheet = sheets.has_artifact(self.configs)
+        if args.file and not has_sheet:
+            raise SystemExit(f"lux sheets: --file makes the {sheets.ARTIFACT} artifact, and the "
+                             f"configuration has no {sheets.ARTIFACT} record (pipeline-configs "
+                             f"subs/artifacts_cache/{sheets.ARTIFACT}.json)")
+        importer = sheets.sheet_import(self.configs, args.file) if has_sheet else None
         refuse_while_building(self.configs, "sheets", args.force)
         counts = loaded = None
         if not args.load_only:
-            if sheets.has_artifact(self.configs):
+            if has_sheet:
                 counts = make_artifact(self.configs, args.file, args.force)
-                where = f" (artifact {sheets.ARTIFACT} in {self.configs.artifacts_cache.directory})"
+                shown = {k: "no tab" if v is None else v for k, v in counts.items()}
+                print(f"{importer.describe()}: {shown['equivs']} same-as, "
+                      f"{shown['diffs']} different-from, {shown['fixes']} fixes (artifact "
+                      f"{sheets.ARTIFACT} in {self.configs.artifacts_cache.directory})")
             else:
-                from lux_pipeline.artifacts.cache import warn_once
-                warn_once(f"the configuration has no {sheets.ARTIFACT} artifact record: the "
-                          f"sheet's files are written to {self.configs.data_dir} "
-                          f"(docs/artifacts.md)", catch_up=True)
-                counts = importer.fetch()
-                where = ""
-            shown = {k: "no tab" if v is None else v for k, v in counts.items()}
-            print(f"{importer.describe()}: {shown['equivs']} same-as, "
-                  f"{shown['diffs']} different-from, {shown['fixes']} fixes{where}")
+                logger.info(f"no {sheets.ARTIFACT} record in the configuration: no sheet to fetch")
+                print(f"No sheet: the configuration has no {sheets.ARTIFACT} record")
         if not args.fetch_only:
-            loaded = importer.load(clear=args.clear)
+            loaded = sheets.SheetImport(self.configs).load(clear=args.clear)
             print(f"Loaded {len(loaded)} file(s) into the merged indexes")
         return counts, loaded

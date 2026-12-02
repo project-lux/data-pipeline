@@ -15,7 +15,7 @@ from `lux build-differents`, curated lists) to the merged source's
 equivalent / different indexes. A subclass only says how to read a tab's
 rows (`read_rows`) and where they came from (`made_from`):
 
-    GoogleSheetImport   the Google Sheet: the google_sheets record's "sheet",
+    GoogleSheetImport   the Google Sheet: LUX_GOOGLE_SHEET_ID (cfgs.google_sheet_id),
                         else the id in <data_dir>/google_sheet_id.txt
     XlsxSheetImport     an Excel workbook (.xlsx)
     CsvSheetImport      a directory with one <tab name>.csv per tab
@@ -25,8 +25,9 @@ rows (`read_rows`) and where they came from (`made_from`):
 `fetch` into the artifact's temporary directory, and `ArtifactCache` puts
 them in ``artifacts_dir`` with a manifest entry saying which spreadsheet
 they came from; readers find them with `sheet_file`. A configuration with
-no ``google_sheets`` record still gets them in ``data_dir``, as before.
-The file names keep ``google.csv`` whatever the format: a file import
+no ``google_sheets`` record has no sheet: nothing is fetched and none of
+the three files is read, so a new installation without the curators'
+sheet, or access to it, never tries to read one. The file names keep ``google.csv`` whatever the format: a file import
 replaces the sheet's pairs rather than adding a second set.
 """
 
@@ -87,9 +88,12 @@ def has_artifact(cfgs):
 
 def sheet_file(cfgs, which):
     """The path of the sheet's file `which` (``equivs``, ``diffs``,
-    ``fixes``) for a reader, or None when there is none: the made artifact,
-    else (with a warning) ``data_dir``'s (`Config.artifact_path`). A test's
-    configuration with no artifacts reads ``data_dir``."""
+    ``fixes``) for a reader, or None when there is none: no
+    ``google_sheets`` record (no sheet), or the record but nothing made
+    nor left in ``data_dir``. The made artifact, else (with a warning)
+    ``data_dir``'s (`Config.artifact_path`)."""
+    if not has_artifact(cfgs):
+        return None
     rel = SHEET_FILES[which]
     if callable(getattr(cfgs, "artifact_path", None)):
         return cfgs.artifact_path(ARTIFACT, rel)
@@ -97,10 +101,10 @@ def sheet_file(cfgs, which):
     return path if os.path.isfile(path) else None
 
 
-def record_sheet_id(cfgs):
-    """The ``sheet`` of the ``google_sheets`` record, or None."""
-    rec = (getattr(cfgs, "artifacts", None) or {}).get(ARTIFACT) or {}
-    return rec.get("sheet") or None
+def configured_sheet_id(cfgs):
+    """The sheet's id from ``LUX_GOOGLE_SHEET_ID`` (`Config.google_sheet_id`,
+    set from the environment or the ``.env``), or None."""
+    return getattr(cfgs, "google_sheet_id", None) or None
 
 
 def md5_of(path):
@@ -114,11 +118,9 @@ def md5_of(path):
 def pair_files(cfgs):
     """``[(which, path)]``, what `SheetImport.load` loads: the sheet's two
     CSVs where `sheet_file` finds them, then every other CSV in
-    ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom``. With the
-    artifact made, a ``google.csv`` left in ``data_dir`` is an old copy:
-    not loaded, with a warning."""
-    if not has_artifact(cfgs):
-        return csv_files(cfgs.data_dir)
+    ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom``. A
+    ``google.csv`` there that is not the sheet's (the artifact is made, or
+    there is no ``google_sheets`` record) is not loaded, with a warning."""
     out = []
     sheet = {}
     for which in ("equivs", "diffs"):
@@ -131,8 +133,10 @@ def pair_files(cfgs):
         if real == sheet.get(which):
             continue
         if os.path.basename(path) == "google.csv":
-            logger.warning(f"{path} is an old copy of the sheet's pairs, not loaded: the sheet "
-                           f"is the {ARTIFACT} artifact now; delete it")
+            why = (f"the sheet is the {ARTIFACT} artifact now" if has_artifact(cfgs)
+                   else f"the configuration has no {ARTIFACT} record, so no sheet")
+            logger.warning(f"{path} is an old copy of the sheet's pairs, not loaded: {why}; "
+                           f"delete it")
             continue
         out.append((which, path))
     return out
@@ -329,9 +333,9 @@ class SheetImport:
         return loaded
 
 class GoogleSheetImport(SheetImport):
-    """The Google Sheet `sheet_id` (the ``google_sheets`` record's
-    ``sheet``), else the one whose id is in
-    ``<data_dir>/google_sheet_id.txt``. Needs the optional Google client libraries (``pip install -e
+    """The Google Sheet `sheet_id` (``LUX_GOOGLE_SHEET_ID``), else the one
+    whose id is in ``<data_dir>/google_sheet_id.txt`` (with a warning to
+    move it to the ``.env``). Needs the optional Google client libraries (``pip install -e
     '.[google]'``), imported only when the sheet is opened. OAuth
     credentials are ``<data_dir>/credentials.json``; the token minted from
     them is kept in ``<data_dir>/token.json``."""
@@ -355,10 +359,12 @@ class GoogleSheetImport(SheetImport):
         if not self.sheet_id:
             fn = os.path.join(self.data_dir, "google_sheet_id.txt")
             if not os.path.exists(fn):
-                raise RuntimeError(f"which Google Sheet? the {ARTIFACT} record has no \"sheet\" "
-                                   f"and there is no {fn}")
+                raise RuntimeError(f"which Google Sheet? set LUX_GOOGLE_SHEET_ID in the .env "
+                                   f"(env.template)")
             with open(fn) as fh:
                 self.sheet_id = fh.read().strip()
+            logger.warning(f"the sheet's id read from {fn}: put it in the .env as "
+                           f"LUX_GOOGLE_SHEET_ID instead, and delete the file")
         if self.sheet is None:
             self.sheet = self.client()
 
@@ -471,11 +477,11 @@ class CsvSheetImport(SheetImport):
 
 
 def sheet_import(cfgs, path=None, sheet_id=None):
-    """The `SheetImport` for `path`: the Google Sheet (`sheet_id`, else the
-    ``google_sheets`` record's, else ``google_sheet_id.txt``) when there is
+    """The `SheetImport` for `path`: the Google Sheet (`sheet_id`, else
+    ``LUX_GOOGLE_SHEET_ID``, else ``google_sheet_id.txt``) when there is
     none, an `.xlsx` workbook, or a directory of CSVs."""
     if not path:
-        return GoogleSheetImport(cfgs, sheet_id=sheet_id or record_sheet_id(cfgs))
+        return GoogleSheetImport(cfgs, sheet_id=sheet_id or configured_sheet_id(cfgs))
     if os.path.isdir(path):
         return CsvSheetImport(cfgs, path)
     if path.lower().endswith(".xlsx"):

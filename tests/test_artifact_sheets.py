@@ -30,7 +30,7 @@ OTHER = AAT + "900"  # a second AAT id: the W00 installation has no ULAN
 FILES = ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"]
 RECORD = {"name": "google_sheets", "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
-          "files": FILES, "sheet": "SHEET-ID", "maxAgeDays": 30}
+          "files": FILES, "maxAgeDays": 30}
 TABS = {
     "Same As": [[AAT + "1", OTHER + "1"], [AAT + "2", OTHER + "2"]],
     "Different From": [[AAT + "3", OTHER + "3"]],
@@ -83,14 +83,18 @@ class Sheet:
         return Namespace(execute=lambda: {"values": rows} if rows else {})
 
 
-def google(monkeypatch, tabs=TABS, sheet_id="SHEET-ID"):
+def google(monkeypatch, tabs=TABS, sheet_id="SHEET-ID", env=True):
+    """The Sheets API stubbed; with `env`, LUX_GOOGLE_SHEET_ID names the
+    sheet (set before the configuration is read)."""
     monkeypatch.setattr(sheets.GoogleSheetImport, "client", lambda self: Sheet(tabs, sheet_id))
+    if env:
+        monkeypatch.setenv("LUX_GOOGLE_SHEET_ID", sheet_id)
 
 
 # --- making it ---------------------------------------------------------------------------------
 
 
-def test_made_from_the_google_sheet_the_record_names(tmp_path, monkeypatch):
+def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     google(monkeypatch)
     cfgs = make_configs(install(tmp_path))
     counts = sheets_cli.make_artifact(cfgs)
@@ -108,18 +112,28 @@ def test_made_from_the_google_sheet_the_record_names(tmp_path, monkeypatch):
     assert cache.stale("google_sheets") is None
 
 
-def test_without_sheet_in_the_record_the_id_file_is_read(tmp_path, monkeypatch):
-    google(monkeypatch, sheet_id="FROM-FILE")
-    root = install(tmp_path, {**RECORD, "sheet": None})
-    cfgs = make_configs(root)
-    Path(cfgs.data_dir, "google_sheet_id.txt").write_text("FROM-FILE\n")
+def test_the_env_wins_over_an_id_file_left_in_data_dir(tmp_path, monkeypatch):
+    google(monkeypatch)
+    cfgs = make_configs(install(tmp_path))
+    Path(cfgs.data_dir, "google_sheet_id.txt").write_text("OLD\n")
+    assert cfgs.google_sheet_id == "SHEET-ID"
     sheets_cli.make_artifact(cfgs)
+    assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "SHEET-ID"}
+
+
+def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatch, caplog):
+    google(monkeypatch, sheet_id="FROM-FILE", env=False)
+    cfgs = make_configs(install(tmp_path))
+    Path(cfgs.data_dir, "google_sheet_id.txt").write_text("FROM-FILE\n")
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        sheets_cli.make_artifact(cfgs)
     assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "FROM-FILE"}
+    assert "put it in the .env as LUX_GOOGLE_SHEET_ID" in caplog.text
 
 
-def test_no_sheet_anywhere_says_where_to_put_it(tmp_path):
-    cfgs = make_configs(install(tmp_path, {**RECORD, "sheet": None}))
-    with pytest.raises(RuntimeError, match="no \"sheet\" and there is no .*google_sheet_id.txt"):
+def test_no_sheet_id_anywhere_says_where_to_put_it(tmp_path):
+    cfgs = make_configs(install(tmp_path))
+    with pytest.raises(RuntimeError, match="set LUX_GOOGLE_SHEET_ID in the .env"):
         sheets_cli.make_artifact(cfgs)
 
 
@@ -244,14 +258,34 @@ def test_load_before_the_artifact_is_made_reads_data_dir(tmp_path, caplog):
     assert "artifact google_sheets has not been made: reading" in caplog.text
 
 
-def test_without_the_record_the_files_go_to_data_dir_as_before(tmp_path, caplog):
+def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, caplog):
+    """A new installation without the curators' sheet, or access to it:
+    nothing is fetched (not even a google_sheet_id.txt left in data_dir is
+    tried), no sheet file is read, the other pairs still load."""
+    monkeypatch.setattr(sheets.GoogleSheetImport, "client",
+                        lambda self: pytest.fail("the sheet was asked for"))
     cfgs = make_configs(install(tmp_path, record=None))
-    cfgs.results["merged"]["indexLoader"] = Loader()
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        run_sheets(cfgs, "--fetch-only", "--file", str(tabs_dir(tmp_path / "t")))
-    assert len(read_csv(Path(cfgs.data_dir, "sameAs", "google.csv"))) == 2
-    assert Path(cfgs.data_dir, "xpath_fixes.json").exists()
-    assert "no google_sheets artifact record" in caplog.text
+    loader = cfgs.results["merged"]["indexLoader"] = Loader()
+    Path(cfgs.data_dir, "google_sheet_id.txt").write_text("SHEET-ID\n")
+    Path(cfgs.data_dir, "xpath_fixes.json").write_text("[]")
+    other = Path(cfgs.data_dir, "sameAs", "matches.csv")
+    other.parent.mkdir(parents=True)
+    other.write_text(f"{AAT}5,{OTHER}5\n")
+    Path(cfgs.data_dir, "sameAs", "google.csv").write_text(f"{AAT}6,{OTHER}6\n")
+    run_sheets(cfgs)
+    assert loader.loaded == [("equivs", str(other))]
+    assert sheets.sheet_file(cfgs, "fixes") is None
+    assert not Path(cfgs.artifacts_dir).exists()
+    with pytest.raises(SystemExit, match="no google_sheets record"):
+        run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
+
+
+def test_without_the_record_no_mapper_reads_fixes(tmp_path):
+    root = install(tmp_path, record=None)
+    Path(root, "data", "files", "xpath_fixes.json").write_text(json.dumps(
+        [dict(zip(sheets.FIX_FIELDS, TABS["Fixes"][0]))]))
+    cfgs = make_configs(root, instantiate=True)
+    assert cfgs.internal["ycba"]["mapper"].xpath_fixes == {}
 
 
 # --- the readers -------------------------------------------------------------------------------

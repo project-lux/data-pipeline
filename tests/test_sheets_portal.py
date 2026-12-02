@@ -34,7 +34,11 @@ TABS = {
 
 
 class Cfgs:
-    def __init__(self, tmp_path, loader=None):
+    """A configuration with the google_sheets record (`sheet` False: none),
+    the artifact not made: the sheet's files are data_dir's."""
+
+    def __init__(self, tmp_path, loader=None, sheet=True):
+        self.artifacts = {sheets.ARTIFACT: {"name": sheets.ARTIFACT}} if sheet else {}
         self.data_dir = str(tmp_path / "data")
         os.makedirs(self.data_dir)
         Path(self.data_dir, "google_sheet_id.txt").write_text("SHEET-ID\n")
@@ -153,8 +157,22 @@ def test_load_reads_every_csv_in_both_directories(tmp_path):
             data(cfgs, d, n).write_text("")
     loaded = Memory(cfgs, {}).load()
     assert [os.path.relpath(p, cfgs.data_dir) for p in loaded] == [
-        "sameAs/google.csv", "sameAs/yul-wiki-recon.csv",
-        "differentFrom/google.csv", "differentFrom/wikidata.csv"]
+        "sameAs/google.csv", "differentFrom/google.csv",
+        "sameAs/yul-wiki-recon.csv", "differentFrom/wikidata.csv"]
+
+
+def test_without_the_record_there_is_no_sheet_to_load(tmp_path, caplog):
+    cfgs = Cfgs(tmp_path, Loader(), sheet=False)
+    for d, names in (("sameAs", ["google.csv"]), ("differentFrom", ["wikidata.csv", "google.csv"])):
+        data(cfgs, d).mkdir()
+        for n in names:
+            data(cfgs, d, n).write_text("")
+    data(cfgs, "xpath_fixes.json").write_text("[]")
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        loaded = Memory(cfgs, {}).load()
+    assert [os.path.relpath(p, cfgs.data_dir) for p in loaded] == ["differentFrom/wikidata.csv"]
+    assert "no google_sheets record, so no sheet; delete it" in caplog.text
+    assert sheets.sheet_file(cfgs, "fixes") is None
 
 
 def test_load_clear_empties_both_indexes_first(tmp_path):
@@ -332,43 +350,50 @@ def test_sheet_import_defaults_to_google(tmp_path):
 # --- the command -------------------------------------------------------------
 
 
+def command_calls(monkeypatch):
+    """`lux sheets`'s steps recorded: the guard, making the artifact (with
+    --file's path), loading (with --clear)."""
+    calls = []
+    monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: calls.append("guard"))
+    monkeypatch.setattr(sheets_cli, "make_artifact", lambda cfgs, path, force: calls.append(
+        ("make", path)) or {"equivs": 1, "diffs": None, "fixes": 3})
+    monkeypatch.setattr(sheets.SheetImport, "load", lambda self, clear=False: calls.append(
+        "load+clear" if clear else "load") or [])
+    return calls
+
+
 @pytest.mark.parametrize("opts,fetched,loaded", [
     ([], True, True), (["--fetch-only"], True, False), (["--load-only"], False, True)])
 def test_sheets_command(tmp_path, monkeypatch, opts, fetched, loaded):
-    calls = []
-
-    class Recorder(Memory):
-        def fetch(self):
-            calls.append("fetch")
-            return {"equivs": 1, "diffs": None, "fixes": 3}
-
-        def load(self, clear=False):
-            calls.append("load+clear" if clear else "load")
-            return []
-
-    monkeypatch.setattr(sheets, "sheet_import",
-                        lambda cfgs, path: calls.append(path) or Recorder(cfgs, {}))
-    monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: calls.append("guard"))
-    hdlr = sheets_cli.CommandHandler(Cfgs(tmp_path))
-    hdlr.process(Namespace(command="sheets"), opts + ["--file", "x.xlsx"])
-    assert calls == ["x.xlsx", "guard"] + ["fetch"] * fetched + ["load"] * loaded
+    calls = command_calls(monkeypatch)
+    cfgs = Cfgs(tmp_path)
+    cfgs.artifacts_cache = Namespace(directory="artifacts")
+    book = tmp_path / "x.xlsx"
+    book.write_bytes(b"")
+    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), opts + ["--file", str(book)])
+    assert calls == ["guard"] + [("make", str(book))] * fetched + ["load"] * loaded
 
 
 def test_sheets_command_clear(tmp_path, monkeypatch):
-    calls = []
-
-    class Recorder(Memory):
-        def load(self, clear=False):
-            calls.append(clear)
-            return []
-
-    monkeypatch.setattr(sheets, "sheet_import", lambda cfgs, path: Recorder(cfgs, {}))
-    monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: None)
+    calls = command_calls(monkeypatch)
     cfgs = Cfgs(tmp_path)
     sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--load-only", "--clear"])
-    assert calls == [True]
+    assert calls == ["guard", "load+clear"]
     with pytest.raises(SystemExit, match="--fetch-only loads nothing"):
         sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--fetch-only", "--clear"])
+
+
+def test_without_the_record_the_command_fetches_nothing(tmp_path, monkeypatch, capsys):
+    """A new installation without the curators' sheet (or access to it)
+    never tries to read one; --file has no artifact to make."""
+    calls = command_calls(monkeypatch)
+    cfgs = Cfgs(tmp_path, sheet=False)
+    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), [])
+    assert calls == ["guard", "load"]
+    assert "No sheet: the configuration has no google_sheets record" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="--file makes the google_sheets artifact, and the "
+                                         "configuration has no google_sheets record"):
+        sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--file", "x.xlsx"])
 
 
 def test_sheets_command_only_options_exclusive(tmp_path):

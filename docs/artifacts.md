@@ -841,8 +841,15 @@ companion PR.
      the build's phases makes before anything reads it
      (`build.PHASE_ARTIFACTS`: sheets makes `google_sheets`), and the
      build's record takes the artifact versions again after that phase.
-   * A configuration without the record still gets the files in
-     `data_dir` (a warning).
+   * The sheet's id is a machine setting, `LUX_GOOGLE_SHEET_ID` in the
+     `.env` (`Config.google_sheet_id`), not the record's `sheet` as planned:
+     pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
+     without it, with a warning to move it.
+   * No `google_sheets` record means no sheet (Rob, 2026-12-02): nothing is
+     fetched, `--file` refuses, no sheet file is read (no fixes; a
+     `google.csv` in `data_dir` is not loaded), and the other CSVs still
+     load. A new installation without the sheet, or access to it, never
+     tries to read one.
 5. **`wikidata_differents`.** `lux build-differents` writes
    `differentFrom/wikidata.csv` through `ArtifactCache.set` when its
    merge finishes; the record has `"sources": ["wikidata"]` (so it is an

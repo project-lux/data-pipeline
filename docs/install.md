@@ -218,6 +218,7 @@ lists them with what each is for:
 | `LUX_ARTIFACTS_DIR` | `artifacts_dir` | `<data_dir>/artifacts` |
 | `LUX_MAX_WORKERS` | `max_workers` | the cores less three |
 | `LUX_IDMAP_NAME` | `idmap_name` | the record's |
+| `LUX_GOOGLE_SHEET_ID` | `google_sheet_id`: the curators' Google Sheet, for the `google_sheets` artifact | `<data_dir>/google_sheet_id.txt`, with a warning |
 | `LUX_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DBNAME` | the cache defaults' Postgres connection | the cache defaults' values |
 
 A variable wins over the system (or base) record's key, which wins over the

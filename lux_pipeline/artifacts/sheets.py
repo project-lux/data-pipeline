@@ -7,12 +7,13 @@ through `process.sheets.SheetImport`. The record::
 
     {"name": "google_sheets", "type": "artifact",
      "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
-     "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"],
-     "sheet": "<Google Sheet id>"}
+     "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"]}
 
-With no ``sheet`` the id is read from ``<data_dir>/google_sheet_id.txt``, as
-before; the OAuth credentials and token stay in ``data_dir`` (secrets are
-not configuration).
+The sheet is this machine's ``LUX_GOOGLE_SHEET_ID`` (``.env``,
+env.template), never the record's: the configuration is public. Without it,
+``<data_dir>/google_sheet_id.txt`` is read, with a warning to move it. The
+OAuth credentials and token stay in ``data_dir`` (secrets are not
+configuration). No record, no sheet: nothing is fetched.
 
 ``lux sheets --file`` (an ``.xlsx`` workbook or a directory of
 ``<tab name>.csv``) makes the same artifact from the file instead
@@ -33,7 +34,6 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class SheetArtifact(ArtifactGenerator):
-    optional_keys = {"sheet": None}
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
@@ -42,8 +42,7 @@ class SheetArtifact(ArtifactGenerator):
 
     def importer(self):
         """The `SheetImport`: the file `params` names, else the Google Sheet."""
-        return sheets.sheet_import(self.configs, self.params.get("file"),
-                                   sheet_id=self.option("sheet"))
+        return sheets.sheet_import(self.configs, self.params.get("file"))
 
     def previous(self):
         """``{which: path}`` of the files the artifact has now, to keep for a

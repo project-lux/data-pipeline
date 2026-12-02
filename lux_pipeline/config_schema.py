@@ -95,6 +95,9 @@ BASE = {
                              "less three. LUX_MAX_WORKERS."),
     "idmap_name": _k("str", "The name of the map record that is the identity map. "
                             "LUX_IDMAP_NAME."),
+    "google_sheet_id": _k("str", "The curators' Google Sheet, which the google_sheets artifact "
+                                 "is made from. LUX_GOOGLE_SHEET_ID: keep it in the .env, not "
+                                 "a public configuration."),
     "internal_uri": _k("url", "The namespace of LUX's own records; YUIDs are minted under it."),
     "validatorClass": _k("class", "The record validator (reads <data_dir>/schema)."),
     "validate_allow_underscore_properties": _k("bool", "Whether properties starting with _ pass "
