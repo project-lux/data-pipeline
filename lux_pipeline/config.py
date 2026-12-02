@@ -297,6 +297,9 @@ ENV_SETTINGS = {
     "LUX_ARTIFACTS_DIR": "artifacts_dir",
     "LUX_MAX_WORKERS": "max_workers",
     "LUX_IDMAP_NAME": "idmap_name",
+    # the curators' Google Sheet (the google_sheets artifact): not in the
+    # configuration, which is public
+    "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
 }
 # ... and the Postgres connection, over the cache defaults (every Postgres
 # cache and map reads them unless its own record says otherwise)

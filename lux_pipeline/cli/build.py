@@ -72,17 +72,34 @@ logger = logging.getLogger("lux_pipeline")
 PHASES = ("clear", "sheets", "reconcile", "identify", "merge", "portal", "export")
 
 
-def check_artifacts(cfgs, force=False):
+# the artifacts a phase makes before anything in the build reads them
+PHASE_ARTIFACTS = {"sheets": ("google_sheets",)}
+
+
+def made_by_phases(cfgs, phases):
+    """The configured artifacts the build's `phases` make (`PHASE_ARTIFACTS`),
+    with the compiled stores made again after them."""
+    names = [a for p in phases for a in PHASE_ARTIFACTS.get(p, ()) if a in cfgs.artifacts]
+    return cfgs.artifacts_cache.make_order(names) if names else []
+
+
+def check_artifacts(cfgs, force=False, made_here=()):
     """Log every configured artifact that is stale, and refuse (ValueError)
-    when one is an error, unless `force`. Returns the stale rows. The
+    when one is an error, unless `force`. An artifact in `made_here` is made
+    by one of the build's phases first (the sheets phase makes
+    ``google_sheets``), so is only noted. Returns the stale rows. The
     datacaches opened to check the artifacts' sources are closed again.
     Making an artifact refuses while a build runs, so every record of the
-    build reads the versions the build's record names (`artifact_versions`)."""
+    build reads the versions the build's record names (`artifact_versions`;
+    the sheets phase's are recorded again after it)."""
     cache = cfgs.artifacts_cache
     try:
         rows = [r for r in cache.status() if r["configured"] and r["level"]]
     finally:
         cache.close()
+    for r in [r for r in rows if r["name"] in made_here]:
+        logger.info(f"artifact {r['name']} ({r['stale']}) is made by this build before it is read")
+    rows = [r for r in rows if r["name"] not in made_here]
     for r in rows:
         if r["level"] == "warning":
             logger.warning(f"artifact {r['name']} is stale: {r['stale']}")
@@ -290,7 +307,7 @@ class CommandHandler(BaseHandler):
             return steps
 
         refuse_while_building(cfgs, "build", args.force)
-        check_artifacts(cfgs, args.force)
+        check_artifacts(cfgs, args.force, made_by_phases(cfgs, self.phases(args)))
         self.build_prefix = prefix
         self.run_prefix = None      # a build has no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed
@@ -309,6 +326,9 @@ class CommandHandler(BaseHandler):
                 logger.info(f"running: {shlex.join(step)}")
                 entry = self.record_step(phase, step)
                 code = self.run_step(step)
+                if code == 0 and phase in PHASE_ARTIFACTS and self.run_record is not None:
+                    # the versions this phase made are the ones the build reads
+                    self.run_record.data["artifacts"] = artifact_versions(cfgs)
                 self.end_step(entry, code)
                 if code != 0:
                     self.record(status_file, f"[Error] Error in {phase}")

@@ -116,7 +116,7 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/getty.py` | `ReplacementUris` (`getty_replacement_uris`) |
 | `artifacts/languages.py` | `LanguageTypes` (`type_overrides`) |
 | `artifacts/download.py` | `Download`, the generator of a downloaded artifact; `download_problems` |
-| `artifacts/sheets.py` | the Google Sheet generator, over `process/sheets.py`'s `SheetImport` |
+| `artifacts/sheets.py` | `SheetArtifact`, the curators' spreadsheet (`google_sheets`), over `process/sheets.py`'s `SheetImport` |
 | `artifacts/differents.py` | `wikidata_differents`, over `lux build-differents` |
 
 An artifact does not need a configured source unless its record names one
@@ -817,6 +817,39 @@ companion PR.
    options: fetch through the artifact, then load. How `lux sheets --file`
    (a local xlsx or CSV directory instead of the sheet the record names)
    relates to the manifest is decided in this PR.
+
+   As built (2026-12-02): `artifacts/sheets.py` `SheetArtifact` runs
+   `SheetImport.fetch` into the temporary directory; the record must list
+   the three files. Decided: **`--file` makes the same artifact**, and the
+   manifest entry's `from` says what it was made from: `{"sheet": id}`, or
+   `{"file": path, "md5": …}` (a workbook) or `{"directory": path, "md5":
+   {tab file: md5}}` (CSVs). Made from the sheet again later, it replaces
+   them. A command passes what is only for one run to the generator as
+   `params` (`ArtifactCache.make(name, params=…)`), and a generator's
+   `made_from` goes into the entry (`set(made_from=…)`), for any artifact.
+   * A tab the spreadsheet lacks, or a pairs tab with no rows, keeps the
+     artifact's previous file (`data_dir`'s on the first make; empty when
+     there is none), as `fetch` kept `data_dir`'s before.
+   * `maxShrink` applies: a sheet or file with far fewer rows is refused;
+     `lux sheets --force` replaces it (and, as before, runs during a build).
+   * Readers: every mapper's fixes and `lux sheets`'s load go through
+     `process/sheets.sheet_file` (`Config.artifact_path`: the made files,
+     else `data_dir`'s with a warning). Once the artifact is made, a
+     `google.csv` left in `data_dir/sameAs/` or `differentFrom/` is not
+     loaded (a warning to delete it); the other CSVs there are, as before.
+   * `lux build`: never made is an error, but not for an artifact one of
+     the build's phases makes before anything reads it
+     (`build.PHASE_ARTIFACTS`: sheets makes `google_sheets`), and the
+     build's record takes the artifact versions again after that phase.
+   * The sheet's id is a machine setting, `LUX_GOOGLE_SHEET_ID` in the
+     `.env` (`Config.google_sheet_id`), not the record's `sheet` as planned:
+     pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
+     without it, with a warning to move it.
+   * No `google_sheets` record means no sheet (Rob, 2026-12-02): nothing is
+     fetched, `--file` refuses, no sheet file is read (no fixes; a
+     `google.csv` in `data_dir` is not loaded), and the other CSVs still
+     load. A new installation without the sheet, or access to it, never
+     tries to read one.
 5. **`wikidata_differents`.** `lux build-differents` writes
    `differentFrom/wikidata.csv` through `ArtifactCache.set` when its
    merge finishes; the record has `"sources": ["wikidata"]` (so it is an

@@ -6,6 +6,7 @@ import ujson as json
 from cromulent import model, vocab
 from lxml import etree
 
+from lux_pipeline.process.sheets import sheet_file
 from lux_pipeline.process.utils import judgments
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from lux_pipeline.process.utils.xpath_ops import process_operation
@@ -137,8 +138,9 @@ class Mapper(object):
 
         idmap_has_data = len(idmap)
         self.xpath_fixes = {}
-        fn = os.path.join(self.configs.data_dir, f"xpath_fixes.json")
-        if os.path.exists(fn):
+        # the google_sheets artifact's Fixes tab (data_dir's before it is made)
+        fn = sheet_file(self.configs, "fixes")
+        if fn and os.path.exists(fn):
             eg = etree.XML("<record/>")
             with open(fn) as fh:
                 data = json.load(fh)

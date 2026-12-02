@@ -59,11 +59,16 @@ class ArtifactGenerator:
     # the default for a record with no "sources" of its own
     needs_sources = ()
 
-    def __init__(self, config, cfgs, progress=null_progress, sources=None, members=None):
+    def __init__(self, config, cfgs, progress=null_progress, sources=None, members=None,
+                 params=None):
         self.config = config
         self.configs = cfgs
         self.progress = progress
         self.name = config.get("name")
+        # what the command making it adds for this run only, not configuration
+        # (``lux sheets --file``); the generator says in `made_from` what it
+        # made the artifact from, for the manifest entry
+        self.params = params or {}
         # {name: source configuration} of the record's sources, checked to be
         # configured and loaded (ArtifactCache.generator); nothing opened
         self.sources = sources or {}
