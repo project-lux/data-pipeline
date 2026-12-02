@@ -2,9 +2,9 @@
 
 Status: the framework, `getty_replacement_uris`, `type_overrides` and
 item 3 (downloads, linked sources, warning and error levels, decided on
-2026-12-01) of "The first artifacts" are implemented; items 4 and 5 are
-planned, and items 6 to 11 ("Applied changes: judgments, edits, rules and
-pairs", decided 2026-12-02).
+2026-12-01) of "The first artifacts" are implemented, and item 6
+(`APPEND`); items 4 and 5 are planned, and items 7 to 11 ("Applied
+changes: judgments, edits, rules and pairs", decided 2026-12-02).
 
 ## Why
 
@@ -828,6 +828,19 @@ companion PR.
 6. **`APPEND`** in `process/utils/xpath_ops.py`, as "Record edits"
    defines it, with tests; the sheet's Fixes tab can use it at once.
    Independent of the rest.
+
+   As built (2026-12-02): `split_last_step` takes the last top-level step
+   (a `/` inside a predicate or quotes does not count) and refuses one that
+   is not a plain property name, or a `//` path. Rules for each node the
+   rest of the path selects:
+   * a missing property is created as a list;
+   * an equal value already in the list is not added again;
+   * a property holding a single value (`born`, `_label`) is left alone,
+     with a warning to use `UPDATE`;
+   * each node gets its own copy of the argument.
+
+   `tests/test_xpath_ops.py` also covers `DELETE` and `UPDATE`, which had
+   no tests.
 7. **The stores' framework, and `record_fixes`.** The `artifacts` record
    key and its checks; the compile interface on `ArtifactGenerator`;
    `artifacts/stores.py`; the `record_fixes` LMDB with its `uri:` keys
