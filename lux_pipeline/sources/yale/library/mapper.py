@@ -74,13 +74,6 @@ class YulMapper(Mapper):
         self.ycbaobjs = ycbaobjs
         self.ycbaexhs = ycbaexhs
 
-        fn = os.path.join(data_dir, "lib_okay_parts.json")
-        okay = {}       # without the file (a fresh machine) nothing is an okay part
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                okay = json.load(fh)
-        self.okay_place_parts = okay
-
         fn = os.path.join(data_dir, "parenthetical_places.json")
         if os.path.exists(fn):
             with open(fn) as fh:
