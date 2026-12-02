@@ -16,7 +16,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import initialize, testinstall
 from lux_pipeline.config import Config
 
-PIPELINE_CONFIGS = ROOT.parent / "pipeline-configs" / "configs"
+PIPELINE_CONFIGS = ROOT.parent / "pipeline-configs"
 
 
 from lux_pipeline.cli import _services
@@ -203,12 +203,12 @@ def test_existing_database_is_adopted_and_no_create_db_never_asks(tmp_path, monk
 
 def test_create_db_in_a_checkout_edits_the_sub_store_map_record(tmp_path, monkeypatch, capsys, db_setup):
     src = fake_checkout(tmp_path / "checkout")
-    cc = src / "configs" / "system" / "config_cache"
+    cc = src / "system" / "config_cache"
     json.dump({"name": "cache", "type": "default", "host": "", "port": 5432, "user": "", "password": "", "dbname": ""},
               open(cc / "default_cache.json", "w"))
-    json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/configs/subs",
+    json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/subs",
                "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"}, open(cc / "maps.json", "w"))
-    mc = src / "configs" / "subs" / "maps_cache"
+    mc = src / "subs" / "maps_cache"
     mc.mkdir()
     json.dump({"name": "idmap", "type": "map", "storeClass": "storage.idmap.redis.IdMap", "db": 0}, open(mc / "map_idmap.json", "w"))
     root = tmp_path / "inst"
@@ -217,7 +217,7 @@ def test_create_db_in_a_checkout_edits_the_sub_store_map_record(tmp_path, monkey
     # the database is named in the installation's .env; the checkout stays as git has it
     assert json.load(open(bp / "config_cache" / "default_cache.json"))["dbname"] == ""
     assert "LUX_PG_DBNAME=lux" in (root / ".env").read_text().splitlines()
-    installed_map = root / "pipeline-configs" / "configs" / "subs" / "maps_cache" / "map_idmap.json"
+    installed_map = root / "pipeline-configs" / "subs" / "maps_cache" / "map_idmap.json"
     assert json.load(open(installed_map))["storeClass"] == "storage.idmap.postgres.IdMap"
     assert json.load(open(mc / "map_idmap.json"))["storeClass"].endswith("redis.IdMap")   # the source untouched
     assert (root / "files" / "idmap_update_token.txt").exists()
@@ -307,10 +307,10 @@ def test_moving_maps_in_a_checkout(tmp_path, capsys):
     their Postgres stores, record_refs (a MultiMap) is removed, and the
     edits are in the installed copy, never the source."""
     src = fake_checkout(tmp_path / "checkout")
-    cc = src / "configs" / "system" / "config_cache"
-    json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/configs/subs",
+    cc = src / "system" / "config_cache"
+    json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/subs",
                "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"}, open(cc / "maps.json", "w"))
-    mc = src / "configs" / "subs" / "maps_cache"
+    mc = src / "subs" / "maps_cache"
     mc.mkdir()
     records = {"map_networkmap.json": {"name": "networkmap", "storeClass": "storage.idmap.redis.NetworkOperationMap", "db": 2},
                "map_recrefs.json": {"name": "record_refs", "storeClass": "storage.idmap.redis.MultiMap", "db": 8},
@@ -321,7 +321,7 @@ def test_moving_maps_in_a_checkout(tmp_path, capsys):
     root = tmp_path / "inst"
     init([str(root), "--configs", str(src), "--no-redis"])
     out = capsys.readouterr().out
-    installed = root / "pipeline-configs" / "configs" / "subs" / "maps_cache"
+    installed = root / "pipeline-configs" / "subs" / "maps_cache"
     assert json.load(open(installed / "map_networkmap.json"))["storeClass"] == "storage.idmap.postgres.NetworkOperationMap"
     assert json.load(open(installed / "map_allrefs.json")) == {
         "type": "map", "name": "all_refs", "storeClass": "storage.idmap.postgres.ReferenceMap"}
@@ -449,25 +449,31 @@ def test_default_directory_is_the_current_one(tmp_path, monkeypatch):
     assert (tmp_path / "config_cache" / "base.json").exists()
 
 
+def configs(checkout, old_layout=False):
+    """Where a checkout's system/ and subs/ are."""
+    return checkout / "configs" if old_layout else checkout
+
+
 OLD_SYSTEM_DIRS = {"base_dir": "path-to-where-files-should-live", "data_dir": "files",
                    "dumps_dir": "input", "exports_dir": "output", "indexes_dir": "indexes",
                    "log_dir": "logs", "temp_dir": "temp", "tests_dir": "tests"}
 
 
-def fake_checkout(where, dirs=False):
+def fake_checkout(where, dirs=False, old_layout=False):
     """A pipeline-configs-shaped tree: system/config_cache with a system
     record (no directories: they are each machine's .env; `dirs` for the
     shape before 2026-12) and a sub-config store pointing at
-    subs/sources_cache."""
-    cc = where / "configs" / "system" / "config_cache"
+    subs/sources_cache; `old_layout` puts both under configs/, as the
+    repository had them before 2026-12-02."""
+    cc = configs(where, old_layout) / "system" / "config_cache"
     cc.mkdir(parents=True)
     json.dump({"type": "system", **(OLD_SYSTEM_DIRS if dirs else {}), "ok_record_types": {},
                "parent_record_types": {}, "path_types": {}, "idmap_name": "idmap"},
               open(cc / "system.json", "w"))
-    json.dump({"name": "sources", "type": "config", "base_dir": "pipeline-configs/configs/subs",
+    json.dump({"name": "sources", "type": "config", "base_dir": "pipeline-configs/subs",
                "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"},
               open(cc / "sources.json", "w"))
-    sc = where / "configs" / "subs" / "sources_cache"
+    sc = configs(where, old_layout) / "subs" / "sources_cache"
     sc.mkdir(parents=True)
     json.dump({"name": "aat", "type": "external", "namespace": "http://vocab.getty.edu/aat/",
                "matches": ["vocab.getty.edu/aat/"]}, open(sc / "aat.json", "w"))
@@ -478,7 +484,7 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     src = fake_checkout(tmp_path / "checkout")
     root = tmp_path / "inst"
     bp = init([str(root), "--configs", str(src)])
-    assert bp == root / "pipeline-configs" / "configs" / "system"
+    assert bp == root / "pipeline-configs" / "system"
     # the machine's settings are its .env's; the checkout's system record is not edited
     system = json.load(open(bp / "config_cache" / "system.json"))
     assert "base_dir" not in system
@@ -490,7 +496,7 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
         f"{line}\n" for line in [f"LUX_BASEPATH={bp}", f"LUX_BASE_DIR={root}",
                                   *(f"{k}={v}" for k, v in initialize.ENV_LAYOUT.items())])
     # the source checkout is untouched
-    assert json.load(open(src / "configs" / "system" / "config_cache" / "sources.json"))["base_dir"] == "pipeline-configs/configs/subs"
+    assert json.load(open(src / "system" / "config_cache" / "sources.json"))["base_dir"] == "pipeline-configs/subs"
     # and it loads, sub-store included (item 35)
     cfgs = Config(basepath=str(bp))
     assert "aat" in cfgs.external and cfgs.base_dir == str(root)
@@ -503,17 +509,58 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     assert json.load(open(bp / "config_cache" / "system.json"))["max_workers"] == 3
 
 
-def test_configs_accepts_the_configs_dir_itself_and_rejects_other_dirs(tmp_path):
-    src = fake_checkout(tmp_path / "checkout")
+def test_a_checkout_in_the_old_layout_installs_and_its_configs_dir_too(tmp_path):
+    """Before 2026-12-02 pipeline-configs had system/ and subs/ under
+    configs/: such a checkout, or its configs/ itself, still installs."""
+    src = fake_checkout(tmp_path / "checkout", old_layout=True)
+    root = tmp_path / "old"
+    bp = init([str(root), "--configs", str(src)])
+    assert bp == root / "pipeline-configs" / "configs" / "system"
+    assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
+    assert "aat" in Config(basepath=str(bp)).external
+    assert init([str(root)]) == bp
     bp = init([str(tmp_path / "a"), "--configs", str(src / "configs")])
-    assert (bp / "config_cache" / "system.json").exists()
+    assert bp == tmp_path / "a" / "pipeline-configs" / "system"
+
+
+def test_the_copy_leaves_out_the_repositorys_history(tmp_path):
+    src = fake_checkout(tmp_path / "checkout")
+    (src / ".git").mkdir()
+    (src / "README.md").write_text("x")
+    root = tmp_path / "inst"
+    init([str(root), "--configs", str(src)])
+    assert (root / "pipeline-configs" / "README.md").exists()
+    assert not (root / "pipeline-configs" / ".git").exists()
+
+
+def test_a_pull_past_the_layout_change_is_followed_by_a_rerun(tmp_path, capsys):
+    """A clone made with configs/, then git pull: system/ moves up a level
+    and .env names a directory that is gone; a rerun points it at the new
+    one and keeps the machine settings."""
+    src = fake_checkout(tmp_path / "checkout", old_layout=True)
+    root = tmp_path / "inst"
+    old_bp = init([str(root), "--configs", str(src)])
+    checkout = root / "pipeline-configs"
+    for d in ("system", "subs"):
+        (checkout / "configs" / d).rename(checkout / d)
+    (checkout / "configs").rmdir()
+    capsys.readouterr()
+    bp = init([str(root)])
+    assert bp == checkout / "system" and bp != old_bp
+    env = (root / ".env").read_text().splitlines()
+    assert env[0] == f"LUX_BASEPATH={bp}" and f"LUX_BASE_DIR={root}" in env
+    assert ".env: rewritten" in capsys.readouterr().out
+    assert "aat" in Config(basepath=str(bp)).external
+
+
+def test_configs_rejects_other_dirs(tmp_path):
     with pytest.raises(ValueError, match="not a pipeline-configs checkout"):
         init([str(tmp_path / "b"), "--configs", str(tmp_path)])
     # a checkout already at <root>/pipeline-configs is used in place
     root = tmp_path / "c"
     fake_checkout(root / "pipeline-configs")
     bp = init([str(root), "--configs", str(root / "pipeline-configs")])
-    assert bp == root / "pipeline-configs" / "configs" / "system"
+    assert bp == root / "pipeline-configs" / "system"
     assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
 
 
@@ -529,7 +576,7 @@ def test_clone_runs_git_and_wires_the_result(tmp_path, monkeypatch):
     root = tmp_path / "inst"
     bp = init([str(root), "--clone"])
     assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
-    assert bp == root / "pipeline-configs" / "configs" / "system"
+    assert bp == root / "pipeline-configs" / "system"
     assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
     # a rerun does not clone again
     assert init([str(root), "--clone"]) == bp
@@ -558,7 +605,7 @@ def test_a_new_installation_clones_pipeline_configs(tmp_path, monkeypatch, capsy
     root = tmp_path / "inst"
     bp = init([str(root)])
     assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
-    assert bp == root / "pipeline-configs" / "configs" / "system"
+    assert bp == root / "pipeline-configs" / "system"
     assert not (root / "config_cache").exists()
     assert (root / ".env").read_text().startswith(f"LUX_BASEPATH={bp}\nLUX_BASE_DIR={root}\n")
     # a rerun keeps the checkout and does not clone again
@@ -591,7 +638,7 @@ def test_a_rerun_keeps_the_machine_settings_in_the_dotenv(tmp_path, capsys):
     init([str(root)])
     assert env.read_text() == before
     assert "machine settings kept" in capsys.readouterr().out
-    cfgs = Config(basepath=str(root / "pipeline-configs" / "configs" / "system"))
+    cfgs = Config(basepath=str(root / "pipeline-configs" / "system"))
     assert cfgs.dumps_dir == str(elsewhere) and cfgs.max_workers == 3
 
 
@@ -618,10 +665,11 @@ def test_without_git_the_error_says_how_to_go_on(tmp_path, monkeypatch):
         init([str(root)])
 
 
-@pytest.mark.skipif(not PIPELINE_CONFIGS.is_dir(), reason="pipeline-configs checkout not beside this repo")
+@pytest.mark.skipif(not (PIPELINE_CONFIGS / "system").is_dir(),
+                    reason="pipeline-configs checkout not beside this repo")
 def test_the_real_pipeline_configs_checkout_installs_and_loads(tmp_path):
     root = tmp_path / "inst"
-    bp = init([str(root), "--configs", str(PIPELINE_CONFIGS.parent)])
+    bp = init([str(root), "--configs", str(PIPELINE_CONFIGS)])
     cfgs = Config(basepath=str(bp))
     assert {"ror", "wikidata", "aat"} <= set(cfgs.external) and "ycba" in cfgs.internal
     assert cfgs.base_dir == str(root) and (root / "input").is_dir()

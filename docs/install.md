@@ -82,12 +82,21 @@ lux initialize ~/lux/data --samples                        # the samples in docs
 ```
 
 `lux install` is the same command. A rerun keeps whichever configuration
-the directory already has. The clone
-is a git checkout: `git status` in it shows what `lux initialize` changed
-(the maps, if you chose not to use Redis; this machine's directories and
-database are in its `.env`, not the checkout), and `git pull` picks up later configuration changes (if it refuses because
+the directory already has. `LUX_BASEPATH` is the checkout's `system/`
+directory (`~/lux/data/pipeline-configs/system`); its sub-config stores
+are in `subs/`. The clone is a git checkout: `git status` in it shows what
+`lux initialize` changed (the maps, if you chose not to use Redis; this
+machine's directories and database are in its `.env`, not the checkout),
+and `git pull` picks up later configuration changes (if it refuses because
 a file it changes has those local edits: `git stash`, `git pull`,
 `git stash pop`).
+
+Until 2026-12-02 pipeline-configs had both under a `configs/` directory,
+so an older installation's `.env` names `.../pipeline-configs/configs/system`.
+After a `git pull` past that change, run `lux initialize` in the
+installation again: it points `LUX_BASEPATH` at the new place and keeps
+the rest of the `.env`. A `~/.lux/.env` or `~/.lux/<name>.env` naming the
+old place needs the same edit by hand.
 
 When map records keep maps in Redis you are asked whether to keep using
 it; no (or `--no-redis`) switches `networkmap` to
@@ -118,7 +127,7 @@ less clean-up; copy them from a backup of an existing installation.
 
 Files a generator can make are artifacts (docs/artifacts.md), configured
 as `"type": "artifact"` records (pipeline-configs has them in
-`configs/subs/artifacts_cache/`). Make them all, then list them to see
+`subs/artifacts_cache/`). Make them all, then list them to see
 their age and whether any is stale:
 
 ```

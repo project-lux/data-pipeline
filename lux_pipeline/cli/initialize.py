@@ -21,11 +21,15 @@ configuration the directory already has.
 With the shipped samples, ``<dir>/config_cache/`` holds a copy of every
 sample record (missing ones are added on a rerun), ``base_dir`` is set
 to ``<dir>``, and ``.env`` points ``LUX_BASEPATH`` at ``<dir>``. With a
-pipeline-configs checkout, its ``configs/`` tree is copied (or cloned) to
+pipeline-configs checkout, it is copied (less ``.git``) or cloned to
 ``<dir>/pipeline-configs/`` the first time and reused after, each
 sub-config store's relative ``base_dir`` becomes ``../subs`` (what item 35
 resolves against the configuration directory), and ``.env`` points at
-``<dir>/pipeline-configs/configs/system``. The checkout's records stay as
+``<dir>/pipeline-configs/system`` (``.../configs/system`` for a checkout
+from before 2026-12-02, which had a ``configs/`` level: `configs_dir`;
+after a ``git pull`` past that change, a rerun points ``.env`` at the new
+place, as it does for any ``LUX_BASEPATH`` with no ``config_cache``).
+The checkout's records stay as
 they are: this machine's settings go in the ``.env`` (env.template),
 ``LUX_BASE_DIR=<dir>`` and each directory of `ENV_LAYOUT` the system
 record does not set, then (with the database) ``LUX_PG_DBNAME`` and
@@ -106,6 +110,18 @@ ENV_LAYOUT = {
     "LUX_BACKUP_DIR": "backups",
 }
 MACHINE_VARS = {**ENV_SETTINGS, **ENV_POSTGRES}
+
+
+def configs_dir(checkout):
+    """The directory of a pipeline-configs checkout holding
+    ``system/config_cache`` and ``subs``: the checkout itself (its layout
+    since 2026-12-02), else its ``configs/`` (the layout before), else
+    None."""
+    checkout = Path(checkout)
+    for d in (checkout, checkout / "configs"):
+        if (d / "system" / "config_cache").is_dir():
+            return d
+    return None
 
 
 def read_json(path):
@@ -498,7 +514,7 @@ class CommandHandler(BaseHandler):
         ap.add_argument("directory", nargs="?", default=".",
                         help="Where the installation lives (default: the current directory)")
         ap.add_argument("--configs", metavar="PATH",
-                        help="A pipeline-configs checkout (or any directory with configs/system/config_cache) "
+                        help="A pipeline-configs checkout (or any directory with system/config_cache) "
                              "to install from instead of cloning one")
         ap.add_argument("--clone", nargs="?", const=PIPELINE_CONFIGS_URL, metavar="URL",
                         help=f"git clone a configuration repository into the directory (default "
@@ -550,25 +566,28 @@ class CommandHandler(BaseHandler):
     # --- a pipeline-configs checkout -------------------------------------------
 
     def checkout_configs(self, root):
-        """The installed checkout's ``configs`` directory, or None."""
-        configs = root / "pipeline-configs" / "configs"
-        return configs if (configs / "system" / "config_cache").is_dir() else None
+        """The installed checkout's configuration directory (the one with
+        ``system/config_cache`` and ``subs``, `configs_dir`), or None."""
+        return configs_dir(root / "pipeline-configs")
 
     def install_checkout(self, root, source, out=print):
         source = Path(source).resolve()
-        configs = source / "configs" if (source / "configs").is_dir() else source
-        if not (configs / "system" / "config_cache").is_dir():
-            raise ValueError(f"{source} has no configs/system/config_cache; not a pipeline-configs checkout")
+        configs = configs_dir(source)
+        if configs is None:
+            raise ValueError(f"{source} has no system/config_cache (nor configs/system/config_cache); "
+                             f"not a pipeline-configs checkout")
         installed = self.checkout_configs(root)
+        target = root / "pipeline-configs"
         if installed is not None:
-            out(f"  configuration: {installed.parent} exists, kept (not re-copied from {source})")
-        elif configs.resolve() == (root / "pipeline-configs" / "configs").resolve():
+            out(f"  configuration: {target} exists, kept (not re-copied from {source})")
+        elif source == target.resolve():
             installed = configs
-            out(f"  configuration: using the checkout at {installed.parent}")
+            out(f"  configuration: using the checkout at {target}")
         else:
-            installed = root / "pipeline-configs" / "configs"
-            shutil.copytree(configs, installed)
-            out(f"  configuration: copied {configs} to {installed}")
+            # the configuration's files, not the repository's history
+            installed = target / configs.relative_to(source)
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"))
+            out(f"  configuration: copied {source} to {target}")
         return self.wire_checkout(root, installed, out)
 
     def clone(self, root, url, out=print):
@@ -586,7 +605,9 @@ class CommandHandler(BaseHandler):
             if result.returncode != 0:
                 raise RuntimeError(f"git clone of {url} failed: "
                                    f"{result.stderr.strip() or result.stdout.strip()}{hint}")
-            installed = target / "configs"
+            installed = configs_dir(target)
+            if installed is None:
+                raise RuntimeError(f"{url} has no system/config_cache: not a pipeline-configs repository")
             out(f"  configuration: cloned {url} to {target}")
         return self.wire_checkout(root, installed, out)
 
