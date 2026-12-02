@@ -72,11 +72,10 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 ### 1.7. Reload the sameAs / differentFrom tables that changed
 
 * These live alongside the identifier map, hence the backup in step 1.5
-* Use `python ./load-csv-map2.py --same|--different <path/to/file.csv>`, where:
-	* --same loads to the sameAs table
-	* --different loads to the differentFrom table
-	* and then the filename of the CSV to load
-* These should all live in the data directory: `data/files/filename.csv`
+* Put each CSV of pairs in the data directory's `sameAs/` or `differentFrom/`
+* `lux sheets --load-only` loads every CSV in both (adding to what the
+  indexes hold); `lux sheets --load-only --clear` empties the indexes first,
+  so a pair taken out of a file is gone from the index too
 
 ### 1.8. Ready to build!
 

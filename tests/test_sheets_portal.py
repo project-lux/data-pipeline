@@ -52,6 +52,9 @@ class Loader:
     def load(self, fn, which):
         self.loaded.append((which, os.path.basename(os.path.dirname(fn))))
 
+    def clear(self, which):
+        self.loaded.append(("clear", which))
+
 
 class Memory(sheets.SheetImport):
     """The smallest format: tabs held in a dict."""
@@ -137,6 +140,39 @@ def test_load_adds_both_csvs(tmp_path):
         data(cfgs, d, "google.csv").write_text("")
     assert len(Memory(cfgs, {}).load()) == 2
     assert loader.loaded == [("equivs", "sameAs"), ("diffs", "differentFrom")]
+
+
+def test_load_reads_every_csv_in_both_directories(tmp_path):
+    """What load-csv-map2.py --all did: the sheet's CSVs and every other
+    one (Wikidata's differents, yul-wiki-recon.csv, ...), in name order."""
+    cfgs = Cfgs(tmp_path, Loader())
+    for d, names in (("sameAs", ["yul-wiki-recon.csv", "google.csv", "notes.txt"]),
+                     ("differentFrom", ["wikidata.csv", "google.csv"])):
+        data(cfgs, d).mkdir()
+        for n in names:
+            data(cfgs, d, n).write_text("")
+    loaded = Memory(cfgs, {}).load()
+    assert [os.path.relpath(p, cfgs.data_dir) for p in loaded] == [
+        "sameAs/google.csv", "sameAs/yul-wiki-recon.csv",
+        "differentFrom/google.csv", "differentFrom/wikidata.csv"]
+
+
+def test_load_clear_empties_both_indexes_first(tmp_path):
+    loader = Loader()
+    cfgs = Cfgs(tmp_path, loader)
+    data(cfgs, "sameAs").mkdir()
+    data(cfgs, "sameAs", "google.csv").write_text("")
+    Memory(cfgs, {}).load(clear=True)
+    assert loader.loaded == [("clear", "equivs"), ("clear", "diffs"), ("equivs", "sameAs")]
+
+
+def test_load_says_to_move_a_csv_left_in_data_dir(tmp_path, caplog):
+    cfgs = Cfgs(tmp_path, Loader())
+    data(cfgs, "yul-wiki-recon.csv").write_text("")
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        assert Memory(cfgs, {}).load() == []
+    assert "yul-wiki-recon.csv is no longer read where it is: move it into" in caplog.text
+    assert "no CSV in" in caplog.text
 
 
 def test_load_without_a_loader(tmp_path):
@@ -306,8 +342,8 @@ def test_sheets_command(tmp_path, monkeypatch, opts, fetched, loaded):
             calls.append("fetch")
             return {"equivs": 1, "diffs": None, "fixes": 3}
 
-        def load(self):
-            calls.append("load")
+        def load(self, clear=False):
+            calls.append("load+clear" if clear else "load")
             return []
 
     monkeypatch.setattr(sheets, "sheet_import",
@@ -316,6 +352,23 @@ def test_sheets_command(tmp_path, monkeypatch, opts, fetched, loaded):
     hdlr = sheets_cli.CommandHandler(Cfgs(tmp_path))
     hdlr.process(Namespace(command="sheets"), opts + ["--file", "x.xlsx"])
     assert calls == ["x.xlsx", "guard"] + ["fetch"] * fetched + ["load"] * loaded
+
+
+def test_sheets_command_clear(tmp_path, monkeypatch):
+    calls = []
+
+    class Recorder(Memory):
+        def load(self, clear=False):
+            calls.append(clear)
+            return []
+
+    monkeypatch.setattr(sheets, "sheet_import", lambda cfgs, path: Recorder(cfgs, {}))
+    monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: None)
+    cfgs = Cfgs(tmp_path)
+    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--load-only", "--clear"])
+    assert calls == [True]
+    with pytest.raises(SystemExit, match="--fetch-only loads nothing"):
+        sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--fetch-only", "--clear"])
 
 
 def test_sheets_command_only_options_exclusive(tmp_path):

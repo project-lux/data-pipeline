@@ -133,48 +133,58 @@ class GlobalIndexLoader(LmdbIndexLoader):
             logger.error(f"{which} is not equivs or diffs")
             return None
 
-        # Don't clear, as we'll call this multiple times
-        n = 0
+        # Adds to what the index holds, never clears: every CSV in sameAs/
+        # and differentFrom/ is loaded into the same two indexes. Each pair
+        # is stored under the URIs' canonical forms, the form a record's ids
+        # are in when the GlobalReconciler looks them up (a pair stored as
+        # written, https://www.wikidata.org/... say, never matched).
         updates = {}
         with open(filename) as csvfh:
             rdr = csv.reader(csvfh, delimiter=",")
-            x = 0
             for row in rdr:
-                if not row[0].startswith("http") or not row[1].startswith("http"):
+                if len(row) < 2 or not row[0].startswith("http") or not row[1].startswith("http"):
                     continue
                 (a, b) = row[:2]
-
-                if a.startswith("https://lux.collections.yale.edu/data/"):
-                    # Don't do this!
-                    raise ValueError(f"File {filename} has LUX URI: {a}")
-                else:
-                    a2 = self.configs.canonicalize(a)
-
-                if b.startswith("https://lux.collections.yale.edu/data/"):
-                    # Don't do this!
-                    raise ValueError(f"File {filename} has LUX URI: {b}")
-                else:
-                    b2 = self.configs.canonicalize(b)
-
+                for uri in (a, b):
+                    if uri.startswith("https://lux.collections.yale.edu/data/"):
+                        # Don't do this!
+                        raise ValueError(f"File {filename} has LUX URI: {uri}")
+                a2 = self.configs.canonicalize(a)
+                b2 = self.configs.canonicalize(b)
                 if a2 is None:
                     logger.warning(f"Got None for {a}")
                 elif b2 is None:
                     logger.warning(f"Got None for {b}")
-                else:
+                elif a2 != b2:
                     # NOTE: This doesn't have class
-                    try:
-                        if not b in updates[a]:
-                            updates[a].append(b)
-                    except:
-                        updates[a] = [b]
-                    try:
-                        if not a in updates[b]:
-                            updates[b].append(a)
-                    except:
-                        updates[b] = [a]
+                    for k, v in ((a2, b2), (b2, a2)):
+                        vals = updates.setdefault(k, [])
+                        if v not in vals:
+                            vals.append(v)
 
+        idx = eqindex if which == "equivs" else diffindex
+        if idx is None:
+            logger.warning(f"{self.name} has no {which} index configured; {filename} not loaded")
+            return 0
         if updates:
-            if which == "equivs":
-                eqindex.update(updates)
-            else:
-                diffindex.update(updates)
+            idx.update(self.merge_existing(idx, updates))
+        return len(updates)
+
+    @staticmethod
+    def merge_existing(idx, updates):
+        """`updates` with each key's values already in `idx` kept first: an
+        LMDB write replaces a key's value, so without this a URI in two CSVs
+        kept only the pairs of the file loaded last. Only the keys whose
+        value changes are returned."""
+        changed = {}
+        for key, vals in updates.items():
+            have = idx.get(key)
+            if have is None:
+                changed[key] = vals
+                continue
+            # a single-member list comes back as a bare string
+            have = [have] if isinstance(have, str) else list(have)
+            add = [v for v in vals if v not in have]
+            if add:
+                changed[key] = have + add
+        return changed

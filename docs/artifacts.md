@@ -431,8 +431,8 @@ Decided 2026-12-02. Many artifacts are not read as data but applied as
 changes: the Fixes tab of the Google Sheet edits named records,
 `type_overrides` changes the class of a record and of its equivalents,
 `getty_replacement_uris` replaces the ids references point at, and the
-other files waiting for a generator (cycle breaks, `yul-wiki-recon.csv`,
-`ils-exhs.csv`, …) do one or the other. Each has its own reader today,
+other files waiting for a generator (cycle breaks, `ils-exhs.csv`, …) do
+one or the other. Each has its own reader today,
 with its own matching rules. Instead, every such artifact compiles into
 one of two stores, each read in one place:
 
@@ -569,7 +569,7 @@ idmap's. Reconcile's walk does the same.
 | `type_overrides` | per URI, `uri:<URI>`, source `*`: `/type[.='Type']` and `/equivalent/type[.='Type']` `UPDATE` `"Language"` | per URI, `{"type": "Language", "replaces": "Type"}` |
 | `getty_replacement_uris` | | per row, `{"id": to}` |
 | `<source>_cycle_breaks.json`, once a generator makes them | `DELETE` `/part_of[id='…']` (`member_of`, `broader` by class) | |
-| `yul-wiki-recon.csv`, `ils-exhs.csv`, `ils-objs.csv`, once generated | `APPEND` to `/equivalent`, or the activity property | |
+| `ils-exhs.csv`, `ils-objs.csv`, once generated | `APPEND` to the activity property | |
 | `yuid_personname.lmdb`, if generated | by `equivalent`, not YUID, so an idmap rebuild does not lose it | |
 
 `Mapper.apply_type_overrides` and `read_type_overrides` go once
@@ -714,7 +714,7 @@ without a generator.
 | `lib_okay_parts.json` (57 KB) | YUL node to count | unknown origin: Rob |
 | `periods_by_name.json` (700 KB) | period label to YUL node | generator from the ils datacache (`needs_sources`), if that is where it came from: Rob |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA activity URIs | generator from the ycba / ils datacaches (`needs_sources`), if derivable: Rob; then compiled into `record_fixes` (`APPEND`) |
-| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a reconciliation run's output: Rob; then compiled into `record_fixes` (`APPEND` to `/equivalent`) |
+| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | same-as pairs: moved into `data_dir/sameAs/` (2026-12-02) and loaded by `lux sheets` with every other CSV there; the library mapper no longer reads it. Its origin, a reconciliation run, has no generator yet |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB), `sameAs/matches-llm.csv` (15 MB) | LLM runs | generator wrapping the run (`experiments/gemini-places.py`), `maxAgeDays: null`; or kept as data with a recorded origin: Rob |
 | `macs.nt` (DNB), `lcsh/external_links.nt` | downloaded by hand | downloaded artifacts (`input_files` with the URL), unless the DNB / LC source's own `lux download` already fetches them |

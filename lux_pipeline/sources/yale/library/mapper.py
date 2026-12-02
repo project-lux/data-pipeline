@@ -81,14 +81,6 @@ class YulMapper(Mapper):
                 okay = json.load(fh)
         self.okay_place_parts = okay
 
-        self.wiki_recon = {}
-        fn = os.path.join(data_dir, "yul-wiki-recon.csv")
-        if os.path.exists(fn):
-            with open(fn, "r") as fh:
-                reader = csv.reader(fh)
-                for row in reader:
-                    self.wiki_recon[row[0]] = row[1]
-
         fn = os.path.join(data_dir, "parenthetical_places.json")
         if os.path.exists(fn):
             with open(fn) as fh:
@@ -219,17 +211,6 @@ class YulMapper(Mapper):
 
             if new_about:
                 data["about"] = new_about
-
-        if data["id"] in self.wiki_recon:
-            equivs = data.get("equivalent", [])
-            equivs.append(
-                {
-                    "id": self.wiki_recon[data["id"]],
-                    "type": data["type"],
-                    "_label": data.get("_label", "wikidata equivalent"),
-                }
-            )
-            data["equivalent"] = equivs
 
         # modify in place
         ### 2021-12-01
