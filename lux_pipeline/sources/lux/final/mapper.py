@@ -764,6 +764,18 @@ class Cleaner(Mapper):
         if subj:
             data["subject_of"] = subj
 
+    def record_fixes_identifier(self, record):
+        """The merged record's fixes are filed under its YUID's UUID."""
+        return record.get("yuid")
+
+    def resolve_yuid(self, uri, rectype):
+        """The YUID the merged record's references use for `uri` as a
+        `rectype` (an ``UNLINK`` target), or None."""
+        try:
+            return self.idmap[self.configs.make_qua(uri, rectype)]
+        except Exception:
+            return None
+
     def transform(self, rec, rectype=None, reference=False):
         data = rec["data"]
 
@@ -901,7 +913,10 @@ class Cleaner(Mapper):
             #         data["broader"].remove(parent)
             pass
 
-        rec = self.process_xpath_fixes(rec)
+        # the record fixes for merged (and *), by the YUID or an equivalent
+        rec = self.apply_record_fixes(rec)
+        if rec is None:
+            return None
 
         data["@context"] = "https://linked.art/ns/v1/linked-art.json"
         return rec

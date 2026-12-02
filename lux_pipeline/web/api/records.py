@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from lux_pipeline import records
 from lux_pipeline.cli.show import SAMPLE_CACHES
+from lux_pipeline.process.utils import record_fixes
 from lux_pipeline.web.security import from_this_server
 
 router = APIRouter(prefix="/api/records", tags=["records"])
@@ -95,7 +96,10 @@ def journey_data(state, q, source=None, mapped=False):
             info["size"] = len(json.dumps(row.get("data"), default=str))
         stages[stage] = info
     remember(state, q, source, ref)
-    return jsonable({"ref": j["ref"], "notes": j["notes"], "stages": stages, "mapped": mapped})
+    fixes = {name: [dict(r, text=record_fixes.describe(r)) for r in rows]
+             for name, rows in (j.get("fixes") or {}).items()}
+    return jsonable({"ref": j["ref"], "notes": j["notes"], "stages": stages, "mapped": mapped,
+                     "fixes": fixes})
 
 
 def remember(state, q, source, ref):
