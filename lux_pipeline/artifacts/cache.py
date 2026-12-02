@@ -486,17 +486,24 @@ class ArtifactCache:
                 return (WARNING, f"{', '.join(newer)} loaded since it was made")
         return None
 
-    def member_versions(self, name):
-        """``{member: {"generated_at", "md5"}}`` of store `name`'s members as
-        the manifest has them now: what the store's entry keeps of the
-        members it was compiled from."""
+    def versions(self, names=None):
+        """``{name: {"generated_at", "md5"}}`` of artifacts `names` (default:
+        every configured one made) as the manifest has them now: which
+        version of each a store was compiled from, or a build read."""
         entries = self.entries()
+        if names is None:
+            names = [n for n in sorted(self.records) if n in entries]
         out = {}
-        for m in self.members(name):
-            e = entries.get(m) or {}
-            out[m] = {"generated_at": e.get("generated_at"),
+        for n in names:
+            e = entries.get(n) or {}
+            out[n] = {"generated_at": e.get("generated_at"),
                       "md5": [f.get("md5") for f in e.get("files", [])]}
         return out
+
+    def member_versions(self, name):
+        """`versions` of store `name`'s members: what the store's entry keeps
+        of the members it was compiled from."""
+        return self.versions(self.members(name))
 
     def members_changed(self, name, entry):
         """The members of store `name` whose files changed since the store

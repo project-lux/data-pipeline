@@ -1,6 +1,5 @@
 import logging
 from lux_pipeline.process.base.fetcher import Fetcher
-from lux_pipeline.process.reference_manager import load_redirects
 import requests
 import ujson as json
 import os
@@ -14,11 +13,8 @@ logger = logging.getLogger("lux_pipeline")
 class GettyFetcher(Fetcher):
     def __init__(self, config):
         Fetcher.__init__(self, config)
-        # "aat/<old>" -> "aat/<new>", from the reference manager's file (it
-        # warns when the file is missing; every Getty source would repeat it)
-        self.redirects = {}
-        for f, t in load_redirects(config["all_configs"], warn=False).items():
-            self.redirects[f.replace("http://vocab.getty.edu/", "")] = t.replace("http://vocab.getty.edu/", "")
+        # references to a replaced id name its replacement since they were
+        # mapped (entity judgments), so a replaced id is not asked for here
 
         fn = os.path.join(config["all_configs"].data_dir, "unidentified_people_ulan.csv")
         self.bad_ulan_people = {}
@@ -44,10 +40,6 @@ class GettyFetcher(Fetcher):
         if not identifier.isnumeric():
             logger.warning(f"Getty fetcher got bad identifier: {identifier}")
             return None
-
-        f = f"{self.name}/{identifier}"
-        if f in self.redirects:
-            identifier = self.redirects[f].split("/")[1]
 
         result = Fetcher.fetch(self, identifier)
 

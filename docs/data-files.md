@@ -23,7 +23,7 @@ differently with no warning.
 
 | File (in `data_dir`) | Read at | Origin |
 |---|---|---|
-| `type_overrides.json` (now `artifacts_dir/`) | `process/base/mapper.py` `read_type_overrides` (every mapper; applied in `post_mapping` by `apply_type_overrides`) | **Generated** by `lux artifact --type type_overrides` (`artifacts/languages.py`, from Wikidata's and Getty's SPARQL endpoints); read from `data_dir` until the artifact is made. Before 2026-11 pre-built outside, a 2022 snapshot with no writer |
+| `type_overrides.json` (now `artifacts_dir/`) | compiled into `artifacts_dir/entity_judgments.lmdb`, which every mapper applies (`Mapper.apply_judgments`, docs/artifacts.md item 8) | **Generated** by `lux artifact --type type_overrides` (`artifacts/languages.py`, from Wikidata's and Getty's SPARQL endpoints). Before 2026-11 pre-built outside, a 2022 snapshot with no writer; no longer read from `data_dir` |
 | `xpath_fixes.json` | `process/base/mapper.py:144` (every mapper) | **Generated** by `lux sheets` (`process/sheets.py:168`) from the "Fixes" tab of the Google Sheet. The sheet itself is curated by hand. |
 | `<source>_cycle_breaks.json` for aat, bne, bnf, dnb, geonames, lcnaf, lcsh, tgn, wikidata, wof (the source's `cycleBreakPath`, which `path_types` resolves under `data_dir`) | `process/base/mapper.py:121` | **Pre-built outside**: no writer |
 | `metatypes.json` | `sources/lux/final/mapper.py:32` (merge); checked by `process/tasks/merge_task.py:119` | **Generated** by `lux metatypes` and reconcile's final step (`process/reference_manager.py:143`) |
@@ -56,7 +56,7 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
 | File | Read at | Origin |
 |---|---|---|
 | `data_dir/idmap_update_token.txt` | `process/phases/reconcile.py:135`, `process/phases/merge.py:43`, every idmap (`storage/idmap/postgres.py:260` and others) | **Generated** by `lux new-token` and `lux initialize` |
-| `artifacts_dir/getty_replacement_uris.json` (before artifacts, `data_dir/`): the replaced AAT, ULAN and TGN ids | `process/reference_manager.py` `load_redirects`, called by the reference manager (reconcile) and the Getty fetcher (`sources/getty/fetcher.py`) | **Generated** by `lux artifact --type getty_replacement_uris` (`artifacts/getty.py`, docs/artifacts.md), into `artifacts_dir`; read from `data_dir` until the artifact is made. Called `replacements.json` (reference manager) and `getty_replacements.json` (fetcher) before 2026-11; an old name is still read, with a warning to rename it. |
+| `artifacts_dir/getty_replacement_uris.json` (before artifacts, `data_dir/`): the replaced AAT, ULAN and TGN ids | compiled into `artifacts_dir/entity_judgments.lmdb`, which every mapper applies (`Mapper.apply_judgments`); until 2026-12 read by the reference manager, the Getty fetcher and the reidentifier | **Generated** by `lux artifact --type getty_replacement_uris` (`artifacts/getty.py`, docs/artifacts.md), into `artifacts_dir`. Called `replacements.json` (reference manager) and `getty_replacements.json` (fetcher) before 2026-11; neither name, nor `data_dir`, is read any more. |
 | `data_dir/schema/*.json` | `process/validator.py:48` | **Fetched** by `lux initialize` (`cli/initialize.py:369`) from the Linked Art site |
 | `data_dir/pending_deletes.jsonl` | `process/update_manager.py:20` | **Generated** by the harvesters (`process/base/harvester.py`) |
 | `data_dir/google_sheet_id.txt`, `token.json`, `credentials.json` | `process/sheets.py:218, 236` | **Pre-built outside**: the sheet's id and the Google API credentials |
@@ -86,10 +86,11 @@ Fixed since the audit: the Getty replaced-ids file was in two copies
 `getty_replacement_uris.json`, read by both. It is now the first artifact
 (docs/artifacts.md): `lux artifact --type getty_replacement_uris` makes it,
 with a manifest entry saying when and from what, and `lux testinstall`
-reports it when stale.
+reports it when stale. Since 2026-12 it is a member of the entity judgments
+store, which the mappers apply.
 
 Two cheap improvements would close most of that gap:
 
-* warn when an expected data file is missing, as `getty_replacement_uris.json`
-  already does;
+* warn when an expected data file is missing, as a missing entity judgments
+  store does;
 * have `lux testinstall` list which of these files are present.

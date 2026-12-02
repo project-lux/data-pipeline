@@ -6,6 +6,7 @@ import ujson as json
 from cromulent import model, vocab
 from lxml import etree
 
+from lux_pipeline.process.utils import judgments
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from lux_pipeline.process.utils.xpath_ops import process_operation
 
@@ -16,39 +17,6 @@ model.ExternalResource._write_override = None
 mebInfo = model.PropInfo("members_exemplified_by", "la:members_exemplified_by", model.CRMEntity, "", None, 1, 1)
 model.Set._all_properties["members_exemplified_by"] = mebInfo
 model.Group._all_properties["members_exemplified_by"] = mebInfo
-
-
-# The type_overrides artifact (lux artifact --type type_overrides;
-# lux_pipeline/artifacts/languages.py): {uri: class}, the identifiers of
-# languages, applied by Mapper.apply_type_overrides as a record is mapped.
-# Read from <data_dir>/type_overrides.json until the artifact is made.
-TYPE_OVERRIDES_ARTIFACT = "type_overrides"
-TYPE_OVERRIDES_FILE = "type_overrides.json"
-# {path: (mtime, overrides)}: every mapper in a process shares one copy
-_type_overrides = {}
-
-
-def read_type_overrides(configs):
-    """``{uri: class}`` from the ``type_overrides`` artifact; ``{}`` when
-    there is none. A configuration without `artifact_path` (a test's stub)
-    reads ``<data_dir>/type_overrides.json``, as before artifacts. Read
-    once per process (again when the file changes) and shared by every
-    mapper, which only reads it."""
-    finder = getattr(configs, "artifact_path", None)
-    if callable(finder):
-        fn = finder(TYPE_OVERRIDES_ARTIFACT, TYPE_OVERRIDES_FILE)
-    else:
-        fn = os.path.join(configs.data_dir, TYPE_OVERRIDES_FILE)
-    if not isinstance(fn, str) or not os.path.exists(fn):
-        return {}
-    mtime = os.path.getmtime(fn)
-    hit = _type_overrides.get(fn)
-    if hit is not None and hit[0] == mtime:
-        return hit[1]
-    with open(fn) as fh:
-        overrides = json.load(fh)
-    _type_overrides[fn] = (mtime, overrides)
-    return overrides
 
 
 class Mapper(object):
@@ -158,7 +126,6 @@ class Mapper(object):
         self.config = config
         self.configs = config["all_configs"]
         idmap = self.configs.get_idmap()
-        self.type_overrides = read_type_overrides(self.configs)
 
         # Mapping might need preferred URI for source
         self.namespace = config["namespace"]
@@ -477,41 +444,51 @@ class Mapper(object):
         record = self.trash_different_from(record)
         if record is None and self.debug:
             logger.error(f"trash_different killed record")
-        record = self.apply_type_overrides(record)
+        # after trash_different_from: an equivalent known to be something
+        # else gives the record no class
+        record = self.apply_judgments(record)
+        if record is None:
+            return None
         record = self.process_xpath_fixes(record)
         if record is None:
             logger.error(f"xpath_fixes trashed the record :(")
         return record
 
-    def apply_type_overrides(self, record):
-        """Give a ``Type`` record the class `type_overrides` has for its own
-        URI or one of its equivalents (a language, today), and its
-        equivalents typed ``Type`` the same class. Part of `post_mapping`,
-        so the record is stored, reconciled and merged as that class: an
-        LCSH heading such as "French language" (a madsrdf:Topic) by its own
-        id or the Wikidata item LC links it to, an internal record by an
-        equivalent. After `fix_links` (the equivalents' URIs canonical) and
-        `trash_different_from`, before the xpath fixes, which still win."""
-        if not record or not self.type_overrides:
+    def apply_judgments(self, record):
+        """Apply the entity judgments (docs/artifacts.md) to the record:
+        after `fix_links`, so its ids are canonical, and
+        `trash_different_from`; before the record fixes, which still win.
+        None when the record is dropped: its own URI is replaced by
+        another, or judged to be nothing. Reads the store's entries for the record's ids in one
+        transaction (`judgments.record_ids`); a record none of whose ids is
+        judged is not changed."""
+        if not record:
             return record
         data = record.get("data")
-        if not isinstance(data, dict) or data.get("type") != "Type":
+        if not isinstance(data, dict):
             return record
-        equivs = data.get("equivalent", [])
-        for uri in [data.get("id")] + [eq.get("id") for eq in equivs]:
-            cls = self.type_overrides.get(uri) if uri else None
-            if cls and cls != "Type":
-                data["type"] = cls
-                for eq in equivs:
-                    if eq.get("type") == "Type":
-                        eq["type"] = cls
-                break
+        store = judgments.judgment_store(self.configs)
+        if store is None:
+            return record
+        found = store.get_many(judgments.record_ids(data))
+        if not found:
+            return record
+        changed = judgments.apply(data, found)
+        if changed is None:
+            j = found.get(data.get("id"))
+            logger.debug(f"{self.name}: {data.get('id')} dropped: "
+                         + (f"replaced by {j['id']}" if j.get("id") else "judged to be nothing")
+                         + f" ({', '.join(o.get('artifact', '?') for o in j.get('origin', []))})")
+            return None
+        if changed["record_class"]:
+            logger.debug(f"{self.name}: {data.get('id')} retyped "
+                         f"{changed['record_class'][0]} to {changed['record_class'][1]}")
         return record
 
     def post_reconcile(self, record):
         """A hook after a record is reconciled. Nothing stores what it
         changes, so it changes nothing: the type overrides it used to apply
-        are applied as the record is mapped (`apply_type_overrides`)."""
+        are applied as the record is mapped (`apply_judgments`)."""
         return None
 
     def transform(self, record, rectype, reference=False):

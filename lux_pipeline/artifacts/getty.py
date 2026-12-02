@@ -2,13 +2,11 @@
 
 `ReplacementUris` makes ``getty_replacement_uris.json``: every AAT, ULAN and
 TGN id Getty has replaced, with its replacement, as Getty's SPARQL endpoint
-returns it (a SPARQL JSON result, ``from`` and ``to``). The reference
-manager records a reference to a replaced id under its replacement, and the
-Getty fetcher fetches the replacement instead
-(`lux_pipeline.process.reference_manager.load_redirects`).
-
-As a member of the entity judgments store each replaced id is the judgment
-``{"id": replacement}`` (`ReplacementUris.judgments`).
+returns it (a SPARQL JSON result, ``from`` and ``to``). Nothing reads it
+directly: as a member of the entity judgments store each replaced id is the
+judgment ``{"id": replacement}`` (`ReplacementUris.judgments`), and every
+reference to it names the replacement from the moment it is mapped
+(`Mapper.apply_judgments`).
 """
 
 import json

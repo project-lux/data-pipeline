@@ -375,20 +375,19 @@ that), so a reader needs no knowledge of the record. With:
   `data_dir` (`type_overrides.json`, `getty_replacement_uris.json`, …), with
   a warning, so nothing breaks before pipeline-configs is updated;
 * `None` when the file exists in neither place; readers keep their current
-  behaviour for a missing file (skip, or warn as `load_redirects` does).
+  behaviour for a missing file (skip, or warn).
 
 While artifacts are still being brought in, `LUX_ARTIFACT_WARNINGS=0` (or
 `false` / `no` / `off`, in the environment or `.env`) logs the warnings above
-(stale, not made, read from `data_dir`, and `load_redirects`' old file name)
-at debug level instead. A record that names no such file, an unreadable
+(stale, not made, read from `data_dir`, no entity judgments store) at debug
+level instead. A record that names no such file, an unreadable
 manifest, and a file found in neither place still warn.
 
 The readers changed:
 
 | File | Reader |
 |---|---|
-| `type_overrides.json` | `process/base/mapper.py` (`Mapper.__init__`) |
-| `getty_replacement_uris.json` | `process/reference_manager.load_redirects`, used by the reference manager and the Getty fetcher; the `OLD_REDIRECTS_FILES` names stay as the last fallback |
+| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`process/utils/judgments.judgment_store`) |
 | `xpath_fixes.json` | `process/base/mapper.py` |
 | `sameAs/google.csv`, `differentFrom/google.csv`, `differentFrom/wikidata.csv` | `GlobalIndexLoader` (`sources/lux/final/index_loader.py`) and `SheetImport.load`: read the artifacts' files as well as the CSVs still in `data_dir/sameAs|differentFrom` |
 
@@ -908,6 +907,52 @@ companion PR.
      language URIs compile in 0.6 s to 35,515 judgments, a 5 MB file (the
      TGN and Wikidata URIs were left out: not sources there). No chains or
      cycles in Getty's data.
+
+   As built (8b):
+   * `Mapper.apply_judgments` (`process/utils/judgments.py`) reads the
+     store's entries for every id in the record in one transaction
+     (`record_ids`: its own, its equivalents', every nested reference's but
+     access points' and `conforms_to`) and applies them (`apply`): the
+     record dropped when its own URI is replaced or judged null; a nested
+     reference renamed, or its id removed (label and class kept); an
+     equivalent renamed or removed, and not kept twice or naming the
+     record itself; a class given to every node it applies to.
+   * The record's class comes from its own URI's judgment, else from the
+     first equivalent's that applies to its class (as `type_overrides`
+     was applied: an LCSH heading linked to a Wikidata language).
+   * `retype`: the classes' parent properties (`PARENT_PROPERTY`, break
+     cycles' table: `part_of`, `member_of`, `broader`). A parent moves to
+     the new class's property only when it is judged to be of the new class
+     too; any other is dropped, since a concept's parent is not a place.
+     Then every property cromulent's model does not give the new class
+     goes (Place to Type: `defined_by`, `approximated_by`, ...), and the
+     equivalents of the old class get the new one.
+   * **Order:** after `trash_different_from`, not before it as "When: at
+     mapping" has it: an equivalent the different-from index rejects must
+     not give the record its class, as with `apply_type_overrides`. A
+     different-from pair naming a replacement does not remove an equivalent
+     still naming the replaced id; none is known.
+   * `Acquirer.do_post_map` keys an external record by the class
+     `post_mapping` left it with: a Place judged a Type is stored as
+     `##quaType`, as its references now ask for it. A Type become Language
+     keeps `##quaType` (Language's parent class).
+   * The store is opened once per process and file (`judgment_store`), on
+     first use, never in a mapper's `__init__`. No `entity_judgments`
+     record: a warning once per process, nothing applied (a catch-up
+     warning, which `LUX_ARTIFACT_WARNINGS=0` quiets).
+   * Removed: `reference_manager.load_redirects` (and
+     `REDIRECTS_ARTIFACT`, `REDIRECTS_FILE`, `OLD_REDIRECTS_FILES`, the
+     data_dir fallbacks to `replacements.json` / `getty_replacements.json`),
+     the redirect in `ReferenceManager.walk_for_refs`, the Getty fetcher's
+     `redirects`, `Reidentifier.redirects` / `read_redirects` (#430), and
+     `mapper.read_type_overrides` / `Mapper.apply_type_overrides`.
+   * `lux build`'s record has `artifacts`: each configured artifact's
+     `generated_at` and md5s as the build starts (`build.artifact_versions`).
+     Showing a record's judgments in `lux show` is left for later.
+   * Needs `lux artifact --stale` (the new record is never made: an error,
+     so `lux build` refuses), then a build with `--clear`: records mapped
+     before keep the old references, and the acquirer returns stored
+     records without mapping them again.
 9. **Pairs.** `GlobalIndexLoader` builds `global_equivs` and
    `global_diffs` from the members' pairs, with each pair's origin; `lux
    sheets` makes the sheet artifact, then rebuilds the store. This
@@ -968,7 +1013,8 @@ Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
   `##quaType` for both) and merge reads the recordcache, so the overrides
   changed nothing. (An earlier version of this note said the assertions
   were written under `##quaLanguage`; `parent_record_types` rules that
-  out.) `Mapper.apply_type_overrides` now applies them in `post_mapping`,
+  out.) `Mapper.apply_type_overrides` applied them in `post_mapping` (since
+  item 8b, the entity judgments do),
   before the recordcache write, by the record's own URI or an equivalent,
   and `post_reconcile` does nothing. That also types LCSH's language
   headings (madsrdf:Topic, mapped as Type) as languages, by their own id

@@ -125,10 +125,12 @@ lux artifact --all
 lux artifact
 ```
 
-So far that is the Getty vocabularies' replaced ids (AAT, ULAN and TGN),
-which reconcile applies to references and the Getty fetcher follows
-(`getty_replacement_uris`). `lux artifact --stale` makes the stale ones
-again; the last step of `lux testinstall` lists them.
+So far that is the Getty vocabularies' replaced ids (AAT, ULAN and TGN,
+`getty_replacement_uris`), the identifiers of languages (`type_overrides`),
+and the entity judgments store compiled from both (`entity_judgments`),
+which every mapper applies as it maps a record. `lux artifact --stale`
+makes the stale ones again (a store after its members); the last step of
+`lux testinstall` lists them.
 
 Its last step compares the server's settings with what `lux pg-tune`
 recommends for this machine. To apply them:

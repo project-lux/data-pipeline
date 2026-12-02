@@ -44,62 +44,6 @@ def references_path(configs):
     return os.path.join(_temp_dir(configs), REFERENCES_FILE)
 
 
-# The Getty vocabularies' replaced ids (AAT, ULAN and TGN): one file, read
-# by the reference manager (reconcile) and the Getty fetcher, made by the
-# artifact of this name (lux artifact --type getty_replacement_uris;
-# lux_pipeline/artifacts/getty.py)
-REDIRECTS_ARTIFACT = "getty_replacement_uris"
-REDIRECTS_FILE = "getty_replacement_uris.json"
-# its names before 2026-11: the reference manager's and the fetcher's copies
-OLD_REDIRECTS_FILES = ("replacements.json", "getty_replacements.json")
-
-
-def load_redirects(where, warn=True):
-    """``{old URI: new URI}`` from the ``getty_replacement_uris`` artifact,
-    a SPARQL JSON result (``from``, ``to``) of the Getty vocabularies'
-    replaced subjects: a reference to a replaced AAT / ULAN / TGN id is
-    recorded under its replacement, and the Getty fetcher fetches the
-    replacement instead. Without it, records keep pointing at ids Getty has
-    retired, which then match nothing.
-
-    `where` is the `Config`, whose `artifact_path` finds the artifact (or,
-    until it is made, ``<data_dir>/getty_replacement_uris.json``), or a
-    data directory (anything else with a ``data_dir``), read as before
-    artifacts. Optional: with no file (a fresh installation) no reference
-    is redirected, and a warning says so (`warn`). A file still under an
-    old name in data_dir (`OLD_REDIRECTS_FILES`) is read, with a warning to
-    rename it. ``lux artifact --type getty_replacement_uris`` makes it
-    (40,606 rows in 2026-11).
-    """
-    if hasattr(where, "artifact_path"):
-        data_dir = where.data_dir
-        fn = where.artifact_path(REDIRECTS_ARTIFACT, REDIRECTS_FILE)
-    else:
-        data_dir = getattr(where, "data_dir", where)
-        fn = os.path.join(data_dir, REDIRECTS_FILE)
-        fn = fn if os.path.exists(fn) else None
-    if fn is None:
-        old = [os.path.join(data_dir, o) for o in OLD_REDIRECTS_FILES
-               if os.path.exists(os.path.join(data_dir, o))]
-        if old:
-            if warn:
-                from lux_pipeline.artifacts.cache import catch_up_warnings
-                log = logger.warning if catch_up_warnings() else logger.debug
-                log(f"reading {old[0]}: rename it to "
-                    f"{os.path.join(data_dir, REDIRECTS_FILE)} (the file's name since "
-                    f"2026-11), or make the artifact: lux artifact --type "
-                    f"{REDIRECTS_ARTIFACT}")
-            fn = old[0]
-        else:
-            if warn:
-                logger.warning(f"no {REDIRECTS_FILE}: references to replaced Getty ids are not "
-                               f"redirected (lux artifact --type {REDIRECTS_ARTIFACT} makes it)")
-            return {}
-    with open(fn) as fh:
-        js = json.load(fh)
-    return {r["from"]["value"]: r["to"]["value"] for r in js["results"]["bindings"]}
-
-
 class ReferenceManager(object):
     def __init__(self, configs, idmap, workers=1):
         self.configs = configs
@@ -116,7 +60,6 @@ class ReferenceManager(object):
         # instead of a python loop per node
         self.internal_uris_t = tuple(self.internal_uris)
 
-        self.redirects = load_redirects(configs)
         self.ref_cache = {}
 
         # pop_ref() hands out one reference at a time, but claims them from
@@ -492,9 +435,8 @@ class ReferenceManager(object):
         # Test if we need to record the node
 
         if not top and "id" in node and not node["id"].startswith("_"):
-            if node["id"] in self.redirects:
-                node["id"] = self.redirects[node["id"]]
-
+            # a replaced Getty id was rewritten as the record was mapped
+            # (entity judgments, Mapper.apply_judgments)
             val = self.configs.make_qua(node["id"], node["type"])
             # internal ones get built at distance 0 regardless, so aren't
             # recorded as references
