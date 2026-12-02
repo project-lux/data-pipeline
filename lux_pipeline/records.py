@@ -294,6 +294,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "mapped": {"records": [...]} | None,                                # with mapped=True
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
          "rewritten", "merged", "marklogic": {"key", "row"} | None,         # by the YUID's UUID
+         "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
          "notes": [...]}
 
     A store that cannot answer becomes a note and a None, so this never
@@ -302,10 +303,12 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     cache that is not there is None. `idmap` defaults to
     ``cfgs.get_idmap()``; a long-lived process passes one with its memory
     cache off. Rows are as the caches return them (times as datetimes:
-    ``json.dumps(..., default=str)``)."""
+    ``json.dumps(..., default=str)``). ``fixes`` are the record fixes
+    (`record_fixes_for`) the source's record and the merged record get,
+    None with no store."""
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
            "reconciled": None, "identity": None, "rewritten": None, "merged": None,
-           "marklogic": None, "notes": []}
+           "marklogic": None, "fixes": None, "notes": []}
     notes = out["notes"]
     if idmap is None:
         try:
@@ -372,7 +375,46 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
         out["marklogic"] = _entry(_lookup(ml_cache, [uuid], notes, "marklogic"))
     if out["identity"] is None and idmap is not None:
         notes.append("identity: not in the identity map")
+    out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
     return out
+
+
+def record_fixes_for(cfgs, ref, out, notes):
+    """``{name: rows}``: the ``record_fixes`` rows the source's mapper
+    applies to the record (the mapped record's, else the recordcache's)
+    and the merged mapper to the merged record, the names with none left
+    out; None when there is no store. The rows are looked up by the
+    record as stored, after its fixes: a fix that removed an equivalent
+    no longer finds the rows filed under it."""
+    from lux_pipeline.process.utils import record_fixes
+    if record_fixes.STORE not in (getattr(cfgs, "artifacts", None) or {}):
+        return None  # a look: the mapper says it once a build maps with none
+    try:
+        store = record_fixes.fixes_store(cfgs)
+    except Exception as e:
+        notes.append(f"fixes: {type(e).__name__}: {e}")
+        return None
+    if store is None:
+        return None
+    found = {}
+    try:
+        if ref.kind != "yuid":
+            recs = (out["mapped"] or {}).get("records") or \
+                ([out["recordcache"]["row"]] if out["recordcache"] else [])
+            for rec in recs:
+                data = rec.get("data") if isinstance(rec, dict) else None
+                if isinstance(data, dict):
+                    rows = record_fixes.rows_for(store, ref.source, ref.identifier, data)
+                    if rows:
+                        found.setdefault(ref.source, []).extend(rows)
+        merged = out["merged"]
+        if merged and isinstance(merged["row"].get("data"), dict):
+            rows = record_fixes.rows_for(store, "merged", merged["key"], merged["row"]["data"])
+            if rows:
+                found["merged"] = rows
+    except Exception as e:
+        notes.append(f"fixes: {type(e).__name__}: {e}")
+    return found
 
 
 def metadata(cache, key):

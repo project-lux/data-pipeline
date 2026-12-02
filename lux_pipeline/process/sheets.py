@@ -220,7 +220,8 @@ class SheetImport:
         return out
 
     def parse_fixes(self, rows):
-        """The Fixes tab as dicts of `FIX_FIELDS`; rows with fewer than six
+        """The Fixes tab as dicts of `FIX_FIELDS` and the sheet's ``row``
+        number (the record_fixes rows' origin); rows with fewer than six
         cells are logged and dropped, the seventh (argument) may be empty."""
         out = []
         for n, row in enumerate(rows, FIRST_ROW):
@@ -229,7 +230,7 @@ class SheetImport:
                     logger.warning(f"{FIXES_SHEET} row {n}: needs at least six cells: {row}")
                 continue
             cells = [c.strip() for c in row[:7]] + [""] * (7 - len(row[:7]))
-            out.append(dict(zip(FIX_FIELDS, cells)))
+            out.append({**dict(zip(FIX_FIELDS, cells)), "row": n})
         return out
 
     def write_pairs(self, path, pairs):

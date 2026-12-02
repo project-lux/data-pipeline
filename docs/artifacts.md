@@ -606,8 +606,9 @@ Keys:
 | `<source>:<identifier>` | rows with an `identifier` | the mapper of that source, once per record |
 | `uri:<URI>` | rows with an `equivalent` (one key per URI in it), and `*` rows | every mapper, for the record's own URI and each of its equivalents. A row applies when its `source` is this source or `*`, and its `class`, if any, is the record's class. The merged mapper looks up the merged record's equivalents |
 
-The value is the key's rows, as zlib JSON, the way the distribution
-stores (`storage/distribution.py`) write them. The `uri:` keys replace
+The value is the key's rows, as JSON (planned as zlib JSON, the way the
+distribution stores write them; the rows are small, see item 7's "As
+built"). The `uri:` keys replace
 two things done today:
 
 * every mapper resolves each `equivalent` row through the idmap in
@@ -878,6 +879,70 @@ companion PR.
    sheet's Fixes tab (`google_sheets`, item 4) as the first member; the
    rows a record got in `lux show`. pipeline-configs: the `record_fixes`
    record. Built after 8, on its framework.
+
+   As built (2026-12-02):
+   * `artifacts/stores.py` `RecordFixes` (`compiles = "fix_rows"`) and
+     `FixesStore`. The value of a key is its rows as compact JSON, like
+     the entity judgments, not zlib: the rows are small. Each row keeps
+     `n`, its place across the store (member order, then row order), so
+     a record found under several keys gets each row once, in order.
+   * Checked when compiled (`fix_row_problem`), an error naming the row
+     (`google_sheets row 12`):
+     * a known operation (upper-cased);
+     * a path that parses on a record;
+     * `/` only with `DELETE`;
+     * an argument for `UPDATE`, `APPEND` and `UNLINK`;
+     * a property as the last step of `APPEND` and `UNLINK`;
+     * an identifier or an equivalent;
+     * a `*` row with an equivalent and no identifier;
+     * a known `class`;
+     * an argument starting `{` that is JSON.
+   * Left out with a warning naming the rows, not an error:
+     * a row whose source the configuration does not have (decided
+       2026-12-02; the live sheet has one, source `lux`);
+     * an equivalent or `UNLINK` target the configuration cannot make
+       canonical (a row keeps its other equivalents).
+
+     Two members changing the same path of one record is a warning, and
+     both are applied.
+   * A row with an identifier is filed under that alone, not also under
+     its equivalents. A row's `class` limits it to records of that class,
+     identifier rows too: the same Wikidata id can be mapped once per
+     class.
+   * `process/utils/record_fixes.py`:
+     * `fixes_store` opens the store once per process (`stores.opened_store`,
+       shared with `judgment_store`);
+     * `rows_for` looks up the record's `<source>:<identifier>` (less
+       `##qua`) and the `uri:` keys of its id and its equivalents in one
+       transaction, and keeps this source's and `*` rows of its class;
+     * `apply` applies them; `DELETE /` returns None.
+   * `UNLINK` is `xpath_ops.unlink`. The mapper's `resolve_yuid` is None,
+     and the merged mapper's (`Cleaner.resolve_yuid`) looks up the
+     target's YUID for each reference's class in the idmap, then compares
+     UUIDs.
+   * `Mapper.apply_record_fixes` is the last step of `post_mapping`.
+     `Cleaner.transform` calls it at its end, with the YUID's UUID as the
+     identifier (`record_fixes_identifier`); a merged record it drops is
+     not stored, which the merge phase already handled.
+   * Removed: `Mapper.process_xpath_fixes` and the `__init__` that read
+     `xpath_fixes.json` and opened the idmap in every mapper.
+   * `process/sheets.parse_fixes` keeps each fix's sheet `row`;
+     `SheetArtifact.fix_rows` gives it as the origin (a file made before:
+     `entry n`). `lux sheets` and `lux build`'s sheets phase make the
+     store again after the sheet (`make_order`).
+   * `records.journey` has `fixes`, `{source or "merged": rows}`, for
+     the record as stored (a fix that removed an equivalent no longer finds
+     the rows filed under it). `lux show` prints the rows, and so does the
+     web UI's record page.
+   * Behaviour changes:
+     * the three `merged` rows of the live sheet are now applied. The
+       merged mapper had looked them up by a member's identifier, so they
+       never matched;
+     * a row's class now limits identifier rows too.
+   * Tried on the July copy of the sheet against pipeline-configs: 98
+     rows, 97 kept under 79 keys in 0.4 s, one left out (source `lux`).
+   * Needs `lux artifact --type record_fixes` (or `lux sheets`). Without
+     it, no fixes are applied, with one warning per process.
 8. **The stores' framework, and entity judgments.** Done first (order
    decided 2026-12-02: 6, 8, 4, 7, 9, 10), in two PRs:
    * **8a, the framework and the store** (nothing reads it yet): the

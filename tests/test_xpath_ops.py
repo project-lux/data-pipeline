@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.utils.xpath_ops import process_operation, split_last_step
+from lux_pipeline.process.utils.xpath_ops import process_operation, split_last_step, unlink
 
 PRIMARY = "http://vocab.getty.edu/aat/300404670"
 WD = {"id": "http://www.wikidata.org/entity/Q1", "type": "Person", "_label": "Q1"}
@@ -137,11 +137,45 @@ def test_split_last_step(path, split):
     assert split_last_step(path) == split
 
 
-def test_a_sheet_row_appends_through_the_mapper():
-    """The sheet's argument is text; process_xpath_fixes parses `{...}` as JSON."""
-    from lux_pipeline.process.base.mapper import Mapper
-    m = object.__new__(Mapper)
-    m.xpath_fixes = {"p1": [{"path": "/equivalent", "operation": "APPEND",
-                             "argument": '{"id": "http://www.wikidata.org/entity/Q1", "type": "Person"}'}]}
-    rec = m.process_xpath_fixes({"identifier": "p1", "data": a_record()})
-    assert rec["data"]["equivalent"] == [{"id": "http://www.wikidata.org/entity/Q1", "type": "Person"}]
+# --- UNLINK ------------------------------------------------------------------------------------
+
+P1, P2 = "http://vocab.getty.edu/aat/1", "http://vocab.getty.edu/aat/2"
+
+
+def a_place():
+    return {"id": "r", "type": "Place",
+            "part_of": [{"id": P1, "type": "Place"}, {"id": P2, "type": "Place"}],
+            "identified_by": [{"type": "Name", "content": "x",
+                               "language": {"id": P1, "type": "Language"}}]}
+
+
+def test_unlink_removes_the_references_to_the_target():
+    rec = a_place()
+    assert unlink(rec, "/part_of", P1) == 1
+    assert rec["part_of"] == [{"id": P2, "type": "Place"}]
+    # a single value, under a selected node; an empty list goes
+    assert unlink(rec, "/identified_by[content='x']/language", P1) == 1
+    assert "language" not in rec["identified_by"][0]
+    assert unlink(rec, "/part_of", P2) == 1 and "part_of" not in rec
+    assert unlink(rec, "/part_of", P2) == 0
+
+
+def test_unlink_through_the_yuid_the_target_has_for_the_references_class():
+    yuid = "https://lux.collections.yale.edu/data/place/" + "a" * 36
+    rec = {"id": "r", "type": "Place", "part_of": [{"id": yuid, "type": "Place"},
+                                                   {"id": yuid[:-1] + "b", "type": "Place"}]}
+    asked = []
+
+    def resolve(uri, typ):
+        asked.append((uri, typ))
+        return yuid if (uri, typ) == (P1, "Place") else None
+
+    assert process_operation(rec, "/part_of", "UNLINK", P1, resolve) is rec
+    assert rec["part_of"] == [{"id": yuid[:-1] + "b", "type": "Place"}]
+    assert asked == [(P1, "Place")]  # once per class
+
+
+def test_unlink_needs_a_property_and_a_uri(caplog):
+    rec = a_place()
+    assert unlink(rec, "/part_of[1]", P1) == 0 and unlink(rec, "/part_of", None) == 0
+    assert len(rec["part_of"]) == 2

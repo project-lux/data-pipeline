@@ -65,3 +65,23 @@ class Judged(ArtifactGenerator):
             with open(path) as fh:
                 for uri, judgment in json.load(fh):
                     yield uri, judgment
+
+
+class Fixed(ArtifactGenerator):
+    """A member of the record fixes store: writes the record's `rows`
+    (``[row, ...]``) to its one file, and gives them back as `fix_rows`,
+    each with ``origin`` ``{"row": n}``."""
+
+    required_keys = ("rows",)
+
+    def generate(self, out_dir):
+        rel = self.config["files"][0]
+        with open(self.out_path(out_dir, rel), "w") as fh:
+            json.dump(self.config["rows"], fh)
+        return {rel: len(self.config["rows"])}
+
+    def fix_rows(self, files):
+        for path in files.values():
+            with open(path) as fh:
+                for n, row in enumerate(json.load(fh), 1):
+                    yield {"origin": {"row": n}, **row}

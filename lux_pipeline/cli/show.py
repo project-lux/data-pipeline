@@ -28,6 +28,7 @@ filter, so it scans the cache.
 import json
 
 from lux_pipeline import records, runtime
+from lux_pipeline.process.utils import record_fixes
 
 from ._handler import BaseHandler
 
@@ -69,6 +70,13 @@ def summary_lines(j):
             continue
         when = _time(entry["row"], "record_time")
         lines.append(f"  {stage:<12} {entry['key']}" + (f"  record_time {when}" if when else ""))
+    fixes = j.get("fixes")
+    if fixes is not None:
+        if not fixes:
+            lines.append(f"  {'fixes':<12} -")
+        for name, rows in fixes.items():
+            lines.append(f"  {'fixes':<12} {len(rows)} row(s) for {name}")
+            lines += [f"  {'':<12}   {record_fixes.describe(r)}" for r in rows]
     lines += [f"  note: {n}" for n in j["notes"]]
     return lines
 

@@ -21,8 +21,13 @@ configuration). No record, no sheet: nothing is fetched.
 sheet id, or the file's path and md5. Made from the sheet again later, it
 replaces it. A tab the spreadsheet lacks (or a pairs tab with no rows) keeps
 the artifact's previous file.
+
+It is a member of the ``record_fixes`` store (`fix_rows`: the Fixes tab's
+rows, each with its sheet row as its origin), and is applied only through
+it: no mapper reads ``xpath_fixes.json``.
 """
 
+import json
 import logging
 import os
 
@@ -70,3 +75,17 @@ class SheetArtifact(ArtifactGenerator):
         logger.info(f"{self.name}: from {importer.describe()}: "
                     + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
         return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}
+
+    def fix_rows(self, files):
+        """The Fixes tab's rows for ``record_fixes``, in the sheet's order,
+        each with ``origin`` ``{"row": n}`` (a file made before rows were
+        numbered: ``{"entry": n}``, its place in the file)."""
+        path = files.get(sheets.SHEET_FILES["fixes"])
+        if not path:
+            return
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        for n, row in enumerate(rows, 1):
+            row = dict(row)
+            where = {"row": row.pop("row")} if "row" in row else {"entry": n}
+            yield {**row, "origin": where}

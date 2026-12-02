@@ -2,8 +2,8 @@
 (docs/artifacts.md, item 4): `artifacts/sheets.SheetArtifact`, `lux sheets`
 making it from the Google Sheet or ``--file``, the manifest's ``from``, a
 tab missing keeping the previous file, the shrink check, the readers (the
-merged indexes' load, every mapper's fixes) and `lux build`'s artifact
-check. On the W00 installation; no database, no network (the Sheets API is
+merged indexes' load; the fixes are read through ``record_fixes``,
+tests/test_record_fixes.py) and `lux build`'s artifact check. On the W00 installation; no database, no network (the Sheets API is
 stubbed)."""
 
 import csv
@@ -280,26 +280,7 @@ def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, caplog):
         run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
 
 
-def test_without_the_record_no_mapper_reads_fixes(tmp_path):
-    root = install(tmp_path, record=None)
-    Path(root, "data", "files", "xpath_fixes.json").write_text(json.dumps(
-        [dict(zip(sheets.FIX_FIELDS, TABS["Fixes"][0]))]))
-    cfgs = make_configs(root, instantiate=True)
-    assert cfgs.internal["ycba"]["mapper"].xpath_fixes == {}
-
-
 # --- the readers -------------------------------------------------------------------------------
-
-
-def test_every_mapper_reads_the_fixes_from_the_artifact(tmp_path):
-    root = install(tmp_path)
-    sheets_cli.make_artifact(make_configs(root), str(tabs_dir(tmp_path / "t")))
-    # and not a stale copy left in data_dir
-    Path(root, "data", "files", "xpath_fixes.json").write_text("[]")
-    cfgs = make_configs(root, instantiate=True)
-    fixes = cfgs.internal["ycba"]["mapper"].xpath_fixes
-    assert list(fixes) == ["obj/1"] and fixes["obj/1"][0]["argument"] == "fixed"
-    assert cfgs.external["aat"]["mapper"].xpath_fixes == {}
 
 
 # --- lux build -----------------------------------------------------------------------------------

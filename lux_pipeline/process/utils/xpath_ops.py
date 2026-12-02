@@ -119,6 +119,20 @@ def node_at(what, path):
     return node
 
 
+def nodes_at(what, parent, xpath, operation):
+    """The nodes of `what` the `parent` path selects (from
+    `split_last_step`; ``""`` is the record itself)."""
+    if not parent:
+        return [what]
+    nodes = []
+    for p in xpath_on_record(what, parent):
+        try:
+            nodes.append(node_at(what, p))
+        except (KeyError, IndexError, TypeError, ValueError):
+            logger.warning(f"{operation} could not follow {p} (from {xpath})")
+    return nodes
+
+
 def append(what, xpath, argument):
     """APPEND: add `argument` to the list property the path ends in, on
     every node the rest of the path selects (the record itself when the
@@ -135,16 +149,7 @@ def append(what, xpath, argument):
         logger.warning(f"APPEND path must end in a property name: {xpath}")
         return what
     parent, prop = split
-    if parent:
-        nodes = []
-        for p in xpath_on_record(what, parent):
-            try:
-                nodes.append(node_at(what, p))
-            except (KeyError, IndexError, TypeError, ValueError):
-                logger.warning(f"APPEND could not follow {p} (from {xpath})")
-    else:
-        nodes = [what]
-    for node in nodes:
+    for node in nodes_at(what, parent, xpath, "APPEND"):
         if not isinstance(node, dict):
             logger.warning(f"APPEND to {xpath}: {parent} selects a value, not a node")
             continue
@@ -159,9 +164,60 @@ def append(what, xpath, argument):
     return what
 
 
-def process_operation(what, xpath, operation, argument=None):
+def unlink(what, xpath, target, resolve=None):
+    """UNLINK: remove from the property the path ends in, on every node the
+    rest of the path selects, each reference to `target` (a URI): its
+    ``id`` is `target`, or, with `resolve` (``(uri, class) -> YUID URI or
+    None``: the merged record, whose references are YUIDs), ends in the
+    UUID of the YUID `target` has for the reference's class. A property
+    left empty is removed. Returns the number of references removed."""
+    split = split_last_step(xpath) if isinstance(target, str) else None
+    if split is None:
+        logger.warning(f"UNLINK needs a path ending in a property name and a URI: {xpath} {target!r}")
+        return 0
+    parent, prop = split
+    yuids = {}
+
+    def names_target(ref):
+        rid = ref.get("id") if isinstance(ref, dict) else None
+        if not isinstance(rid, str):
+            return False
+        if rid == target:
+            return True
+        if resolve is None:
+            return False
+        typ = ref.get("type")
+        if typ not in yuids:
+            yuids[typ] = resolve(target, typ)
+        yuid = yuids[typ]
+        return bool(yuid) and rid.rstrip("/")[-36:] == yuid.rstrip("/")[-36:]
+
+    removed = 0
+    for node in nodes_at(what, parent, xpath, "UNLINK"):
+        if not isinstance(node, dict) or prop not in node:
+            continue
+        value = node[prop]
+        if isinstance(value, list):
+            kept = [v for v in value if not names_target(v)]
+            removed += len(value) - len(kept)
+            if kept:
+                node[prop] = kept
+            else:
+                del node[prop]
+        elif names_target(value):
+            del node[prop]
+            removed += 1
+    return removed
+
+
+def process_operation(what, xpath, operation, argument=None, resolve=None):
+    """Apply one fix to `what`: DELETE, UPDATE, APPEND or UNLINK (`resolve`
+    as `unlink` takes it) the nodes `xpath` selects."""
     if operation == "APPEND":
         return append(what, xpath, argument)
+    if operation == "UNLINK":
+        unlink(what, xpath, argument, resolve)
+        return what
     paths = xpath_on_record(what, xpath)
     # filters and relative paths are now resolved to absolute, index based paths
     paths.reverse()  # process from end to beginning to avoid data changing relative to indexes

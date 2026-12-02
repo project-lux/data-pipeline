@@ -16,6 +16,10 @@ stores again after it.
 `EntityJudgments` is the first store: ``{canonical URI: judgment}``, the
 judgment ``{"id": replacement or None, "type": class, "replaces": class,
 "origin": [{"artifact": member, ...}]}``. `JudgmentStore` reads it.
+
+`RecordFixes` is the second: edits to one record each, keyed
+``<source>:<identifier>`` and ``uri:<canonical URI>``, each key's rows in
+the order they are applied. `FixesStore` reads it.
 """
 
 import datetime
@@ -313,3 +317,266 @@ class JudgmentStore(StoreReader):
     """The entity judgments store's file (`EntityJudgments`), read."""
 
     db_name = EntityJudgments.db_name
+
+
+# --- record fixes ------------------------------------------------------------------------------
+
+FIX_OPERATIONS = ("DELETE", "UPDATE", "APPEND", "UNLINK")
+# operations that need an argument
+FIX_NEEDS_ARGUMENT = ("UPDATE", "APPEND", "UNLINK")
+# the fields a member's row may have (`ArtifactGenerator.fix_rows`)
+FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument",
+              "origin")
+# the source of a row every mapper applies (matched by an equivalent)
+ANY_SOURCE = "*"
+# the path of the record itself: ``DELETE /`` drops the record
+WHOLE_RECORD = "/"
+
+
+def _text(value):
+    return value.strip() if isinstance(value, str) else ("" if value is None else value)
+
+
+def typed_argument(argument, path):
+    """A row's argument as the value it sets: a sheet's text converted as
+    `Mapper.process_xpath_fixes` did, ``{...}`` parsed as JSON (a
+    ``ValueError`` when it is not), ``"..."`` unquoted, a number on a path
+    ending ``/value`` a float; ``""`` is no argument (None). A value that
+    is not text is kept as it is."""
+    if not isinstance(argument, str):
+        return argument
+    if argument == "":
+        return None
+    if argument.startswith("{") and argument.endswith("}"):
+        return json.loads(argument)
+    if len(argument) >= 2 and argument.startswith('"') and argument.endswith('"'):
+        return argument[1:-1]
+    if path.endswith("/value") and argument.replace(".", "", 1).isdigit():
+        return float(argument)
+    return argument
+
+
+def path_problem(path):
+    """Why `path` is not an XPath a fix can use on a record, or None."""
+    from lux_pipeline.process.utils import safe_xml
+    if not isinstance(path, str) or not path.startswith("/"):
+        return f"path {path!r} does not start with /"
+    try:
+        safe_xml.XML("<record/>").xpath("/record" + path)
+    except Exception as e:
+        return f"path {path!r} does not parse: {e}"
+    return None
+
+
+def fix_row_problem(row):
+    """Why `row` (a member's, its fields already trimmed, its operation
+    upper case) is not a fix, or None."""
+    from lux_pipeline.process.utils.xpath_ops import split_last_step
+    extra = sorted(set(row) - set(FIX_FIELDS))
+    if extra:
+        return f"unknown fields {', '.join(extra)}"
+    if not row.get("source"):
+        return "no source"
+    op = row.get("operation")
+    if op not in FIX_OPERATIONS:
+        return f"operation {op!r} is not one of {', '.join(FIX_OPERATIONS)}"
+    if not row.get("identifier") and not row.get("equivalent"):
+        return "neither identifier nor equivalent"
+    if row["source"] == ANY_SOURCE and (row.get("identifier") or not row.get("equivalent")):
+        return f"source {ANY_SOURCE} rows are found by their equivalent, and have no identifier"
+    path = row.get("path")
+    if path == WHOLE_RECORD:
+        if op != "DELETE":
+            return f"{op} {WHOLE_RECORD}: only DELETE takes the whole record"
+    else:
+        problem = path_problem(path)
+        if problem:
+            return problem
+    if op in FIX_NEEDS_ARGUMENT and row.get("argument") in (None, ""):
+        return f"{op} needs an argument"
+    if op in ("APPEND", "UNLINK") and split_last_step(path) is None:
+        return f"{op} path {path!r} must end in a property name"
+    if op == "UNLINK" and not isinstance(row.get("argument"), str):
+        return "UNLINK's argument is the URI of the link to remove"
+    if row.get("class"):
+        problem = class_problem(row["class"])
+        if problem:
+            return f"class: {problem}"
+    if "origin" in row and not isinstance(row["origin"], dict):
+        return f"origin {row['origin']!r} is not a dict"
+    return None
+
+
+def fix_keys(row):
+    """The store's keys a compiled row is filed under: its identifier's
+    (``<source>:<identifier>``), else one ``uri:`` key per equivalent."""
+    if row.get("identifier"):
+        return [f"{row['source']}:{row['identifier']}"]
+    return [f"uri:{u}" for u in row["equivalent"]]
+
+
+def where(origin):
+    """A row's origin as text: ``google_sheets row 12``."""
+    return " ".join(str(v) if k == "artifact" else f"{k} {v}" for k, v in origin.items())
+
+
+class RecordFixes(CompiledStore):
+    """``{"files": ["record_fixes.lmdb"], "artifacts": [members]}``: every
+    member's rows (docs/artifacts.md, "Record edits"), keyed
+    ``<source>:<identifier>`` for a row with an identifier and
+    ``uri:<canonical URI>`` for each of a row's equivalents. Each key's
+    value is its rows in the order they are applied: member order, then row
+    order (``n``, numbered across the store). A row is stored as::
+
+        {"n", "source", "class"?, "identifier"? | "equivalent"?, "path",
+         "operation", "argument"? (typed: `typed_argument`),
+         "origin": {"artifact": member, ...}}
+
+    Checked once, here: a bad row (`fix_row_problem`) is an error naming
+    its origin, and nothing is made. A row for a source the configuration
+    does not have, or whose equivalents it cannot make canonical (nor an
+    UNLINK target), is left out and counted, with a warning; so are two
+    members changing the same path of the same record."""
+
+    compiles = "fix_rows"
+    db_name = b"fixes"
+
+    def known_source(self, name):
+        cfgs = self.configs
+        return name == ANY_SOURCE or any(
+            name in (getattr(cfgs, g, None) or {}) for g in ("internal", "external", "results"))
+
+    def check(self, member, item):
+        """The member's `item` as a compiled row (without ``n``), or an
+        `ArtifactError`."""
+        if not isinstance(item, dict):
+            raise ArtifactError(f"{self.name}: member {member} gave {item!r}, not a row")
+        row = {k: _text(v) for k, v in item.items() if k not in ("argument", "origin")}
+        row["operation"] = row.get("operation", "").upper() if isinstance(
+            row.get("operation"), str) else row.get("operation")
+        origin = {"artifact": member, **(item.get("origin") or {})} \
+            if isinstance(item.get("origin", {}), dict) else item.get("origin")
+        here = where(origin) if isinstance(origin, dict) else member
+        try:
+            path = row.get("path")
+            row["argument"] = typed_argument(item.get("argument"), path if isinstance(path, str) else "")
+        except ValueError as e:
+            raise ArtifactError(f"{self.name}: {here}: argument is not JSON: {e}")
+        row["origin"] = origin
+        problem = fix_row_problem(row)
+        if problem:
+            raise ArtifactError(f"{self.name}: {here}: {problem}")
+        out = {k: row[k] for k in ("source", "class", "identifier", "path", "operation",
+                                   "argument") if row.get(k) not in (None, "")}
+        if not row.get("identifier"):
+            eq = row["equivalent"]
+            out["equivalent"] = eq.split() if isinstance(eq, str) else list(eq)
+        out["origin"] = origin
+        return out
+
+    def compile(self):
+        """``(entries, counts)``."""
+        canon = self.configs.canonicalize
+        entries = {}
+        counts = {m: {"rows": 0, "source not configured": 0, "not canonical": 0}
+                  for m in self.members}
+        skipped = {"source not configured": [], "not canonical": []}
+        changes = {}   # (key, path) -> the first member changing it
+        conflicts = 0
+        n = 0
+        for member, item in self.member_items():
+            row = self.check(member, item)
+            c = counts[member]
+            if not self.known_source(row["source"]):
+                c["source not configured"] += 1
+                skipped["source not configured"].append(where(row["origin"]))
+                continue
+            if "equivalent" in row:
+                uris = [canon(u) for u in row["equivalent"]]
+                if None in uris:
+                    c["not canonical"] += 1
+                    skipped["not canonical"].append(where(row["origin"]))
+                    uris = [u for u in uris if u is not None]
+                    if not uris:
+                        continue
+                row["equivalent"] = list(dict.fromkeys(uris))
+            if row["operation"] == "UNLINK":
+                target = canon(row["argument"])
+                if target is None:
+                    c["not canonical"] += 1
+                    skipped["not canonical"].append(where(row["origin"]))
+                    continue
+                row["argument"] = target
+            row = {"n": n, **row}
+            n += 1
+            for key in fix_keys(row):
+                entries.setdefault(key, []).append(row)
+                first = changes.setdefault((key, row["path"]), member)
+                if first != member:
+                    conflicts += 1
+                    logger.debug(f"{self.name}: {key} {row['path']}: changed by {first} "
+                                 f"and {member}")
+            c["rows"] += 1
+        for why, origins in skipped.items():
+            if origins:
+                logger.warning(f"{self.name}: {len(origins):,} rows left out, "
+                               + ("their source is not configured" if why == "source not configured"
+                                  else "a URI the configuration cannot make canonical")
+                               + ": " + ", ".join(origins[:10])
+                               + (", ..." if len(origins) > 10 else ""))
+        if conflicts:
+            logger.warning(f"{self.name}: {conflicts:,} paths of a record changed by two members; "
+                           f"both are applied, in member order")
+        return entries, {"members": counts, "conflicts": conflicts, "rows": n}
+
+    def generate(self, out_dir):
+        rel = self.one_file()
+        entries, counts = self.compile()
+        meta = {"store": self.name, "kind": "record fixes",
+                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **counts}
+        written = write_store(self.out_path(out_dir, rel), self.db_name, entries, meta)
+        logger.info(f"{self.name}: {counts['rows']:,} rows under {written['entries']:,} keys; "
+                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
+                                for m, c in counts["members"].items())
+                    + (f"; {written['too long']:,} keys too long for LMDB left out"
+                       if written["too long"] else ""))
+        return {rel: counts["rows"]}
+
+
+class FixesStore(StoreReader):
+    """The record fixes store's file (`RecordFixes`), read: ``get`` /
+    ``get_many`` give a key's rows."""
+
+    db_name = RecordFixes.db_name
+
+
+# --- reading a store in a worker ---------------------------------------------------------------
+
+
+def opened_store(configs, name, rel, reader, opened, missing):
+    """The store `configs` has made as artifact `name` (its file `rel`),
+    a `reader` opened on first use in this process and again when the file
+    changes, kept in `opened` (``{(pid, path): (mtime, reader)}``); or
+    None: no `name` record (`missing`, logged once per process as a
+    catch-up warning), not made (`Config.artifact_path` warns), or a
+    configuration with no artifacts (a test's stub)."""
+    if not callable(getattr(configs, "artifact_path", None)):
+        return None
+    if name not in (getattr(configs, "artifacts", None) or {}):
+        from .cache import warn_once
+        warn_once(missing, catch_up=True)
+        return None
+    path = configs.artifact_path(name, rel)
+    if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
+        return None
+    key = (os.getpid(), path)
+    mtime = os.path.getmtime(path)
+    hit = opened.get(key)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    if hit is not None:
+        hit[1].close()
+    store = reader(path)
+    opened[key] = (mtime, store)
+    return store

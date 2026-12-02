@@ -95,7 +95,10 @@ def assert_written(cfgs):
     fixes = json.loads(data(cfgs, "xpath_fixes.json").read_text())
     assert fixes[0]["argument"] == "" and fixes[0]["operation"] == "delete"
     assert fixes[1] == {"source": "ypm", "identifier": "obj/2", "class": "Place",
-                        "equivalent": "eq", "path": "$.y", "operation": "set", "argument": "val"}
+                        "equivalent": "eq", "path": "$.y", "operation": "set", "argument": "val",
+                        "row": fixes[1]["row"]}
+    # each fix keeps its sheet row: the record_fixes rows' origin
+    assert fixes[1]["row"] == fixes[0]["row"] + 1
 
 
 def test_the_process_writes_the_three_files(tmp_path):

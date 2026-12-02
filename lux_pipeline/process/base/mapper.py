@@ -6,10 +6,8 @@ import ujson as json
 from cromulent import model, vocab
 from lxml import etree
 
-from lux_pipeline.process.sheets import sheet_file
-from lux_pipeline.process.utils import judgments
+from lux_pipeline.process.utils import judgments, record_fixes
 from lux_pipeline.process.utils.mapper_utils import make_datetime
-from lux_pipeline.process.utils.xpath_ops import process_operation
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -126,7 +124,6 @@ class Mapper(object):
 
         self.config = config
         self.configs = config["all_configs"]
-        idmap = self.configs.get_idmap()
 
         # Mapping might need preferred URI for source
         self.namespace = config["namespace"]
@@ -135,56 +132,6 @@ class Mapper(object):
         self.global_reconciler = self.configs.results["merged"].get("reconciler", None)
         self.debug = False
         self.acquirer = None
-
-        idmap_has_data = len(idmap)
-        self.xpath_fixes = {}
-        # the google_sheets artifact's Fixes tab (data_dir's before it is made)
-        fn = sheet_file(self.configs, "fixes")
-        if fn and os.path.exists(fn):
-            eg = etree.XML("<record/>")
-            with open(fn) as fh:
-                data = json.load(fh)
-            for f in data:
-                if f["source"] == self.name:
-                    which = "identifier" if f["identifier"] else "equivalent"
-                    ident = None
-                    if f["identifier"]:
-                        ident = f["identifier"]
-                    elif f["equivalent"]:
-                        equivs = f["equivalent"].split(" ")
-                        yuids = []
-                        for eq in equivs:
-                            try:
-                                qua = self.configs.make_qua(eq, f["class"])
-                                yuid = idmap[qua]
-                            except:
-                                yuid = None
-                            if not yuid:
-                                if idmap_has_data:
-                                    logger.error(f"Failed to find record for equivalent: {qua}")
-                            else:
-                                yuids.append(yuid)
-                        if len(set(yuids)) != 1:
-                            if idmap_has_data:
-                                logger.error(f"Failed to find single YUID for {qua}: {yuids}")
-                        else:
-                            ident = yuids[0][-36:]
-
-                    if not ident and idmap_has_data:
-                        logger.warning(f"{self.name} xpath fix has no identifier or equivalent: {f}")
-                        continue
-                    if not f["path"]:
-                        logger.warning(f"{self.name} xpath fix has no xpath: {f}")
-                        continue
-                    try:
-                        eg.xpath(f["path"])
-                    except:
-                        logger.error(f"{self.name} xpath is not parsable: {f}")
-                        continue
-                    try:
-                        self.xpath_fixes[ident].append(f)
-                    except:
-                        self.xpath_fixes[ident] = [f]
 
         self.single_century_regex = re.compile(
             r"(early|mid|late)?\s*(\d{1,2})(?:st|nd|rd|th) century$", re.IGNORECASE
@@ -413,27 +360,43 @@ class Mapper(object):
                     record["data"]["equivalent"].remove(hsh[d])
         return record
 
-    def process_xpath_fixes(self, record):
-        if self.xpath_fixes:
-            if "identifier" in record:
-                ident = record["identifier"]
-            else:
-                ident = record["yuid"]
-            fixes = self.xpath_fixes.get(ident, [])
-            for fix in fixes:
-                p = fix["path"]  # now a parsed path
-                op = fix["operation"]
-                arg = fix.get("argument", None)
-                if arg is not None:
-                    if arg.startswith("{") and arg.endswith("}"):
-                        # parse from string to json
-                        arg = json.loads(arg)
-                    elif arg.startswith('"') and arg.endswith('"'):
-                        # strip quotes
-                        arg = arg[1:-1]
-                    elif arg.replace(".", "", 1).isnumeric() and p.endswith("/value"):
-                        arg = float(arg)
-                process_operation(record["data"], p, op, arg)
+    def record_fixes_identifier(self, record):
+        """The identifier a record's ``<source>:<identifier>`` fixes are
+        filed under: the record's (the merged mapper: its YUID's UUID)."""
+        return record.get("identifier")
+
+    def resolve_yuid(self, uri, rectype):
+        """For ``UNLINK`` on a record whose references are YUIDs (the merged
+        mapper's): the YUID of `uri` as a `rectype`, or None. A source's
+        references are external URIs, so here always None."""
+        return None
+
+    def apply_record_fixes(self, record):
+        """Apply the record fixes (docs/artifacts.md, "Record edits") for
+        this source's record: those filed under its identifier, and under
+        its own URI and its equivalents' for this source or ``*``, of its
+        class (`record_fixes.rows_for`), in order. None when a ``DELETE /``
+        drops it. The store is read on first use in the process, never in
+        ``__init__``; without one nothing is changed."""
+        if not record:
+            return record
+        data = record.get("data")
+        if not isinstance(data, dict):
+            return record
+        store = record_fixes.fixes_store(self.configs)
+        if store is None:
+            return record
+        rows = record_fixes.rows_for(store, self.name, self.record_fixes_identifier(record), data)
+        if not rows:
+            return record
+        resolve = self.resolve_yuid if type(self).resolve_yuid is not Mapper.resolve_yuid else None
+        if record_fixes.apply(data, rows, resolve) is None:
+            logger.debug(f"{self.name}: {data.get('id')} dropped by a record fix "
+                         f"({record_fixes.describe(rows[-1])})")
+            return None
+        if self.debug:
+            for row in rows:
+                logger.debug(f"{self.name}: {data.get('id')}: {record_fixes.describe(row)}")
         return record
 
     def post_mapping(self, record, xformtype=None):
@@ -451,10 +414,8 @@ class Mapper(object):
         record = self.apply_judgments(record)
         if record is None:
             return None
-        record = self.process_xpath_fixes(record)
-        if record is None:
-            logger.error(f"xpath_fixes trashed the record :(")
-        return record
+        # last: the curators' fixes win over everything above
+        return self.apply_record_fixes(record)
 
     def apply_judgments(self, record):
         """Apply the entity judgments (docs/artifacts.md) to the record:

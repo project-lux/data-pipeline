@@ -21,7 +21,6 @@ language becomes ``Language``; nothing else changes).
 """
 
 import logging
-import os
 
 from cromulent import model
 
@@ -52,28 +51,10 @@ def judgment_store(configs):
     ``entity_judgments`` record (a warning once per process), not made
     (`Config.artifact_path` warns), or a configuration with no artifacts (a
     test's stub)."""
-    from lux_pipeline.artifacts.stores import JudgmentStore
-    if not callable(getattr(configs, "artifact_path", None)):
-        return None
-    if STORE not in (getattr(configs, "artifacts", None) or {}):
-        from lux_pipeline.artifacts.cache import warn_once
-        warn_once(f"no {STORE} artifact in the configuration: replaced Getty ids, language "
-                  f"types and other entity judgments are not applied (docs/artifacts.md)",
-                  catch_up=True)
-        return None
-    path = configs.artifact_path(STORE, STORE_FILE)
-    if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
-        return None
-    key = (os.getpid(), path)
-    mtime = os.path.getmtime(path)
-    hit = _stores.get(key)
-    if hit is not None and hit[0] == mtime:
-        return hit[1]
-    if hit is not None:
-        hit[1].close()
-    store = JudgmentStore(path)
-    _stores[key] = (mtime, store)
-    return store
+    from lux_pipeline.artifacts.stores import JudgmentStore, opened_store
+    return opened_store(configs, STORE, STORE_FILE, JudgmentStore, _stores,
+                        f"no {STORE} artifact in the configuration: replaced Getty ids, language "
+                        f"types and other entity judgments are not applied (docs/artifacts.md)")
 
 
 def class_properties(cls):
