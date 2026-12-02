@@ -841,18 +841,73 @@ companion PR.
 
    `tests/test_xpath_ops.py` also covers `DELETE` and `UPDATE`, which had
    no tests.
-7. **The stores' framework, and `record_fixes`.** The `artifacts` record
-   key and its checks; the compile interface on `ArtifactGenerator`;
-   `artifacts/stores.py`; the `record_fixes` LMDB with its `uri:` keys
+7. **`record_fixes`.** The `record_fixes` LMDB with its `uri:` keys
    and the `DELETE /` and `UNLINK` operations; `apply_record_fixes`; the
    sheet's Fixes tab (`google_sheets`, item 4) as the first member; the
-   stores' versions in the build's run record; the rows a record got in
-   `lux show`. pipeline-configs: the `record_fixes` record.
-8. **Entity judgments.** The store, `RETYPE`, and the judgments applied
-   in `fix_links`' walk. `getty_replacement_uris` and `type_overrides`
-   are the first members. `load_redirects`, the Getty fetcher's redirect,
-   `Reidentifier.redirects` and `apply_type_overrides` are removed.
-   pipeline-configs: the record. Needs a full build to compare.
+   rows a record got in `lux show`. pipeline-configs: the `record_fixes`
+   record. Built after 8, on its framework.
+8. **The stores' framework, and entity judgments.** Done first (order
+   decided 2026-12-02: 6, 8, 4, 7, 9, 10), in two PRs:
+   * **8a, the framework and the store** (nothing reads it yet): the
+     `artifacts` record key and its checks; the compile interface on
+     `ArtifactGenerator`; `artifacts/stores.py`; the entity judgments
+     LMDB, with `getty_replacement_uris` and `type_overrides` giving
+     judgments.
+   * **8b, applying it:** `RETYPE`, and the judgments applied in
+     `fix_links`' walk; the stores' versions in the build's run record.
+     `load_redirects`, the Getty fetcher's redirect,
+     `Reidentifier.redirects` and `apply_type_overrides` are removed.
+     pipeline-configs: the record. Needs a full build to compare.
+
+   As built (8a):
+   * `ArtifactGenerator` has `judgments`, `fix_rows`, `table_rows` and
+     `pairs`, each returning nothing, and takes `members`. A store's
+     generator is a `CompiledStore` whose `compiles` names the member
+     method it reads (`EntityJudgments.compiles = "judgments"`); its
+     `required_keys` is `artifacts`.
+   * `ArtifactCache.generator` refuses to build a store whose member is
+     not configured or is an error for its files (never made, missing,
+     past `errorAgeDays`; the member's own `sources` are not checked: only
+     its made files are read), and hands the store each member's generator
+     and `{relative path: absolute path}`.
+   * The store's manifest entry keeps `artifacts`: each member's
+     `generated_at` and files' md5s when it was compiled. A member whose
+     md5s differ since is a warning ("m changed since it was compiled");
+     one made again with the same content is not. A member not configured
+     is an error.
+   * `lux artifact` makes members before their stores, and making a member
+     makes every store compiled from it again (`ArtifactCache.make_order`);
+     a store whose member failed is not made.
+   * `lux config check` (`config_store.store_problems`): `artifacts` on a
+     generator that compiles nothing, a member listed twice, the store
+     itself, a member not configured, a member whose generator does not
+     implement the store's method, a cycle of stores.
+   * Entity judgments: a later member's `id`, or `type` with its
+     `replaces`, wins over an earlier one's (a warning counts the URIs
+     judged differently); `origin` is a list, one `{"artifact": member,
+     ...}` per member that judged the URI. A URI or a replacement the
+     configuration cannot make canonical is left out and counted, since
+     `fix_links` drops such ids anyway; a replacement by itself keeps only
+     its class. A chain keeps the URIs it went through in `via`; a
+     judgment with no class takes the first one on its chain. The class
+     names are checked against cromulent's model.
+   * The file is one LMDB file (no lock file): database `judgments`,
+     canonical URI to compact JSON, and `meta` (`b"store"`: the members'
+     counts, chains, conflicts). `JudgmentStore` reads it (`get`,
+     `get_many` in one transaction, `meta`), opened on first use.
+   * Canonical URIs need each source's `fix_identifier`, and `lux artifact`
+     reads the configuration without building the sources. Every mapper's
+     `fix_identifier` reads only the identifier, so `Config.fix_identifier`,
+     for a source with no mapper built, now calls the mapper class's method
+     on an instance whose `__init__` never ran
+     (`Config.class_fix_identifier`), instead of logging an error and
+     leaving the identifier unfixed. `records._clean_identifier` had
+     worked around that error; it now calls `Config.fix_identifier`.
+   * Tried on today's files (2026-12-02, a scratch installation with the
+     AAT, ULAN and LC sources): 37,172 replaced Getty ids and 11,511
+     language URIs compile in 0.6 s to 35,515 judgments, a 5 MB file (the
+     TGN and Wikidata URIs were left out: not sources there). No chains or
+     cycles in Getty's data.
 9. **Pairs.** `GlobalIndexLoader` builds `global_equivs` and
    `global_diffs` from the members' pairs, with each pair's origin; `lux
    sheets` makes the sheet artifact, then rebuilds the store. This

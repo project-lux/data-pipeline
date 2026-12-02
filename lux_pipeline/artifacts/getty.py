@@ -6,8 +6,12 @@ returns it (a SPARQL JSON result, ``from`` and ``to``). The reference
 manager records a reference to a replaced id under its replacement, and the
 Getty fetcher fetches the replacement instead
 (`lux_pipeline.process.reference_manager.load_redirects`).
+
+As a member of the entity judgments store each replaced id is the judgment
+``{"id": replacement}`` (`ReplacementUris.judgments`).
 """
 
+import json
 import logging
 
 from .base import ArtifactError, ArtifactGenerator, sparql_json
@@ -37,3 +41,11 @@ class ReplacementUris(ArtifactGenerator):
             fh.write(text)
         logger.info(f"{self.name}: {len(bindings):,} replaced ids from {endpoint}")
         return {files[0]: len(bindings)}
+
+    def judgments(self, files):
+        """``(replaced id, {"id": replacement})`` for every row."""
+        for path in files.values():
+            with open(path, encoding="utf-8") as fh:
+                js = json.load(fh)
+            for b in js["results"]["bindings"]:
+                yield b["from"]["value"], {"id": b["to"]["value"]}

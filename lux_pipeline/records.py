@@ -87,17 +87,9 @@ def instantiate_source(cfgs, name):
 
 
 def _clean_identifier(cfgs, cfg, ident):
-    """The identifier as the source keys it: its mapper's fix_identifier
-    when the source is built, the generic cleaning otherwise (without the
-    error Config.fix_identifier logs for a source with no mapper yet)."""
-    if cfg.get("mapper") is not None:
-        return cfgs.fix_identifier(cfg, ident)
-    ident = ident.strip().replace(" ", "").replace('"', "")
-    if ident.endswith("/"):
-        ident = ident[:-1]
-    elif ident.endswith(".html"):
-        ident = ident[:-len(".html")]
-    return ident
+    """The identifier as the source keys it: `Config.fix_identifier`, which
+    uses the mapper class's fix when the source is not built."""
+    return cfgs.fix_identifier(cfg, ident)
 
 
 def _split(cfgs, uri, depth=0):

@@ -5,7 +5,9 @@ language that a record may give as an equivalent: the Wikidata items with an
 ISO 639 code, and their AAT, LCSH and LC vocabulary identifiers. Every
 mapper reads it and, as it maps a record (`Mapper.apply_type_overrides`, in
 `post_mapping`), gives a ``Type`` record that is one of them or has one as
-an equivalent the type ``Language``.
+an equivalent the type ``Language``. As a member of the entity judgments
+store each is the judgment ``{"type": "Language", "replaces": "Type"}``
+(`LanguageTypes.judgments`).
 
 It asks two SPARQL endpoints and needs no source, so an installation without
 Wikidata as a source still has it:
@@ -151,3 +153,13 @@ class LanguageTypes(ArtifactGenerator):
         logger.info(f"{self.name}: {len(data):,} identifiers of languages: "
                     + ", ".join(f"{k} {v:,}" for k, v in counts.items()))
         return {files[0]: len(data)}
+
+    def judgments(self, files):
+        """``(uri, {"type": class, "replaces": "Type"})`` for every entry:
+        a ``Type`` that is a language becomes the class the file gives it
+        (``Language``); nothing else changes."""
+        for path in files.values():
+            with open(path, encoding="utf-8") as fh:
+                js = json.load(fh)
+            for uri, cls in js.items():
+                yield uri, {"type": cls, "replaces": "Type"}

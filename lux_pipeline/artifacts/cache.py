@@ -25,6 +25,14 @@ configured or with an empty datacache), which stops ``lux build`` and fails
 ``lux testinstall``, or a **warning** (older than ``maxAgeDays``, its record
 or generator changed since it was made, a source loaded since), which says
 to make it again. A new code commit alone does not make it stale.
+
+A compiled store (`lux_pipeline.artifacts.stores`) lists its member
+artifacts in ``artifacts``: it is an error when one is not configured, and
+a warning when one changed since the store was compiled (its manifest
+entry keeps each member's ``generated_at`` and files' md5s). `make`
+refuses to build it while a member is never made or an error, and
+`make_order` puts members before their stores and a member's stores after
+it.
 """
 
 import datetime
@@ -110,6 +118,15 @@ def source_names(record):
     names = record.get("sources")
     if names is None:
         names = getattr(_resolve(generator_path(record)), "needs_sources", ()) or ()
+    if isinstance(names, str):
+        names = [names]
+    return [n for n in names if isinstance(n, str) and n]
+
+
+def member_names(record):
+    """The member artifacts a store is compiled from: its ``artifacts`` (a
+    name or a list), in order."""
+    names = (record or {}).get("artifacts") or []
     if isinstance(names, str):
         names = [names]
     return [n for n in names if isinstance(n, str) and n]
@@ -345,6 +362,56 @@ class ArtifactCache:
             self._source_states[source] = state
         return self._source_states[source]
 
+    # --- the members a store is compiled from ------------------------------------------
+
+    def members(self, name):
+        """The member artifacts store `name` is compiled from
+        (`member_names`)."""
+        return member_names(self.record(name))
+
+    def member_problems(self, name):
+        """``[why]`` for each member of store `name` it cannot be built from:
+        not configured, or stale at the error level for what is in
+        artifacts_dir (never made, a file missing, too old; the member's
+        sources are not checked)."""
+        problems = []
+        for member in self.members(name):
+            if member not in self.records:
+                problems.append(f"member {member} is not configured")
+                continue
+            # only its files are read: its sources are its own business
+            state = self.stale(member, check_sources=False)
+            if state and state[0] == ERROR:
+                problems.append(f"member {member}: {state[1]}")
+        return problems
+
+    def make_order(self, names):
+        """`names` with the members among them before their stores, and every
+        configured store with a member among them added after it: making a
+        member makes its stores again. Members not in `names` are not
+        added."""
+        wanted = list(dict.fromkeys(names))
+        added = True
+        while added:
+            added = False
+            for store in sorted(self.records):
+                if store not in wanted and set(member_names(self.records[store])) & set(wanted):
+                    wanted.append(store)
+                    added = True
+        order, visiting = [], set()
+
+        def visit(n):
+            if n in order or n in visiting:
+                return
+            visiting.add(n)
+            for m in member_names(self.records.get(n)):
+                if m in wanted:
+                    visit(m)
+            order.append(n)
+        for n in wanted:
+            visit(n)
+        return order
+
     def source_problems(self, name):
         """``[(level, why)]`` for artifact `name`'s sources that it cannot be
         made from (`source_state`)."""
@@ -394,6 +461,8 @@ class ArtifactCache:
             return (ERROR, f"made {age:.0f} days ago, more than its errorAgeDays of {error_age}")
         source_problems = self.source_problems(name) if check_sources else []
         errors = [why for level, why in source_problems if level == ERROR]
+        errors += [f"member {m} is not configured" for m in self.members(name)
+                   if m not in self.records]
         if errors:
             return (ERROR, "; ".join(errors))
 
@@ -405,6 +474,9 @@ class ArtifactCache:
             return (WARNING, f"its generator is now {generator}, not {entry.get('generator')}")
         if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
             return (WARNING, "its configuration record changed since it was made")
+        changed = self.members_changed(name, entry)
+        if changed:
+            return (WARNING, f"{', '.join(changed)} changed since it was compiled")
         if source_problems:
             return source_problems[0]
         if check_sources:
@@ -413,6 +485,38 @@ class ArtifactCache:
             if newer:
                 return (WARNING, f"{', '.join(newer)} loaded since it was made")
         return None
+
+    def member_versions(self, name):
+        """``{member: {"generated_at", "md5"}}`` of store `name`'s members as
+        the manifest has them now: what the store's entry keeps of the
+        members it was compiled from."""
+        entries = self.entries()
+        out = {}
+        for m in self.members(name):
+            e = entries.get(m) or {}
+            out[m] = {"generated_at": e.get("generated_at"),
+                      "md5": [f.get("md5") for f in e.get("files", [])]}
+        return out
+
+    def members_changed(self, name, entry):
+        """The members of store `name` whose files changed since the store
+        was compiled: their md5s are not the ones the store's `entry` kept
+        (in an entry without them, made later than the store). A member made
+        again with the same content has not changed."""
+        if not self.members(name):
+            return []
+        kept = entry.get("artifacts") if isinstance(entry.get("artifacts"), dict) else None
+        changed = []
+        for m, now in self.member_versions(name).items():
+            if now["generated_at"] is None:
+                continue
+            if kept is not None:
+                if (kept.get(m) or {}).get("md5") != now["md5"]:
+                    changed.append(m)
+            elif (_parse_time(now["generated_at"]) or _now()) > \
+                    (_parse_time(entry.get("generated_at")) or _now()):
+                changed.append(m)
+        return changed
 
     def status(self, now=None):
         """A row per configured artifact, then per manifest entry with no
@@ -439,6 +543,7 @@ class ArtifactCache:
                 "max_age_days": (rec or {}).get("maxAgeDays"),
                 "error_age_days": (rec or {}).get("errorAgeDays"),
                 "sources": source_names(rec) if rec is not None else [],
+                "artifacts": member_names(rec),
             }
             if rec is None:
                 state = (WARNING, "no configuration record")
@@ -478,13 +583,14 @@ class ArtifactCache:
 
     # --- writing -------------------------------------------------------------------
 
-    def set(self, name, files, generator=None, seconds=None, force=False):
+    def set(self, name, files, generator=None, seconds=None, force=False, members=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
         `force`), move each into place and update the artifact's manifest
-        entry. Returns the entry. Raises `ArtifactError`, leaving the
-        previous files and entry, when a check fails."""
+        entry. A store's `members` (`member_versions`) go into the entry as
+        ``artifacts``. Returns the entry. Raises `ArtifactError`,
+        leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
         want = self.files(name)
         if set(files) != set(want):
@@ -525,6 +631,8 @@ class ArtifactCache:
             "code": code_version(),
             "config": config_version(origin.get("path"), rec),
         }
+        if members is not None:
+            entry["artifacts"] = members
         self._write_entry(name, entry)
         logger.info(f"artifact {name}: " + ", ".join(
             f"{f['path']} ({f['rows']:,} rows)" if f["rows"] is not None else f["path"]
@@ -549,32 +657,50 @@ class ArtifactCache:
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def generator(self, name, progress=null_progress):
-        """Artifact `name`'s generator, built (nothing opened). Refuses
-        before anything runs when a source it is made from is not
-        configured or its datacache is empty."""
-        rec = self.record(name)
-        path = generator_path(rec)
+    def generator_class(self, name):
+        """The class of artifact `name`'s generator, imported."""
+        path = generator_path(self.record(name))
         if not path:
             raise ArtifactError(f"artifact {name} has no generatorClass and nothing to download "
                                 f"(input_files, remoteDumpFile or downloaderClass)")
         try:
-            cls = importObject(path)
+            return importObject(path)
         except Exception as e:
             raise ArtifactError(f"artifact {name}: generatorClass {path}: {type(e).__name__}: {e}")
+
+    def generator(self, name, progress=null_progress):
+        """Artifact `name`'s generator, built (nothing opened). Refuses
+        before anything runs when a source it is made from is not
+        configured or its datacache is empty, or, for a store, a member is
+        not configured, never made or an error; a store's generator gets
+        its members' generators (built the same way, their sources not
+        checked: only their made files are read) and files."""
+        rec = self.record(name)
+        cls = self.generator_class(name)
         names = self.sources(name)
         problems = [why for _, why in self.source_problems(name)]
         if problems:
             raise ArtifactError(f"artifact {name} is made from {', '.join(names)}: "
                                 f"{'; '.join(problems)}")
+        problems = self.member_problems(name)
+        if problems:
+            raise ArtifactError(f"store {name} cannot be compiled: {'; '.join(problems)}; make "
+                                f"its members first: lux artifact --type "
+                                f"{','.join(self.members(name))}")
         sources = {s: getattr(self.configs, source_group(self.configs, s))[s] for s in names}
-        return cls(rec, self.configs, progress=progress, sources=sources)
+        members = {}
+        for m in self.members(name):
+            mcls = self.generator_class(m)
+            files = {rel: os.path.join(self.directory, rel) for rel in self.files(m)}
+            members[m] = (mcls(self.record(m), self.configs, progress=progress), files)
+        return cls(rec, self.configs, progress=progress, sources=sources, members=members)
 
     def make(self, name, force=False, progress=null_progress):
         """Make artifact `name` again: run its generator into a temporary
         directory in ``artifacts_dir`` and `set` what it wrote. Returns the
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress)
+        members = self.member_versions(name) if self.members(name) else None
         os.makedirs(self.directory, exist_ok=True)
         tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=self.directory)
         try:
@@ -583,6 +709,6 @@ class ArtifactCache:
             rows = gen.generate(tmp) or {}
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
             return self.set(name, files, generator=generator_path(self.record(name)),
-                            seconds=time.time() - start, force=force)
+                            seconds=time.time() - start, force=force, members=members)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

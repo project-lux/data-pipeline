@@ -617,10 +617,42 @@ class Config(object):
             identifier = identifier.replace(".html", "")
 
         if not "mapper" in source:
-            logger.error(f"Could not fix identifier {identifier} from {source} as no mapper")
+            # a configuration read, not instantiated (lux artifact, the web
+            # UI): the mapper class's own fix, without building the mapper
+            identifier = self.class_fix_identifier(source, identifier)
         elif source["mapper"]:
             identifier = source["mapper"].fix_identifier(identifier)
         return identifier
+
+    def class_fix_identifier(self, source, identifier):
+        """`identifier` as source `source`'s mapper class would fix it, for a
+        source whose mapper is not built. Every mapper's ``fix_identifier``
+        reads only the identifier, so it is called on an instance whose
+        ``__init__`` never ran (a mapper's ``__init__`` wants the source's
+        caches). A class that cannot be imported, or whose fix needs more,
+        leaves the identifier as it is, with one debug line."""
+        fixers = self.__dict__.setdefault("_class_fixers", {})
+        name = source.get("name")
+        if name not in fixers:
+            fixers[name] = None
+            path = source.get("mapperClass", "process.base.mapper.Mapper")
+            try:
+                cls = importObject(path) if path else None
+            except Exception as e:
+                logger.debug(f"{name}: mapperClass {path} not imported to fix identifiers: "
+                             f"{type(e).__name__}: {e}")
+                cls = None
+            if cls is not None:
+                fixers[name] = cls.fix_identifier.__get__(object.__new__(cls), cls)
+        fix = fixers[name]
+        if fix is None:
+            return identifier
+        try:
+            return fix(identifier)
+        except AttributeError as e:
+            logger.debug(f"{name}: {e}: its mapper's fix_identifier needs the mapper built")
+            fixers[name] = None
+            return identifier
 
     def pre_split_fix_uri(self, uri):
         # FIXME: Shouldn't this just be canonicalize?

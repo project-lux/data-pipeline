@@ -42,3 +42,26 @@ class SplashDownloader(BaseDownloader):
     def get_urls(self, type="all"):
         real = self.fetch_json(self.config["splash"])["url"]
         return [{"url": real, "path": self.resolve_path(self.config["files"][0])}]
+
+
+import json
+
+
+class Judged(ArtifactGenerator):
+    """A member of the entity judgments store: writes the record's
+    `judgments` (``[[uri, judgment], ...]``) to its one file, and gives them
+    back as `judgments`."""
+
+    required_keys = ("judgments",)
+
+    def generate(self, out_dir):
+        rel = self.config["files"][0]
+        with open(self.out_path(out_dir, rel), "w") as fh:
+            json.dump(self.config["judgments"], fh)
+        return {rel: len(self.config["judgments"])}
+
+    def judgments(self, files):
+        for path in files.values():
+            with open(path) as fh:
+                for uri, judgment in json.load(fh):
+                    yield uri, judgment
