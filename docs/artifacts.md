@@ -3,7 +3,8 @@
 Status: the framework, `getty_replacement_uris`, `type_overrides` and
 item 3 (downloads, linked sources, warning and error levels, decided on
 2026-12-01) of "The first artifacts" are implemented; items 4 and 5 are
-planned.
+planned, and items 6 to 9 ("Fixes: record edits and reference changes",
+decided 2026-12-02).
 
 ## Why
 
@@ -424,6 +425,158 @@ Also:
 * `lux backup`: unchanged for now. Artifacts can be made again, and the
   manifest says how.
 
+## Fixes: record edits and reference changes
+
+Decided 2026-12-02. Many artifacts are not read as data but applied as
+changes: the Fixes tab of the Google Sheet edits named records,
+`type_overrides` changes the class of a record and of its equivalents,
+`getty_replacement_uris` replaces the ids references point at, and the
+other files waiting for a generator (cycle breaks, `yul-wiki-recon.csv`,
+`ils-exhs.csv`, …) do one or the other. Each has its own reader today,
+with its own matching rules. Instead, every such artifact compiles into
+one of two stores, each read in one place:
+
+* **`record_fixes`**: edits to one record, in the Fixes tab's syntax,
+  applied as the record is mapped (`post_mapping`), so the edited record is
+  what the recordcache holds and what reconcile and identify see;
+* **`reference_changes`**: changes to every reference to a URI (its id,
+  its type), applied by the two walks that read references, reconcile's
+  (`ReferenceManager.walk_for_refs`) and merge's
+  (`Reidentifier`), never stored in the recordcache.
+
+`sameAs` / `differentFrom` pairs are neither: they are identity
+assertions, read by the reconciler and identify from `global_equivs` /
+`global_diffs`, and stay as they are.
+
+Both stores are LMDB, in `artifacts_dir`, so a worker reads only the keys
+it needs instead of loading every file at start (more of these artifacts
+are coming), and the processes on a machine share one copy in the page
+cache.
+
+### Compiling
+
+Each member artifact keeps its own file in its own shape:
+`type_overrides.json` stays `{uri: class}`, the replaced Getty ids stay a
+SPARQL result, the sheet stays a sheet. A member's generator class says how
+its files become rows or changes:
+
+```python
+class ArtifactGenerator:
+    def fix_rows(self, files):
+        """Yield record_fixes rows (dicts, the fields below) from this
+        artifact's made files ({relative path: absolute path})."""
+        return ()
+
+    def reference_changes(self, files):
+        """Yield (uri, change) for reference_changes."""
+        return ()
+```
+
+The stores are artifacts themselves, whose input is other artifacts: a
+new record key, `artifacts`, lists the members in order
+(`"artifacts": ["type_overrides", "google_sheets"]`), checked like
+`sources`: each configured (`lux config check`), made and not an error
+before the store is built (`lux artifact`), a warning when one was made
+since the store was ("Stale: warnings and errors"). Their generators
+(`artifacts/fixes.py`: `RecordFixes`, `ReferenceChanges`) only compile and
+check. The manifest entry's `rows` is the count per member.
+
+### `record_fixes` rows
+
+The Fixes tab's columns, `source, identifier, class, equivalent, path,
+operation, argument`, plus `origin` (the member artifact and, for the
+sheet, the row number). Compiled, not as the sheet has them:
+
+* **`argument`** is JSON, typed: the sheet's strings are converted once,
+  by the rules `process_xpath_fixes` uses today (`{…}` parsed, `"…"`
+  unquoted, a number on a path ending `/value`).
+* **`operation`** is `DELETE`, `UPDATE` or `APPEND` (to implement in
+  `process/utils/xpath_ops.py`; today it logs "not yet implemented").
+  `APPEND`'s path ends in a property name, and the rest of it selects the
+  nodes to append to (the record itself when the property is the only
+  step): `/equivalent` appends the argument to the record's
+  `equivalent`, created as a list when the record has none.
+* **`source`** is the source whose mapper applies the row, `merged` for
+  the merged record (`sources/lux/final/mapper.py`), or `*` for every
+  mapper (what `type_overrides` needs: a record in any source whose own URI
+  or an equivalent is a listed language).
+
+Keys:
+
+| Key | Rows | Looked up by |
+|---|---|---|
+| `<source>:<identifier>` | rows with an `identifier` | the mapper of that source, once per record |
+| `uri:<URI>` | rows with an `equivalent` (one key per URI in it), and `*` rows | every mapper, for the record's own URI and each of its equivalents; a row applies when its `source` is this source or `*`, and its `class`, if any, is the record's class |
+
+The value is the key's rows, zlib JSON, as the distribution stores
+(`storage/distribution.py`) write them. The `uri:` keys replace today's
+resolution of an `equivalent` through the idmap, which every mapper does
+in `__init__` (in every worker, logging an error per row while the idmap is
+empty) and which matched only the merged record (a YUID). A record's rows
+are applied in member order, then row order; positional paths make the
+order matter.
+
+Built once and checked once: every path parses, every operation is
+known, every `UPDATE` / `APPEND` has an argument, every row has an
+`identifier` or an `equivalent`. A bad row is an error naming its origin
+and the store is not built (today each mapper in each worker parses and
+logs them all). Two members changing the same path of the same record
+is a warning.
+
+Reading: `Mapper.process_xpath_fixes` (renamed `apply_record_fixes`) reads
+the store, opened on first use, not in `__init__` (the rule for every
+component). `records.journey` / `lux show` list the rows a record got,
+with their origins. `xpath_fixes.json` is still made (it is the sheet
+artifact's file) but no longer read by mappers.
+
+### `reference_changes`
+
+Keyed by the URI a reference names, exactly; the value
+`{"id": new URI, "type": new class, "replaces": class, "origin": …}`,
+either of `id` and `type`. `replaces` limits a type change to a reference
+of that class (`type_overrides`: `Type` becomes `Language`, nothing
+else). Chains are resolved when the store is built (`a` → `b` and `b` →
+`c` store `a` → `c`); a cycle is an error.
+
+Applied in both walks, before the idmap key (`make_qua`) is made, so a
+change of class across parent classes (`Group` → `Person`) gives both the
+same key:
+
+* **reconcile**, `ReferenceManager.walk_for_refs` and
+  `walk_top_for_refs`: the replacement is what is fetched, reconciled and
+  identified. Replaces `load_redirects` and its dict.
+* **merge**, `Reidentifier`: `_node_keys` and `process_entity` (the hook
+  `redirects`, filled from `getty_replacement_uris` by PR #430 until this
+  store exists), so the stored record's references are written out with
+  the replacement's YUID and type.
+* **the Getty fetcher**: `id` changes only, as `load_redirects` today.
+* **equivalents**, in both walks (neither changes them today): a record's
+  equivalent naming a replaced id is the replacement.
+* references only: the record being walked is never changed by this
+  store; its own type and id are `record_fixes`' business.
+
+Batching: reidentify reads a change per node of every record. `prefetch`
+already walks the record for its idmap keys; it collects the URIs too and
+reads them from the store in one read transaction (`Cursor.getmulti`),
+and `process_entity` reads the answers from that batch, as it does the
+idmap's. Reconcile's walk does the same.
+
+### What changes for the members
+
+| Artifact | `record_fixes` | `reference_changes` |
+|---|---|---|
+| `google_sheets` (Fixes tab) | its rows, compiled | |
+| `type_overrides` | per URI, `uri:<URI>`, source `*`: `/type[.='Type']` and `/equivalent/type[.='Type']` `UPDATE` `"Language"` | per URI, `{"type": "Language", "replaces": "Type"}` |
+| `getty_replacement_uris` | | per row, `{"id": to}` |
+| `<source>_cycle_breaks.json`, once a generator makes them | `DELETE` `/part_of[id='…']` (`member_of`, `broader` by class) | |
+| `yul-wiki-recon.csv`, `ils-exhs.csv`, `ils-objs.csv`, once generated | `APPEND` to `/equivalent`, or the activity property | |
+| `yuid_personname.lmdb`, if generated | by `equivalent`, not YUID, so an idmap rebuild does not lose it | |
+
+`Mapper.apply_type_overrides` and `read_type_overrides` go once
+`type_overrides` is compiled. The type of a reference to a language
+becomes `Language`, which nothing does today: only a language record and
+its equivalents are retyped.
+
 ## The first artifacts
 
 One PR each, in this order. Each adds its record to pipeline-configs in a
@@ -527,6 +680,26 @@ companion PR.
    is loaded again), and the generator runs the command's manager. The 137 MB
    `differentFrom/wikidata_differents.csv` in today's `data_dir` is the
    older output under another name.
+6. **`APPEND`** in `process/utils/xpath_ops.py`, as "`record_fixes`
+   rows" defines it, with tests; the sheet's Fixes tab can use it at once.
+   Independent of the rest.
+7. **`record_fixes`.** The `artifacts` record key and its checks; the
+   compile interface (`fix_rows`, `reference_changes`) on
+   `ArtifactGenerator`; `artifacts/fixes.py` `RecordFixes` building the
+   LMDB; `Mapper.apply_record_fixes` reading it (the `uri:` keys replace
+   the idmap lookups in `Mapper.__init__`); the sheet's Fixes tab
+   (`google_sheets`, item 4) as the first member; the rows a record got in
+   `records.journey` / `lux show`. pipeline-configs: the `record_fixes`
+   record.
+8. **`reference_changes`.** `ReferenceChanges` building the LMDB,
+   `getty_replacement_uris` as the first member; the reference manager,
+   `Reidentifier` (batched with its prefetch) and the Getty fetcher reading
+   it instead of `load_redirects`; equivalents changed in both walks.
+   pipeline-configs: the `reference_changes` record.
+9. **`type_overrides` compiled** into both stores;
+   `Mapper.apply_type_overrides` and `read_type_overrides` removed. Needs
+   a re-mapping build to compare (`lux build --clear`), as the move to
+   `post_mapping` did.
 
 ## The other files
 
@@ -540,13 +713,13 @@ without a generator.
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | codebase, beside `sources/yale/library/mapper.py` |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | unknown origin: Rob |
 | `periods_by_name.json` (700 KB) | period label to YUL node | generator from the ils datacache (`needs_sources`), if that is where it came from: Rob |
-| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA activity URIs | generator from the ycba / ils datacaches (`needs_sources`), if derivable: Rob |
-| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a reconciliation run's output: Rob |
+| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA activity URIs | generator from the ycba / ils datacaches (`needs_sources`), if derivable: Rob; then compiled into `record_fixes` (`APPEND`) |
+| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a reconciliation run's output: Rob; then compiled into `record_fixes` (`APPEND` to `/equivalent`) |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB), `sameAs/matches-llm.csv` (15 MB) | LLM runs | generator wrapping the run (`experiments/gemini-places.py`), `maxAgeDays: null`; or kept as data with a recorded origin: Rob |
 | `macs.nt` (DNB), `lcsh/external_links.nt` | downloaded by hand | downloaded artifacts (`input_files` with the URL), unless the DNB / LC source's own `lux download` already fetches them |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generator, if they come from Getty data; `quick_differents.csv` (3 pairs): codebase or the sheet |
-| `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), or drop the key |
+| `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `all_aats.csv`, `all_ulans.csv`, `works-wiki-recon-old.csv`, `place-cycle-fixes.jsonl`, `results.jsonl.copy`, `populate-timestamps.txt` | | read by no pipeline code (`place-cycle-fixes.jsonl` by the untracked `merge_place_equivs.py`, `populate-timestamps.txt` by the root `populate-timestamps.py`): delete, or archive outside `data_dir` |
 
 Codebase files go in a `data/` directory beside their reader, added to
