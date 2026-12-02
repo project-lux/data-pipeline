@@ -397,6 +397,14 @@ def private_ray_settings(token=True):
             "_temp_dir": os.path.join(parent, "ray")}
 
 
+def ray_env_names():
+    """The variables a Ray task is given: where the configuration is, the
+    machine settings (`config.ENV_SETTINGS`, `config.ENV_POSTGRES`) and the
+    switches a worker reads."""
+    from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
+    return ("LUX_PROFILE", "LUX_BASEPATH", "LUX_ARTIFACT_WARNINGS", *ENV_SETTINGS, *ENV_POSTGRES)
+
+
 class RayEngine(Engine):
     """Ray remote tasks; the optional extra for multi-node runs.
 
@@ -432,7 +440,7 @@ class RayEngine(Engine):
         ray = self.ray
         remote = ray.remote(_run_worker)
         # a local ray's workers inherit these; a cluster's don't
-        env = {k: os.environ[k] for k in ("LUX_PROFILE", "LUX_BASEPATH", "LUX_ARTIFACT_WARNINGS") if os.getenv(k)}
+        env = {k: os.environ[k] for k in ray_env_names() if os.getenv(k)}
         if env:
             remote = remote.options(runtime_env={"env_vars": env})
         if prefix:

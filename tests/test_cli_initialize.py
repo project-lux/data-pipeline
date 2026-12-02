@@ -214,7 +214,9 @@ def test_create_db_in_a_checkout_edits_the_sub_store_map_record(tmp_path, monkey
     root = tmp_path / "inst"
     bp = init([str(root), "--configs", str(src), "--create-db"])
     assert db_setup == [(os.getenv("USER"), "lux")]
-    assert json.load(open(bp / "config_cache" / "default_cache.json"))["dbname"] == "lux"
+    # the database is named in the installation's .env; the checkout stays as git has it
+    assert json.load(open(bp / "config_cache" / "default_cache.json"))["dbname"] == ""
+    assert "LUX_PG_DBNAME=lux" in (root / ".env").read_text().splitlines()
     installed_map = root / "pipeline-configs" / "configs" / "subs" / "maps_cache" / "map_idmap.json"
     assert json.load(open(installed_map))["storeClass"] == "storage.idmap.postgres.IdMap"
     assert json.load(open(mc / "map_idmap.json"))["storeClass"].endswith("redis.IdMap")   # the source untouched
@@ -447,15 +449,21 @@ def test_default_directory_is_the_current_one(tmp_path, monkeypatch):
     assert (tmp_path / "config_cache" / "base.json").exists()
 
 
-def fake_checkout(where):
+OLD_SYSTEM_DIRS = {"base_dir": "path-to-where-files-should-live", "data_dir": "files",
+                   "dumps_dir": "input", "exports_dir": "output", "indexes_dir": "indexes",
+                   "log_dir": "logs", "temp_dir": "temp", "tests_dir": "tests"}
+
+
+def fake_checkout(where, dirs=False):
     """A pipeline-configs-shaped tree: system/config_cache with a system
-    record and a sub-config store pointing at subs/sources_cache."""
+    record (no directories: they are each machine's .env; `dirs` for the
+    shape before 2026-12) and a sub-config store pointing at
+    subs/sources_cache."""
     cc = where / "configs" / "system" / "config_cache"
     cc.mkdir(parents=True)
-    json.dump({"type": "system", "base_dir": "path-to-where-files-should-live", "data_dir": "files",
-               "dumps_dir": "input", "exports_dir": "output", "indexes_dir": "indexes", "log_dir": "logs",
-               "temp_dir": "temp", "tests_dir": "tests", "ok_record_types": {}, "parent_record_types": {},
-               "path_types": {}, "idmap_name": "idmap"}, open(cc / "system.json", "w"))
+    json.dump({"type": "system", **(OLD_SYSTEM_DIRS if dirs else {}), "ok_record_types": {},
+               "parent_record_types": {}, "path_types": {}, "idmap_name": "idmap"},
+              open(cc / "system.json", "w"))
     json.dump({"name": "sources", "type": "config", "base_dir": "pipeline-configs/configs/subs",
                "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"},
               open(cc / "sources.json", "w"))
@@ -471,12 +479,16 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     root = tmp_path / "inst"
     bp = init([str(root), "--configs", str(src)])
     assert bp == root / "pipeline-configs" / "configs" / "system"
+    # the machine's settings are its .env's; the checkout's system record is not edited
     system = json.load(open(bp / "config_cache" / "system.json"))
-    assert system["base_dir"] == str(root)
+    assert "base_dir" not in system
     store = json.load(open(bp / "config_cache" / "sources.json"))
     assert store["base_dir"] == "../subs"
     assert (root / "input").is_dir() and (root / "logs" / "flags").is_dir()
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\n"
+    assert (root / "output" / "nt").is_dir() and (root / "backups").is_dir()
+    assert (root / ".env").read_text() == "".join(
+        f"{line}\n" for line in [f"LUX_BASEPATH={bp}", f"LUX_BASE_DIR={root}",
+                                  *(f"{k}={v}" for k, v in initialize.ENV_LAYOUT.items())])
     # the source checkout is untouched
     assert json.load(open(src / "configs" / "system" / "config_cache" / "sources.json"))["base_dir"] == "pipeline-configs/configs/subs"
     # and it loads, sub-store included (item 35)
@@ -548,9 +560,39 @@ def test_a_new_installation_clones_pipeline_configs(tmp_path, monkeypatch, capsy
     assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
     assert bp == root / "pipeline-configs" / "configs" / "system"
     assert not (root / "config_cache").exists()
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\n"
+    assert (root / ".env").read_text().startswith(f"LUX_BASEPATH={bp}\nLUX_BASE_DIR={root}\n")
     # a rerun keeps the checkout and does not clone again
     assert init([str(root)]) == bp and len(calls) == 1
+
+
+def test_a_checkout_that_still_names_directories_keeps_them(tmp_path, capsys):
+    """A checkout from before the directories moved to the .env: only what
+    its system record does not set is added, and LUX_BASE_DIR replaces its
+    placeholder base_dir."""
+    src = fake_checkout(tmp_path / "checkout", dirs=True)
+    root = tmp_path / "inst"
+    bp = init([str(root), "--configs", str(src)])
+    env = (root / ".env").read_text().splitlines()
+    assert env == [f"LUX_BASEPATH={bp}", f"LUX_BASE_DIR={root}", "LUX_NT_DIR=output/nt",
+                   "LUX_BACKUP_DIR=backups"]
+    assert Config(basepath=str(bp)).data_dir == str(root / "files")
+
+
+def test_a_rerun_keeps_the_machine_settings_in_the_dotenv(tmp_path, capsys):
+    src = fake_checkout(tmp_path / "checkout")
+    root = tmp_path / "inst"
+    init([str(root), "--configs", str(src)])
+    env = root / ".env"
+    elsewhere = tmp_path / "elsewhere" / "dumps"
+    env.write_text(env.read_text().replace("LUX_DUMPS_DIR=input", f"LUX_DUMPS_DIR={elsewhere}")
+                   + "# a comment\nLUX_MAX_WORKERS=3\n")
+    before = env.read_text()
+    capsys.readouterr()
+    init([str(root)])
+    assert env.read_text() == before
+    assert "machine settings kept" in capsys.readouterr().out
+    cfgs = Config(basepath=str(root / "pipeline-configs" / "configs" / "system"))
+    assert cfgs.dumps_dir == str(elsewhere) and cfgs.max_workers == 3
 
 
 def test_samples_on_request_and_an_existing_samples_installation_is_kept(tmp_path, monkeypatch):

@@ -13,3 +13,49 @@ def _restore_timing_logger():
     saved = timing_state()
     yield
     restore_timing(saved)
+
+
+from pathlib import Path
+
+from lux_pipeline import runtime
+from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
+
+# this checkout's own .env (the developer's machine settings): never read by a test
+REPO_DOTENV = (Path(__file__).resolve().parent.parent / ".env").resolve()
+MACHINE_VARS = (*ENV_SETTINGS, *ENV_POSTGRES)
+
+
+@pytest.fixture(scope="session")
+def _test_home(tmp_path_factory):
+    return tmp_path_factory.mktemp("home")
+
+
+@pytest.fixture(autouse=True)
+def _no_machine_settings(monkeypatch, _test_home):
+    """A test's configuration is the one it writes: no machine settings
+    (LUX_BASE_DIR, LUX_DATA_DIR, ...) from the shell, this checkout's .env
+    or ~/.lux/.env, which point at a real installation. HOME is an empty
+    directory unless the test sets its own, the checkout's .env is never
+    found, and what a test sets in the environment is gone after it."""
+    import os
+    saved = {k: os.environ.pop(k) for k in MACHINE_VARS if k in os.environ}
+    monkeypatch.setenv("HOME", str(_test_home))
+    real = runtime.dotenv_paths
+    monkeypatch.setattr(runtime, "dotenv_paths",
+                        lambda: [p for p in real() if p.resolve() != REPO_DOTENV])
+    yield
+    for k in MACHINE_VARS:
+        os.environ.pop(k, None)
+    os.environ.update(saved)
+
+
+@pytest.fixture
+def machine_settings(monkeypatch, tmp_path):
+    """A machine's .env settings (env.template), as pipeline-configs, whose
+    system record names no directories, needs them. Returns the base
+    directory."""
+    base = tmp_path / "machine"
+    for var, value in {"LUX_BASE_DIR": str(base), "LUX_DATA_DIR": "files", "LUX_EXPORTS_DIR": "output",
+                       "LUX_DUMPS_DIR": "input", "LUX_INDEXES_DIR": "indexes"}.items():
+        monkeypatch.setenv(var, value)
+    return base

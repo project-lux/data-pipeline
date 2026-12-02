@@ -22,13 +22,16 @@ With the shipped samples, ``<dir>/config_cache/`` holds a copy of every
 sample record (missing ones are added on a rerun), ``base_dir`` is set
 to ``<dir>``, and ``.env`` points ``LUX_BASEPATH`` at ``<dir>``. With a
 pipeline-configs checkout, its ``configs/`` tree is copied (or cloned) to
-``<dir>/pipeline-configs/`` the first time and reused after,
-``system.json``'s ``base_dir`` is set to ``<dir>``, each sub-config
-store's relative ``base_dir`` becomes ``../subs`` (what item 35 resolves
-against the configuration directory), and ``.env`` points at
-``<dir>/pipeline-configs/configs/system``. A rerun with no flags finds
-whichever is installed. Every ``*_dir`` the base record names is created
-under ``<dir>``, plus ``logs/flags``. The sample ``caches.json``
+``<dir>/pipeline-configs/`` the first time and reused after, each
+sub-config store's relative ``base_dir`` becomes ``../subs`` (what item 35
+resolves against the configuration directory), and ``.env`` points at
+``<dir>/pipeline-configs/configs/system``. The checkout's records stay as
+they are: this machine's settings go in the ``.env`` (env.template),
+``LUX_BASE_DIR=<dir>`` and each directory of `ENV_LAYOUT` the system
+record does not set, then (with the database) ``LUX_PG_DBNAME`` and
+``LUX_PG_USER``; a line already there is kept. A rerun with no flags finds
+whichever is installed. Every ``*_dir`` the base record or the ``.env``
+names is created under ``<dir>``, plus ``logs/flags``. The sample ``caches.json``
 placeholders (``USERNAME``, ``DBNAME``) become the current user and
 ``PASSWORD`` empty, the local-socket defaults of a development machine.
 The Linked Art JSON schemas the validator reads are fetched into
@@ -74,7 +77,7 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import Config
+from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 
 from . import _services
@@ -88,6 +91,21 @@ PIPELINE_CONFIGS_URL = "https://github.com/project-lux/pipeline-configs.git"
 POSTGRES_IDMAP = "storage.idmap.postgres.IdMap"
 DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "backup_dir", "indexes_dir", "log_dir",
             "temp_dir", "tests_dir")
+# The directories a pipeline-configs installation gets in its .env, under
+# LUX_BASE_DIR (the layout its system.json named before the machine
+# settings moved to the .env); one its system record sets is left to it
+ENV_LAYOUT = {
+    "LUX_DATA_DIR": "files",
+    "LUX_DUMPS_DIR": "input",
+    "LUX_EXPORTS_DIR": "output",
+    "LUX_NT_DIR": "output/nt",
+    "LUX_INDEXES_DIR": "indexes",
+    "LUX_LOG_DIR": "logs",
+    "LUX_TESTS_DIR": "tests",
+    "LUX_TEMP_DIR": "temp",
+    "LUX_BACKUP_DIR": "backups",
+}
+MACHINE_VARS = {**ENV_SETTINGS, **ENV_POSTGRES}
 
 
 def read_json(path):
@@ -111,20 +129,73 @@ def find_base_record(config_cache):
 
 
 def make_directories(root, base):
-    """Every ``*_dir`` the base record names, resolved under `root` when
-    relative, plus ``logs/flags`` beside the log dir; ``(created,
-    existing)`` paths."""
+    """Every ``*_dir`` `base` names (the base record's settings, with the
+    .env's over them: `machine_settings`), resolved under its ``base_dir``
+    (else `root`) when relative, plus ``logs/flags`` beside the log dir;
+    ``(created, existing)`` paths."""
     created, existing = [], []
+    top = Path(base.get("base_dir") or root)
     for key in DIR_KEYS:
         value = base.get(key)
         if not value:
             continue
-        p = Path(value) if os.path.isabs(value) else root / value
+        p = Path(value) if os.path.isabs(value) else top / value
         (existing if p.is_dir() else created).append(p)
         p.mkdir(parents=True, exist_ok=True)
         if key == "log_dir":
             (p / "flags").mkdir(exist_ok=True)
     return created, existing
+
+
+def read_env_file(env_file):
+    """The ``LUX_`` variables a .env sets, ``{}`` when there is none."""
+    from dotenv import dotenv_values
+    if not Path(env_file).is_file():
+        return {}
+    return {k: v for k, v in dotenv_values(env_file).items() if k.startswith("LUX_") and v is not None}
+
+
+def set_env_values(env_file, values, replace=False):
+    """Write `values` (``{variable: value}``) into the .env at `env_file`:
+    a variable it does not set yet is appended; one it sets is kept,
+    unless `replace`. Every other line stays as it is. Returns the
+    variables written."""
+    path = Path(env_file)
+    lines = path.read_text().splitlines() if path.exists() else []
+    written = []
+    for var, value in values.items():
+        line = f"{var}={value}"
+        at = [i for i, l in enumerate(lines) if l.strip().split("=", 1)[0].strip() == var]
+        if at:
+            if not replace or lines[at[0]] == line:
+                continue
+            lines[at[0]] = line
+        else:
+            lines.append(line)
+        written.append(var)
+    if written:
+        path.write_text("\n".join(lines) + "\n")
+    return written
+
+
+def machine_settings(base, env_file):
+    """The installation's settings as `Config` will read them: the base
+    record's, with those the .env at `env_file` sets over them
+    (`config.ENV_SETTINGS`)."""
+    out = dict(base)
+    for var, value in read_env_file(env_file).items():
+        if var in ENV_SETTINGS and value.strip():
+            out[ENV_SETTINGS[var]] = value.strip()
+    return out
+
+
+def use_env_file(env_file):
+    """Make this process read the installation's machine settings, as a
+    ``lux`` started there would: every machine variable (`MACHINE_VARS`)
+    taken from the .env at `env_file`, none from elsewhere."""
+    for var in MACHINE_VARS:
+        os.environ.pop(var, None)
+    os.environ.update({k: v for k, v in read_env_file(env_file).items() if k in MACHINE_VARS})
 
 
 def dotenv_basepath(env_file):
@@ -283,13 +354,17 @@ def ask(question, assume=None):
 DEFAULT_DBNAME = "lux"
 
 
-def setup_database(basepath, cfgs, name=None, assume=None, out=print):
+def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=None):
     """Create (or adopt) Postgres database `name` for this installation and
     configure an empty idmap in it, asking first; every part is skipped
     when already done, so a rerun only completes and verifies. With no
     `name`, a person at the keyboard is asked for one (default ``lux``,
-    or the database already configured); a script gets ``lux``."""
+    or the database already configured); a script gets ``lux``. With
+    `env_file` (a pipeline-configs installation) the database is named in
+    that .env (``LUX_PG_DBNAME``, ``LUX_PG_USER``), not in the cache
+    defaults record."""
     pg = _services.postgres_settings(cfgs.defaults.get("cache") or {})
+    configured_db = (cfgs.defaults.get("cache") or {}).get("dbname")
 
     cache_fn, cache_rec = record_file(cfgs, lambda r: r.get("type") == "caches" or
                                       (r.get("type") == "default" and r.get("name") == "cache"))
@@ -309,8 +384,8 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print):
     if not name:
         # the token is written only when a database was set up here (or by
         # a real build), so with it the cache defaults name that database
-        configured = cache_rec.get("dbname") if (map_rec.get("storeClass") == POSTGRES_IDMAP
-                                                 and token_fn.exists()) else None
+        configured = configured_db if (map_rec.get("storeClass") == POSTGRES_IDMAP
+                                       and token_fn.exists()) else None
         default = configured or DEFAULT_DBNAME
         name = default if assume is not None else ask_name("Name of the Postgres database for the pipeline", default)
     exists, can_create = _services.postgres_database_status(pg, name)
@@ -318,7 +393,7 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print):
     todo = []
     if not exists:
         todo.append("create the database")
-    if cache_rec.get("dbname") != name:
+    if configured_db != name:
         todo.append("point the cache defaults at it")
     if map_rec.get("storeClass") != POSTGRES_IDMAP:
         todo.append("switch the idmap to Postgres")
@@ -326,8 +401,9 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print):
         todo.append("write the update token")
 
     if not exists and not can_create:
+        where = "LUX_PG_DBNAME in the .env" if env_file else f"dbname in {cache_fn.name}"
         out(f"  database: '{name}' does not exist and {pg['user']} may not create databases; "
-            f"create it, or set dbname in {cache_fn.name} to one that exists, and rerun")
+            f"create it, or set {where} to one that exists, and rerun")
         return False
     if todo:
         verb = "Use the existing" if exists else "Create a"
@@ -342,7 +418,16 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print):
     else:
         out(f"  database: '{name}' already configured")
 
-    if cache_rec.get("dbname") != name:
+    if configured_db != name and env_file is not None:
+        values = {"LUX_PG_DBNAME": name}
+        if pg["user"]:
+            values["LUX_PG_USER"] = pg["user"]
+        if pg["password"]:
+            values["LUX_PG_PASSWORD"] = pg["password"]
+        set_env_values(env_file, values, replace=True)
+        use_env_file(env_file)
+        out(f"  cache defaults: {Path(env_file).name} -> LUX_PG_DBNAME={name}")
+    elif configured_db != name:
         cache_rec["dbname"] = name
         cache_rec["user"] = pg["user"]
         cache_rec["password"] = pg["password"]
@@ -506,17 +591,16 @@ class CommandHandler(BaseHandler):
         return self.wire_checkout(root, installed, out)
 
     def wire_checkout(self, root, configs, out=print):
-        """Point the checkout's records at this installation: the base
-        record's base_dir, and each sub-config store's relative base_dir
-        made relative to the system directory. Only what differs is written."""
+        """Point the checkout's sub-config stores at it: each relative
+        base_dir made relative to the system directory. Only what differs
+        is written. The installation's directories are its .env's
+        (`ensure_machine_settings`), never the checkout's: the checkout
+        stays as git has it."""
+        self.checkout = True
         system_dir = configs / "system"
         cc = system_dir / "config_cache"
         path, base = find_base_record(cc)
         changed = []
-        if base.get("base_dir") != str(root):
-            base["base_dir"] = str(root)
-            write_json(path, base)
-            changed.append(f"base_dir -> {root}")
         for fn in sorted(cc.glob("*.json")):
             rec = read_json(fn)
             if rec.get("type") != "config":
@@ -568,9 +652,27 @@ class CommandHandler(BaseHandler):
                 out(f"  .env: kept; it points at {current}, not {basepath} -- edit it to switch")
                 return
             out(f"  .env: rewritten (was LUX_BASEPATH={current or '<unset>'}, which has no config_cache)")
-        else:
-            out(f"  .env: written (LUX_BASEPATH={basepath})")
+            set_env_values(env, {"LUX_BASEPATH": basepath}, replace=True)
+            return
+        out(f"  .env: written (LUX_BASEPATH={basepath})")
         env.write_text(wanted)
+
+    def ensure_machine_settings(self, root, base, out=print):
+        """A pipeline-configs installation's machine settings, in its .env:
+        ``LUX_BASE_DIR`` (`root`) and the directories of `ENV_LAYOUT` the
+        system record does not set. A variable the .env already sets is
+        kept. Then this process reads them (`use_env_file`). Returns the
+        settings as `Config` will see them."""
+        env = root / ".env"
+        if getattr(self, "checkout", False):
+            wanted = {"LUX_BASE_DIR": str(root)}
+            wanted.update({var: rel for var, rel in ENV_LAYOUT.items()
+                           if not base.get(ENV_SETTINGS[var])})
+            added = set_env_values(env, wanted)
+            out("  .env: " + (f"machine settings added: {', '.join(added)}" if added
+                              else "machine settings kept"))
+        use_env_file(env)
+        return machine_settings(base, env)
 
     def offer_home_dotenv(self, basepath, args, out=print):
         """Write ``~/.lux/.env`` (``LUX_BASEPATH=<basepath>``) when it does
@@ -631,15 +733,17 @@ class CommandHandler(BaseHandler):
         root = Path(args.directory).resolve()
         root.mkdir(parents=True, exist_ok=True)
         print(f"Installation at {root}")
+        self.checkout = False
         basepath, base = self.ensure_configuration(root, args)
+        self.ensure_dotenv(root, basepath)
+        base = self.ensure_machine_settings(root, base)
         created, existing = make_directories(root, base)
         print(f"  directories: {len(created)} created, {len(existing)} existing"
               + (" (" + ", ".join(str(p.relative_to(root)) if str(p).startswith(str(root)) else str(p)
                                   for p in created) + ")" if created else ""))
-        self.ensure_dotenv(root, basepath)
         data_dir = base.get("data_dir")
         if data_dir and not getattr(args, "no_schemas", False):
-            data_dir = Path(data_dir) if os.path.isabs(data_dir) else root / data_dir
+            data_dir = Path(data_dir) if os.path.isabs(data_dir) else Path(base.get("base_dir") or root) / data_dir
             present = len(schema_file_names()) - len([f for f in schema_file_names() if not (data_dir / "schema" / f).exists()])
             fetched, failed = fetch_schemas(data_dir)
             print(f"  schemas: {present} present, {len(fetched)} fetched into {data_dir / 'schema'}"
@@ -661,7 +765,8 @@ class CommandHandler(BaseHandler):
         if pg_ok and not getattr(args, "no_create_db", False):
             assume = True if getattr(args, "create_db", False) else None
             try:
-                setup_database(basepath, cfgs, args.dbname, assume)
+                setup_database(basepath, cfgs, args.dbname, assume,
+                               env_file=root / ".env" if self.checkout else None)
             except Exception as e:
                 print(f"  database: FAILED: {type(e).__name__}: {e}")
                 problems.append("the database")

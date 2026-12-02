@@ -63,30 +63,37 @@ _JSON_SCHEMA = _k("any", "A JSON Schema (an object, or the path of a file, relat
                          "logged as warnings. Configuration stores default to the schema "
                          "generated from this catalogue.", nullable=True)
 
+# A machine's directories, workers and identity map name: its .env's LUX_*
+# variable (env.template, config.ENV_SETTINGS) wins over the record's key.
 BASE = {
     "type": _TYPE,
-    "base_dir": _k("path", "Root of the installation; relative *_dir values resolve under it.",
-                   required=True),
+    "base_dir": _k("path", "Root of the installation; relative *_dir values resolve under it. "
+                           "LUX_BASE_DIR; it or this must be set."),
     "data_dir": _k("path", "Data files: the idmap update token, metatypes.json, the validator's "
-                           "schemas, the same/different CSVs.", required=True),
-    "exports_dir": _k("path", "Where lux export writes its JSONL files.", required=True),
-    "log_dir": _k("path", "Every run's status, log, record and timing files."),
-    "tests_dir": _k("path", "Test data."),
+                           "schemas, the same/different CSVs. LUX_DATA_DIR; it or this must "
+                           "be set."),
+    "exports_dir": _k("path", "Where lux export writes its JSONL files. LUX_EXPORTS_DIR; it or "
+                              "this must be set."),
+    "log_dir": _k("path", "Every run's status, log, record and timing files. LUX_LOG_DIR."),
+    "tests_dir": _k("path", "Test data. LUX_TESTS_DIR."),
     "temp_dir": _k("path", "Scratch files, and the files the phases hand each other "
-                           "(metatypes slices, reference_uris.txt). Default <base_dir>/tmp."),
+                           "(metatypes slices, reference_uris.txt). Default <base_dir>/tmp. "
+                           "LUX_TEMP_DIR."),
     "indexes_dir": _k("path", "Reconcile index files; relative index paths resolve here. "
-                              "Default data_dir."),
-    "dumps_dir": _k("path", "Downloaded dump files; relative dump paths resolve here."),
-    "nt_dir": _k("path", "Where N-Triples exports go. Default exports_dir."),
+                              "Default data_dir. LUX_INDEXES_DIR."),
+    "dumps_dir": _k("path", "Downloaded dump files; relative dump paths resolve here. "
+                            "LUX_DUMPS_DIR."),
+    "nt_dir": _k("path", "Where N-Triples exports go. Default exports_dir. LUX_NT_DIR."),
     "distribution_dir": _k("path", "Where lux export --format lmdb builds distribution stores. "
-                                   "Default exports_dir."),
-    "backup_dir": _k("path", "Where lux backup writes. Default <data_dir>/backups."),
+                                   "Default exports_dir. LUX_DISTRIBUTION_DIR."),
+    "backup_dir": _k("path", "Where lux backup writes. Default <data_dir>/backups. "
+                             "LUX_BACKUP_DIR."),
     "artifacts_dir": _k("path", "Where lux artifact writes artifacts and their manifest.json. "
-                                "Default <data_dir>/artifacts."),
+                                "Default <data_dir>/artifacts. LUX_ARTIFACTS_DIR."),
     "max_workers": _k("int", "Workers a parallel phase starts by default. Default: the cores "
-                             "less three."),
-    "idmap_name": _k("str", "The name of the map record that is the identity map.",
-                     required=True),
+                             "less three. LUX_MAX_WORKERS."),
+    "idmap_name": _k("str", "The name of the map record that is the identity map. "
+                            "LUX_IDMAP_NAME."),
     "internal_uri": _k("url", "The namespace of LUX's own records; YUIDs are minted under it."),
     "validatorClass": _k("class", "The record validator (reads <data_dir>/schema)."),
     "validate_allow_underscore_properties": _k("bool", "Whether properties starting with _ pass "

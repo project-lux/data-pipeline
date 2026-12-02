@@ -109,10 +109,25 @@ def use_env(value):
     values = read_dotenv(fn)
     if not values.get("LUX_BASEPATH"):
         raise ValueError(f"{fn} does not set LUX_BASEPATH")
+    # the shell's machine settings were for whatever it pointed at
+    for k in machine_variables():
+        os.environ.pop(k, None)
     os.environ.update(values)
     os.environ["LUX_ENV_FILE"] = str(fn)
     reset_configs()
     return fn
+
+
+def machine_variables():
+    """The variables of the machine settings (`config.ENV_SETTINGS`,
+    `config.ENV_POSTGRES`): the directories, workers, idmap and Postgres
+    connection of one installation."""
+    from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
+    return (*ENV_SETTINGS, *ENV_POSTGRES)
+
+
+def _same_path(a, b):
+    return os.path.realpath(os.path.expanduser(a)) == os.path.realpath(os.path.expanduser(b))
 
 
 def get_basepath():
@@ -120,7 +135,15 @@ def get_basepath():
     variable already in the environment wins, then the current directory's
     file, then the one in ``~/.lux``. Empty string when unset. Only ``LUX_``
     variables are read (`read_dotenv`), and a file another user owns or
-    can write is skipped with a warning (`dotenv_problem`)."""
+    can write is skipped with a warning (`dotenv_problem`).
+
+    The machine settings (`machine_variables`: directories, workers,
+    Postgres) belong to an installation: a file that names another
+    ``LUX_BASEPATH`` than the one in effect gives none of them (a warning),
+    so ``~/.lux/.env`` for one installation never lends its directories to
+    another that ``./.env`` names. A file with no ``LUX_BASEPATH`` gives
+    them."""
+    files = []
     for fn in find_dotenvs():
         problem = dotenv_problem(fn)
         if problem:
@@ -128,9 +151,24 @@ def get_basepath():
                 _ignored_warned.add(fn)
                 logger.warning(f"not reading {problem}")
             continue
+        files.append((fn, read_dotenv(fn)))
+    basepath = os.getenv("LUX_BASEPATH") or next(
+        (values["LUX_BASEPATH"] for _, values in files if values.get("LUX_BASEPATH")), "")
+    machine = set(machine_variables())
+    for fn, values in files:
+        other = values.get("LUX_BASEPATH")
+        foreign = bool(other and basepath and not _same_path(other, basepath))
+        skipped = []
         # never overrides: the first to set a variable keeps it
-        for k, v in read_dotenv(fn).items():
+        for k, v in values.items():
+            if foreign and k in machine:
+                skipped.append(k)
+                continue
             os.environ.setdefault(k, v)
+        if skipped and fn not in _ignored_warned:
+            _ignored_warned.add(fn)
+            logger.warning(f"{fn}: its LUX_BASEPATH is {other}, not {basepath}: its machine "
+                           f"settings ({', '.join(sorted(skipped))}) are not used")
     return os.getenv("LUX_BASEPATH", "")
 
 

@@ -1,0 +1,225 @@
+"""A machine's settings from its .env (env.template): the directories,
+workers, identity map and Postgres connection as ``LUX_*`` variables, which
+win over the system record, which wins over the code's defaults
+(`config.ENV_SETTINGS`, `ENV_POSTGRES`). With none set, every default is
+what it was. On the W00 installation, no database."""
+
+import json
+import multiprocessing
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from lux_pipeline import runtime
+from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, env_values
+from lux_pipeline.process.tasks._task_manager import ray_env_names
+from webui_fixtures import make_installation
+
+REPO = Path(__file__).resolve().parent.parent
+DIR_KEYS = ("base_dir", "data_dir", "exports_dir", "dumps_dir", "indexes_dir", "temp_dir",
+            "log_dir", "tests_dir", "nt_dir", "distribution_dir", "backup_dir", "artifacts_dir",
+            "max_workers")
+
+
+def installation(tmp_path, drop=(), **changes):
+    """The W00 installation with its base record's `drop` keys removed and
+    `changes` made. Returns its configuration directory."""
+    root = make_installation(tmp_path)
+    fn = root / "config_cache" / "base.json"
+    base = json.loads(fn.read_text())
+    for k in drop:
+        base.pop(k, None)
+    base.update(changes)
+    fn.write_text(json.dumps(base))
+    return root
+
+
+# --- the cascade with nothing in the environment ------------------------------------------------
+
+
+def test_with_no_variables_the_code_defaults_are_unchanged(tmp_path):
+    root = installation(tmp_path, drop=("nt_dir", "distribution_dir", "backup_dir", "artifacts_dir",
+                                        "temp_dir", "indexes_dir", "max_workers"))
+    cfgs = Config(basepath=str(root))
+    data, exports = str(root / "data/files"), str(root / "data/exports")
+    assert cfgs.data_dir == data and cfgs.exports_dir == exports
+    assert cfgs.nt_dir == exports and cfgs.distribution_dir == exports
+    assert cfgs.backup_dir == os.path.join(data, "backups")
+    assert cfgs.artifacts_dir == os.path.join(data, "artifacts")
+    assert cfgs.temp_dir == os.path.join(str(root), "tmp")
+    assert cfgs.indexes_dir == data
+    assert cfgs.max_workers == max(1, multiprocessing.cpu_count() - 3)
+    assert cfgs.settings_from_env == {}
+
+
+def test_with_no_variables_the_record_is_used(tmp_path):
+    root = installation(tmp_path, nt_dir="data/nt", backup_dir="/abs/backups")
+    cfgs = Config(basepath=str(root))
+    assert cfgs.nt_dir == str(root / "data/nt") and cfgs.backup_dir == "/abs/backups"
+    assert cfgs.max_workers == 2 and cfgs.idmap_name == "idmap"
+
+
+# --- the environment over the record ---------------------------------------------------------------
+
+
+def test_a_variable_wins_over_the_record(tmp_path, monkeypatch):
+    root = installation(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    monkeypatch.setenv("LUX_BASE_DIR", str(elsewhere))
+    monkeypatch.setenv("LUX_DATA_DIR", "d")
+    monkeypatch.setenv("LUX_EXPORTS_DIR", "/abs/exports")
+    monkeypatch.setenv("LUX_NT_DIR", "nt")
+    monkeypatch.setenv("LUX_MAX_WORKERS", " 7 ")
+    cfgs = Config(basepath=str(root))
+    # relative values resolve under the environment's base_dir
+    assert cfgs.base_dir == str(elsewhere) and cfgs.data_dir == str(elsewhere / "d")
+    assert cfgs.exports_dir == "/abs/exports" and cfgs.nt_dir == str(elsewhere / "nt")
+    # the record's own relative values resolve under it too
+    assert cfgs.log_dir == str(elsewhere / "data/logs")
+    # the defaults follow the environment's values
+    assert cfgs.backup_dir == str(elsewhere / "d" / "backups")
+    assert cfgs.distribution_dir == "/abs/exports"
+    assert cfgs.max_workers == 7
+    assert cfgs.settings_from_env == {"base_dir": "LUX_BASE_DIR", "data_dir": "LUX_DATA_DIR",
+                                      "exports_dir": "LUX_EXPORTS_DIR", "nt_dir": "LUX_NT_DIR",
+                                      "max_workers": "LUX_MAX_WORKERS"}
+
+
+def test_a_record_with_no_directories_reads_them_all_from_the_environment(tmp_path, monkeypatch):
+    root = installation(tmp_path, drop=DIR_KEYS)
+    monkeypatch.setenv("LUX_BASE_DIR", str(tmp_path / "inst"))
+    monkeypatch.setenv("LUX_DATA_DIR", "files")
+    monkeypatch.setenv("LUX_EXPORTS_DIR", "output")
+    cfgs = Config(basepath=str(root))
+    assert cfgs.exports_dir == str(tmp_path / "inst" / "output")
+    assert cfgs.temp_dir == str(tmp_path / "inst" / "tmp")
+    assert cfgs.indexes_dir == str(tmp_path / "inst" / "files")
+
+
+def test_an_empty_variable_is_not_set(tmp_path, monkeypatch):
+    root = installation(tmp_path)
+    monkeypatch.setenv("LUX_DATA_DIR", "  ")
+    assert Config(basepath=str(root)).data_dir == str(root / "data/files")
+
+
+@pytest.mark.parametrize("missing", ["base_dir", "data_dir", "exports_dir"])
+def test_a_required_setting_set_nowhere_names_its_variable(tmp_path, missing):
+    root = installation(tmp_path, drop=(missing,))
+    var = {v: k for k, v in ENV_SETTINGS.items()}[missing]
+    with pytest.raises(ValueError, match=f"not set: {missing} \\({var}\\)"):
+        Config(basepath=str(root))
+
+
+def test_a_number_that_is_not_one_is_an_error(tmp_path, monkeypatch):
+    root = installation(tmp_path)
+    monkeypatch.setenv("LUX_MAX_WORKERS", "many")
+    with pytest.raises(ValueError, match="LUX_MAX_WORKERS='many': a whole number"):
+        Config(basepath=str(root))
+
+
+def test_env_values_reads_only_what_is_set():
+    assert env_values(ENV_POSTGRES, {"LUX_PG_PORT": "5433", "LUX_PG_HOST": "", "OTHER": "x"}) == \
+        {"port": 5433}
+
+
+def test_the_identity_map_name(tmp_path, monkeypatch):
+    root = installation(tmp_path)
+    monkeypatch.setenv("LUX_IDMAP_NAME", "idmap_sam")
+    assert Config(basepath=str(root)).idmap_name == "idmap_sam"
+
+
+def test_postgres_settings_go_over_the_cache_defaults_not_the_record(tmp_path, monkeypatch):
+    root = installation(tmp_path)
+    plain = Config(basepath=str(root)).defaults["cache"]
+    monkeypatch.setenv("LUX_PG_USER", "someone")
+    monkeypatch.setenv("LUX_PG_DBNAME", "lux2")
+    monkeypatch.setenv("LUX_PG_PORT", "5433")
+    cfgs = Config(basepath=str(root))
+    assert cfgs.defaults["cache"] == {**plain, "user": "someone", "dbname": "lux2", "port": 5433}
+    assert cfgs.settings_from_env["cache.user"] == "LUX_PG_USER"
+    # merged over a copy: the record as read keeps its own values
+    for k in ("LUX_PG_USER", "LUX_PG_DBNAME", "LUX_PG_PORT"):
+        monkeypatch.delenv(k)
+    assert Config(basepath=str(root)).defaults["cache"] == plain
+
+
+# --- the .env files ----------------------------------------------------------------------------
+
+
+def dotenv(path, **values):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+    path.chmod(0o600)
+    return path
+
+
+def test_a_dotenv_for_another_installation_lends_no_machine_settings(tmp_path, monkeypatch, caplog):
+    here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config")
+    home = dotenv(tmp_path / "home" / ".env", LUX_BASEPATH="/inst/b/config", LUX_DATA_DIR="/b/files",
+                  LUX_PG_DBNAME="b", LUX_PROFILE="1")
+    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here, home])
+    for k in ("LUX_BASEPATH", "LUX_PROFILE"):
+        monkeypatch.delenv(k, raising=False)
+    assert runtime.get_basepath() == "/inst/a/config"
+    assert "LUX_DATA_DIR" not in os.environ and "LUX_PG_DBNAME" not in os.environ
+    # what is not a machine setting still comes through
+    assert os.environ["LUX_PROFILE"] == "1"
+    assert "machine settings (LUX_DATA_DIR, LUX_PG_DBNAME) are not used" in caplog.text
+
+
+def test_a_dotenv_with_no_basepath_or_the_same_one_gives_its_settings(tmp_path, monkeypatch):
+    here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config", LUX_DATA_DIR="/a/files")
+    home = dotenv(tmp_path / "home" / ".env", LUX_DATA_DIR="/b/files", LUX_TEMP_DIR="/b/tmp")
+    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here, home])
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    assert runtime.get_basepath() == "/inst/a/config"
+    # the first file to set one keeps it
+    assert os.environ["LUX_DATA_DIR"] == "/a/files" and os.environ["LUX_TEMP_DIR"] == "/b/tmp"
+
+
+def test_the_shell_wins_over_the_dotenv(tmp_path, monkeypatch):
+    here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config", LUX_DATA_DIR="/a/files")
+    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here])
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    monkeypatch.setenv("LUX_DATA_DIR", "/shell/files")
+    runtime.get_basepath()
+    assert os.environ["LUX_DATA_DIR"] == "/shell/files"
+
+
+def test_env_option_drops_the_shells_machine_settings(tmp_path, monkeypatch):
+    fn = dotenv(tmp_path / "other.env", LUX_BASEPATH="/inst/b/config", LUX_DATA_DIR="/b/files")
+    monkeypatch.setenv("LUX_BASEPATH", "/inst/a/config")
+    monkeypatch.setenv("LUX_TEMP_DIR", "/a/tmp")
+    monkeypatch.setenv("LUX_DATA_DIR", "/a/files")
+    for k in ("LUX_ENV_FILE",):
+        monkeypatch.delenv(k, raising=False)
+    runtime.use_env(str(fn))
+    try:
+        assert os.environ["LUX_BASEPATH"] == "/inst/b/config"
+        assert os.environ["LUX_DATA_DIR"] == "/b/files" and "LUX_TEMP_DIR" not in os.environ
+    finally:
+        runtime.reset_configs()
+
+
+# --- workers, the template ---------------------------------------------------------------------
+
+
+def test_ray_workers_get_every_machine_setting():
+    names = ray_env_names()
+    assert set(ENV_SETTINGS) | set(ENV_POSTGRES) | {"LUX_BASEPATH"} <= set(names)
+
+
+def test_the_template_names_every_variable_and_sets_no_secret():
+    text = (REPO / "env.template").read_text()
+    for var in ("LUX_BASEPATH", *ENV_SETTINGS, *ENV_POSTGRES):
+        assert f"{var}=" in text, var
+    assert "\n#LUX_PG_PASSWORD=\n" in text
+
+
+def test_the_dotenv_is_ignored_by_git_and_the_template_is_not():
+    ignore = (REPO / ".gitignore").read_text().splitlines()
+    assert ".env" in ignore and "env.template" not in ignore

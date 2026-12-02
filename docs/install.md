@@ -84,8 +84,8 @@ lux initialize ~/lux/data --samples                        # the samples in docs
 `lux install` is the same command. A rerun keeps whichever configuration
 the directory already has. The clone
 is a git checkout: `git status` in it shows what `lux initialize` changed
-for this machine (`base_dir`, and the maps if you chose not to use Redis),
-and `git pull` picks up later configuration changes (if it refuses because
+(the maps, if you chose not to use Redis; this machine's directories and
+database are in its `.env`, not the checkout), and `git pull` picks up later configuration changes (if it refuses because
 a file it changes has those local edits: `git stash`, `git pull`,
 `git stash pop`).
 
@@ -97,9 +97,10 @@ records, so Postgres is the only server needed.
 
 Every step checks its own state, so if one fails (Postgres not running,
 no network) fix the cause and run the same command again; nothing already
-in place is overwritten. Then edit the installed `base.json` / `system.json`
-for this machine (paths, `max_workers`) if the defaults are not right, and
-check everything:
+in place is overwritten. Then edit the installation's `.env` for this
+machine (directories, `LUX_MAX_WORKERS`, the Postgres connection; see
+"This machine's settings" below) if the defaults are not right, and check
+everything:
 
 ```
 cd ~/lux/data
@@ -187,6 +188,38 @@ A bare name is only ever `~/.lux/<name>.env`; a file or directory in the
 current directory needs a `/` (`./staging`).
 
 `LUX_BASEPATH=/path lux ...` also works for a single command.
+
+### This machine's settings
+
+What differs from one machine to the next is in the `.env` beside
+`LUX_BASEPATH`, not in the configuration, so every machine can use the same
+pipeline-configs checkout unchanged. [`env.template`](../env.template)
+lists them with what each is for:
+
+| Variable | Setting | With neither it nor the record's key |
+|---|---|---|
+| `LUX_BASE_DIR` | `base_dir`, the root relative directories resolve under | required |
+| `LUX_DATA_DIR` | `data_dir` | required |
+| `LUX_EXPORTS_DIR` | `exports_dir` | required |
+| `LUX_DUMPS_DIR`, `LUX_LOG_DIR`, `LUX_TESTS_DIR` | `dumps_dir`, `log_dir`, `tests_dir` | unset |
+| `LUX_INDEXES_DIR` | `indexes_dir` | `data_dir` |
+| `LUX_TEMP_DIR` | `temp_dir` | `<base_dir>/tmp` |
+| `LUX_NT_DIR`, `LUX_DISTRIBUTION_DIR` | `nt_dir`, `distribution_dir` | `exports_dir` |
+| `LUX_BACKUP_DIR` | `backup_dir` | `<data_dir>/backups` |
+| `LUX_ARTIFACTS_DIR` | `artifacts_dir` | `<data_dir>/artifacts` |
+| `LUX_MAX_WORKERS` | `max_workers` | the cores less three |
+| `LUX_IDMAP_NAME` | `idmap_name` | the record's |
+| `LUX_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DBNAME` | the cache defaults' Postgres connection | the cache defaults' values |
+
+A variable wins over the system (or base) record's key, which wins over the
+default; an empty one counts as unset. `lux initialize` writes
+`LUX_BASE_DIR` and the directories the configuration does not set, and
+with a pipeline-configs checkout `LUX_PG_DBNAME` / `LUX_PG_USER` for the
+database it created, leaving any line already there alone. A `.env` whose
+`LUX_BASEPATH` names another configuration than the one in use gives none
+of these (a warning): `~/.lux/.env` for one installation never lends its
+directories to another that `./.env` or `--env` names. Keep the `.env`
+readable only by you (`chmod 600`) when it holds `LUX_PG_PASSWORD`.
 
 
 ## 4. Data

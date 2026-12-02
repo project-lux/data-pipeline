@@ -287,10 +287,14 @@ class ConfigCache(FsCache):
             # (a value that is not an integer at all is the schema's)
             if isinstance(mw, int) and not isinstance(mw, bool) and mw < 1:
                 problems.append(f"max_workers should be at least 1, not {mw}")
+            # a directory may come from this machine's .env instead (LUX_*)
+            from_env = _config.env_values(_config.ENV_SETTINGS)
+            env_var = {key: var for var, key in _config.ENV_SETTINGS.items()}
             for pkey, dir_key in (data.get("path_types") or {}).items():
-                if dir_key not in data and dir_key not in DEFAULTED_DIRS:
+                if dir_key not in data and dir_key not in DEFAULTED_DIRS and dir_key not in from_env:
                     problems.append(f"path_types maps {pkey} to {dir_key}, which this record "
-                                    f"does not set")
+                                    f"does not set" + (f", nor {env_var[dir_key]} in the .env"
+                                                       if dir_key in env_var else ""))
 
         if new:
             origins = self.configs.record_origins if self.configs is not None else {}

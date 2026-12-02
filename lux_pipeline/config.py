@@ -276,6 +276,63 @@ def store_name_problem(name, what="name"):
 # checked against the catalogue's schema). A "config" record naming plain
 # FsCache, or no class, gets it.
 CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
+# Machine settings from the environment (env.template): what differs from
+# one machine to the next, kept out of the configuration records so one
+# configuration (pipeline-configs) serves every machine. `runtime` loads
+# ./.env and ~/.lux/.env into the environment before the Config is built,
+# and every worker, child lux and Ray task gets the same environment. A
+# value here wins over the system record's; with neither, the code's
+# default (temp_dir, indexes_dir, nt_dir, ... below) as before.
+ENV_SETTINGS = {
+    "LUX_BASE_DIR": "base_dir",
+    "LUX_DATA_DIR": "data_dir",
+    "LUX_EXPORTS_DIR": "exports_dir",
+    "LUX_DUMPS_DIR": "dumps_dir",
+    "LUX_INDEXES_DIR": "indexes_dir",
+    "LUX_TEMP_DIR": "temp_dir",
+    "LUX_LOG_DIR": "log_dir",
+    "LUX_TESTS_DIR": "tests_dir",
+    "LUX_NT_DIR": "nt_dir",
+    "LUX_DISTRIBUTION_DIR": "distribution_dir",
+    "LUX_BACKUP_DIR": "backup_dir",
+    "LUX_ARTIFACTS_DIR": "artifacts_dir",
+    "LUX_MAX_WORKERS": "max_workers",
+    "LUX_IDMAP_NAME": "idmap_name",
+}
+# ... and the Postgres connection, over the cache defaults (every Postgres
+# cache and map reads them unless its own record says otherwise)
+ENV_POSTGRES = {
+    "LUX_PG_HOST": "host",
+    "LUX_PG_PORT": "port",
+    "LUX_PG_USER": "user",
+    "LUX_PG_PASSWORD": "password",
+    "LUX_PG_DBNAME": "dbname",
+}
+ENV_INTS = {"max_workers", "port"}
+# with no default in the code: the environment or the system record says
+REQUIRED_SETTINGS = ("base_dir", "data_dir", "exports_dir")
+
+
+def env_values(names, environ=None):
+    """``{key: value}`` for the variables of `names` (``{variable: key}``)
+    set and not empty in `environ` (default ``os.environ``); a number where
+    the key wants one. Raises ``ValueError`` naming a variable that is not."""
+    environ = os.environ if environ is None else environ
+    out = {}
+    for var, key in names.items():
+        value = environ.get(var)
+        if value is None or not value.strip():
+            continue
+        value = value.strip()
+        if key in ENV_INTS:
+            try:
+                value = int(value)
+            except ValueError:
+                raise ValueError(f"{var}={value!r}: a whole number is wanted")
+        out[key] = value
+    return out
+
+
 PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache", "lux_pipeline.storage.cache.filesystem.FsCache")
 
 
@@ -315,6 +372,9 @@ class Config(object):
         self.record_origins = {}
         # "system" or "base": the record the machine settings came from
         self.base_record_key = None
+        # {key: variable} of the settings the environment gave (ENV_SETTINGS,
+        # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
+        self.settings_from_env = {}
         # Flattened (match, source) pairs; built lazily on first split_uri()
         self._match_pairs = None
         # canonicalize() is a pure function of the URI (the fix_identifier
@@ -362,7 +422,17 @@ class Config(object):
             raise ValueError(
                 f"Could not find the base configuration (system.json or base.json) in {basepath}"
             )
+        # the environment's first: process_base keeps what is already set
+        by_key = {key: var for var, key in ENV_SETTINGS.items()}
+        for key, value in env_values(ENV_SETTINGS).items():
+            setattr(self, key, value)
+            self.settings_from_env[key] = by_key[key]
         self.process_base(base["data"])
+        missing = [k for k in REQUIRED_SETTINGS if not getattr(self, k, None)]
+        if missing:
+            raise ValueError(
+                "not set: " + ", ".join(f"{k} ({by_key[k]})" for k in missing)
+                + f": set them in the .env (env.template) or in {self.base_record_key}.json")
 
         if not self.data_dir.startswith("/"):
             self.data_dir = os.path.join(self.base_dir, self.data_dir)
@@ -443,6 +513,13 @@ class Config(object):
         # instance has no explicit one
         if self.caches and not self.defaults["cache"]:
             self.defaults["cache"] = self.caches
+        # the environment's Postgres connection over the cache defaults (a
+        # copy: the record stays as it was read)
+        pg = env_values(ENV_POSTGRES)
+        if pg:
+            self.defaults["cache"] = {**self.defaults["cache"], **pg}
+            by_key = {key: var for var, key in ENV_POSTGRES.items()}
+            self.settings_from_env.update({f"cache.{k}": by_key[k] for k in pg})
 
     def handle_config_record(self, k, rec, origin=None):
         """File one configuration record where the rest of the code looks
