@@ -7,29 +7,35 @@ The spreadsheet has three tabs, each with a header row:
     Fixes            A-G: source, identifier, class, equivalent, path, operation, argument
 
 `SheetImport` is the process, whatever the spreadsheet is kept in: `fetch`
-reads the tabs and writes ``<data_dir>/sameAs/google.csv``,
-``<data_dir>/differentFrom/google.csv`` and ``<data_dir>/xpath_fixes.json``
-(read by every mapper); `load` adds every CSV in ``<data_dir>/sameAs`` and
-``<data_dir>/differentFrom`` (the sheet's and any other: Wikidata's from
-`lux build-differents`, curated lists) to the merged source's equivalent /
-different indexes. A subclass only says how to read a tab's
-rows (`read_rows`):
+reads the tabs and writes `SHEET_FILES`, ``sameAs/google.csv``,
+``differentFrom/google.csv`` and ``xpath_fixes.json`` (read by every
+mapper), into a directory; `load` adds the sheet's two CSVs and every other
+CSV in ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom`` (Wikidata's
+from `lux build-differents`, curated lists) to the merged source's
+equivalent / different indexes. A subclass only says how to read a tab's
+rows (`read_rows`) and where they came from (`made_from`):
 
-    GoogleSheetImport   the Google Sheet named by <data_dir>/google_sheet_id.txt
+    GoogleSheetImport   the Google Sheet: the google_sheets record's "sheet",
+                        else the id in <data_dir>/google_sheet_id.txt
     XlsxSheetImport     an Excel workbook (.xlsx)
     CsvSheetImport      a directory with one <tab name>.csv per tab
 
-`sheet_import` picks one. Together, Google's fetch and load are
-`google-sames-diffs.py` and the two `load-csv-map2.py` calls of
-`run-all.sh`. The output file names keep ``google.csv`` whatever the
-format: the indexes are loaded from those paths, and a file import
+`sheet_import` picks one. The three files are the artifact `ARTIFACT`
+(docs/artifacts.md): `lux_pipeline.artifacts.sheets.SheetArtifact` runs
+`fetch` into the artifact's temporary directory, and `ArtifactCache` puts
+them in ``artifacts_dir`` with a manifest entry saying which spreadsheet
+they came from; readers find them with `sheet_file`. A configuration with
+no ``google_sheets`` record still gets them in ``data_dir``, as before.
+The file names keep ``google.csv`` whatever the format: a file import
 replaces the sheet's pairs rather than adding a second set.
 """
 
 import csv
+import hashlib
 import json
 import logging
 import os
+import shutil
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -38,6 +44,14 @@ DIFFERENT_SHEET = "Different From"
 FIXES_SHEET = "Fixes"
 FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument")
 FIRST_ROW = 2  # row 1 is the header
+
+# the artifact the three files are, and its files (relative to
+# artifacts_dir, as they were to data_dir)
+ARTIFACT = "google_sheets"
+SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv",
+               "fixes": "xpath_fixes.json"}
+# what an empty file of each is
+EMPTY = {"equivs": "", "diffs": "", "fixes": "[]"}
 
 
 # the merged indexes each directory of <data_dir> is loaded into
@@ -61,9 +75,67 @@ def csv_files(data_dir):
 
 
 def csv_paths(data_dir):
-    """``{"equivs": same-as CSV, "diffs": different-from CSV}``"""
-    return {"equivs": os.path.join(data_dir, "sameAs", "google.csv"),
-            "diffs": os.path.join(data_dir, "differentFrom", "google.csv")}
+    """``{"equivs": same-as CSV, "diffs": different-from CSV}`` under
+    `data_dir` (where they were before the artifact)."""
+    return {k: os.path.join(data_dir, SHEET_FILES[k]) for k in ("equivs", "diffs")}
+
+
+def has_artifact(cfgs):
+    """Whether the configuration has the ``google_sheets`` record."""
+    return ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
+
+
+def sheet_file(cfgs, which):
+    """The path of the sheet's file `which` (``equivs``, ``diffs``,
+    ``fixes``) for a reader, or None when there is none: the made artifact,
+    else (with a warning) ``data_dir``'s (`Config.artifact_path`). A test's
+    configuration with no artifacts reads ``data_dir``."""
+    rel = SHEET_FILES[which]
+    if callable(getattr(cfgs, "artifact_path", None)):
+        return cfgs.artifact_path(ARTIFACT, rel)
+    path = os.path.join(cfgs.data_dir, rel)
+    return path if os.path.isfile(path) else None
+
+
+def record_sheet_id(cfgs):
+    """The ``sheet`` of the ``google_sheets`` record, or None."""
+    rec = (getattr(cfgs, "artifacts", None) or {}).get(ARTIFACT) or {}
+    return rec.get("sheet") or None
+
+
+def md5_of(path):
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pair_files(cfgs):
+    """``[(which, path)]``, what `SheetImport.load` loads: the sheet's two
+    CSVs where `sheet_file` finds them, then every other CSV in
+    ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom``. With the
+    artifact made, a ``google.csv`` left in ``data_dir`` is an old copy:
+    not loaded, with a warning."""
+    if not has_artifact(cfgs):
+        return csv_files(cfgs.data_dir)
+    out = []
+    sheet = {}
+    for which in ("equivs", "diffs"):
+        path = sheet_file(cfgs, which)
+        if path:
+            out.append((which, path))
+            sheet[which] = os.path.realpath(path)
+    for which, path in csv_files(cfgs.data_dir):
+        real = os.path.realpath(path)
+        if real == sheet.get(which):
+            continue
+        if os.path.basename(path) == "google.csv":
+            logger.warning(f"{path} is an old copy of the sheet's pairs, not loaded: the sheet "
+                           f"is the {ARTIFACT} artifact now; delete it")
+            continue
+        out.append((which, path))
+    return out
 
 
 def width(last_col):
@@ -116,6 +188,11 @@ class SheetImport:
         missing); ``None`` when the spreadsheet has no such tab."""
         raise NotImplementedError
 
+    def made_from(self):
+        """Where the rows came from, for the artifact's manifest entry: a
+        dict that says which spreadsheet (and, for a file, its md5)."""
+        return {"format": type(self).__name__}
+
     # --- the process -------------------------------------------------------
 
     def canonical_pairs(self, rows, name):
@@ -156,13 +233,33 @@ class SheetImport:
         with open(path, "w", newline="") as fh:
             csv.writer(fh).writerows(pairs)
 
-    def fetch(self):
-        """Read every tab, then write the two CSVs and ``xpath_fixes.json``.
-        Returns ``{"equivs": n, "diffs": n, "fixes": n}``, ``None`` for a
-        tab the spreadsheet does not have. An empty or missing tab leaves
-        the previous file in place (an empty Fixes tab still writes an empty list, as the script did). Read
-        errors propagate before anything is written, so a half-read
-        spreadsheet never overwrites a file."""
+    def keep(self, which, path, keep):
+        """A tab missing (or a pairs tab empty): keep the previous file.
+        With `keep` (``{which: path}``, making the artifact) the previous
+        file is copied to `path`, and with none an empty one is written,
+        since an artifact has all its files; without, the file at `path` is
+        left as it is. Returns what was done, for the log."""
+        if keep is None:
+            return f"{path} left as it was"
+        prev = keep.get(which)
+        if prev and os.path.isfile(prev):
+            if os.path.realpath(prev) != os.path.realpath(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                shutil.copyfile(prev, path)
+            return f"the previous {SHEET_FILES[which]} kept ({prev})"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(EMPTY[which])
+        return f"no previous {SHEET_FILES[which]}: written empty"
+
+    def fetch(self, out_dir=None, keep=None):
+        """Read every tab, then write the two CSVs and ``xpath_fixes.json``
+        (`SHEET_FILES`) under `out_dir` (default ``data_dir``). Returns
+        ``{"equivs": n, "diffs": n, "fixes": n}``, ``None`` for a tab the
+        spreadsheet does not have. An empty or missing tab keeps the
+        previous file (`keep`; an empty Fixes tab still writes an empty
+        list, as the script did). Read errors propagate before anything is
+        written, so a half-read spreadsheet never overwrites a file."""
         logger.info(f"reading {self.describe()}")
         self.open()
         try:
@@ -172,11 +269,12 @@ class SheetImport:
         finally:
             self.close()
 
-        paths = csv_paths(self.data_dir)
+        out_dir = out_dir or self.data_dir
+        paths = {which: os.path.join(out_dir, rel) for which, rel in SHEET_FILES.items()}
         counts = {}
         for which, name in (("diffs", DIFFERENT_SHEET), ("equivs", SAME_SHEET)):
             if tabs[name] is None:
-                logger.warning(f"no {name} tab; {paths[which]} left as it was")
+                logger.warning(f"no {name} tab; {self.keep(which, paths[which], keep)}")
                 counts[which] = None
                 continue
             pairs = self.canonical_pairs(tabs[name], name)
@@ -185,14 +283,15 @@ class SheetImport:
                 self.write_pairs(paths[which], pairs)
                 logger.info(f"{name}: {len(pairs)} pairs written to {paths[which]}")
             else:
-                logger.warning(f"{name}: no rows; {paths[which]} left as it was")
+                logger.warning(f"{name}: no rows; {self.keep(which, paths[which], keep)}")
 
-        fixfn = os.path.join(self.data_dir, "xpath_fixes.json")
+        fixfn = paths["fixes"]
         if tabs[FIXES_SHEET] is None:
-            logger.warning(f"no {FIXES_SHEET} tab; {fixfn} left as it was")
+            logger.warning(f"no {FIXES_SHEET} tab; {self.keep('fixes', fixfn, keep)}")
             counts["fixes"] = None
         else:
             fixes = self.parse_fixes(tabs[FIXES_SHEET])
+            os.makedirs(os.path.dirname(fixfn), exist_ok=True)
             with open(fixfn, "w") as fh:
                 fh.write(json.dumps(fixes))
             counts["fixes"] = len(fixes)
@@ -200,11 +299,12 @@ class SheetImport:
         return counts
 
     def load(self, clear=False):
-        """Add every CSV in sameAs/ and differentFrom/ to the merged
-        source's indexes (adds to what they hold: a URI's pairs from every
-        file are kept). With `clear`, empty both indexes first, so they
-        hold exactly what the directories do (a pair taken out of a file is
-        otherwise still in the index). Returns the paths loaded."""
+        """Add the sheet's CSVs and every other CSV in sameAs/ and
+        differentFrom/ (`pair_files`) to the merged source's indexes (adds
+        to what they hold: a URI's pairs from every file are kept). With
+        `clear`, empty both indexes first, so they hold exactly what the
+        files do (a pair taken out of a file is otherwise still in the
+        index). Returns the paths loaded."""
         loader = self.configs.results["merged"].get("indexLoader")
         if loader is None:
             raise RuntimeError("the merged source has no indexLoader to load the sheet into")
@@ -212,14 +312,15 @@ class SheetImport:
             if os.path.exists(os.path.join(self.data_dir, fn)):
                 logger.warning(f"{os.path.join(self.data_dir, fn)} is no longer read where it is: "
                                f"move it into {os.path.join(self.data_dir, sub)}/ to load it")
-        files = csv_files(self.data_dir)
+        files = pair_files(self.configs)
         if clear:
             for which, _ in CSV_DIRS:
                 logger.info(f"clearing the merged {which} index")
                 loader.clear(which)
         for which, sub in CSV_DIRS:
             if not any(w == which for w, _ in files):
-                logger.warning(f"no CSV in {os.path.join(self.data_dir, sub)}; nothing to load into {which}")
+                logger.warning(f"no {sub} CSV, of the sheet or in {os.path.join(self.data_dir, sub)}; "
+                               f"nothing to load into {which}")
         loaded = []
         for which, path in files:
             logger.info(f"loading {path} into {which}")
@@ -228,8 +329,9 @@ class SheetImport:
         return loaded
 
 class GoogleSheetImport(SheetImport):
-    """The Google Sheet whose id is in ``<data_dir>/google_sheet_id.txt``.
-    Needs the optional Google client libraries (``pip install -e
+    """The Google Sheet `sheet_id` (the ``google_sheets`` record's
+    ``sheet``), else the one whose id is in
+    ``<data_dir>/google_sheet_id.txt``. Needs the optional Google client libraries (``pip install -e
     '.[google]'``), imported only when the sheet is opened. OAuth
     credentials are ``<data_dir>/credentials.json``; the token minted from
     them is kept in ``<data_dir>/token.json``."""
@@ -237,18 +339,26 @@ class GoogleSheetImport(SheetImport):
     SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
     PAGE = 500
 
-    def __init__(self, cfgs, sheet=None):
+    def __init__(self, cfgs, sheet=None, sheet_id=None):
         super().__init__(cfgs)
         # the Sheets API `spreadsheets()` resource; built by `open` unless given
         self.sheet = sheet
-        self.sheet_id = None
+        self.sheet_id = sheet_id
 
     def describe(self):
         return f"Google Sheet {self.sheet_id or '(id in google_sheet_id.txt)'}"
 
+    def made_from(self):
+        return {"sheet": self.sheet_id}
+
     def open(self):
-        with open(os.path.join(self.data_dir, "google_sheet_id.txt")) as fh:
-            self.sheet_id = fh.read().strip()
+        if not self.sheet_id:
+            fn = os.path.join(self.data_dir, "google_sheet_id.txt")
+            if not os.path.exists(fn):
+                raise RuntimeError(f"which Google Sheet? the {ARTIFACT} record has no \"sheet\" "
+                                   f"and there is no {fn}")
+            with open(fn) as fh:
+                self.sheet_id = fh.read().strip()
         if self.sheet is None:
             self.sheet = self.client()
 
@@ -308,6 +418,9 @@ class XlsxSheetImport(SheetImport):
     def describe(self):
         return f"workbook {self.path}"
 
+    def made_from(self):
+        return {"file": os.path.abspath(self.path), "md5": md5_of(self.path)}
+
     def open(self):
         try:
             import openpyxl
@@ -340,6 +453,14 @@ class CsvSheetImport(SheetImport):
     def describe(self):
         return f"CSV directory {self.path}"
 
+    def made_from(self):
+        tabs = {}
+        for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET):
+            fn = os.path.join(self.path, f"{name}.csv")
+            if os.path.exists(fn):
+                tabs[f"{name}.csv"] = md5_of(fn)
+        return {"directory": os.path.abspath(self.path), "md5": tabs}
+
     def read_rows(self, name, last_col):
         fn = os.path.join(self.path, f"{name}.csv")
         if not os.path.exists(fn):
@@ -349,11 +470,12 @@ class CsvSheetImport(SheetImport):
         return [tidy_row(r, last_col) for r in rows[FIRST_ROW - 1:]]
 
 
-def sheet_import(cfgs, path=None):
-    """The `SheetImport` for `path`: the Google Sheet when there is none,
-    an `.xlsx` workbook, or a directory of CSVs."""
+def sheet_import(cfgs, path=None, sheet_id=None):
+    """The `SheetImport` for `path`: the Google Sheet (`sheet_id`, else the
+    ``google_sheets`` record's, else ``google_sheet_id.txt``) when there is
+    none, an `.xlsx` workbook, or a directory of CSVs."""
     if not path:
-        return GoogleSheetImport(cfgs)
+        return GoogleSheetImport(cfgs, sheet_id=sheet_id or record_sheet_id(cfgs))
     if os.path.isdir(path):
         return CsvSheetImport(cfgs, path)
     if path.lower().endswith(".xlsx"):

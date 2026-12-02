@@ -172,7 +172,7 @@ def test_load_says_to_move_a_csv_left_in_data_dir(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="lux_pipeline"):
         assert Memory(cfgs, {}).load() == []
     assert "yul-wiki-recon.csv is no longer read where it is: move it into" in caplog.text
-    assert "no CSV in" in caplog.text
+    assert "no sameAs CSV, of the sheet or in" in caplog.text
 
 
 def test_load_without_a_loader(tmp_path):

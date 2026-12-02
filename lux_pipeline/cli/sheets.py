@@ -9,20 +9,48 @@
 
 Replaces `google-sames-diffs.py` and the two `load-csv-map2.py --same /
 --different .../google.csv` calls of `run-all.sh`; `lux build` runs it as
-its `sheets` phase. Writes ``<data_dir>/sameAs/google.csv``,
-``<data_dir>/differentFrom/google.csv`` and ``<data_dir>/xpath_fixes.json``,
-then loads every CSV in ``sameAs/`` and ``differentFrom/`` (what
-``load-csv-map2.py --all`` did; ``--clear`` is its ``--clear``); see
-`lux_pipeline.process.sheets` for the tabs and the formats. The Google
-Sheet needs ``pip install -e '.[google]'``, a workbook ``.[xlsx]``.
+its `sheets` phase. Makes the ``google_sheets`` artifact (docs/artifacts.md):
+``sameAs/google.csv``, ``differentFrom/google.csv`` and
+``xpath_fixes.json`` in ``artifacts_dir``, with a manifest entry saying
+which spreadsheet they came from (the sheet id, or ``--file``'s path and
+md5; made from the sheet again, it replaces a file's), and any compiled
+store it is a member of; then loads the sheet's two CSVs and every other
+CSV in ``<data_dir>/sameAs/`` and ``<data_dir>/differentFrom/`` (what
+``load-csv-map2.py --all`` did; ``--clear`` is its ``--clear``). The sheet
+is the record's ``sheet``, else the id in ``<data_dir>/google_sheet_id.txt``.
+A configuration with no ``google_sheets`` record gets the three files in
+``data_dir``, as before. See `lux_pipeline.process.sheets` for the tabs and
+the formats. The Google Sheet needs ``pip install -e '.[google]'``, a
+workbook ``.[xlsx]``.
 
-Refuses while a ``lux`` build is running (``--force`` overrides): reconcile
-and merge read the indexes it loads, and every mapper the fixes file.
+Refuses while a ``lux`` build is running, and to replace a file whose rows
+drop by more than the record's ``maxShrink``; ``--force`` overrides both.
+Reconcile and merge read the indexes it loads, and every mapper the fixes
+file.
 """
+
+import logging
 
 from lux_pipeline.process import sheets
 
 from ._handler import BaseHandler, refuse_while_building
+
+logger = logging.getLogger("lux_pipeline")
+
+
+def make_artifact(cfgs, path=None, force=False):
+    """Make the ``google_sheets`` artifact (from `path` instead of the
+    sheet when given), then every compiled store it is a member of.
+    Returns ``{"equivs", "diffs", "fixes"}``: the rows of each file made."""
+    cache = cfgs.artifacts_cache
+    entry = None
+    for name in cache.make_order([sheets.ARTIFACT]):
+        made = cache.make(name, force=force,
+                          params={"file": path} if path and name == sheets.ARTIFACT else None)
+        if name == sheets.ARTIFACT:
+            entry = made
+    rows = {f["path"]: f.get("rows") for f in entry["files"]}
+    return {which: rows.get(rel) for which, rel in sheets.SHEET_FILES.items()}
 
 
 class CommandHandler(BaseHandler):
@@ -38,7 +66,8 @@ class CommandHandler(BaseHandler):
                         help="Empty the merged same-as and different-from indexes before loading, "
                              "so they hold exactly the CSVs in sameAs/ and differentFrom/")
         ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
+                        help="Run even though a build looks to be running, and replace a file "
+                             "whose rows dropped by more than the record's maxShrink")
 
     def process(self, args, rest):
         super().process(args, rest)
@@ -48,10 +77,19 @@ class CommandHandler(BaseHandler):
         refuse_while_building(self.configs, "sheets", args.force)
         counts = loaded = None
         if not args.load_only:
-            counts = importer.fetch()
+            if sheets.has_artifact(self.configs):
+                counts = make_artifact(self.configs, args.file, args.force)
+                where = f" (artifact {sheets.ARTIFACT} in {self.configs.artifacts_cache.directory})"
+            else:
+                from lux_pipeline.artifacts.cache import warn_once
+                warn_once(f"the configuration has no {sheets.ARTIFACT} artifact record: the "
+                          f"sheet's files are written to {self.configs.data_dir} "
+                          f"(docs/artifacts.md)", catch_up=True)
+                counts = importer.fetch()
+                where = ""
             shown = {k: "no tab" if v is None else v for k, v in counts.items()}
             print(f"{importer.describe()}: {shown['equivs']} same-as, "
-                  f"{shown['diffs']} different-from, {shown['fixes']} fixes")
+                  f"{shown['diffs']} different-from, {shown['fixes']} fixes{where}")
         if not args.fetch_only:
             loaded = importer.load(clear=args.clear)
             print(f"Loaded {len(loaded)} file(s) into the merged indexes")

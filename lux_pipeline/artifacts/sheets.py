@@ -1,0 +1,73 @@
+"""The curators' spreadsheet as an artifact (docs/artifacts.md, item 4).
+
+`SheetArtifact` makes the ``google_sheets`` artifact: the Same As and
+Different From tabs as ``sameAs/google.csv`` and ``differentFrom/google.csv``
+and the Fixes tab as ``xpath_fixes.json`` (`process.sheets.SHEET_FILES`),
+through `process.sheets.SheetImport`. The record::
+
+    {"name": "google_sheets", "type": "artifact",
+     "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
+     "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"],
+     "sheet": "<Google Sheet id>"}
+
+With no ``sheet`` the id is read from ``<data_dir>/google_sheet_id.txt``, as
+before; the OAuth credentials and token stay in ``data_dir`` (secrets are
+not configuration).
+
+``lux sheets --file`` (an ``.xlsx`` workbook or a directory of
+``<tab name>.csv``) makes the same artifact from the file instead
+(`params` ``{"file": path}``). The manifest entry's ``from`` says which: the
+sheet id, or the file's path and md5. Made from the sheet again later, it
+replaces it. A tab the spreadsheet lacks (or a pairs tab with no rows) keeps
+the artifact's previous file.
+"""
+
+import logging
+import os
+
+from lux_pipeline.process import sheets
+
+from .base import ArtifactError, ArtifactGenerator, file_rows
+
+logger = logging.getLogger("lux_pipeline")
+
+
+class SheetArtifact(ArtifactGenerator):
+    optional_keys = {"sheet": None}
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        # where the rows came from, for the manifest entry (`ArtifactCache.make`)
+        self.made_from = None
+
+    def importer(self):
+        """The `SheetImport`: the file `params` names, else the Google Sheet."""
+        return sheets.sheet_import(self.configs, self.params.get("file"),
+                                   sheet_id=self.option("sheet"))
+
+    def previous(self):
+        """``{which: path}`` of the files the artifact has now, to keep for a
+        tab the spreadsheet lacks: the made ones, else those left in
+        ``data_dir`` before the artifact existed."""
+        cache = self.configs.artifacts_cache
+        out = {}
+        for which, rel in sheets.SHEET_FILES.items():
+            path = cache.path(self.name, rel)
+            if path is None:
+                legacy = os.path.join(self.configs.data_dir, rel)
+                path = legacy if os.path.isfile(legacy) else None
+            out[which] = path
+        return out
+
+    def generate(self, out_dir):
+        files = list(self.config.get("files") or [])
+        want = list(sheets.SHEET_FILES.values())
+        if sorted(files) != sorted(want):
+            raise ArtifactError(f"{self.name}: SheetArtifact writes {', '.join(want)}, "
+                                f"not {', '.join(files) or 'nothing'}")
+        importer = self.importer()
+        counts = importer.fetch(out_dir, keep=self.previous())
+        self.made_from = importer.made_from()
+        logger.info(f"{self.name}: from {importer.describe()}: "
+                    + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
+        return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}

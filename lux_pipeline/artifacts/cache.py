@@ -590,13 +590,16 @@ class ArtifactCache:
 
     # --- writing -------------------------------------------------------------------
 
-    def set(self, name, files, generator=None, seconds=None, force=False, members=None):
+    def set(self, name, files, generator=None, seconds=None, force=False, members=None,
+            made_from=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
         `force`), move each into place and update the artifact's manifest
         entry. A store's `members` (`member_versions`) go into the entry as
-        ``artifacts``. Returns the entry. Raises `ArtifactError`,
+        ``artifacts``; `made_from` (what the generator read, when the run
+        chose it: the sheet, or a file instead) as ``from``. Returns the
+        entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
         want = self.files(name)
@@ -640,6 +643,8 @@ class ArtifactCache:
         }
         if members is not None:
             entry["artifacts"] = members
+        if made_from is not None:
+            entry["from"] = made_from
         self._write_entry(name, entry)
         logger.info(f"artifact {name}: " + ", ".join(
             f"{f['path']} ({f['rows']:,} rows)" if f["rows"] is not None else f["path"]
@@ -675,7 +680,7 @@ class ArtifactCache:
         except Exception as e:
             raise ArtifactError(f"artifact {name}: generatorClass {path}: {type(e).__name__}: {e}")
 
-    def generator(self, name, progress=null_progress):
+    def generator(self, name, progress=null_progress, params=None):
         """Artifact `name`'s generator, built (nothing opened). Refuses
         before anything runs when a source it is made from is not
         configured or its datacache is empty, or, for a store, a member is
@@ -700,13 +705,15 @@ class ArtifactCache:
             mcls = self.generator_class(m)
             files = {rel: os.path.join(self.directory, rel) for rel in self.files(m)}
             members[m] = (mcls(self.record(m), self.configs, progress=progress), files)
-        return cls(rec, self.configs, progress=progress, sources=sources, members=members)
+        return cls(rec, self.configs, progress=progress, sources=sources, members=members,
+                   params=params)
 
-    def make(self, name, force=False, progress=null_progress):
+    def make(self, name, force=False, progress=null_progress, params=None):
         """Make artifact `name` again: run its generator into a temporary
-        directory in ``artifacts_dir`` and `set` what it wrote. Returns the
+        directory in ``artifacts_dir`` and `set` what it wrote. `params` go
+        to the generator for this run (``lux sheets --file``). Returns the
         manifest entry. The temporary directory goes, whatever happens."""
-        gen = self.generator(name, progress=progress)
+        gen = self.generator(name, progress=progress, params=params)
         members = self.member_versions(name) if self.members(name) else None
         os.makedirs(self.directory, exist_ok=True)
         tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=self.directory)
@@ -716,6 +723,7 @@ class ArtifactCache:
             rows = gen.generate(tmp) or {}
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
             return self.set(name, files, generator=generator_path(self.record(name)),
-                            seconds=time.time() - start, force=force, members=members)
+                            seconds=time.time() - start, force=force, members=members,
+                            made_from=getattr(gen, "made_from", None))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
