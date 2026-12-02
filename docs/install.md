@@ -210,7 +210,7 @@ lists them with what each is for:
 | `LUX_BASE_DIR` | `base_dir`, the root relative directories resolve under | required |
 | `LUX_DATA_DIR` | `data_dir` | required |
 | `LUX_EXPORTS_DIR` | `exports_dir` | required |
-| `LUX_DUMPS_DIR`, `LUX_LOG_DIR`, `LUX_TESTS_DIR` | `dumps_dir`, `log_dir`, `tests_dir` | unset |
+| `LUX_DUMPS_DIR`, `LUX_LOG_DIR` | `dumps_dir`, `log_dir` | unset |
 | `LUX_INDEXES_DIR` | `indexes_dir` | `data_dir` |
 | `LUX_TEMP_DIR` | `temp_dir` | `<base_dir>/tmp` |
 | `LUX_NT_DIR`, `LUX_DISTRIBUTION_DIR` | `nt_dir`, `distribution_dir` | `exports_dir` |

@@ -77,7 +77,7 @@ if len(sys.argv) < 3:
     sys.exit()
 
 test_name = sys.argv[1]
-tests_base = cfgs.tests_dir
+tests_base = os.path.join(cfgs.data_dir, "tests")
 test_dir = os.path.join(tests_base, test_name)
 if os.path.exists(test_dir):
     print(f"Test directory already exists ({test_dir}), aborting")

@@ -21,7 +21,7 @@ from webui_fixtures import make_installation
 
 REPO = Path(__file__).resolve().parent.parent
 DIR_KEYS = ("base_dir", "data_dir", "exports_dir", "dumps_dir", "indexes_dir", "temp_dir",
-            "log_dir", "tests_dir", "nt_dir", "distribution_dir", "backup_dir", "artifacts_dir",
+            "log_dir", "nt_dir", "distribution_dir", "backup_dir", "artifacts_dir",
             "max_workers")
 
 
