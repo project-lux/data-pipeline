@@ -34,8 +34,7 @@ INTERNAL_URI = "https://lux.collections.yale.edu/data/"
 TOKEN = "__20260101__"
 # relative to base_dir, as the build machine's base.json has some of them
 DIRS = {"data_dir": "data/files", "log_dir": "data/logs", "exports_dir": "data/exports",
-        "indexes_dir": "data/indexes", "dumps_dir": "data/dumps", "temp_dir": "data/tmp",
-        "tests_dir": "data/tests"}
+        "indexes_dir": "data/indexes", "dumps_dir": "data/dumps", "temp_dir": "data/tmp"}
 MAPS = ("idmap", "networkmap", "all_refs", "done_refs", "redirects")
 
 # The sources make_installation can write: (group, namespace, fetch, extra keys).

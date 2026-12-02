@@ -66,14 +66,14 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     assert not (cc / "example-dotenv.txt").exists()
     base = json.load(open(cc / "base.json"))
     assert base["base_dir"] == str(root)
-    for key in ("data_dir", "dumps_dir", "exports_dir", "indexes_dir", "log_dir", "temp_dir", "tests_dir"):
+    for key in ("data_dir", "dumps_dir", "exports_dir", "indexes_dir", "log_dir", "temp_dir"):
         assert (root / base[key]).is_dir(), key
     assert (root / base["log_dir"] / "flags").is_dir()
     assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\n"
     out = capsys.readouterr().out
     assert f"Installation at {root}" in out and "lux testinstall" in out
     assert "schemas: 0 present, 11 fetched" in out
-    assert ".env: written" in out and "directories: 7 created, 0 existing" in out
+    assert ".env: written" in out and "directories: 6 created, 0 existing" in out
     user = os.getenv("USER")
     assert f"postgres: OK: PostgreSQL 16 at local socket, database {user}, user {user}" in out
     assert "redis: OK: redis 7 at localhost:6379" in out
@@ -361,13 +361,13 @@ def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
     assert "configuration:" in out and "exists; added the missing samples ror.json" in out
     assert json.load(open(cc / "caches.json"))["dbname"] == "mine"           # the edit survives
     assert (cc / "ror.json").exists() and (root / "data" / "input").is_dir()
-    assert "directories: 1 created, 6 existing (data/input)" in out
+    assert "directories: 1 created, 5 existing (data/input)" in out
     assert ".env: written" in out and (root / ".env").read_text() == f"LUX_BASEPATH={root}\n"
     assert "schemas: 11 present, 0 fetched" in out
     capsys.readouterr()
     init([str(root)])
     out = capsys.readouterr().out
-    assert "exists, kept" in out and ".env: kept" in out and "directories: 0 created, 7 existing" in out
+    assert "exists, kept" in out and ".env: kept" in out and "directories: 0 created, 6 existing" in out
     assert "base_dir:" not in out and "placeholders" not in out
 
 
@@ -422,7 +422,7 @@ def test_partial_layout_is_completed(tmp_path, capsys):
     init([str(root)])
     out = capsys.readouterr().out
     assert "exists, kept" in out and f"base_dir: set to {root}" in out
-    assert "directories: 7 created" in out and ".env: written" in out
+    assert "directories: 6 created" in out and ".env: written" in out
     assert json.load(open(cc / "base.json"))["base_dir"] == str(root)
 
 

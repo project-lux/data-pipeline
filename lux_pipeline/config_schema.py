@@ -75,7 +75,8 @@ BASE = {
     "exports_dir": _k("path", "Where lux export writes its JSONL files. LUX_EXPORTS_DIR; it or "
                               "this must be set."),
     "log_dir": _k("path", "Every run's status, log, record and timing files. LUX_LOG_DIR."),
-    "tests_dir": _k("path", "Test data. LUX_TESTS_DIR."),
+    "tests_dir": _k("path", "Not read (retired 2026-12-02; experiments/make_test_dataset.py "
+                            "takes <data_dir>/tests).", unused=True),
     "temp_dir": _k("path", "Scratch files, and the files the phases hand each other "
                            "(metatypes slices, reference_uris.txt). Default <base_dir>/tmp. "
                            "LUX_TEMP_DIR."),

@@ -94,7 +94,7 @@ SAMPLES = Path(__file__).resolve().parent.parent.parent / "docs" / "sample_confi
 PIPELINE_CONFIGS_URL = "https://github.com/project-lux/pipeline-configs.git"
 POSTGRES_IDMAP = "storage.idmap.postgres.IdMap"
 DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "backup_dir", "indexes_dir", "log_dir",
-            "temp_dir", "tests_dir")
+            "temp_dir")
 # The directories a pipeline-configs installation gets in its .env, under
 # LUX_BASE_DIR (the layout its system.json named before the machine
 # settings moved to the .env); one its system record sets is left to it
@@ -105,7 +105,6 @@ ENV_LAYOUT = {
     "LUX_NT_DIR": "output/nt",
     "LUX_INDEXES_DIR": "indexes",
     "LUX_LOG_DIR": "logs",
-    "LUX_TESTS_DIR": "tests",
     "LUX_TEMP_DIR": "temp",
     "LUX_BACKUP_DIR": "backups",
 }

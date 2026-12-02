@@ -291,7 +291,6 @@ ENV_SETTINGS = {
     "LUX_INDEXES_DIR": "indexes_dir",
     "LUX_TEMP_DIR": "temp_dir",
     "LUX_LOG_DIR": "log_dir",
-    "LUX_TESTS_DIR": "tests_dir",
     "LUX_NT_DIR": "nt_dir",
     "LUX_DISTRIBUTION_DIR": "distribution_dir",
     "LUX_BACKUP_DIR": "backup_dir",
@@ -465,8 +464,6 @@ class Config(object):
             self.artifacts_dir = os.path.join(self.base_dir, self.artifacts_dir)
         if hasattr(self, "log_dir") and not self.log_dir.startswith("/"):
             self.log_dir = os.path.join(self.base_dir, self.log_dir)
-        if hasattr(self, "tests_dir") and not self.tests_dir.startswith("/"):
-            self.tests_dir = os.path.join(self.base_dir, self.tests_dir)
         if hasattr(self, "temp_dir") and not self.temp_dir.startswith("/"):
             self.temp_dir = os.path.join(self.base_dir, self.temp_dir)
         if hasattr(self, "dumps_dir") and not self.dumps_dir.startswith("/"):
