@@ -12,6 +12,10 @@ from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_de
 logger = logging.getLogger("lux_pipeline")
 
 
+# the library's node namespace: periods_by_name.json abbreviates it "yul:"
+YUL_NODE = "https://linked-art.library.yale.edu/node/"
+
+
 class LcMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
@@ -378,6 +382,17 @@ class LcshMapper(LcMapper):
             self.period_names = {}
         self.lcnaf_mapper = None
 
+    def period_uri(self, label):
+        """The library period `periods_by_name.json` names for `label`
+        (lower-cased), as a URI: its values are ``yul:<uuid>`` (or a full
+        URI). "" when it names none. From 2025-07 to 2026-12 the prefix was
+        written ``https://linkedhttps://linked-art...``, so no LCSH
+        component period ever pointed at its library record."""
+        uri = self.period_names.get(label.lower(), "")
+        if uri.startswith("yul:"):
+            uri = YUL_NODE + uri[len("yul:"):]
+        return uri
+
     def transform(self, record, rectype=None, reference=False):
         rec = record["data"]
         if not rec["@graph"] or rec["@graph"] == {}:
@@ -448,11 +463,8 @@ class LcshMapper(LcMapper):
                                     if type(lbl) is dict:
                                         lbl = lbl["@value"]
                                     # first check Periods in the mapper
-                                    uri = self.period_names.get(lbl.lower(), "")
+                                    uri = self.period_uri(lbl)
                                     if uri:
-                                        uri = uri.replace(
-                                            "yul:", "https://linkedhttps://linked-art.library.yale.edu/node/"
-                                        )
                                         ref = model.Period(uri, label=lbl)
                                     else:
                                         # Now do reconciliation
