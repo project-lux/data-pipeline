@@ -56,8 +56,8 @@ reads it (see "The other files" below).
 Artifacts are configuration records of a new `type`, `"artifact"`, filed by
 `Config.handle_config_record` into `cfgs.artifacts` (name to record). In
 pipeline-configs they are a sub-config store like sources and maps:
-`configs/subs/artifacts_cache/<name>.json`, registered by one `config`
-record, `configs/system/config_cache/artifacts.json`, the same shape as
+`subs/artifacts_cache/<name>.json`, registered by one `config`
+record, `system/config_cache/artifacts.json`, the same shape as
 `maps.json`.
 
 ```json
@@ -293,7 +293,7 @@ the other lazily opened stores.
     ],
     "code": {"commit": "12cb4b5…", "dirty": false, "version": "0.1.0"},
     "config": {"commit": "d4e202d…", "dirty": false,
-               "path": "/…/configs/subs/artifacts_cache/getty_replacement_uris.json",
+               "path": "/…/subs/artifacts_cache/getty_replacement_uris.json",
                "record_sha256": "…"}
   }
 }

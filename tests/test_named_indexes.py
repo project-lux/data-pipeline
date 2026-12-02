@@ -23,7 +23,8 @@ from lux_pipeline.process.base.index_loader import LmdbIndexLoader
 from lux_pipeline.process.base.reconciler import LmdbReconciler
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
 
-PIPELINE_CONFIGS = Path(__file__).parent.parent.parent / "pipeline-configs" / "configs"
+# the sibling checkout: system/ and subs/ at its top (no configs/ level since 2026-12-02)
+PIPELINE_CONFIGS = Path(__file__).parent.parent.parent / "pipeline-configs"
 
 
 @pytest.fixture(autouse=True)
@@ -315,9 +316,10 @@ def test_counts_clear_and_list_see_both_forms(tmp_path, capsys, monkeypatch):
 # --- the pipeline-configs repository ----------------------------------------
 
 
-@pytest.mark.skipif(not PIPELINE_CONFIGS.is_dir(), reason="pipeline-configs checkout not beside this repo")
+@pytest.mark.skipif(not (PIPELINE_CONFIGS / "system").is_dir(),
+                    reason="pipeline-configs checkout not beside this repo")
 def test_pipeline_configs_index_blocks_resolve(tmp_path, machine_settings, caplog):
-    shutil.copytree(PIPELINE_CONFIGS, tmp_path / "configs")
+    shutil.copytree(PIPELINE_CONFIGS, tmp_path / "configs", ignore=shutil.ignore_patterns(".git"))
     cc = tmp_path / "configs" / "system" / "config_cache"
     for fn in ("sources", "maps", "mls"):
         rec = json.loads((cc / f"{fn}.json").read_text())
