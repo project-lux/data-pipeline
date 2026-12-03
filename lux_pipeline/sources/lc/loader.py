@@ -1,27 +1,91 @@
+"""LC (lcsh, lcnaf): the madsrdf JSON-LD dump, with LC's external links
+merged in.
+
+The dump files still lack links the individual records on id.loc.gov have
+(2024-04), so the loader adds each record's close and exact external
+authorities from LC's ``external_links.nt``
+(https://id.loc.gov/download/externallinks.nt.zip, whose one member it
+is). The source's ``externalLinksPath`` (default ``external_links.nt``)
+names it: absolute, or under ``data_dir``, else under ``dumps_dir``; at
+each place the ``.nt`` is read, else ``<path>.zip`` in place, as ``lux
+download`` leaves it (lcsh's ``input_files``, downloads only:
+``reads_own_files``). Without either the records are loaded without the
+links, with a warning.
+"""
+
+import io
+import logging
+import os
+import re
+import zipfile
 
 from lux_pipeline.process.base.loader import Loader
-import re
-import os
+
+logger = logging.getLogger("lux_pipeline")
 aboutre = re.compile('"about": "(.+?)"')
 
+
+def links_file(path, configs):
+    """``(found, tried)``: the external links file `path` names,
+    ``<path>`` else ``<path>.zip``, absolute or under ``data_dir`` then
+    ``dumps_dir``; found is None when there is none."""
+    if os.path.isabs(path):
+        bases = [""]
+    else:
+        bases = [getattr(configs, d, None) for d in ("data_dir", "dumps_dir")]
+    tried = []
+    for base in bases:
+        if not isinstance(base, str):
+            continue
+        full = os.path.join(base, path)
+        for candidate in (full, full + ".zip"):
+            tried.append(candidate)
+            if os.path.isfile(candidate):
+                return candidate, tried
+    return None, tried
+
+
+def open_links(path):
+    """The text of the links file: a ``.zip`` is read in place, its one
+    ``.nt`` member."""
+    if not path.endswith(".zip"):
+        return open(path, encoding="utf-8")
+    zf = zipfile.ZipFile(path)
+    members = [n for n in zf.namelist() if n.endswith(".nt")]
+    if len(members) != 1:
+        zf.close()
+        raise ValueError(f"{path} should hold one .nt file, not {zf.namelist()}")
+    return io.TextIOWrapper(zf.open(members[0]), encoding="utf-8")
+
+
 class LcLoader(Loader):
-    
+    # its input_files (the links zip) are downloads; load() reads the dump
+    reads_own_files = True
+    # filled by load(); empty until then (another entry point maps records
+    # without the links rather than failing)
+    extAuths = {}
+
     # 2024-04: Data is still missing from dump files
     # but present in the individual records from LC
     # this code syncs the dump file records with the online record
     def load(self):
+        self.read_external_links()
+        return Loader.load(self)
+
+    def read_external_links(self):
+        """``extAuths``, identifier -> external authority URIs, from LC's
+        external links file; empty, with a warning, when there is none."""
         self.extAuths = {}
-        # https://id.loc.gov/download/externallinks.nt.zip 
-        elp = self.config.get('externalLinksPath', 'external_links.nt')
-        if not elp.startswith('/'):
-            elp2 = os.path.join(self.config['all_configs'].data_dir, elp)
-            if not os.path.exists(elp2):
-                elp2 = os.path.join(self.config['all_configs'].dumps_dir, elp)
-                if not os.path.exists(elp2):
-                    raise ValueError("Could not find LC's external_links file")
-            elp = elp2
-        with open(elp) as fh:
-            for line in fh.readlines():
+        name = self.config.get('externalLinksPath', 'external_links.nt')
+        elp, tried = links_file(name, self.config.get('all_configs'))
+        if elp is None:
+            logger.warning(f"{self.name}: LC's external links file is not there "
+                           f"(tried {', '.join(tried)}); loading the records without "
+                           f"their external authorities (lux download --source lcsh)")
+            return
+        logger.info(f"{self.name}: reading LC's external links from {elp}")
+        with open_links(elp) as fh:
+            for line in fh:
                 # FIXME:  This needs to test for narrower / broader external authority and omit
                 if line.startswith('<http://id.loc.gov/authorities/') and \
                     ("CloseExternalAuthority" in line or "ExactExternalAuthority" in line):
@@ -33,7 +97,7 @@ class LcLoader(Loader):
                         self.extAuths[identifier].append(tgt)
                     except:
                         self.extAuths[identifier] = [tgt]
-        return Loader.load(self)
+        logger.info(f"{self.name}: external authorities for {len(self.extAuths):,} records")
 
     def get_identifier_raw(self, l):
         try:

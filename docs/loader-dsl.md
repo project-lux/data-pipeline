@@ -509,7 +509,8 @@ DSL is not used. Do not write new loaders that way. One that sets
 `reads_own_files = True` takes it even with `input_files`, which are then
 only what `lux download` fetches: GeoNames' `GnLoader` reads
 `allCountries.zip` and `hierarchy.zip` (or the `.txt` files) itself from
-its `dumpFilePath` directory.
+its `dumpFilePath` directory, and LC's `LcLoader` reads its dump from
+`dumpFilePath` and LC's external links zip from `externalLinksPath`.
 
 
 ## Troubleshooting

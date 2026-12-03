@@ -190,8 +190,9 @@ while an artifact's manifest has an entry per file. Neither is supported
 now (`lux config check` says so, and `Download` refuses) until an artifact needs it; then
 `files` would name the directory and the manifest list what arrived in it.
 
-`macs.nt` (DNB; now `dnb_mappings`, made 2026-12-03) and `lcsh/external_links.nt`, downloaded by hand,
-become downloaded artifacts ("The other files").
+`macs.nt` (DNB; now `dnb_mappings`, made 2026-12-03), downloaded by hand,
+becomes a downloaded artifact ("The other files"). `lcsh/external_links.nt` is
+a download of the lcsh source instead (2026-12-03).
 
 ### Later: generated in one place, downloaded everywhere else
 
@@ -1381,7 +1382,7 @@ names the family each belongs to ("Applied changes").
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | `dnb_mappings` (2026-12-03): downloaded from DNB's open data under its new name, with the GND-to-BNE mapping, a pairs member (`NtPairs`); the file in `data_dir` is no longer read |
-| `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
+| `lcsh/external_links.nt` | downloaded by lcsh's `input_files` (2026-12-03) | not an artifact: a download of the LC sources (LC's own supplement, which the LC mapper chooses from); the loader reads the zip in place and loads without it, with a warning |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): in the sheet's Different From tab (2026-12-03); the file is no longer read |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
