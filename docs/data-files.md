@@ -34,7 +34,7 @@ differently with no warning.
 | `lib_okay_parts.json` | `sources/yale/library/mapper.py:77` | **Pre-built outside** |
 | `lib_enhance_places.json` | not read since 2026-12-02 (the library mapper read it until then) | **Pre-built outside**, from an LLM run (`experiments/gemini-places.py`). To be made again as an artifact. |
 | `macs.nt` | nothing since 2026-12-03 | **Replaced** by the `dnb_mappings` artifact: DNB's subject mappings downloaded (`mapping-authorities-gnd-lcsh-ram_lds.nt.gz`, MACS's new name, and `…-gnd-embne_lds.nt.gz`), their `closeMatch` / `exactMatch` links pairs (`artifacts/pairs.NtPairs`). The DNB mapper no longer reads `macs.nt`; DNB's old URL is a 404 (`checkDataUpdates.py` still names it) |
-| `unidentified_people_ulan.csv` | `sources/getty/fetcher.py:33` | **Pre-built outside** |
+| `unidentified_people_ulan.csv` | the `unidentified_people_ulan` artifact (copies it) | **Pre-built outside**: copied in as entity judgments, `{"id": null}` for each (`artifacts/copied.UriJudgments`), until a generator asks Getty's SPARQL endpoint; the Getty fetcher no longer reads it (it was only `tgn`'s fetcher in pipeline-configs, so it never refused a ULAN id) |
 | `indexes_dir/yuid_personname.lmdb` | `sources/lux/final/mapper.py:39` (merge) | **Pre-built outside**. `LlmNameIndexLoader` (`sources/lux/final/index_loader.py:16`) builds it from a JSONL of LLM-parsed names, but no config or command uses that class. The LMDB is keyed by YUID. |
 
 ## 2. Indexes for reconciliation

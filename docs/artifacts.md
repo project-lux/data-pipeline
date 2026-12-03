@@ -537,9 +537,12 @@ The key is a canonical URI. The value is
   URI names the replacement instead. The record whose own URI it is is
   dropped, as `stupid_table` drops it today.
 * **`id: null`.** Links to the URI are removed: a reference keeps its
-  label and class and loses its id. Today the unidentified ULAN people
-  are never fetched, and the reference loses its id at merge, with an
-  error logged; this makes that explicit.
+  label and class and loses its id. The unidentified ULAN people were
+  meant to be never fetched (the Getty fetcher refused the ids in
+  `unidentified_people_ulan.csv`), but pipeline-configs gave `ulan` the
+  base fetcher, so the list was read only by `tgn`'s and did nothing; now
+  (2026-12-03) the list is the `unidentified_people_ulan` member,
+  `{"id": null}` for each, and the fetcher reads no list.
 * **`type`, with an optional `replaces`.** Every reference and equivalent
   naming the URI gets the class; `replaces` limits this to nodes of that
   class (`type_overrides`: `Type` becomes `Language`, nothing else). The
@@ -1216,7 +1219,15 @@ companion PR.
 11. **Each existing or coming file as a member, as it arrives.** Each is
     a member of the store its family names:
     * class judgements, `stupid_table`, `unidentified_people_ulan`:
-      entity judgments (8);
+      entity judgments (8). `unidentified_people_ulan` as built
+      (2026-12-03): `artifacts/copied.py` `UriJudgments`, the file copied
+      from `data_dir` (a `CopiedFile`, the copying `PairFile` now shares:
+      `from`, `note`, a changed source a warning) and each URI given the
+      record's `judgment`, `{"id": null}`, origin its line; 34,358 ULAN
+      ids. The last member of `entity_judgments`, so it wins over a
+      replacement. A generator asking Getty's SPARQL endpoint for them
+      replaces the copy later (Rob: the list can be made again that
+      way);
     * part_of / broader removals, parsed person names, cycle breaks:
       `record_fixes` (7);
     * bad equivalent links: different-from pairs (9).
@@ -1236,7 +1247,7 @@ names the family each belongs to ("Applied changes").
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
-| `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`); generator over Getty's SPARQL endpoint (by label or hierarchy) |
+| `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member (2026-12-03, `UriJudgments`, copied from `data_dir`); a generator over Getty's SPARQL endpoint (by label or hierarchy) later |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | `dnb_mappings` (2026-12-03): downloaded from DNB's open data under its new name, with the GND-to-BNE mapping, a pairs member (`NtPairs`); the file in `data_dir` is no longer read |
