@@ -1,8 +1,22 @@
+"""GeoNames: ``allCountries`` (one place per line) and ``hierarchy``
+(parent, child, type), from https://download.geonames.org/export/dump/.
+
+The source's ``dumpFilePath`` is the directory they are in; ``lux
+download`` fetches ``allCountries.zip`` and ``hierarchy.zip`` there (its
+``input_files``, downloads only: ``reads_own_files``). Each is read as
+``<name>.txt`` when that is there (unzipped by hand, as before), else from
+``<name>.zip``, without unpacking it. ``lux load --file`` names the
+``allCountries`` file, its ``hierarchy`` beside it.
+"""
+
+import io
 import logging
-from lux_pipeline.process.base.loader import Loader
 import os
+import zipfile
+
 from cromulent import model, vocab
-import time
+
+from lux_pipeline.process.base.loader import Loader
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -31,26 +45,71 @@ logger = logging.getLogger("lux_pipeline")
 #modification date : date of last modification in yyyy-MM-dd format
 
 
-class GnLoader(Loader):     
+def dump_file(directory, name):
+    """``<name>.txt`` in `directory`, else ``<name>.zip``; None when
+    neither is there."""
+    for ext in (".txt", ".zip"):
+        path = os.path.join(directory, name + ext)
+        if os.path.isfile(path):
+            return path
+    return None
 
-    def __init__(self, config): 
+
+def open_dump(path):
+    """The text of a dump file: a ``.zip`` is read in place, its
+    ``<name>.txt`` (else its one member)."""
+    if not path.endswith(".zip"):
+        return open(path, encoding="utf-8")
+    zf = zipfile.ZipFile(path)
+    names = zf.namelist()
+    want = os.path.basename(path)[:-len(".zip")] + ".txt"
+    member = want if want in names else (names[0] if len(names) == 1 else None)
+    if member is None:
+        zf.close()
+        raise ValueError(f"{path} has no {want} (it has {', '.join(names)})")
+    return io.TextIOWrapper(zf.open(member), encoding="utf-8")
+
+
+class GnLoader(Loader):
+    reads_own_files = True
+
+    def __init__(self, config):
         Loader.__init__(self, config)
         self.namespace = config['namespace']
-        hiers = os.path.join(self.in_path, 'hierarchy.txt')
-        if os.path.exists(hiers):
-            with open(hiers) as fh:
-                self.child_parent = {}
-                for l in fh.readlines():
-                    (p,c,t) = l.split('\t')
-                    self.child_parent[c] = p
+        self.child_parent = {}
         self.total = 12363290
 
+    def files(self):
+        """``(allCountries, hierarchy)`` paths: `in_path` is their
+        directory, or (``lux load --file``) the allCountries file."""
+        if os.path.isfile(self.in_path):
+            allc, directory = self.in_path, os.path.dirname(self.in_path)
+        else:
+            directory = self.in_path
+            allc = dump_file(directory, "allCountries")
+        if allc is None:
+            raise FileNotFoundError(f"geonames: no allCountries.txt or allCountries.zip in {directory} "
+                                    f"(lux download --source geonames)")
+        return allc, dump_file(directory, "hierarchy")
+
+    def read_hierarchy(self, path):
+        self.child_parent = {}
+        if path is None:
+            logger.warning("geonames: no hierarchy.txt or hierarchy.zip: places get no part_of")
+            return
+        with open_dump(path) as fh:
+            for l in fh:
+                (p,c,t) = l.split('\t')
+                self.child_parent[c] = p
+
     def load(self):
-        allc = os.path.join(self.in_path, 'allCountries.txt')
-        with open(allc) as fh:
+        allc, hiers = self.files()
+        self.read_hierarchy(hiers)
+        logger.info(f"geonames: loading {allc}")
+        with open_dump(allc) as fh:
             self.start_progress()
             x = 0
-            for l in fh.readlines():
+            for l in fh:
                 x += 1
                 self.progress(advance=1)
                 stuff = l.split('\t')
