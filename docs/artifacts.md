@@ -1227,7 +1227,23 @@ companion PR.
       ids. The last member of `entity_judgments`, so it wins over a
       replacement. A generator asking Getty's SPARQL endpoint for them
       replaces the copy later (Rob: the list can be made again that
-      way);
+      way). `stupid_table` as built (2026-12-03, Rob: a sheet tab): the
+      sheet's **Replacements** tab (A: URI, B: replace with, a URI,
+      `none` for no record, or blank; C: a Linked Art class; D: a note;
+      B or C), read into `replacements.json`, the fourth `google_sheets`
+      file (`SheetImport.parse_replacements`), and given to
+      `entity_judgments` by `SheetArtifact.judgments`, origin the sheet
+      row; the sheet is the store's last member, so curators win. A bad
+      row (A not a URI, B neither a URI nor `none`, C not a class,
+      neither, a URI that cannot be made canonical) is left out, logged,
+      and listed in the manifest's `left_out` (a warning until it is
+      corrected): one bad row never stops the store. The 129 entries of
+      `stupid_table.json` became the tab's first rows; the one node
+      mapped to itself (`2e23a98f…`) is a class judgment, B blank, so its
+      record is retyped `HumanMadeObject` where the library mapper
+      dropped it. The library mapper's `object_work_mismatch` is gone:
+      the judgments apply to every source's references, not only the
+      library's;
     * part_of / broader removals, parsed person names, cycle breaks:
       `record_fixes` (7);
     * bad equivalent links: different-from pairs (9).
@@ -1242,7 +1258,7 @@ names the family each belongs to ("Applied changes").
 | File | Looks like | Proposed |
 |---|---|---|
 | `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table; to be generated with an AI model (to look into) |
-| `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`) |
+| `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |

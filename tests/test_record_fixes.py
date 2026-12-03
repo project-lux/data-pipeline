@@ -375,7 +375,8 @@ def test_the_merged_record_by_yuid_and_by_equivalent_and_unlink_by_yuid(tmp_path
 
 SHEET = {"name": "google_sheets", "type": "artifact",
          "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
-         "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"]}
+         "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json",
+                   "replacements.json"]}
 
 
 def test_the_sheets_fixes_tab_makes_the_store(tmp_path):

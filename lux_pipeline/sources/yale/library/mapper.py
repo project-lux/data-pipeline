@@ -48,12 +48,9 @@ class YulMapper(Mapper):
         # record may name no index loader at all
         self._headings_index = None
         data_dir = cfgs.data_dir
-        fn = os.path.join(data_dir, "stupid_table.json")
-        self.object_work_mismatch = {}
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                self.object_work_mismatch = json.load(fh)
-        # stupid --> [real_id, type]
+        # library nodes that are another unit's objects (once
+        # stupid_table.json) are entity judgments now: the sheet's
+        # Replacements tab, applied to every source in post_mapping
 
         ycbaexhs = {}
         ycbaobjs = {}
@@ -90,9 +87,6 @@ class YulMapper(Mapper):
                 v = [v]
             if k in single_props and type(v) == list:
                 node[k] = v[0]
-            if not top and "id" in node and node["id"] in self.object_work_mismatch:
-                node["type"] = self.object_work_mismatch[node["id"]][1]
-                node["id"] = self.object_work_mismatch[node["id"]][0]
 
             if type(v) == list:
                 for vi in v:
@@ -151,9 +145,7 @@ class YulMapper(Mapper):
     def transform(self, rec, rectype, reference=False):
         data = rec["data"]
         headings_index = self.headings_index
-        if data["id"] in self.object_work_mismatch:
-            return None
-        elif data["id"] in headings_index:
+        if data["id"] in headings_index:
             return None
 
         # if data["type"] == "VisualItem":

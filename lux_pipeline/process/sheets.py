@@ -1,16 +1,24 @@
 """The curators' spreadsheet: same-as / different-from pairs and record fixes.
 
-The spreadsheet has three tabs, each with a header row:
+The spreadsheet has four tabs, each with a header row:
 
     Same As          A: URI, B: URI
     Different From   A: URI, B: URI
     Fixes            A-G: source, identifier, class, equivalent, path, operation, argument
+    Replacements     A: URI, B: replace with (a URI, none, or blank), C: class, D: note
+
+A Replacements row is an entity judgment (docs/artifacts.md, "Entity
+judgments") on the URI in A: replaced by B (references and equivalents
+renamed, its own record dropped), or no record at all when B is ``none``
+(references unlinked), and of class C (references retyped; with B blank,
+the record itself retyped). B or C must be given; D is the curators'.
 
 `SheetImport` is the process, whatever the spreadsheet is kept in: `fetch`
 reads the tabs and writes `SHEET_FILES`, ``sameAs/google.csv``,
-``differentFrom/google.csv`` (each pair with its sheet row) and
-``xpath_fixes.json``, into a directory. Nothing loads them: they are
-members of the ``pairs`` and ``record_fixes`` stores (docs/artifacts.md),
+``differentFrom/google.csv`` (each pair with its sheet row),
+``xpath_fixes.json`` and ``replacements.json``, into a directory. Nothing
+loads them: they are members of the ``pairs``, ``record_fixes`` and
+``entity_judgments`` stores (docs/artifacts.md),
 which every reader reads. A subclass only says how to read a tab's rows
 (`read_rows`) and where they came from (`made_from`):
 
@@ -42,6 +50,8 @@ logger = logging.getLogger("lux_pipeline")
 SAME_SHEET = "Same As"
 DIFFERENT_SHEET = "Different From"
 FIXES_SHEET = "Fixes"
+REPLACEMENTS_SHEET = "Replacements"
+NO_RECORD = "none"  # Replacements column B: no record at all
 FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument")
 FIRST_ROW = 2  # row 1 is the header
 
@@ -49,9 +59,9 @@ FIRST_ROW = 2  # row 1 is the header
 # artifacts_dir, as they were to data_dir)
 ARTIFACT = "google_sheets"
 SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv",
-               "fixes": "xpath_fixes.json"}
+               "fixes": "xpath_fixes.json", "judgments": "replacements.json"}
 # what an empty file of each is
-EMPTY = {"equivs": "", "diffs": "", "fixes": "[]"}
+EMPTY = {"equivs": "", "diffs": "", "fixes": "[]", "judgments": "[]"}
 
 
 def has_artifact(cfgs):
@@ -104,6 +114,8 @@ class SheetImport:
     def __init__(self, cfgs):
         self.configs = cfgs
         self.data_dir = cfgs.data_dir
+        # the Replacements rows `fetch` left out: [(row, problem)]
+        self.bad = []
 
     # --- what a format supplies --------------------------------------------
 
@@ -165,6 +177,52 @@ class SheetImport:
             out.append({**dict(zip(FIX_FIELDS, cells)), "row": n})
         return out
 
+    def parse_replacements(self, rows):
+        """``(judgments, bad)``: the Replacements tab's rows as
+        ``{"uri", "id" (a canonical URI, or None for no record), "type",
+        "row"}`` (``id`` / ``type`` only where given), and
+        ``[(row, problem)]`` for the rows left out: a first cell that is no
+        URI, a replacement neither a URI nor `NO_RECORD`, a class that is
+        not a Linked Art class, neither given, a URI the configuration
+        cannot make canonical. Each left out is logged; the rest are
+        kept: one bad row never stops the others."""
+        from lux_pipeline.artifacts.stores import class_problem
+        canonicalize = self.configs.canonicalize
+        out, bad = [], []
+        for n, row in enumerate(rows, FIRST_ROW):
+            cells = [c.strip() for c in row[:3]] + [""] * (3 - len(row[:3]))
+            uri, repl, cls = cells
+            if not any(cells):
+                continue
+            problem = None
+            judgment = {}
+            if not uri.startswith("http"):
+                problem = f"{uri!r} in A is not a URI"
+            elif not repl and not cls:
+                problem = "neither a replacement (B) nor a class (C)"
+            elif repl and repl.lower() != NO_RECORD and not repl.startswith("http"):
+                problem = f"{repl!r} in B is not a URI, nor {NO_RECORD}"
+            elif cls and class_problem(cls):
+                problem = class_problem(cls)
+            else:
+                key = canonicalize(uri)
+                if key is None:
+                    problem = f"{uri} cannot be made canonical"
+                elif repl.lower() == NO_RECORD:
+                    judgment["id"] = None
+                elif repl:
+                    judgment["id"] = canonicalize(repl)
+                    if judgment["id"] is None:
+                        problem = f"{repl} cannot be made canonical"
+            if problem:
+                logger.warning(f"{REPLACEMENTS_SHEET} row {n}: {problem}; left out")
+                bad.append((n, problem))
+                continue
+            if cls:
+                judgment["type"] = cls
+            out.append({"uri": key, **judgment, "row": n})
+        return out, bad
+
     def write_pairs(self, path, pairs):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="") as fh:
@@ -192,7 +250,7 @@ class SheetImport:
     def fetch(self, out_dir=None, keep=None):
         """Read every tab, then write the two CSVs and ``xpath_fixes.json``
         (`SHEET_FILES`) under `out_dir` (default ``data_dir``). Returns
-        ``{"equivs": n, "diffs": n, "fixes": n}``, ``None`` for a tab the
+        ``{"equivs": n, "diffs": n, "fixes": n, "judgments": n}``, ``None`` for a tab the
         spreadsheet does not have. An empty or missing tab keeps the
         previous file (`keep`; an empty Fixes tab still writes an empty
         list, as the script did). Read errors propagate before anything is
@@ -202,7 +260,7 @@ class SheetImport:
         try:
             tabs = {name: self.read_rows(name, last_col)
                     for name, last_col in ((DIFFERENT_SHEET, "B"), (SAME_SHEET, "B"),
-                                           (FIXES_SHEET, "G"))}
+                                           (FIXES_SHEET, "G"), (REPLACEMENTS_SHEET, "C"))}
         finally:
             self.close()
 
@@ -233,6 +291,22 @@ class SheetImport:
                 fh.write(json.dumps(fixes))
             counts["fixes"] = len(fixes)
             logger.info(f"{FIXES_SHEET}: {len(fixes)} fixes written to {fixfn}")
+
+        # Replacements: a tab missing keeps the previous file; an empty one
+        # writes an empty list, as Fixes does. Rows left out are `self.bad`.
+        repfn = paths["judgments"]
+        self.bad = []
+        if tabs[REPLACEMENTS_SHEET] is None:
+            logger.warning(f"no {REPLACEMENTS_SHEET} tab; {self.keep('judgments', repfn, keep)}")
+            counts["judgments"] = None
+        else:
+            judgments, self.bad = self.parse_replacements(tabs[REPLACEMENTS_SHEET])
+            os.makedirs(os.path.dirname(repfn), exist_ok=True)
+            with open(repfn, "w") as fh:
+                fh.write(json.dumps(judgments))
+            counts["judgments"] = len(judgments)
+            logger.info(f"{REPLACEMENTS_SHEET}: {len(judgments)} written to {repfn}"
+                        + (f", {len(self.bad)} rows left out" if self.bad else ""))
         return counts
 
 
@@ -365,7 +439,7 @@ class CsvSheetImport(SheetImport):
 
     def made_from(self):
         tabs = {}
-        for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET):
+        for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET, REPLACEMENTS_SHEET):
             fn = os.path.join(self.path, f"{name}.csv")
             if os.path.exists(fn):
                 tabs[f"{name}.csv"] = md5_of(fn)

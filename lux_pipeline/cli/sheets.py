@@ -1,7 +1,7 @@
 """Read the curators' spreadsheet: make the ``google_sheets`` artifact and
 the stores built from it.
 
-    lux sheets                          # the Google Sheet, then the record_fixes and pairs stores
+    lux sheets                          # the Google Sheet, then its stores
     lux sheets --file curation.xlsx     # the same tabs from an Excel workbook
     lux sheets --file exported/         # or from a directory of <tab name>.csv files
 
@@ -9,11 +9,11 @@ Replaces `google-sames-diffs.py` and the two `load-csv-map2.py --same /
 --different .../google.csv` calls of `run-all.sh`; `lux build` runs it as
 its `sheets` phase. Makes the ``google_sheets`` artifact (docs/artifacts.md):
 ``sameAs/google.csv``, ``differentFrom/google.csv`` (each pair with its
-sheet row) and ``xpath_fixes.json`` in ``artifacts_dir``, with a manifest
+sheet row), ``xpath_fixes.json`` and ``replacements.json`` in ``artifacts_dir``, with a manifest
 entry saying which spreadsheet they came from (the sheet id, or
 ``--file``'s path and md5; made from the sheet again, it replaces a
 file's), then every compiled store it is a member of (``record_fixes``,
-``pairs``), which is what the pipeline reads: nothing is loaded into an
+``pairs``, ``entity_judgments``), which is what the pipeline reads: nothing is loaded into an
 index. The sheet is ``LUX_GOOGLE_SHEET_ID`` (the ``.env``), else the id in
 ``<data_dir>/google_sheet_id.txt`` (a warning). A configuration with no
 ``google_sheets`` record has no sheet: nothing is fetched (``--file``
@@ -37,7 +37,7 @@ logger = logging.getLogger("lux_pipeline")
 def make_artifact(cfgs, path=None, force=False):
     """Make the ``google_sheets`` artifact (from `path` instead of the
     sheet when given), then every compiled store it is a member of.
-    Returns ``{"equivs", "diffs", "fixes"}``: the rows of each file made."""
+    Returns ``{"equivs", "diffs", "fixes", "judgments"}``: the rows of each file made."""
     cache = cfgs.artifacts_cache
     entry = None
     for name in cache.make_order([sheets.ARTIFACT]):
@@ -74,7 +74,8 @@ class CommandHandler(BaseHandler):
         shown = {k: "no tab" if v is None else v for k, v in counts.items()}
         stores = self.configs.artifacts_cache.make_order([sheets.ARTIFACT])[1:]
         print(f"{importer.describe()}: {shown['equivs']} same-as, {shown['diffs']} "
-              f"different-from, {shown['fixes']} fixes (artifact {sheets.ARTIFACT} in "
+              f"different-from, {shown['fixes']} fixes, {shown.get('judgments', 'no tab')} "
+              f"replacements (artifact {sheets.ARTIFACT} in "
               f"{self.configs.artifacts_cache.directory})"
               + (f"; made again: {', '.join(stores)}" if stores else ""))
         return counts

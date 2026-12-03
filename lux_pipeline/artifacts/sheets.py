@@ -1,13 +1,15 @@
 """The curators' spreadsheet as an artifact (docs/artifacts.md, item 4).
 
 `SheetArtifact` makes the ``google_sheets`` artifact: the Same As and
-Different From tabs as ``sameAs/google.csv`` and ``differentFrom/google.csv``
-and the Fixes tab as ``xpath_fixes.json`` (`process.sheets.SHEET_FILES`),
-through `process.sheets.SheetImport`. The record::
+Different From tabs as ``sameAs/google.csv`` and ``differentFrom/google.csv``,
+the Fixes tab as ``xpath_fixes.json`` and the Replacements tab as
+``replacements.json`` (`process.sheets.SHEET_FILES`), through
+`process.sheets.SheetImport`. The record::
 
     {"name": "google_sheets", "type": "artifact",
      "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
-     "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"]}
+     "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json",
+               "replacements.json"]}
 
 The sheet is this machine's ``LUX_GOOGLE_SHEET_ID`` (``.env``,
 env.template), never the record's: the configuration is public. Without it,
@@ -26,7 +28,11 @@ It is a member of the ``record_fixes`` store (`fix_rows`: the Fixes tab's
 rows, each with its sheet row as its origin), and is applied only through
 it: no mapper reads ``xpath_fixes.json``. It is a member of the ``pairs``
 store too (`pairs`: the two CSVs, each pair with its sheet row, the CSVs'
-third column), and nothing else reads its CSVs.
+third column), and nothing else reads its CSVs; and of the
+``entity_judgments`` store (`judgments`: the Replacements tab's rows). A
+Replacements row the sheet import left out (not a URI, no Linked Art
+class, a URI that cannot be made canonical) is in the manifest entry's
+``left_out``, a warning until it is corrected.
 """
 
 import json
@@ -74,6 +80,8 @@ class SheetArtifact(ArtifactGenerator):
         importer = self.importer()
         counts = importer.fetch(out_dir, keep=self.previous())
         self.made_from = importer.made_from()
+        self.left_out = [{"origin": f"{sheets.REPLACEMENTS_SHEET} row {n}", "problem": why}
+                         for n, why in getattr(importer, "bad", None) or []]
         logger.info(f"{self.name}: from {importer.describe()}: "
                     + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
         return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}
@@ -105,3 +113,16 @@ class SheetArtifact(ArtifactGenerator):
             row = dict(row)
             where = {"row": row.pop("row")} if "row" in row else {"entry": n}
             yield {**row, "origin": where}
+
+    def judgments(self, files):
+        """The Replacements tab's rows for ``entity_judgments``: ``(uri,
+        {"id", "type", "origin": {"row": n}})``, ``id`` and ``type`` only
+        where the row gives them."""
+        path = files.get(sheets.SHEET_FILES["judgments"])
+        if not path:
+            return
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        for row in rows:
+            judgment = {k: row[k] for k in ("id", "type") if k in row}
+            yield row["uri"], {**judgment, "origin": {"row": row["row"]}}
