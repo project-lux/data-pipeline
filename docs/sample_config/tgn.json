@@ -10,6 +10,5 @@
     
     "harvesterClass": "sources.getty.harvester.GettyHarvester2",
     "fetcherClass": "sources.getty.fetcher.GettyFetcher",
-    "mapperClass": "sources.getty.mapper.TgnMapper",
-    "cycleBreakPath": "tgn_cycle_breaks.json"
+    "mapperClass": "sources.getty.mapper.TgnMapper"
 }

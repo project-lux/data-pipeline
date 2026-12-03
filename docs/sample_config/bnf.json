@@ -12,7 +12,6 @@
     "merge_order": 30,
     "fetcherClass": "sources.bnf.fetcher.BnfXmlFetcher",
     "mapperClass": "sources.bnf.mapper.BnfXmlMapper",
-    "cycleBreakPath": "bnf_cycle_breaks.json",
     "loaderClass": "sources.bnf.loader.BnfLoader",
     "dumps_dir": "bnf",
     "input_files": {

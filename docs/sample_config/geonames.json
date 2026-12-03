@@ -11,6 +11,5 @@
     "mapperClass": "sources.geonames.mapper.GnMapper",
     "loaderClass": "sources.geonames.loader.GnLoader",
 
-    "dumpFilePath": "geonames",
-    "cycleBreakPath": "geonames_cycle_breaks.json"
+    "dumpFilePath": "geonames"
 }

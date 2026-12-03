@@ -1,8 +1,6 @@
 import logging
-import os
 import re
 
-import ujson as json
 from cromulent import model, vocab
 from lxml import etree
 
@@ -115,12 +113,6 @@ class Mapper(object):
         }
 
         self.must_have = ["en", "es", "fr", "pt", "de", "nl", "zh", "ja", "ar", "hi"]
-
-        self.cycle_breaks = {}
-        # Read from file
-        if "cycleBreakPath" in config and os.path.exists(config["cycleBreakPath"]):
-            with open(config["cycleBreakPath"]) as fh:
-                self.cycle_breaks = json.load(fh)
 
         self.config = config
         self.configs = config["all_configs"]
@@ -314,36 +306,6 @@ class Mapper(object):
                     logger.warning(f"Found record without a URI?? {data}")
         return record
 
-    def break_cycles(self, record, xformtype):
-        try:
-            recid = record["data"]["id"]
-        except:
-            return record
-        if xformtype is None:
-            xformtype = record["data"]["type"]
-        qrecid = self.configs.make_qua(recid, xformtype)
-        qrecid = qrecid.replace(self.namespace, "")
-        # self.cycle_breaks = {uri-of-part: [uri-of-parent-to-remove, uri-of-parent-to-remove,...]}
-        if qrecid in self.cycle_breaks:
-            typ = record["data"]["type"]
-            if typ in ["Place", "Group", "Type", "Language", "Material", "MeasurementUnit", "Currency"]:
-                if typ == "Place":
-                    prop = "part_of"
-                elif typ == "Group":
-                    prop = "member_of"
-                else:
-                    prop = "broader"
-            if prop in record["data"]:
-                for remove in self.cycle_breaks[qrecid]:
-                    for p in record["data"][prop][:]:
-                        if "id" in p and p["id"] == remove:
-                            logger.warning(f"Broke a cycle: {p} from {recid}")
-                            record["data"][prop].remove(p)
-                            break
-                if not record["data"][prop]:
-                    del record["data"][prop]
-        return record
-
     def trash_different_from(self, record):
         if self.global_reconciler is None:
             self.global_reconciler = self.configs.results["merged"]["reconciler"]
@@ -403,9 +365,6 @@ class Mapper(object):
         record = self.fix_links(record)
         if record is None and self.debug:
             logger.error(f"fix_links killed record")
-        record = self.break_cycles(record, xformtype)
-        if record is None and self.debug:
-            logger.error(f"break_cycles killed record")
         record = self.trash_different_from(record)
         if record is None and self.debug:
             logger.error(f"trash_different killed record")

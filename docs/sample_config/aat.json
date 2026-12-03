@@ -14,7 +14,6 @@
     "indexLoaderClass": "process.base.index_loader.IndexLoader",
     "reconcilerClass": "sources.getty.reconciler.AatReconciler",
     
-    "reconcileDbPath": "label_to_aat.sqlite",
-    "cycleBreakPath": "aat_cycle_breaks.json"
+    "reconcileDbPath": "label_to_aat.sqlite"
     
 }

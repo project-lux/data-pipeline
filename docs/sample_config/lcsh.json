@@ -16,7 +16,6 @@
     "inverseEquivDbPath": "id_to_lcsh.sqlite",
     "dumpFilePath": "lcsh/subjects.madsrdf.jsonld.gz",
     "externalLinksPath": "lcsh/external_links.nt",
-    "cycleBreakPath": "lcsh_cycle_breaks.json",
     
     "totalRecords": 450000
 }
