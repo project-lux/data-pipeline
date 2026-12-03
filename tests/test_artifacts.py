@@ -151,6 +151,58 @@ def test_make_writes_the_files_and_the_manifest_entry(tmp_path):
         cache.path("lines")
 
 
+def test_an_lmdb_file_is_made_under_indexes_dir(tmp_path):
+    # indexes_dir may be a faster disk: a store's LMDB goes there, in
+    # artifacts/; the artifact's other files and the manifest stay
+    install(tmp_path, lines_record(files=["s.lmdb", "s.txt"]), lines_record("only", ["o.lmdb"]))
+    cfgs = make_configs(tmp_path)
+    cache = cfgs.artifacts_cache
+    lmdb_dir = Path(cfgs.indexes_dir) / "artifacts"
+    assert cache.lmdb_directory == str(lmdb_dir) != cfgs.artifacts_dir
+    cache.make("lines")
+    cache.make("only")
+    d = Path(cfgs.artifacts_dir)
+    assert (lmdb_dir / "s.lmdb").exists() and not (d / "s.lmdb").exists()
+    assert (d / "s.txt").exists() and (d / "manifest.json").exists()
+    assert not (lmdb_dir / "manifest.json").exists()
+    assert cache.path("lines", "s.lmdb") == str(lmdb_dir / "s.lmdb")
+    assert cfgs.artifact_path("only") == str(lmdb_dir / "o.lmdb")
+    assert cache.stale("lines") is None and cache.check() == []
+    # no temporary directory left in either
+    assert [p.name for p in [*d.iterdir(), *lmdb_dir.iterdir()] if p.name.startswith(".tmp-")] == []
+
+
+def test_an_lmdb_made_in_artifacts_dir_before_is_missing_until_made_again(tmp_path, caplog):
+    install(tmp_path, lines_record(files=["s.lmdb"]))
+    cfgs = make_configs(tmp_path)
+    cache = cfgs.artifacts_cache
+    cache.make("lines")
+    lmdb = Path(cache.lmdb_directory) / "s.lmdb"
+    old = Path(cfgs.artifacts_dir) / "s.lmdb"
+    lmdb.rename(old)
+    level, why = cache.stale("lines")
+    assert level == "error" and "s.lmdb missing" in why and "make it again" in why
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        cache.make("lines")
+    assert lmdb.exists() and not old.exists()
+    assert f"removed {old}" in caplog.text
+    assert cache.stale("lines") is None
+
+
+def test_with_indexes_dir_not_set_lmdb_files_are_in_artifacts_dir(tmp_path):
+    install(tmp_path, lines_record(files=["s.lmdb"]))
+    cfgs = make_configs(tmp_path)
+    # indexes_dir defaults to data_dir, so <indexes_dir>/artifacts is the
+    # default artifacts_dir
+    cfgs.indexes_dir = cfgs.data_dir
+    cfgs.artifacts_dir = os.path.join(cfgs.data_dir, "artifacts")
+    cache = artifact_cache.ArtifactCache(cfgs)
+    assert cache.lmdb_directory == cache.directory
+    cache.make("lines")
+    assert cache.old_copy("s.lmdb") is None
+    assert cache.path("lines") == os.path.join(cfgs.data_dir, "artifacts", "s.lmdb")
+
+
 def test_two_artifacts_keep_both_entries(tmp_path):
     install(tmp_path, lines_record("a", ["a.txt"]), lines_record("b", ["b.txt"]))
     cache = make_configs(tmp_path).artifacts_cache

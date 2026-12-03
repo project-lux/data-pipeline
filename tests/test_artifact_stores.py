@@ -296,7 +296,7 @@ def test_lux_artifact_makes_a_members_stores_after_it(tmp_path, monkeypatch, cap
     assert "Also making entity_judgments" in caplog.text
     manifest = json.loads((root / "data/files/artifacts/manifest.json").read_text())
     assert set(manifest) == {"m", "entity_judgments"}
-    assert JudgmentStore(str(root / "data/files/artifacts/entity_judgments.lmdb")).get(
+    assert JudgmentStore(str(root / "data/indexes/artifacts/entity_judgments.lmdb")).get(
         AAT + "300000001") == {"id": None, "origin": [{"artifact": "m"}]}
 
 

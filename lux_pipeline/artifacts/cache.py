@@ -1,7 +1,9 @@
 """`ArtifactCache`: the artifacts directory and its manifest (docs/artifacts.md).
 
 ``artifacts_dir`` holds every artifact's files and ``manifest.json``, one
-entry per artifact made at least once::
+entry per artifact made at least once, except LMDB files (the compiled
+stores), which are in ``<indexes_dir>/artifacts`` (`ArtifactCache.home`): the
+indexes may be on a faster disk::
 
     {"getty_replacement_uris": {
         "generator": "lux_pipeline.artifacts.getty.ReplacementUris",
@@ -56,6 +58,11 @@ from .base import ArtifactError
 logger = logging.getLogger("lux_pipeline")
 
 MANIFEST = "manifest.json"
+# An artifact's LMDB files (the compiled stores) are made in this directory
+# of ``indexes_dir``, which may be a faster disk than ``artifacts_dir``; its
+# other files and the manifest are in ``artifacts_dir``.
+LMDB_SUFFIX = ".lmdb"
+LMDB_SUBDIR = "artifacts"
 DEFAULT_MAX_SHRINK = 0.5
 # the repository lux_pipeline was imported from (lux_pipeline/artifacts/cache.py)
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -167,6 +174,12 @@ def file_problem(rel):
     return None
 
 
+def is_lmdb(rel):
+    """Whether an artifact's file `rel` is an LMDB file, made under
+    ``indexes_dir`` (`ArtifactCache.home`)."""
+    return isinstance(rel, str) and rel.endswith(LMDB_SUFFIX)
+
+
 def record_sha256(record):
     """SHA-256 of a configuration record as read: what the manifest compares
     to tell that the record changed since the artifact was made."""
@@ -259,9 +272,17 @@ class ArtifactCache:
     the files and manifest in its ``artifacts_dir``. Building one reads and
     creates nothing."""
 
-    def __init__(self, cfgs, directory=None):
+    def __init__(self, cfgs, directory=None, lmdb_directory=None):
         self.configs = cfgs
         self.directory = directory or cfgs.artifacts_dir
+        # where its LMDB files are: <indexes_dir>/artifacts (the same as the
+        # default artifacts_dir when indexes_dir is not set); with a
+        # `directory` given and no `lmdb_directory`, that directory
+        indexes = getattr(cfgs, "indexes_dir", None)
+        if lmdb_directory is None:
+            lmdb_directory = (os.path.join(indexes, LMDB_SUBDIR) if indexes and directory is None
+                              else self.directory)
+        self.lmdb_directory = lmdb_directory
         self.manifest_path = os.path.join(self.directory, MANIFEST)
         # {source: (latest insert time or None, problem or None)}, read once
         self._source_states = {}
@@ -307,6 +328,26 @@ class ArtifactCache:
         """The record's files (relative paths)."""
         files = self.record(name).get("files") or []
         return [files] if isinstance(files, str) else list(files)
+
+    def home(self, rel):
+        """The directory an artifact's file `rel` is in: ``lmdb_directory``
+        (under ``indexes_dir``) for an LMDB file, else ``artifacts_dir``."""
+        return self.lmdb_directory if is_lmdb(rel) else self.directory
+
+    def file_path(self, rel):
+        """Where an artifact's file `rel` is (`home`)."""
+        return os.path.join(self.home(rel), rel)
+
+    def old_copy(self, rel):
+        """An LMDB file's copy in ``artifacts_dir``, where it was made before
+        LMDB files went under ``indexes_dir``, when there is one and it is
+        not where the file is now; else None."""
+        if not is_lmdb(rel):
+            return None
+        old = os.path.join(self.directory, rel)
+        if os.path.realpath(old) == os.path.realpath(self.file_path(rel)):
+            return None
+        return old if os.path.isfile(old) else None
 
     # --- the sources an artifact is made from ----------------------------------------
 
@@ -435,7 +476,7 @@ class ArtifactCache:
     def path(self, name, file=None):
         """The path of artifact `name`'s file (`file` for one with several),
         None when it has not been made."""
-        path = os.path.join(self.directory, self.file_name(name, file))
+        path = self.file_path(self.file_name(name, file))
         return path if os.path.isfile(path) else None
 
     def stale(self, name, entry=None, now=None, check_sources=True):
@@ -450,9 +491,14 @@ class ArtifactCache:
         now = now or _now()
         if not entry:
             return (ERROR, "never made")
-        missing = [f for f in self.files(name) if not os.path.isfile(os.path.join(self.directory, f))]
+        missing = [f for f in self.files(name) if not os.path.isfile(self.file_path(f))]
         if missing:
-            return (ERROR, f"{', '.join(missing)} missing")
+            moved = [f for f in missing if self.old_copy(f)]
+            why = f"{', '.join(missing)} missing"
+            if moved:
+                why += (f" ({', '.join(moved)} is still in {self.directory}: LMDB files are made in "
+                        f"{self.lmdb_directory} now, so make it again)")
+            return (ERROR, why)
         made = _parse_time(entry.get("generated_at"))
         if made is None:
             return (ERROR, "the manifest does not say when it was made")
@@ -582,7 +628,7 @@ class ArtifactCache:
                 problems.append({"artifact": n, "path": None, "problem": "not in the manifest"})
                 continue
             for f in entry.get("files", []):
-                path = os.path.join(self.directory, f.get("path", ""))
+                path = self.file_path(f.get("path", ""))
                 if not os.path.isfile(path):
                     problem = "missing"
                 elif os.path.getsize(path) != f.get("size"):
@@ -636,9 +682,14 @@ class ArtifactCache:
                       "md5": md5_file(files[rel][0]), "rows": files[rel][1]} for rel in want]
         os.makedirs(self.directory, exist_ok=True)
         for rel in want:
-            dest = os.path.join(self.directory, rel)
+            dest = self.file_path(rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             _move(files[rel][0], dest)
+            old = self.old_copy(rel)
+            if old:
+                os.remove(old)
+                logger.info(f"artifact {name}: removed {old}, made before LMDB files went in "
+                            f"{self.lmdb_directory}")
 
         origin = (getattr(self.configs, "record_origins", {}) or {}).get(name) or {}
         entry = {
@@ -713,20 +764,25 @@ class ArtifactCache:
         members = {}
         for m in self.members(name):
             mcls = self.generator_class(m)
-            files = {rel: os.path.join(self.directory, rel) for rel in self.files(m)}
+            files = {rel: self.file_path(rel) for rel in self.files(m)}
             members[m] = (mcls(self.record(m), self.configs, progress=progress), files)
         return cls(rec, self.configs, progress=progress, sources=sources, members=members,
                    params=params)
 
     def make(self, name, force=False, progress=null_progress, params=None):
         """Make artifact `name` again: run its generator into a temporary
-        directory in ``artifacts_dir`` and `set` what it wrote. `params` go
+        directory beside its files (``artifacts_dir``, or for one whose files
+        are all LMDB, ``lmdb_directory``) and `set` what it wrote. `params` go
         to the generator for this run (``lux sheets --file``). Returns the
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress, params=params)
         members = self.member_versions(name) if self.members(name) else None
-        os.makedirs(self.directory, exist_ok=True)
-        tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=self.directory)
+        # beside where the files go, so moving them in is a rename: an
+        # artifact all LMDB (a store) under indexes_dir
+        homes = {self.home(rel) for rel in self.files(name)}
+        parent = homes.pop() if len(homes) == 1 else self.directory
+        os.makedirs(parent, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=parent)
         try:
             start = time.time()
             logger.info(f"making artifact {name} with {type(gen).__name__}")

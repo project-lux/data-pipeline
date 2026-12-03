@@ -89,7 +89,8 @@ BASE = {
                                    "Default exports_dir. LUX_DISTRIBUTION_DIR."),
     "backup_dir": _k("path", "Where lux backup writes. Default <data_dir>/backups. "
                              "LUX_BACKUP_DIR."),
-    "artifacts_dir": _k("path", "Where lux artifact writes artifacts and their manifest.json. "
+    "artifacts_dir": _k("path", "Where lux artifact writes artifacts and their manifest.json; "
+                                "an artifact's LMDB files go in <indexes_dir>/artifacts. "
                                 "Default <data_dir>/artifacts. LUX_ARTIFACTS_DIR."),
     "max_workers": _k("int", "Workers a parallel phase starts by default. Default: the cores "
                              "less three. LUX_MAX_WORKERS."),
@@ -189,7 +190,8 @@ ARTIFACT = {
                                   "(lux_pipeline.artifacts); a record with input_files, "
                                   "remoteDumpFile or downloaderClass and none is downloaded "
                                   "(lux_pipeline.artifacts.download.Download)."),
-    "files": _k("list", "The artifact's files, relative to artifacts_dir.",
+    "files": _k("list", "The artifact's files, relative to artifacts_dir (an .lmdb file: "
+                          "to <indexes_dir>/artifacts).",
                 required=True),
     "sources": _k("list", "The sources the artifact is made from: each must be configured and "
                           "its datacache loaded before lux artifact makes it."),
