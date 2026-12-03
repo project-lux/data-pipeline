@@ -192,6 +192,188 @@ def test_google_without_its_libraries_says_how_to_install(tmp_path, monkeypatch)
         sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch()
 
 
+def fake_google(monkeypatch, sheet, key_seen, oauth=None):
+    """The Google client libraries, enough for `GoogleSheetImport.client`:
+    `build` hands back `sheet`; a service account's key file is recorded in
+    `key_seen`; the OAuth token path fails the test unless `oauth` (a list)
+    is given, which records ``("token", path)`` and ``("flow", path)``."""
+    import types
+
+    def module(name, **attrs):
+        mod = types.ModuleType(name)
+        mod.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, mod)
+        return mod
+
+    class Creds:
+        service_account_email = "lux-sheets@project.iam.gserviceaccount.com"
+
+        @classmethod
+        def from_service_account_file(cls, path, scopes):
+            key_seen.append((path, scopes))
+            return cls()
+
+    def no_token(*a, **kw):
+        pytest.fail("the OAuth token was used")
+
+    class Token:
+        valid = True
+
+        def to_json(self):
+            return '{"token": "t"}'
+
+    def token_file(path, scopes):
+        oauth.append(("token", path))
+        return Token()
+
+    def flow_file(path, scopes):
+        oauth.append(("flow", path))
+        return Namespace(run_local_server=lambda port: Token())
+
+    if oauth is not None:
+        no_token = None
+
+    module("google")
+    sa = module("google.oauth2.service_account", Credentials=Creds)
+    module("google.oauth2", service_account=sa)
+    module("google.oauth2.credentials",
+           Credentials=Namespace(from_authorized_user_file=no_token or token_file))
+    module("google.auth")
+    module("google.auth.transport")
+    module("google.auth.transport.requests", Request=object)
+    module("google_auth_oauthlib")
+    module("google_auth_oauthlib.flow",
+           InstalledAppFlow=Namespace(from_client_secrets_file=no_token or flow_file))
+    module("googleapiclient")
+    module("googleapiclient.discovery",
+           build=lambda api, version, credentials: Namespace(spreadsheets=lambda: sheet))
+
+
+def test_google_as_a_service_account(tmp_path, monkeypatch, caplog):
+    import logging
+    cfgs = Cfgs(tmp_path)
+    key = tmp_path / "key.json"
+    key.write_text("{}")
+    key.chmod(0o600)
+    cfgs.google_service_account = str(key)
+    seen = []
+    fake_google(monkeypatch, Sheet(TABS), seen)
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert sheets.GoogleSheetImport(cfgs).fetch()["fixes"] == 2
+    assert seen == [(str(key), sheets.GoogleSheetImport.SCOPES)]
+    assert "as service account lux-sheets@project.iam.gserviceaccount.com" in caplog.text
+    assert "can be read by other users" not in caplog.text
+    assert not Path(cfgs.data_dir, "token.json").exists()
+
+
+def test_a_service_account_key_under_data_dir_readable_by_others(tmp_path, monkeypatch, caplog):
+    cfgs = Cfgs(tmp_path)
+    Path(cfgs.data_dir, "sa.json").write_text("{}")
+    Path(cfgs.data_dir, "sa.json").chmod(0o644)
+    cfgs.google_service_account = "sa.json"
+    assert sheets.service_account_path(cfgs) == os.path.join(cfgs.data_dir, "sa.json")
+    seen = []
+    fake_google(monkeypatch, Sheet(TABS), seen)
+    sheets.GoogleSheetImport(cfgs).fetch()
+    assert seen[0][0] == os.path.join(cfgs.data_dir, "sa.json")
+    assert "can be read by other users: chmod 600" in caplog.text
+
+
+def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monkeypatch):
+    cfgs = Cfgs(tmp_path)
+    cfgs.google_service_account = str(tmp_path / "nowhere.json")
+    fake_google(monkeypatch, Sheet(TABS), [])
+    with pytest.raises(RuntimeError, match="nowhere.json, which is not a file"):
+        sheets.GoogleSheetImport(cfgs).fetch()
+
+    class Refused(Exception):
+        resp = Namespace(status=403)
+
+    class Unshared(Sheet):
+        def get(self, spreadsheetId, range):
+            def execute():
+                raise Refused("forbidden")
+            return Namespace(execute=execute)
+
+    key = tmp_path / "key.json"
+    key.write_text("{}")
+    cfgs.google_service_account = str(key)
+    fake_google(monkeypatch, Unshared(TABS), [])
+    with pytest.raises(RuntimeError, match=r"share the sheet with lux-sheets@project\.iam\."
+                                           r"gserviceaccount\.com \(Viewer\)"):
+        sheets.GoogleSheetImport(cfgs).fetch()
+
+
+def test_without_a_service_account_the_token_is_used(tmp_path):
+    cfgs = Cfgs(tmp_path)
+    assert sheets.service_account_path(cfgs) is None
+    cfgs.google_service_account = "~/k.json"
+    assert sheets.service_account_path(cfgs) == os.path.expanduser("~/k.json")
+
+
+@pytest.fixture
+def lux_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(sheets, "_moved_warned", set())
+    return home / ".lux"
+
+
+def test_a_persons_google_files_are_looked_for_in_lux_home_first(tmp_path, lux_home, caplog):
+    data = tmp_path / "d"
+    data.mkdir()
+    home_token, home_creds = str(lux_home / sheets.TOKEN), str(lux_home / sheets.CREDENTIALS)
+    # none anywhere: ~/.lux, where they are to go
+    assert sheets.oauth_paths(str(data)) == (home_token, home_creds)
+    # the old names in data_dir: read, with a warning once to move them
+    (data / "token.json").write_text("{}")
+    (data / "credentials.json").write_text("{}")
+    assert sheets.oauth_paths(str(data)) == (str(data / "token.json"), str(data / "credentials.json"))
+    sheets.oauth_paths(str(data))
+    assert caplog.text.count("Google credentials belong in ~/.lux") == 2
+    assert f"mv {data / 'token.json'} {home_token}" in caplog.text
+    # ~/.lux wins
+    lux_home.mkdir()
+    Path(home_token).write_text("{}")
+    assert sheets.oauth_paths(str(data)) == (home_token, str(data / "credentials.json"))
+
+
+def test_a_new_token_is_written_to_lux_home_privately(tmp_path, lux_home, monkeypatch):
+    cfgs = Cfgs(tmp_path)
+    lux_home.mkdir(mode=0o700)
+    (lux_home / sheets.CREDENTIALS).write_text("{}")
+    oauth = []
+    fake_google(monkeypatch, Sheet(TABS), [], oauth)
+    sheets.GoogleSheetImport(cfgs).fetch()
+    assert oauth == [("flow", str(lux_home / sheets.CREDENTIALS))]
+    token = lux_home / sheets.TOKEN
+    assert token.read_text() == '{"token": "t"}' and token.stat().st_mode & 0o777 == 0o600
+    # next time the token is read from there
+    oauth.clear()
+    sheets.GoogleSheetImport(cfgs).fetch()
+    assert oauth == [("token", str(token))]
+
+
+def test_an_old_token_in_data_dir_is_used_and_a_minted_one_goes_to_lux_home(tmp_path, lux_home,
+                                                                           monkeypatch):
+    cfgs = Cfgs(tmp_path)
+    Path(cfgs.data_dir, "credentials.json").write_text("{}")
+    oauth = []
+    fake_google(monkeypatch, Sheet(TABS), [], oauth)
+    sheets.GoogleSheetImport(cfgs).fetch()
+    assert oauth == [("flow", os.path.join(cfgs.data_dir, "credentials.json"))]
+    assert (lux_home / sheets.TOKEN).exists() and lux_home.stat().st_mode & 0o777 == 0o700
+    assert not Path(cfgs.data_dir, "token.json").exists()
+
+
+def test_no_google_credentials_says_where_to_put_them(tmp_path, lux_home, monkeypatch):
+    fake_google(monkeypatch, Sheet(TABS), [], [])
+    with pytest.raises(RuntimeError, match=r"put the client's JSON in .*/\.lux/google-credentials"
+                                           r"\.json \(or set LUX_GOOGLE_SERVICE_ACCOUNT"):
+        sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch()
+
+
 # --- CSV directory -----------------------------------------------------------
 
 
