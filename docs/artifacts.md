@@ -124,7 +124,7 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/download.py` | `Download`, the generator of a downloaded artifact; `download_problems` |
 | `artifacts/sheets.py` | `SheetArtifact`, the curators' spreadsheet (`google_sheets`), over `process/sheets.py`'s `SheetImport` |
 | `artifacts/pairs.py` | `PairFile` (a CSV of pairs made outside), `SparqlPairs` (pairs a SPARQL endpoint gives: `wikidata_differents`) |
-| `artifacts/pairs.py` `NtPairs` | `dnb_mappings`: downloaded N-Triples whose links are pairs |
+| `artifacts/pairs.py` `NtPairs` | `dnb_mappings`, `bnf_links`: downloaded N-Triples (or a tar of them) whose links are pairs |
 | `artifacts/wikidata.py` | `SourceDifferents` (`wikidata_source_differents`: different records of one authority, through Wikidata) |
 
 An artifact does not need a configured source unless its record names one
@@ -890,6 +890,22 @@ Members:
   (`config_store._downloads`), not as the unsupported generate-and-
   download. The DNB mapper's `process_macs_nt_file` and the equivalents
   it added are gone.
+* BnF's links to other authorities (2026-12-03): `bnf_links`, `NtPairs`
+  again, over `databnf_externalrefs_nt.tar.gz` from
+  https://api.bnf.fr/fr/node/270 (a permanent `transfert.bnf.fr/link/…`
+  URL, Licence Ouverte), one N-Triples member per target and match kind,
+  read in place. `include` names the members with a LUX source on the
+  other side: GND, LC names (`lca`) and LCSH, Wikidata, BNE (`datos`),
+  GeoNames (close and exact) and ORCID. `rewrites` ({regex: replacement})
+  mends BnF's LC URIs, written `http://id.loc.gov/authorities/n…` (no
+  `names/`) or as `lccn.loc.gov` permalinks. Left out: VIAF (2.6M
+  exactMatch links, already on both VIAF's and BnF's records, and the
+  store's memory: 9.8 GB to compile with it, 4.4 GB without), the French
+  Wikipedia (`canonicalize` makes `fr.wikipedia.org/wiki/X`
+  `en.wikipedia.org/wiki/X`, another article), ISNI (no source), and
+  targets with no source (IdRef, dbpedia, MusicBrainz, ...). On the
+  May 2026 dump: 2,081,980 same-as pairs, 52 left out as bad (BnF's
+  typos: `sunjects`, `id.loc.govv`, ...), a 0.7 GB store.
 
 Bad equivalent links, when they come, are different-from pairs, not
 edits. A different-from pair removes the equivalent at mapping

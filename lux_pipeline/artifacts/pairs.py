@@ -32,10 +32,12 @@ and its stores after it; until then the artifact is stale (a warning:
 """
 
 import csv
+import fnmatch
 import gzip
 import logging
 import os
 import re
+import tarfile
 
 from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
@@ -238,21 +240,64 @@ class SparqlPairs(ArtifactGenerator):
 NT_TRIPLE = re.compile(r"^\s*<([^>]*)>\s+<([^>]*)>\s+<([^>]*)>\s*\.\s*$")
 
 
+def text_triples(fh):
+    """Yield ``(line, subject, predicate, object)`` for each line of the
+    N-Triples text `fh` whose object is an IRI."""
+    for n, line in enumerate(fh, 1):
+        m = NT_TRIPLE.match(line)
+        if m:
+            yield (n, *m.groups())
+
+
 def nt_triples(path):
     """Yield ``(line, subject, predicate, object)`` for each line of the
     N-Triples file at `path` (gzipped or not) whose object is an IRI."""
     opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
-        for n, line in enumerate(fh, 1):
-            m = NT_TRIPLE.match(line)
-            if m:
-                yield (n, *m.groups())
+        yield from text_triples(fh)
+
+
+TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2")
+NT_SUFFIXES = (".nt", ".nt.gz")
+
+
+def is_tar(path):
+    return str(path).lower().endswith(TAR_SUFFIXES)
+
+
+def tar_triples(path, include=None, matched=None):
+    """Yield ``(member, line, subject, predicate, object)`` for the
+    N-Triples members of the tar at `path` (compressed or not), read in
+    place, never unpacked: those whose file name one of the `include`
+    globs matches, or without any every ``.nt`` / ``.nt.gz`` member. Each
+    glob that matched a member is added to `matched`."""
+    with tarfile.open(path, "r|*") as tf:
+        for m in tf:
+            if not m.isfile():
+                continue
+            base = os.path.basename(m.name)
+            if include is None:
+                if not base.endswith(NT_SUFFIXES):
+                    continue
+            else:
+                hits = [g for g in include if fnmatch.fnmatchcase(base, g)]
+                if not hits:
+                    continue
+                if matched is not None:
+                    matched.update(hits)
+            raw = tf.extractfile(m)
+            if base.endswith(".gz"):
+                raw = gzip.GzipFile(fileobj=raw)
+            # a streamed member cannot be wrapped in a TextIOWrapper
+            lines = (b.decode("utf-8", errors="replace") for b in raw)
+            for n, s, p, o in text_triples(lines):
+                yield base, n, s, p, o
 
 
 class NtPairs(Download):
     """Downloaded N-Triples files whose links are pairs (DNB's subject
     mappings: GND to LCSH and RAMEAU, the old ``macs.nt``, and GND to
-    BNE)::
+    BNE; BnF's links to other authorities)::
 
         {"name": "dnb_mappings", "type": "artifact",
          "generatorClass": "lux_pipeline.artifacts.pairs.NtPairs",
@@ -268,21 +313,62 @@ class NtPairs(Download):
     line; other triples (labels, notes) are passed over. An IRI with
     whitespace in it is not one (DNB's file has a few,
     ``https://data.bnf.fr/ ark:/…``): its triple is left out with a warning
-    here, not listed as a bad pair, since nobody here can correct it."""
+    here, not listed as a bad pair, since nobody here can correct it.
+
+    A file that is a tar (``.tar``, ``.tar.gz``, ``.tgz``, ``.tar.bz2``:
+    BnF's ``databnf_externalrefs_nt.tar.gz``) is read in place, member by
+    member: those whose file names one of ``include``'s globs matches
+    (without ``include``, every ``.nt`` / ``.nt.gz`` member), the origin
+    then the member and its line. A glob that matches no member is a
+    warning: the publisher renamed a file. ``rewrites`` ({regular
+    expression: replacement}, the first that matches, once) mends URIs a
+    publisher writes wrongly before they are made canonical: BnF writes
+    LC's names as ``http://id.loc.gov/authorities/n…``, without
+    ``names/``."""
 
     required_keys = ("relations",)
-    optional_keys = {**Download.optional_keys, "note": None}
+    optional_keys = {**Download.optional_keys, "note": None, "include": None, "rewrites": None}
 
     @classmethod
     def record_problems(cls, record):
+        problems = []
         rels = record.get("relations")
-        if rels is None:
-            return []
-        if not isinstance(rels, dict) or not rels or not all(
-                isinstance(k, str) and k.startswith("http") for k in rels):
-            return ["relations should be {predicate URI: sameAs or differentFrom}"]
-        return [f"relations: {k} is {v!r}, not one of {', '.join(RELATIONS)}"
-                for k, v in rels.items() if v not in RELATIONS]
+        if rels is not None:
+            if not isinstance(rels, dict) or not rels or not all(
+                    isinstance(k, str) and k.startswith("http") for k in rels):
+                problems.append("relations should be {predicate URI: sameAs or differentFrom}")
+            else:
+                problems += [f"relations: {k} is {v!r}, not one of {', '.join(RELATIONS)}"
+                             for k, v in rels.items() if v not in RELATIONS]
+        inc = record.get("include")
+        if inc is not None and (not isinstance(inc, list) or not inc
+                                or not all(isinstance(g, str) and g for g in inc)):
+            problems.append("include should be a list of file name globs")
+        rw = record.get("rewrites")
+        if rw is not None:
+            if not isinstance(rw, dict) or not all(isinstance(v, str) for v in rw.values()):
+                problems.append("rewrites should be {regular expression: replacement}")
+            else:
+                for pat, repl in rw.items():
+                    try:
+                        re.compile(pat).sub(repl, "")
+                    except (re.error, IndexError) as e:
+                        problems.append(f"rewrites: {pat!r} -> {repl!r}: {e}")
+        return problems
+
+    def rewriter(self):
+        """A function mending one URI by the record's ``rewrites``."""
+        rules = [(re.compile(p), r) for p, r in (self.option("rewrites") or {}).items()]
+        if not rules:
+            return lambda uri: uri
+
+        def rewrite(uri):
+            for pat, repl in rules:
+                new, n = pat.subn(repl, uri, count=1)
+                if n:
+                    return new
+            return uri
+        return rewrite
 
     def generate(self, out_dir):
         problems = self.record_problems(self.config)
@@ -295,16 +381,31 @@ class NtPairs(Download):
 
     def pairs(self, files):
         which = {p: relation_which(self.name, r) for p, r in self.config["relations"].items()}
+        rewrite = self.rewriter()
+        include = self.option("include")
         several = len(files) > 1
         for rel, path in files.items():
             spaced = []
-            for n, s, p, o in nt_triples(path):
+            if is_tar(path):
+                matched = set()
+                triples = tar_triples(path, include, matched)
+            else:
+                matched = None
+                triples = ((None, *t) for t in nt_triples(path))
+            for member, n, s, p, o in triples:
                 if p not in which:
                     continue
                 if any(c.isspace() for c in s + o):
-                    spaced.append(n)
+                    spaced.append(f"{member}:{n}" if member else str(n))
                     continue
-                yield which[p], s, o, ({"file": rel, "line": n} if several else {"line": n})
+                origin = {"file": rel} if several else {}
+                if member:
+                    origin["member"] = member
+                origin["line"] = n
+                yield which[p], rewrite(s), rewrite(o), origin
             if spaced:
                 logger.warning(f"{self.name}: {rel}: {len(spaced)} triples with whitespace in an "
-                               f"IRI left out (lines {', '.join(map(str, spaced[:10]))})")
+                               f"IRI left out (lines {', '.join(spaced[:10])})")
+            for glob in sorted(set(include or ()) - (matched or set())) if matched is not None else ():
+                logger.warning(f"{self.name}: {rel}: no member matches {glob!r} (renamed?): "
+                               f"its pairs are missing")
