@@ -4,8 +4,8 @@ A store is an artifact made from other artifacts, its members, which its
 record lists in order in ``artifacts``. Each member's generator says how its
 files become the store's entries (`ArtifactGenerator.judgments`,
 `fix_rows`, `table_rows`, `pairs`); the store's generator, a
-`CompiledStore`, only compiles and checks them, and writes one LMDB file in
-``artifacts_dir``. Every entry keeps its ``origin``: the member and, where
+`CompiledStore`, only compiles and checks them, and writes one LMDB file
+(under ``indexes_dir``: `ArtifactCache.home`). Every entry keeps its ``origin``: the member and, where
 the member says, the place in it (a sheet's row).
 
 `ArtifactCache.generator` refuses to build a store whose member is not
@@ -20,6 +20,10 @@ judgment ``{"id": replacement or None, "type": class, "replaces": class,
 `RecordFixes` is the second: edits to one record each, keyed
 ``<source>:<identifier>`` and ``uri:<canonical URI>``, each key's rows in
 the order they are applied. `FixesStore` reads it.
+
+`Pairs` is the third: same-as and different-from pairs of canonical URIs,
+each URI to its partners in ``equivs`` and ``diffs`` and each pair's
+origins in ``origins``. `PairsStore` reads it.
 """
 
 import datetime
@@ -43,37 +47,46 @@ def _dumps(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
-def write_store(path, db_name, entries, meta):
+def write_store(path, db_name, entries, meta, more=None):
     """Write ``{key: JSON value}`` `entries` and `meta` to a new LMDB file
     at `path` (one file, no lock file): the entries in database `db_name`
-    in key order, `meta` under ``b"store"`` in ``b"meta"``. A key LMDB
-    cannot hold (over its 511 bytes) is left out and counted. Returns
-    ``{"entries", "too long"}``."""
-    rows = sorted((k.encode("utf-8"), _dumps(v)) for k, v in entries.items())
-    size = sum(len(k) + len(v) for k, v in rows) + len(_dumps(meta))
+    in key order, `meta` under ``b"store"`` in ``b"meta"``; `more`,
+    ``{db name: entries}``, are further databases written the same way. A
+    key LMDB cannot hold (over its 511 bytes) is left out and counted.
+    Returns ``{"entries", "too long"}`` (of `db_name`'s) and, with `more`,
+    ``"databases"``: ``{db name: {"entries", "too long"}}`` of each."""
+    dbs = {db_name: entries, **(more or {})}
+    rows = {name: sorted((k.encode("utf-8"), _dumps(v)) for k, v in ents.items())
+            for name, ents in dbs.items()}
+    size = sum(len(k) + len(v) for r in rows.values() for k, v in r) + len(_dumps(meta))
     map_size = max(1 << 20, 4 * size)
     for _ in range(8):
         if os.path.exists(path):
             os.remove(path)
-        env = lmdb.open(path, subdir=False, lock=False, map_size=map_size, max_dbs=2,
+        env = lmdb.open(path, subdir=False, lock=False, map_size=map_size, max_dbs=len(dbs) + 1,
                         metasync=False, sync=False)
         try:
             limit = env.max_key_size()
-            kept = [(k, v) for k, v in rows if len(k) <= limit]
-            db = env.open_db(db_name)
-            meta_db = env.open_db(META_DB)
+            counts = {}
             with env.begin(write=True) as txn:
-                with txn.cursor(db) as cur:
-                    cur.putmulti(kept, append=True)
-                txn.put(META_KEY, _dumps({**meta, "entries": len(kept),
-                                          "too long": len(rows) - len(kept)}), db=meta_db)
+                for name, r in rows.items():
+                    kept = [(k, v) for k, v in r if len(k) <= limit]
+                    with txn.cursor(env.open_db(name, txn=txn)) as cur:
+                        cur.putmulti(kept, append=True)
+                    counts[name] = {"entries": len(kept), "too long": len(r) - len(kept)}
+                txn.put(META_KEY, _dumps({**meta, **counts[db_name]}),
+                        db=env.open_db(META_DB, txn=txn))
             env.sync(True)
-            return {"entries": len(kept), "too long": len(rows) - len(kept)}
+            out = dict(counts[db_name])
+            if more:
+                out["databases"] = {n.decode("ascii"): c for n, c in counts.items()}
+            return out
         except lmdb.MapFullError:
             map_size *= 2
         finally:
             env.close()
-    raise ArtifactError(f"{path}: {len(rows):,} entries did not fit in {map_size:,} bytes")
+    raise ArtifactError(f"{path}: {sum(len(r) for r in rows.values()):,} entries did not fit in "
+                        f"{map_size:,} bytes")
 
 
 class StoreReader:
@@ -82,39 +95,68 @@ class StoreReader:
     transaction."""
 
     db_name = None
+    # the store's other databases (`write_store`'s `more`), read with `db`
+    other_dbs = ()
 
     def __init__(self, path):
         self.path = path
         self.env = None
         self.db = None
+        self.dbs = {}
 
     def open(self):
         if self.env is None:
             if not os.path.isfile(self.path):
                 raise ArtifactError(f"{self.path} does not exist")
             self.env = lmdb.open(self.path, subdir=False, readonly=True, lock=False,
-                                 readahead=False, max_dbs=2)
+                                 readahead=False, max_dbs=2 + len(self.other_dbs))
             self.db = self.env.open_db(self.db_name, create=False)
+            self.dbs = {self.db_name: self.db}
+            for name in self.other_dbs:
+                self.dbs[name] = self.env.open_db(name, create=False)
         return self
 
     def close(self):
         if self.env is not None:
             self.env.close()
             self.env = self.db = None
+            self.dbs = {}
+
+    def get_from(self, db_name, key):
+        """The value at `key` in database `db_name`, or None (a key too
+        long for LMDB is never there: `write_store` left it out)."""
+        self.open()
+        k = key.encode("utf-8")
+        if len(k) > self.env.max_key_size():
+            return None
+        with self.env.begin(db=self.dbs[db_name]) as txn:
+            value = txn.get(k)
+        return None if value is None else json.loads(value)
+
+    def get_many_from(self, db_name, keys):
+        """``{key: value}`` for those of `keys` database `db_name` has, in
+        one transaction."""
+        self.open()
+        limit = self.env.max_key_size()
+        wanted = sorted({k for k in (k.encode("utf-8") for k in keys) if len(k) <= limit})
+        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
+            return {k.decode("utf-8"): json.loads(v) for k, v in cur.getmulti(wanted)}
+
+    def items_from(self, db_name):
+        """Every ``(key, value)`` of database `db_name`, in key order: one
+        cursor scan."""
+        self.open()
+        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
+            for k, v in cur:
+                yield k.decode("utf-8"), json.loads(v)
 
     def get(self, key):
         """The value at `key`, or None."""
-        self.open()
-        with self.env.begin(db=self.db) as txn:
-            value = txn.get(key.encode("utf-8"))
-        return None if value is None else json.loads(value)
+        return self.get_from(self.db_name, key)
 
     def get_many(self, keys):
         """``{key: value}`` for those of `keys` the store has."""
-        self.open()
-        wanted = sorted({k.encode("utf-8") for k in keys})
-        with self.env.begin(db=self.db) as txn, txn.cursor() as cur:
-            return {k.decode("utf-8"): json.loads(v) for k, v in cur.getmulti(wanted)}
+        return self.get_many_from(self.db_name, keys)
 
     def meta(self):
         """What the store says of itself: its members, counts, when it was
@@ -586,7 +628,218 @@ class FixesStore(StoreReader):
     db_name = RecordFixes.db_name
 
 
+# --- pairs --------------------------------------------------------------------------------------
+
+# a member's `pairs` say ``equivs`` (same as) or ``diffs`` (different from)
+PAIR_KINDS = ("equivs", "diffs")
+# the relation each is, as a curator says it (a PairFile record's ``relation``)
+RELATIONS = {"sameAs": "equivs", "differentFrom": "diffs"}
+KIND_NAMES = {v: k for k, v in RELATIONS.items()}
+# bad pairs logged one by one; the rest are counted
+LOGGED_BAD = 20
+
+
+def pair_key(which, a, b):
+    """The ``origins`` key of a pair: ``<which>\\t<a>\\t<b>``, the two URIs in
+    order, so either way round finds it."""
+    a, b = sorted((a, b))
+    return f"{which}\t{a}\t{b}"
+
+
+def uri_problem(uri, internal):
+    """Why `uri` cannot be one side of a pair before it is made canonical,
+    or None."""
+    if not isinstance(uri, str) or not uri.strip():
+        return f"{uri!r} is not a URI"
+    if not uri.startswith("http"):
+        return f"{uri!r} is not an http(s) URI"
+    if internal and uri.startswith(internal):
+        return f"{uri} is a LUX URI: pairs join or separate the sources' records"
+    return None
+
+
+class Pairs(CompiledStore):
+    """``{"files": ["pairs.lmdb"], "artifacts": [members]}``: every
+    member's same-as and different-from pairs (docs/artifacts.md, "Pairs"),
+    as the merged source's reconciler, identify and every mapper's
+    `trash_different_from` read them. Databases:
+
+    * ``equivs``, ``diffs``: canonical URI -> the canonical URIs it is the
+      same as, or different from, in the order first given (both ways);
+    * ``origins``: `pair_key` -> ``[{"artifact": member, ...}]``, where the
+      pair came from (a sheet's row, a file's line), each member once per
+      place.
+
+    Checked here. A bad pair (not two URIs, a LUX URI, a URI the
+    configuration cannot make canonical) is left out, logged (the first
+    `LOGGED_BAD` one by one) and listed in the generator's `left_out`; the
+    store is made with the rest. A pair whose two URIs are the same record
+    once canonical says nothing and is counted. A pair both same-as and
+    different-from is a warning: both are kept, and different-from wins
+    (`trash_different_from` removes the equivalent, identify refuses the
+    assertion). Only when there were pairs and none was good is nothing
+    made; a member giving something that is not ``(which, a, b[, origin])``
+    is an `ArtifactError`."""
+
+    compiles = "pairs"
+    db_name = b"equivs"
+    other_dbs = (b"diffs", b"origins")
+
+    def check(self, member, item):
+        """``(which, a, b, origin)`` from a member's item, its URIs not yet
+        canonical; an item of the wrong shape is an `ArtifactError`."""
+        if not isinstance(item, (tuple, list)) or len(item) not in (3, 4):
+            raise ArtifactError(f"{self.name}: member {member} gave {item!r}, not "
+                                f"(which, a, b[, origin])")
+        which, a, b = item[:3]
+        origin = item[3] if len(item) == 4 else None
+        if which not in PAIR_KINDS:
+            raise ArtifactError(f"{self.name}: member {member} gave {which!r}, not "
+                                f"{' or '.join(PAIR_KINDS)}")
+        if origin is not None and not isinstance(origin, dict):
+            raise ArtifactError(f"{self.name}: member {member} gave the origin {origin!r}, "
+                                f"not a dict")
+        a = a.strip() if isinstance(a, str) else a
+        b = b.strip() if isinstance(b, str) else b
+        return which, a, b, {"artifact": member, **(origin or {})}
+
+    def compile(self):
+        """``(partners, origins, counts)``: ``{which: {uri: [uri, ...]}}``,
+        ``{pair_key: [origin, ...]}``."""
+        canon = self.configs.canonicalize
+        internal = getattr(self.configs, "internal_uri", None) or None
+        partners = {w: {} for w in PAIR_KINDS}
+        origins = {}
+        counts = {m: {"equivs": 0, "diffs": 0, "bad": 0, "itself": 0} for m in self.members}
+        self.left_out = []
+        first_bad = None
+        given = 0
+        for member, item in self.member_items():
+            which, a, b, origin = self.check(member, item)
+            c = counts[member]
+            given += 1
+            problem = uri_problem(a, internal) or uri_problem(b, internal)
+            if problem is None:
+                ca, cb = canon(a), canon(b)
+                if ca is None or cb is None:
+                    problem = f"{a if ca is None else b} cannot be made canonical"
+            if problem:
+                here = where(origin)
+                first_bad = first_bad or (here, problem)
+                c["bad"] += 1
+                if c["bad"] <= LOGGED_BAD:
+                    logger.error(f"{self.name}: {here} left out: {problem}")
+                self.left_out.append({"origin": here, "problem": problem})
+                continue
+            if ca == cb:
+                c["itself"] += 1
+                continue
+            key = pair_key(which, ca, cb)
+            have = origins.get(key)
+            if have is None:
+                # a new pair: neither URI has the other as a partner yet
+                origins[key] = [origin]
+                for x, y in ((ca, cb), (cb, ca)):
+                    partners[which].setdefault(x, []).append(y)
+            elif origin not in have:
+                have.append(origin)
+            c[which] += 1
+        stored = len(origins)
+        bad = sum(c["bad"] for c in counts.values())
+        if bad and not stored:
+            raise ArtifactError(f"{self.name}: no good pair; {bad:,} bad, the first "
+                                f"{first_bad[0]}: {first_bad[1]}")
+        if bad:
+            logger.warning(f"{self.name}: {bad:,} bad pairs left out, made with the other "
+                           f"{stored:,}; correct them in the member"
+                           + (f" (the first {LOGGED_BAD} of each member logged)"
+                              if bad > LOGGED_BAD else ""))
+        both = [k for k in origins if k.startswith("equivs\t")
+                and pair_key("diffs", *k.split("\t")[1:]) in origins]
+        for k in both[:LOGGED_BAD]:
+            _, a, b = k.split("\t")
+            logger.warning(f"{self.name}: {a} and {b} are both the same and different "
+                           f"({', '.join(where(o) for o in origins[k])}; "
+                           f"{', '.join(where(o) for o in origins[pair_key('diffs', a, b)])}): "
+                           f"different-from wins")
+        if len(both) > LOGGED_BAD:
+            logger.warning(f"{self.name}: {len(both):,} pairs both the same and different in all")
+        return partners, origins, {"members": counts, "pairs": stored,
+                                   "equivs": sum(1 for k in origins if k.startswith("equivs\t")),
+                                   "diffs": sum(1 for k in origins if k.startswith("diffs\t")),
+                                   "both": len(both), "given": given,
+                                   "left out": len(self.left_out)}
+
+    def generate(self, out_dir):
+        rel = self.one_file()
+        partners, origins, counts = self.compile()
+        meta = {"store": self.name, "kind": "pairs",
+                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **counts}
+        written = write_store(self.out_path(out_dir, rel), self.db_name, partners["equivs"], meta,
+                              more={b"diffs": partners["diffs"], b"origins": origins})
+        too_long = sum(d["too long"] for d in written["databases"].values())
+        logger.info(f"{self.name}: {counts['equivs']:,} same-as and {counts['diffs']:,} "
+                    f"different-from pairs; "
+                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
+                                for m, c in counts["members"].items())
+                    + (f"; {too_long:,} keys too long for LMDB left out" if too_long else ""))
+        return {rel: counts["pairs"]}
+
+
+class PairsStore(StoreReader):
+    """The pairs store's file (`Pairs`), read: a URI's partners in
+    ``equivs`` or ``diffs``, and a pair's origins."""
+
+    db_name = Pairs.db_name
+    other_dbs = Pairs.other_dbs
+
+    def partners(self, which, uris):
+        """``{uri: [partner, ...]}`` in `which` (``equivs`` / ``diffs``)
+        for those of `uris` that have any, in one transaction."""
+        return self.get_many_from(which.encode("ascii"), uris)
+
+    def origins(self, which, a, b):
+        """Where the pair came from: ``[{"artifact", ...}]``, ``[]`` for a
+        pair the store does not have."""
+        return self.get_from(b"origins", pair_key(which, a, b)) or []
+
+    def items(self, which):
+        """Every ``(uri, [partner, ...])`` in `which`, in URI order."""
+        return self.items_from(which.encode("ascii"))
+
+
 # --- reading a store in a worker ---------------------------------------------------------------
+
+
+# a store's path is resolved again after this many seconds:
+# `Config.artifact_path` reads the manifest to say whether the store is
+# stale, and a reader asked once per record (reconcile asks the pairs store
+# for every record) need not
+PATH_SECONDS = 60
+
+
+def store_path(configs, name, rel):
+    """`Config.artifact_path` of store `name`'s file `rel`, remembered on
+    `configs` (``_store_paths``: {(pid, name, rel): (path, when)}) for
+    `PATH_SECONDS` once there is one."""
+    import time
+    paths = getattr(configs, "_store_paths", None)
+    if paths is None:
+        paths = {}
+        try:
+            configs._store_paths = paths
+        except AttributeError:
+            pass
+    key = (os.getpid(), name, rel)
+    hit = paths.get(key)
+    now = time.monotonic()
+    if hit is not None and now - hit[1] < PATH_SECONDS:
+        return hit[0]
+    path = configs.artifact_path(name, rel)
+    if path:
+        paths[key] = (path, now)
+    return path
 
 
 def opened_store(configs, name, rel, reader, opened, missing):
@@ -602,7 +855,7 @@ def opened_store(configs, name, rel, reader, opened, missing):
         from .cache import warn_once
         warn_once(missing, catch_up=True)
         return None
-    path = configs.artifact_path(name, rel)
+    path = store_path(configs, name, rel)
     if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
         return None
     key = (os.getpid(), path)

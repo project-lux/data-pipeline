@@ -121,8 +121,17 @@ class ArtifactGenerator:
         return ()
 
     def pairs(self, files):
-        """Yield ``(which, a, b)``, `which` ``equivs`` or ``diffs``."""
+        """Yield ``(which, a, b)`` or ``(which, a, b, origin)``, `which`
+        ``equivs`` or ``diffs``, `origin` a dict saying where in the member
+        the pair is (``{"row": 12}``, ``{"line": 40}``)."""
         return ()
+
+    @classmethod
+    def record_problems(cls, record):
+        """What ``lux config check`` should say of this generator's own keys
+        in `record` beyond their being there (`required_keys`): ``[]``, or
+        problems as `config_store.artifact_problems` gives them."""
+        return []
 
 
 # --- asking SPARQL endpoints --------------------------------------------------------------------

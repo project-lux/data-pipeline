@@ -16,7 +16,7 @@ loader reports the datacache's size and each record through
 ``self.progress``. LMDB has a single writer, so ``prepare`` refuses more
 than one slice. ``load()`` is the legacy entry point (``manage-data.py
 --load-index``) and the subclasses that override it (`ViafIndexLoader`,
-`WdFileIndexLoader`, `GlobalIndexLoader`, ...) keep working unchanged.
+`WdFileIndexLoader`, ...) keep working unchanged.
 
 The storage subclass, `LmdbIndexLoader`, opens the two indexes by path
 in `get_storage()`.

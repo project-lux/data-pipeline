@@ -64,19 +64,23 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
  * Wikidata will have new differentFroms frequently, whereas AAT will not
  * WIKIDATA: `lux build-differents --source wikidata --max-workers 24` writes
    `data/differentFrom/wikidata.csv` from the datacache (`P1889`, and every
-   pair of items on a disambiguation page); `--load` also adds it to the
-   differentFrom table, as step 1.7 does
- * YALE: `lux sheets --fetch-only` makes the `google_sheets` artifact from the
-   curators' Google Spreadsheet: its same-as and different-from pairs and its
-   fixes, in `artifacts_dir` (`lux build` does this in its sheets phase)
+   pair of items on a disambiguation page); `--load` also makes the
+   `wikidata_differents` artifact from it and the `pairs` store, as step 1.7 does
+ * YALE: `lux sheets` makes the `google_sheets` artifact from the curators'
+   Google Spreadsheet (its same-as and different-from pairs and its fixes),
+   then the `record_fixes` and `pairs` stores (`lux build` does this in its
+   sheets phase)
 
-### 1.7. Reload the sameAs / differentFrom tables that changed
+### 1.7. Remake the pairs that changed
 
-* These live alongside the identifier map, hence the backup in step 1.5
-* Put each CSV of pairs in the data directory's `sameAs/` or `differentFrom/`
-* `lux sheets --load-only` loads the sheet's two CSVs and every CSV in both (adding to what the
-  indexes hold); `lux sheets --load-only --clear` empties the indexes first,
-  so a pair taken out of a file is gone from the index too
+* The same-as and different-from pairs are the `pairs` store
+  (docs/artifacts.md, "Pairs"), made from its members: the sheet, and a
+  `PairFile` artifact for each CSV made outside the pipeline
+* Put a new version of such a CSV where its record copies it from
+  (`<data_dir>/<file>`), then `lux artifact --type <its name>`: it is copied
+  in and the `pairs` store made again from every member, so a pair taken out
+  of a file is gone from the store too
+* `lux artifact --stale` lists a member changed since the store was made
 
 ### 1.8. Ready to build!
 

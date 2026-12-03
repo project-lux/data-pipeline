@@ -293,8 +293,9 @@ class IdentityResolver(object):
     # --- merge assertion files and load clusters ---
     
     def load_diff_pairs(self, nodes):
-        """differentFrom pairs from the merged differents index (TabLmdb of
-        URI -> URI(s)), lifted onto the qua'd node forms present in the graph.
+        """differentFrom pairs from the pairs store's ``diffs`` (URI ->
+        URIs; with no ``pairs`` record, the merged source's old differents
+        index), lifted onto the qua'd node forms present in the graph.
     
         The raw table has no types; a diff between two URIs constrains every
         qua'd form of those URIs, matching how the GlobalReconciler applies
@@ -309,18 +310,29 @@ class IdentityResolver(object):
         diffs = set()
         diff_index = None        
         by_uri = defaultdict(list)
-        
-        fn = index_path(self.configs.results["merged"], "differents", "")
-        if fn:
-            try:
-                diff_index = TabLmdb.open(fn, "r", readahead=False, writemap=True)
-            except Exception as e:
-                logger.error(f"Could not open differents index {fn}: {e}")
+
+        # the pairs store's different-from pairs (docs/artifacts.md, Pairs);
+        # with no pairs record, the merged source's old differents index
+        from lux_pipeline.process.utils.pairs import has_store, pairs_store
+        if has_store(self.configs):
+            store = pairs_store(self.configs)
+            if store is None:
+                logger.error("the pairs artifact is not made: clustering without different-from "
+                             "pairs (lux artifact --type pairs)")
+                return diffs
+            diff_items = store.items("diffs")
         else:
-            logger.warning("No differentDbPath configured; clustering without diff constraints")
-        
-        if diff_index is None:
-            return diffs
+            fn = index_path(self.configs.results["merged"], "differents", "")
+            if fn:
+                try:
+                    diff_index = TabLmdb.open(fn, "r", readahead=False, writemap=True)
+                except Exception as e:
+                    logger.error(f"Could not open differents index {fn}: {e}")
+            else:
+                logger.warning("No differentDbPath configured; clustering without diff constraints")
+            if diff_index is None:
+                return diffs
+            diff_items = diff_index.items()
 
         for n in nodes:
             by_uri[n.split("##qua")[0]].append(n)
@@ -330,7 +342,7 @@ class IdentityResolver(object):
     
         # items() is one cursor scan; keys() plus a lookup per key was a
         # scan and then a fresh transaction and B-tree descent per entry.
-        for k, vals in diff_index.items():
+        for k, vals in diff_items:
             if isinstance(vals, str):
                 vals = [vals]
             ks = key_of(k)

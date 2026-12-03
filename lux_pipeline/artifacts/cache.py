@@ -62,6 +62,8 @@ MANIFEST = "manifest.json"
 # of ``indexes_dir``, which may be a faster disk than ``artifacts_dir``; its
 # other files and the manifest are in ``artifacts_dir``.
 LMDB_SUFFIX = ".lmdb"
+# the manifest keeps the first of what a generator left out, and the count
+LEFT_OUT_KEPT = 100
 LMDB_SUBDIR = "artifacts"
 DEFAULT_MAX_SHRINK = 0.5
 # the repository lux_pipeline was imported from (lux_pipeline/artifacts/cache.py)
@@ -527,7 +529,8 @@ class ArtifactCache:
         left_out = entry.get("left_out")
         if left_out:
             first = left_out[0]
-            return (WARNING, f"{len(left_out):,} left out when it was made, the first "
+            count = entry.get("left_out_count") or len(left_out)
+            return (WARNING, f"{count:,} left out when it was made, the first "
                              f"{first.get('origin')}: {first.get('problem')}")
         if source_problems:
             return source_problems[0]
@@ -651,8 +654,9 @@ class ArtifactCache:
         entry. A store's `members` (`member_versions`) go into the entry as
         ``artifacts``; `made_from` (what the generator read, when the run
         chose it: the sheet, or a file instead) as ``from``; `left_out`
-        (what the generator read and did not use, and why) as ``left_out``,
-        a warning (`stale`) until it is made without any. Returns the
+        (what the generator read and did not use, and why) as ``left_out``
+        (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
+        more), a warning (`stale`) until it is made without any. Returns the
         entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
@@ -705,7 +709,9 @@ class ArtifactCache:
         if made_from is not None:
             entry["from"] = made_from
         if left_out:
-            entry["left_out"] = left_out
+            entry["left_out"] = left_out[:LEFT_OUT_KEPT]
+            if len(left_out) > LEFT_OUT_KEPT:
+                entry["left_out_count"] = len(left_out)
         self._write_entry(name, entry)
         logger.info(f"artifact {name}: " + ", ".join(
             f"{f['path']} ({f['rows']:,} rows)" if f["rows"] is not None else f["path"]

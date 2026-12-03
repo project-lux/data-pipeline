@@ -8,12 +8,11 @@ The spreadsheet has three tabs, each with a header row:
 
 `SheetImport` is the process, whatever the spreadsheet is kept in: `fetch`
 reads the tabs and writes `SHEET_FILES`, ``sameAs/google.csv``,
-``differentFrom/google.csv`` and ``xpath_fixes.json`` (read by every
-mapper), into a directory; `load` adds the sheet's two CSVs and every other
-CSV in ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom`` (Wikidata's
-from `lux build-differents`, curated lists) to the merged source's
-equivalent / different indexes. A subclass only says how to read a tab's
-rows (`read_rows`) and where they came from (`made_from`):
+``differentFrom/google.csv`` (each pair with its sheet row) and
+``xpath_fixes.json``, into a directory. Nothing loads them: they are
+members of the ``pairs`` and ``record_fixes`` stores (docs/artifacts.md),
+which every reader reads. A subclass only says how to read a tab's rows
+(`read_rows`) and where they came from (`made_from`):
 
     GoogleSheetImport   the Google Sheet: LUX_GOOGLE_SHEET_ID (cfgs.google_sheet_id),
                         else the id in <data_dir>/google_sheet_id.txt
@@ -24,7 +23,7 @@ rows (`read_rows`) and where they came from (`made_from`):
 (docs/artifacts.md): `lux_pipeline.artifacts.sheets.SheetArtifact` runs
 `fetch` into the artifact's temporary directory, and `ArtifactCache` puts
 them in ``artifacts_dir`` with a manifest entry saying which spreadsheet
-they came from; readers find them with `sheet_file`. A configuration with
+they came from; the stores read them as members. A configuration with
 no ``google_sheets`` record has no sheet: nothing is fetched and none of
 the three files is read, so a new installation without the curators'
 sheet, or access to it, never tries to read one. The file names keep ``google.csv`` whatever the format: a file import
@@ -55,50 +54,9 @@ SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv
 EMPTY = {"equivs": "", "diffs": "", "fixes": "[]"}
 
 
-# the merged indexes each directory of <data_dir> is loaded into
-CSV_DIRS = (("equivs", "sameAs"), ("diffs", "differentFrom"))
-
-# CSVs of pairs once kept elsewhere in data_dir and read by a mapper;
-# `load` says to move them into sameAs/ or differentFrom/
-MOVED_CSVS = {"yul-wiki-recon.csv": "sameAs"}
-
-
-def csv_files(data_dir):
-    """``[(which, path)]``: every ``.csv`` in sameAs/ (``equivs``), then in
-    differentFrom/ (``diffs``), each directory in name order."""
-    out = []
-    for which, sub in CSV_DIRS:
-        d = os.path.join(data_dir, sub)
-        if os.path.isdir(d):
-            out.extend((which, os.path.join(d, fn)) for fn in sorted(os.listdir(d))
-                       if fn.endswith(".csv") and os.path.isfile(os.path.join(d, fn)))
-    return out
-
-
-def csv_paths(data_dir):
-    """``{"equivs": same-as CSV, "diffs": different-from CSV}`` under
-    `data_dir` (where they were before the artifact)."""
-    return {k: os.path.join(data_dir, SHEET_FILES[k]) for k in ("equivs", "diffs")}
-
-
 def has_artifact(cfgs):
     """Whether the configuration has the ``google_sheets`` record."""
     return ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
-
-
-def sheet_file(cfgs, which):
-    """The path of the sheet's file `which` (``equivs``, ``diffs``,
-    ``fixes``) for a reader, or None when there is none: no
-    ``google_sheets`` record (no sheet), or the record but nothing made
-    nor left in ``data_dir``. The made artifact, else (with a warning)
-    ``data_dir``'s (`Config.artifact_path`)."""
-    if not has_artifact(cfgs):
-        return None
-    rel = SHEET_FILES[which]
-    if callable(getattr(cfgs, "artifact_path", None)):
-        return cfgs.artifact_path(ARTIFACT, rel)
-    path = os.path.join(cfgs.data_dir, rel)
-    return path if os.path.isfile(path) else None
 
 
 def configured_sheet_id(cfgs):
@@ -113,33 +71,6 @@ def md5_of(path):
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def pair_files(cfgs):
-    """``[(which, path)]``, what `SheetImport.load` loads: the sheet's two
-    CSVs where `sheet_file` finds them, then every other CSV in
-    ``<data_dir>/sameAs`` and ``<data_dir>/differentFrom``. A
-    ``google.csv`` there that is not the sheet's (the artifact is made, or
-    there is no ``google_sheets`` record) is not loaded, with a warning."""
-    out = []
-    sheet = {}
-    for which in ("equivs", "diffs"):
-        path = sheet_file(cfgs, which)
-        if path:
-            out.append((which, path))
-            sheet[which] = os.path.realpath(path)
-    for which, path in csv_files(cfgs.data_dir):
-        real = os.path.realpath(path)
-        if real == sheet.get(which):
-            continue
-        if os.path.basename(path) == "google.csv":
-            why = (f"the sheet is the {ARTIFACT} artifact now" if has_artifact(cfgs)
-                   else f"the configuration has no {ARTIFACT} record, so no sheet")
-            logger.warning(f"{path} is an old copy of the sheet's pairs, not loaded: {why}; "
-                           f"delete it")
-            continue
-        out.append((which, path))
-    return out
 
 
 def width(last_col):
@@ -200,8 +131,9 @@ class SheetImport:
     # --- the process -------------------------------------------------------
 
     def canonical_pairs(self, rows, name):
-        """``[[a, b]]`` canonicalized; rows that are not two URIs, or that
-        do not canonicalize, are logged and dropped."""
+        """``[[a, b, row]]`` canonicalized, `row` the pair's row in the
+        sheet (the ``pairs`` store's origin); rows that are not two URIs,
+        or that do not canonicalize, are logged and dropped."""
         canonicalize = self.configs.canonicalize
         out = []
         for n, row in enumerate(rows, FIRST_ROW):
@@ -216,7 +148,7 @@ class SheetImport:
             elif not bf:
                 logger.warning(f"{name} row {n}: failed to canonicalize {b}")
             else:
-                out.append([af, bf])
+                out.append([af, bf, n])
         return out
 
     def parse_fixes(self, rows):
@@ -303,35 +235,6 @@ class SheetImport:
             logger.info(f"{FIXES_SHEET}: {len(fixes)} fixes written to {fixfn}")
         return counts
 
-    def load(self, clear=False):
-        """Add the sheet's CSVs and every other CSV in sameAs/ and
-        differentFrom/ (`pair_files`) to the merged source's indexes (adds
-        to what they hold: a URI's pairs from every file are kept). With
-        `clear`, empty both indexes first, so they hold exactly what the
-        files do (a pair taken out of a file is otherwise still in the
-        index). Returns the paths loaded."""
-        loader = self.configs.results["merged"].get("indexLoader")
-        if loader is None:
-            raise RuntimeError("the merged source has no indexLoader to load the sheet into")
-        for fn, sub in MOVED_CSVS.items():
-            if os.path.exists(os.path.join(self.data_dir, fn)):
-                logger.warning(f"{os.path.join(self.data_dir, fn)} is no longer read where it is: "
-                               f"move it into {os.path.join(self.data_dir, sub)}/ to load it")
-        files = pair_files(self.configs)
-        if clear:
-            for which, _ in CSV_DIRS:
-                logger.info(f"clearing the merged {which} index")
-                loader.clear(which)
-        for which, sub in CSV_DIRS:
-            if not any(w == which for w, _ in files):
-                logger.warning(f"no {sub} CSV, of the sheet or in {os.path.join(self.data_dir, sub)}; "
-                               f"nothing to load into {which}")
-        loaded = []
-        for which, path in files:
-            logger.info(f"loading {path} into {which}")
-            loader.load(path, which)
-            loaded.append(path)
-        return loaded
 
 class GoogleSheetImport(SheetImport):
     """The Google Sheet `sheet_id` (``LUX_GOOGLE_SHEET_ID``), else the one

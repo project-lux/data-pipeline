@@ -42,8 +42,8 @@ line is still reported at once, with its exit status.
 The phases are `clear` (only with `--clear`), `sheets`, `reconcile` (with
 identify, metatypes, write-refs), `merge`, `portal` and `export`, and each
 is a command of its own: `lux sheets` reads the curators' spreadsheet and
-loads its same-as / different-from pairs and fixes (`--fetch-only`,
-`--load-only`). By default that is the Google Sheet (`pip install -e
+makes its same-as / different-from pairs and fixes into the stores the
+pipeline reads (`pairs`, `record_fixes`). By default that is the Google Sheet (`pip install -e
 '.[google]'`); `--file` reads the same tabs from an `.xlsx` workbook
 (`.[xlsx]`) or a directory of `<tab name>.csv` files instead. And `lux portal` tags
 the merged records the portals need: a portal is an internal source with

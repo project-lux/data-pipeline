@@ -1,0 +1,385 @@
+"""Pairs (docs/artifacts.md, "Pairs", item 9): the same-as and
+different-from pairs as a compiled store (`artifacts/stores.Pairs`), its
+members (`artifacts/pairs.PairFile` for a file made outside the pipeline,
+the sheet's two tabs: tests/test_artifact_sheets.py), what reads it (the
+merged source's `GlobalReconciler`, every mapper's `trash_different_from`
+through it, identify's `load_diff_pairs`), `lux build-differents --load`'s
+`copying_artifacts`, and the pairs `lux show` lists. On the W00
+installation, no database."""
+
+import json
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from lux_pipeline import config_store, records
+from lux_pipeline.artifacts import cache as artifact_cache
+from lux_pipeline.artifacts import stores
+from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.pairs import PairFile, copying_artifacts, csv_pairs
+from lux_pipeline.artifacts.stores import PairsStore, pair_key
+from lux_pipeline.cli.show import summary_lines
+from lux_pipeline.process import identity_resolver as ir
+from lux_pipeline.process.base.mapper import Mapper
+from lux_pipeline.process.utils import pairs
+from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
+from webui_fixtures import INTERNAL_URI, make_configs, make_installation, seed_records
+
+AAT = "http://vocab.getty.edu/aat/"
+ULAN = "http://vocab.getty.edu/ulan/"
+SOURCES = ("ycba", "aat", "ulan")
+PAIR_FILE = "lux_pipeline.artifacts.pairs.PairFile"
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.setattr(artifact_cache, "_warned", set())
+    monkeypatch.delenv(artifact_cache.WARNINGS_ENV, raising=False)
+    monkeypatch.setattr(pairs, "_stores", {})
+
+
+def pair_file(name, relation, *files, **extra):
+    return {"name": name, "type": "artifact", "generatorClass": PAIR_FILE,
+            "relation": relation, "files": list(files), "maxAgeDays": None, **extra}
+
+
+def store_record(members):
+    return {"name": "pairs", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.stores.Pairs",
+            "files": ["pairs.lmdb"], "artifacts": members}
+
+
+def install(tmp_path, *records_, files=None):
+    """The W00 installation with `records_`, and `files` ({path relative to
+    data_dir: text}) where a PairFile copies them from."""
+    root = make_installation(tmp_path, sources=SOURCES)
+    for rec in records_:
+        (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec))
+    cfgs = make_configs(root, sources=SOURCES)
+    for rel, text in (files or {}).items():
+        path = Path(cfgs.data_dir, rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+SAME = "sameAs/recon.csv"
+DIFF = "differentFrom/getty.csv"
+FILES = {
+    SAME: f"{AAT}1,{AAT}2,a label\n{AAT}3,https://vocab.getty.edu/page/aat/4\n",
+    DIFF: f"s,o\n{ULAN}500000001-agent,{ULAN}500000002\n",
+}
+
+
+def made(tmp_path, *records_, files=FILES, members=None):
+    """An installation with the two PairFile members (or `records_`) and the
+    store; every one made. Returns the configuration."""
+    records_ = records_ or (pair_file("recon", "sameAs", SAME), pair_file("getty", "differentFrom",
+                                                                          DIFF))
+    names = members or [r["name"] for r in records_]
+    root = install(tmp_path, *records_, store_record(names), files=files)
+    cfgs = make_configs(root, sources=SOURCES)
+    cache = cfgs.artifacts_cache
+    for name in cache.make_order(names):
+        cache.make(name)
+    return cfgs
+
+
+def read(cfgs):
+    return PairsStore(cfgs.artifacts_cache.path("pairs"))
+
+
+# --- the members --------------------------------------------------------------------------------
+
+
+def test_csv_pairs_skips_a_header_and_keeps_later_cells(tmp_path):
+    path = tmp_path / "p.csv"
+    path.write_text(f"s,o\n\n{AAT}1,{AAT}2,label,9\nonly-one\n")
+    assert list(csv_pairs(path)) == [(3, AAT + "1", AAT + "2", ["label", "9"]),
+                                     (4, "only-one", "", [])]
+    # a first line of URIs is a pair, not a header
+    path.write_text(f"{AAT}1,{AAT}2\n")
+    assert [n for n, *_ in csv_pairs(path)] == [1]
+
+
+def test_a_pair_file_is_copied_in_and_says_from_where(tmp_path):
+    cfgs = made(tmp_path)
+    cache = cfgs.artifacts_cache
+    copy = Path(cache.path("recon"))
+    assert copy == Path(cfgs.artifacts_dir, SAME)
+    assert copy.read_text() == FILES[SAME]
+    entry = cache.entry("recon")
+    assert entry["files"][0]["rows"] == 2
+    assert entry["from"]["files"][SAME]["path"] == str(Path(cfgs.data_dir, SAME))
+    assert entry["from"]["files"][SAME]["md5"] == entry["files"][0]["md5"]
+    assert cache.stale("recon") is None
+
+
+def test_a_pair_file_from_elsewhere_with_a_note(tmp_path):
+    rec = pair_file("llm", "sameAs", "sameAs/llm.csv", **{"from": {"sameAs/llm.csv": "runs/x.csv"},
+                                                          "note": "an LLM run, 2025"})
+    cfgs = made(tmp_path, rec, files={"runs/x.csv": f"{AAT}1,{AAT}2\n"})
+    entry = cfgs.artifacts_cache.entry("llm")
+    assert entry["from"]["note"] == "an LLM run, 2025"
+    assert entry["from"]["files"]["sameAs/llm.csv"]["path"].endswith("runs/x.csv")
+
+
+def test_a_pair_file_not_there_is_an_error(tmp_path):
+    root = install(tmp_path, pair_file("recon", "sameAs", SAME))
+    with pytest.raises(ArtifactError, match="does not exist; put the file there"):
+        make_configs(root, sources=SOURCES).artifacts_cache.make("recon")
+
+
+@pytest.mark.parametrize("extra,problem", [
+    ({"relation": "closeMatch"}, "relation is 'closeMatch', not one of sameAs, differentFrom"),
+    ({"from": "x.csv"}, "from should be {file: path}"),
+    ({"from": {"other.csv": "x.csv"}}, "from names other.csv, not one of its files"),
+    ({"files": ["sameAs/x.json"]}, "is not a .csv"),
+])
+def test_pair_file_record_problems(extra, problem):
+    rec = {**pair_file("recon", "sameAs", SAME), **extra}
+    assert any(problem in p for p in PairFile.record_problems(rec))
+
+
+def test_lux_config_check_reports_a_pair_files_own_problems(tmp_path):
+    root = install(tmp_path, pair_file("recon", "nearly", SAME))
+    cfgs = make_configs(root, sources=SOURCES)
+    problems = config_store.find(cfgs, "recon").validate("recon", dict(cfgs.artifacts["recon"]))
+    assert any("relation is 'nearly'" in p for p in problems)
+    rec = pair_file("ok", "sameAs", "sameAs/other.csv")
+    assert config_store.errors_only(config_store.artifact_problems("ok", rec, cfgs)) == []
+
+
+# --- compiling ----------------------------------------------------------------------------------
+
+
+def test_pairs_are_canonical_both_ways_with_their_origins(tmp_path):
+    cfgs = made(tmp_path)
+    s = read(cfgs)
+    assert s.partners("equivs", [AAT + "1", AAT + "2", AAT + "4"]) == {
+        AAT + "1": [AAT + "2"], AAT + "2": [AAT + "1"], AAT + "4": [AAT + "3"]}
+    assert s.partners("diffs", [ULAN + "500000001"]) == {ULAN + "500000001": [ULAN + "500000002"]}
+    assert s.partners("equivs", [ULAN + "500000001"]) == {}
+    # either way round
+    assert s.origins("equivs", AAT + "2", AAT + "1") == [{"artifact": "recon", "line": 1}]
+    assert s.origins("diffs", ULAN + "500000002", ULAN + "500000001") == [
+        {"artifact": "getty", "line": 2}]
+    meta = s.meta()
+    assert (meta["equivs"], meta["diffs"], meta["pairs"]) == (2, 1, 3)
+    entry = cfgs.artifacts_cache.entry("pairs")
+    assert entry["files"][0]["rows"] == 3 and "left_out" not in entry
+    assert Path(cfgs.artifacts_cache.path("pairs")).parent == Path(cfgs.indexes_dir, "artifacts")
+
+
+def test_a_pair_from_two_members_has_both_origins_and_a_file_its_name(tmp_path):
+    other = "sameAs/more.csv"
+    files = {**FILES, other: f"{AAT}2,{AAT}1\n{AAT}5,{AAT}6\n"}
+    cfgs = made(tmp_path, pair_file("recon", "sameAs", SAME),
+                pair_file("more", "sameAs", other, "sameAs/empty.csv"),
+                files={**files, "sameAs/empty.csv": ""})
+    s = read(cfgs)
+    assert s.partners("equivs", [AAT + "1"]) == {AAT + "1": [AAT + "2"]}
+    assert s.origins("equivs", AAT + "1", AAT + "2") == [
+        {"artifact": "recon", "line": 1}, {"artifact": "more", "file": other, "line": 1}]
+
+
+def test_bad_pairs_are_left_out_and_the_store_made_with_the_rest(tmp_path, caplog):
+    files = {SAME: (f"{AAT}1,{AAT}2\n{AAT}1,not-a-uri\n{INTERNAL_URI}person/x,{AAT}7\n"
+                    f"http://nowhere.org/1,{AAT}8\n{AAT}9,{AAT}9\n{AAT}10,https://vocab.getty.edu/aat/10\n"),
+             DIFF: FILES[DIFF]}
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        cfgs = made(tmp_path, files=files)
+    s = read(cfgs)
+    assert s.partners("equivs", [AAT + "1"]) == {AAT + "1": [AAT + "2"]}
+    entry = cfgs.artifacts_cache.entry("pairs")
+    assert [(o["origin"], o["problem"]) for o in entry["left_out"]] == [
+        ("recon line 2", "'not-a-uri' is not an http(s) URI"),
+        ("recon line 3", f"{INTERNAL_URI}person/x is a LUX URI: pairs join or separate the "
+                         f"sources' records"),
+        ("recon line 4", "http://nowhere.org/1 cannot be made canonical"),
+    ]
+    # the same record on both sides once canonical says nothing: counted only
+    assert s.meta()["members"]["recon"]["itself"] == 2
+    assert "3 bad pairs left out, made with the other 2" in caplog.text
+    level, why = cfgs.artifacts_cache.stale("pairs")
+    assert level == "warning" and why.startswith("3 left out when it was made, the first recon "
+                                                 "line 2")
+
+
+def test_many_bad_pairs_keep_the_first_hundred_and_the_count(tmp_path, caplog):
+    files = {SAME: f"{AAT}1,{AAT}2\n" + "x,y\n" * 150, DIFF: FILES[DIFF]}
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        cfgs = made(tmp_path, files=files)
+    entry = cfgs.artifacts_cache.entry("pairs")
+    assert len(entry["left_out"]) == artifact_cache.LEFT_OUT_KEPT
+    assert entry["left_out_count"] == 150
+    assert cfgs.artifacts_cache.stale("pairs")[1].startswith("150 left out")
+    # the first few logged one by one, not all of them
+    assert caplog.text.count("left out: ") == stores.LOGGED_BAD
+
+
+def test_with_no_good_pair_nothing_is_made(tmp_path):
+    with pytest.raises(ArtifactError, match="no good pair; 1 bad, the first recon line 1"):
+        made(tmp_path, pair_file("recon", "sameAs", SAME), files={SAME: f"{AAT}1,nope\n"})
+
+
+def test_a_pair_both_same_and_different_is_a_warning_and_different_wins(tmp_path, caplog):
+    files = {SAME: f"{AAT}1,{AAT}2\n", DIFF: f"{AAT}2,{AAT}1\n"}
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        cfgs = made(tmp_path, files=files)
+    assert f"{AAT}1 and {AAT}2 are both the same and different (recon line 1; getty line 1): " \
+           f"different-from wins" in caplog.text
+    s = read(cfgs)
+    assert s.meta()["both"] == 1
+    assert s.partners("diffs", [AAT + "1"]) == {AAT + "1": [AAT + "2"]}
+
+
+def test_a_member_giving_the_wrong_shape_is_an_error():
+    gen = stores.Pairs({"name": "pairs", "files": ["pairs.lmdb"], "artifacts": ["m"]},
+                       SimpleNamespace(canonicalize=lambda u: u), members={})
+    for item, match in (((AAT + "1", AAT + "2"), "not \\(which, a, b"),
+                        (("same", AAT + "1", AAT + "2"), "not equivs or diffs"),
+                        (("equivs", AAT + "1", AAT + "2", "row 2"), "not a dict")):
+        with pytest.raises(ArtifactError, match=match):
+            gen.check("m", item)
+
+
+def test_write_store_with_several_databases(tmp_path):
+    path = str(tmp_path / "s.lmdb")
+    out = stores.write_store(path, b"equivs", {"a": [1]}, {"k": 1},
+                             more={b"diffs": {"b": [2], "x" * 600: [3]}})
+    assert out["entries"] == 1
+    assert out["databases"]["diffs"] == {"entries": 1, "too long": 1}
+    s = PairsStore(path)
+    s.other_dbs = (b"diffs",)
+    assert s.get_from(b"diffs", "b") == [2] and s.get("a") == [1]
+    # a key too long for LMDB is never there, and asking is no error
+    assert s.get_from(b"diffs", "x" * 600) is None
+    assert s.get_many_from(b"diffs", ["b", "x" * 600]) == {"b": [2]}
+
+
+# --- reading ------------------------------------------------------------------------------------
+
+
+def global_reconciler(cfgs):
+    return GlobalReconciler({"name": "merged", "namespace": INTERNAL_URI, "all_configs": cfgs})
+
+
+def test_the_global_reconciler_reads_the_store(tmp_path):
+    cfgs = made(tmp_path)
+    r = global_reconciler(cfgs)
+    assert r.reconcile(AAT + "1", "uri") == {AAT + "2"}
+    assert r.reconcile({"data": {"id": AAT + "9", "equivalent": [{"id": AAT + "3"}]}},
+                       "uri") == {AAT + "4"}
+    assert r.reconcile(ULAN + "500000002", "diffs") == {ULAN + "500000001"}
+    assert r.reconcile(AAT + "1", "name") is None
+
+
+def test_a_mapper_trashes_an_equivalent_the_store_says_is_different(tmp_path):
+    cfgs = made(tmp_path)
+    cfgs.results["merged"]["reconciler"] = global_reconciler(cfgs)
+    m = Mapper.__new__(Mapper)
+    m.configs, m.global_reconciler = cfgs, None
+    rec = {"data": {"id": ULAN + "500000001", "type": "Person",
+                    "equivalent": [{"id": ULAN + "500000002"}, {"id": AAT + "1"}]}}
+    assert m.trash_different_from(rec)["data"]["equivalent"] == [{"id": AAT + "1"}]
+
+
+def test_identify_reads_the_stores_different_from_pairs(tmp_path):
+    cfgs = made(tmp_path)
+    obj = ir.IdentityResolver.__new__(ir.IdentityResolver)
+    obj.prefix_in, obj.configs = {}, cfgs
+    obj.shorten = lambda uri: uri
+    a, b = f"{ULAN}500000001##quaPerson", f"{ULAN}500000002##quaPerson"
+    assert obj.load_diff_pairs({a, b, AAT + "1##quaType"}) == {(a, b)}
+
+
+def test_a_record_but_the_store_not_made_reads_nothing(tmp_path, caplog):
+    root = install(tmp_path, pair_file("recon", "sameAs", SAME), store_record(["recon"]),
+                   files=FILES)
+    cfgs = make_configs(root, sources=SOURCES)
+    r = global_reconciler(cfgs)
+    assert r.reconcile(AAT + "1", "uri") == set()
+    obj = ir.IdentityResolver.__new__(ir.IdentityResolver)
+    obj.prefix_in, obj.configs = {}, cfgs
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        assert obj.load_diff_pairs({AAT + "1"}) == set()
+    assert "the pairs artifact is not made" in caplog.text
+
+
+def test_without_the_record_it_says_so_once_and_reads_the_old_indexes(tmp_path, caplog):
+    cfgs = make_configs(install(tmp_path), sources=SOURCES)
+    r = global_reconciler(cfgs)
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        assert r.reconcile(AAT + "1", "uri") == set()
+        assert r.reconcile(AAT + "1", "diffs") == set()
+    assert "No pairs artifact and no global equivalents index" in caplog.text
+    assert pairs.pairs_store(cfgs) is None
+
+
+def test_the_store_path_is_resolved_once_a_minute(tmp_path, monkeypatch):
+    cfgs = made(tmp_path)
+    calls = []
+    real = type(cfgs).artifact_path
+    monkeypatch.setattr(type(cfgs), "artifact_path",
+                        lambda self, *a: calls.append(a) or real(self, *a))
+    for _ in range(3):
+        assert pairs.pairs_store(cfgs) is not None
+    assert len(calls) == 1
+    monkeypatch.setattr(stores, "PATH_SECONDS", 0)
+    pairs.pairs_store(cfgs)
+    assert len(calls) == 2
+
+
+# --- lux build-differents --load and lux show ---------------------------------------------------
+
+
+def test_copying_artifacts_are_the_pair_files_that_copy_a_path(tmp_path):
+    root = install(tmp_path, pair_file("wikidata_differents", "differentFrom",
+                                       "differentFrom/wikidata.csv"),
+                   pair_file("elsewhere", "sameAs", "sameAs/x.csv",
+                             **{"from": {"sameAs/x.csv": "/abs/wikidata.csv"}}))
+    cfgs = make_configs(root, sources=SOURCES)
+    assert copying_artifacts(cfgs, str(Path(cfgs.data_dir, "differentFrom", "wikidata.csv"))) == [
+        "wikidata_differents"]
+    assert copying_artifacts(cfgs, "/abs/wikidata.csv") == ["elsewhere"]
+    assert copying_artifacts(cfgs, "/nowhere.csv") == []
+
+
+def test_journey_and_lux_show_list_a_records_pairs(tmp_path):
+    root = tmp_path / "inst"
+    seeded = seed_records(make_configs(root, instantiate=True))
+    aat_uri = seeded["aat"]["uri"]
+    rec = pair_file("recon", "sameAs", SAME)
+    for r in (rec, store_record(["recon"])):
+        (root / "config_cache" / f"{r['name']}.json").write_text(json.dumps(r))
+    cfgs = make_configs(root)
+    Path(cfgs.data_dir, SAME).parent.mkdir(parents=True, exist_ok=True)
+    Path(cfgs.data_dir, SAME).write_text(f"{aat_uri},{AAT}2\n")
+    for name in ("recon", "pairs"):
+        cfgs.artifacts_cache.make(name)
+    cfgs = make_configs(root, instantiate=True)
+    j = records.journey(cfgs, records.resolve(cfgs, aat_uri))
+    assert j["pairs"] == [{"relation": "sameAs", "uri": aat_uri, "partner": AAT + "2",
+                           "origin": [{"artifact": "recon", "line": 1}]}]
+    lines = summary_lines(j)
+    assert f"  pairs        1 for {aat_uri}" in lines
+    assert f"                 sameAs {AAT}2 (recon line 1)" in lines
+
+
+def test_journey_without_the_record_has_no_pairs(tmp_path):
+    root = tmp_path / "inst"
+    seeded = seed_records(make_configs(root, instantiate=True))
+    cfgs = make_configs(root, instantiate=True)
+    j = records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]))
+    assert j["pairs"] is None
+    assert not any(line.strip().startswith("pairs") for line in summary_lines(j))
+
+
+def test_pair_key_is_either_way_round():
+    assert pair_key("diffs", "b", "a") == pair_key("diffs", "a", "b") == "diffs\ta\tb"

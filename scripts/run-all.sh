@@ -13,11 +13,10 @@ echo "    python ./manage-data --clear-all --new-token"
 echo "Did you check the flags for which units to run?"
 echo ""
 
-# Always update from google sheet
-python ./google-sames-diffs.py
-python ./load-csv-map2.py --same ../data/files/sameAs/google.csv
-python ./load-csv-map2.py --different ../data/files/differentFrom/google.csv
-echo "reloaded same/diffs from Google Sheet"
+# Always update from google sheet: the google_sheets artifact, then the
+# record_fixes and pairs stores made from it (load-csv-map2.py is gone)
+lux sheets
+echo "remade the sheet's pairs and fixes"
 
 rm ../data/logs/*
 

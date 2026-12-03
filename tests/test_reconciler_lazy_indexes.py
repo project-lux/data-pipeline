@@ -75,4 +75,4 @@ def test_global_reconciler_builds_before_its_indexes_exist(tmp_path, caplog):
         r.id_index
     cfg = config(tmp_path)
     GlobalReconciler(cfg)
-    assert "Could not find global equivalents index" in caplog.text
+    assert "No pairs artifact and no global equivalents index" in caplog.text

@@ -1,7 +1,8 @@
-"""Write sources' own different-from assertions as CSVs, and optionally load them.
+"""Write sources' own different-from assertions as CSVs, and optionally make
+the artifacts that copy them.
 
     lux build-differents --source wikidata --max-workers 24          # <data_dir>/differentFrom/wikidata.csv
-    lux build-differents --source wikidata --max-workers 24 --load   # ... and add it to the merged index
+    lux build-differents --source wikidata --max-workers 24 --load   # ... then wikidata_differents and pairs
     lux build-differents --source wikidata --max-workers 24 --my-worker 3 --engine null
     lux build-differents --source wikidata --max-workers 24 --merge-only --load
 
@@ -12,9 +13,10 @@ driver merges the slices into ``<data_dir>/differentFrom/<source>.csv``
 (``--out-dir`` overrides) as full URI pairs, sorted and without
 duplicates; a failed run leaves the previous file in place. With
 ``--my-worker`` only that slice's part is written; ``--merge-only`` merges
-the parts once every slice has run. ``--load`` adds the CSV to the merged
-differents index (what ``load-csv-map2.py --different`` did), refusing
-while a build runs unless ``--force``. The default ``--source all`` covers
+the parts once every slice has run. ``--load`` makes the artifacts that copy
+the CSV (a ``PairFile`` record listing it: ``wikidata_differents``) and
+their stores (``pairs``), refusing while a build runs unless ``--force``,
+and before any worker starts when no artifact record copies it. The default ``--source all`` covers
 every source that has such assertions.
 """
 
@@ -32,11 +34,12 @@ class CommandHandler(CH):
         ap.add_argument("--out-dir", dest="out_dir", default=None,
                         help="Where to write <source>.csv (default <data_dir>/differentFrom)")
         ap.add_argument("--load", action="store_true",
-                        help="Add the CSVs to the merged differents index afterwards")
+                        help="Then make the artifacts that copy the CSVs, and their stores "
+                             "(wikidata_differents, pairs)")
         ap.add_argument("--merge-only", dest="merge_only", action="store_true",
                         help="Only merge the parts every --my-worker slice wrote")
         ap.add_argument("--force", action="store_true",
-                        help="With --load, load even while a build is running")
+                        help="With --load, make the artifacts even while a build is running")
         self.extra_args = {"out_dir": "out_dir", "load": "load", "merge_only": "merge_only"}
 
     def make_manager(self, wks, args):
@@ -56,6 +59,6 @@ class CommandHandler(CH):
             print(f"{name}: {c['records']:,} records read, {c['with']:,} with different-from")
         for name, (path, n) in s["written"].items():
             print(f"{name}: {n:,} pairs in {path}")
-        for path in s["loaded"]:
-            print(f"loaded {path} into the merged differents index")
+        if s["loaded"]:
+            print(f"made: {', '.join(s['loaded'])}")
         return manager

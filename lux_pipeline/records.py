@@ -295,6 +295,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
          "rewritten", "merged", "marklogic": {"key", "row"} | None,         # by the YUID's UUID
          "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
+         "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
          "notes": [...]}
 
     A store that cannot answer becomes a note and a None, so this never
@@ -305,10 +306,12 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     cache off. Rows are as the caches return them (times as datetimes:
     ``json.dumps(..., default=str)``). ``fixes`` are the record fixes
     (`record_fixes_for`) the source's record and the merged record get,
-    None with no store."""
+    None with no store; ``pairs`` the same-as and different-from pairs of
+    the record's URI and its equivalents (`pairs_for`), with where each
+    came from, None with no store."""
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
            "reconciled": None, "identity": None, "rewritten": None, "merged": None,
-           "marklogic": None, "fixes": None, "notes": []}
+           "marklogic": None, "fixes": None, "pairs": None, "notes": []}
     notes = out["notes"]
     if idmap is None:
         try:
@@ -376,7 +379,48 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     if out["identity"] is None and idmap is not None:
         notes.append("identity: not in the identity map")
     out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
+    out["pairs"] = pairs_for(cfgs, ref, out, notes)
     return out
+
+
+def pairs_for(cfgs, ref, out, notes):
+    """The ``pairs`` store's pairs of the record's URI and of its
+    equivalents (the mapped record's, else the recordcache's, else the
+    merged record's), each with its origins; None when there is no
+    store."""
+    from lux_pipeline.process.utils import pairs
+    if not pairs.has_store(cfgs):
+        return None  # a look: reconcile says it once a build runs with none
+    try:
+        store = pairs.pairs_store(cfgs)
+    except Exception as e:
+        notes.append(f"pairs: {type(e).__name__}: {e}")
+        return None
+    if store is None:
+        return None
+    uris = [ref.uri] if ref.kind != "yuid" and ref.uri else []
+    recs = (out["mapped"] or {}).get("records") or []
+    for stage in ("recordcache", "merged"):
+        if not recs and out.get(stage):
+            recs = [out[stage]["row"]]
+    for rec in recs:
+        data = rec.get("data") if isinstance(rec, dict) else None
+        if not isinstance(data, dict):
+            continue
+        equivs = data.get("equivalent") or []
+        uris += [e.get("id") for e in (equivs if isinstance(equivs, list) else [equivs])
+                 if isinstance(e, dict)]
+    canon = getattr(cfgs, "canonicalize", None)
+    keys = []
+    for u in uris:
+        if isinstance(u, str) and u:
+            c = canon(u) if callable(canon) else u
+            keys.append(c or u)
+    try:
+        return pairs.pairs_for(store, list(dict.fromkeys(keys)))
+    except Exception as e:
+        notes.append(f"pairs: {type(e).__name__}: {e}")
+        return None
 
 
 def record_fixes_for(cfgs, ref, out, notes):

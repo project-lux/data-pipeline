@@ -28,7 +28,7 @@ filter, so it scans the cache.
 import json
 
 from lux_pipeline import records, runtime
-from lux_pipeline.process.utils import record_fixes
+from lux_pipeline.process.utils import pairs, record_fixes
 
 from ._handler import BaseHandler
 
@@ -77,6 +77,16 @@ def summary_lines(j):
         for name, rows in fixes.items():
             lines.append(f"  {'fixes':<12} {len(rows)} row(s) for {name}")
             lines += [f"  {'':<12}   {record_fixes.describe(r)}" for r in rows]
+    found = j.get("pairs")
+    if found is not None:
+        if not found:
+            lines.append(f"  {'pairs':<12} -")
+        by_uri = {}
+        for p in found:
+            by_uri.setdefault(p["uri"], []).append(p)
+        for uri, ps in by_uri.items():
+            lines.append(f"  {'pairs':<12} {len(ps)} for {uri}")
+            lines += [f"  {'':<12}   {pairs.describe(p)}" for p in ps]
     lines += [f"  note: {n}" for n in j["notes"]]
     return lines
 
