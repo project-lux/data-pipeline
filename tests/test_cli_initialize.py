@@ -989,3 +989,46 @@ def test_install_is_initialize(tmp_path, capsys):
     assert line.endswith("(also: lux install)")
     from lux_pipeline.cli.help import list_commands
     assert "install" not in dict(list_commands())          # one command, not two
+
+
+# --- the .env files are their owner's alone -----------------------------------------------------
+
+
+def mode(path):
+    return path.stat().st_mode & 0o777
+
+
+def test_every_dotenv_written_is_mode_0600(tmp_path, monkeypatch, capsys):
+    import os
+    old = os.umask(0o022)
+    try:
+        # written new
+        root = tmp_path / "inst"
+        init([str(root), "--samples", "--no-create-db", "--no-schemas"])
+        assert mode(root / ".env") == 0o600
+        # rewritten: an existing world-readable one is made private
+        (root / ".env").write_text("LUX_BASEPATH=/nowhere\n")
+        (root / ".env").chmod(0o644)
+        init([str(root), "--no-create-db", "--no-schemas"])
+        assert ".env: rewritten" in capsys.readouterr().out
+        assert mode(root / ".env") == 0o600
+        # ~/.lux/.env, written when asked
+        home = tmp_path / "home2"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        init([str(root), "--no-create-db", "--no-schemas", "--home-dotenv"])
+        assert mode(home / ".lux" / ".env") == 0o600
+    finally:
+        os.umask(old)
+
+
+def test_set_env_values_makes_the_file_private(tmp_path):
+    from lux_pipeline.cli.initialize import set_env_values, write_private
+    env = tmp_path / ".env"
+    env.write_text("LUX_BASEPATH=/x\n")
+    env.chmod(0o664)
+    assert set_env_values(env, {"LUX_PG_PASSWORD": "secret"}) == ["LUX_PG_PASSWORD"]
+    assert mode(env) == 0o600
+    assert env.read_text() == "LUX_BASEPATH=/x\nLUX_PG_PASSWORD=secret\n"
+    write_private(tmp_path / "new", "x\n")
+    assert mode(tmp_path / "new") == 0o600

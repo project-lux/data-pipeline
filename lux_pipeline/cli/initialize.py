@@ -33,7 +33,9 @@ The checkout's records stay as
 they are: this machine's settings go in the ``.env`` (env.template),
 ``LUX_BASE_DIR=<dir>`` and each directory of `ENV_LAYOUT` the system
 record does not set, then (with the database) ``LUX_PG_DBNAME`` and
-``LUX_PG_USER``; a line already there is kept. A rerun with no flags finds
+``LUX_PG_USER``; a line already there is kept. Every ``.env`` it writes or
+changes, here or ``~/.lux/.env``, is left mode 0600, its owner's alone
+(`write_private`): it may hold the database's password. A rerun with no flags finds
 whichever is installed. Every ``*_dir`` the base record or the ``.env``
 names is created under ``<dir>``, plus ``logs/flags``. The sample ``caches.json``
 placeholders (``USERNAME``, ``DBNAME``) become the current user and
@@ -170,11 +172,30 @@ def read_env_file(env_file):
     return {k: v for k, v in dotenv_values(env_file).items() if k.startswith("LUX_") and v is not None}
 
 
+# a .env's mode: its owner's alone. It may hold the database's password
+# (LUX_PG_PASSWORD), and runtime.dotenv_problem refuses one others can write
+ENV_MODE = 0o600
+
+
+def write_private(path, text):
+    """Write `text` to the file at `path`, readable and writable by its
+    owner only (`ENV_MODE`): a new file is created so, an existing one is
+    made so before anything is written to it."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, ENV_MODE)
+    try:
+        os.fchmod(fd, ENV_MODE)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
+
+
 def set_env_values(env_file, values, replace=False):
     """Write `values` (``{variable: value}``) into the .env at `env_file`:
     a variable it does not set yet is appended; one it sets is kept,
-    unless `replace`. Every other line stays as it is. Returns the
-    variables written."""
+    unless `replace`. Every other line stays as it is; the file is left
+    its owner's alone (`write_private`). Returns the variables written."""
     path = Path(env_file)
     lines = path.read_text().splitlines() if path.exists() else []
     written = []
@@ -189,7 +210,7 @@ def set_env_values(env_file, values, replace=False):
             lines.append(line)
         written.append(var)
     if written:
-        path.write_text("\n".join(lines) + "\n")
+        write_private(path, "\n".join(lines) + "\n")
     return written
 
 
@@ -675,7 +696,7 @@ class CommandHandler(BaseHandler):
             set_env_values(env, {"LUX_BASEPATH": basepath}, replace=True)
             return
         out(f"  .env: written (LUX_BASEPATH={basepath})")
-        env.write_text(wanted)
+        write_private(env, wanted)
 
     def ensure_machine_settings(self, root, base, out=print):
         """A pipeline-configs installation's machine settings, in its .env:
@@ -715,7 +736,7 @@ class CommandHandler(BaseHandler):
                 "or copy its .env there")
             return False
         env.parent.mkdir(parents=True, exist_ok=True)
-        env.write_text(f"LUX_BASEPATH={basepath}\n")
+        write_private(env, f"LUX_BASEPATH={basepath}\n")
         out(f"  ~/.lux/.env: written (LUX_BASEPATH={basepath})")
         return True
 
