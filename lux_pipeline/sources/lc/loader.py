@@ -11,18 +11,49 @@ each place the ``.nt`` is read, else ``<path>.zip`` in place, as ``lux
 download`` leaves it (lcsh's ``input_files``, downloads only:
 ``reads_own_files``). Without either the records are loaded without the
 links, with a warning.
+
+The dump is one JSON-LD record per line (``lines.gz/json``, the class's
+``dump_type``), read by the DSL and sliced across the workers by a hash of
+each record's identifier (`slice_of`), not by its position: a worker then
+keeps only the links of its own records, of its own source's namespace,
+and the memory the links take is shared out with the records.
 """
 
 import io
 import logging
 import os
-import re
 import zipfile
+import zlib
+
+import ujson as json
 
 from lux_pipeline.process.base.loader import Loader
 
 logger = logging.getLogger("lux_pipeline")
-aboutre = re.compile('"about": "(.+?)"')
+
+# a dump line ends with the record's own id: ..., "@id": "/authorities/names/n1"}
+LAST_ID = b'"@id": "'
+
+
+def slice_of(identifier, max_slice):
+    """The slice an identifier's record (and its links) belong to: the
+    same in every worker, unlike ``hash()``."""
+    return zlib.crc32(identifier.encode("utf-8")) % max_slice
+
+
+def line_identifier(line):
+    """The identifier of a dump line from its text: its last key, the
+    record's own ``@id``, when the line ends with it; else None."""
+    end = line.rstrip()
+    if not end.endswith(b'"}'):
+        return None
+    pos = end.rfind(LAST_ID)
+    if pos < 0:
+        return None
+    value = end[pos + len(LAST_ID):-2]
+    if b'"' in value or b"/" not in value:
+        return None
+    return value.rsplit(b"/", 1)[1].decode("utf-8") or None
 
 
 def links_file(path, configs):
@@ -59,22 +90,51 @@ def open_links(path):
 
 
 class LcLoader(Loader):
-    # its input_files (the links zip) are downloads; load() reads the dump
+    # its input_files (the links zip) are downloads, never the records
     reads_own_files = True
-    # filled by load(); empty until then (another entry point maps records
-    # without the links rather than failing)
+    dump_type = "lines.gz/json"
+    # filled by process(); empty until then (another entry point maps
+    # records without the links rather than failing)
     extAuths = {}
 
     # 2024-04: Data is still missing from dump files
     # but present in the individual records from LC
     # this code syncs the dump file records with the online record
-    def load(self):
+    def process(self, overwrite=True):
         self.read_external_links()
-        return Loader.load(self)
+        try:
+            return super().process(overwrite)
+        finally:
+            self.extAuths = {}
+
+    def sliced(self):
+        return self.max_slice is not None and self.max_slice > 1
+
+    def mine(self, identifier):
+        return not self.sliced() or slice_of(identifier, self.max_slice) == self.my_slice
+
+    def should_make_record(self, path):
+        """This slice's records by identifier (`slice_of`); a line that
+        does not end with its id is parsed to find it."""
+        if not self.sliced():
+            return True
+        line = path.getvalue() if isinstance(path, io.BytesIO) else None
+        ident = line_identifier(line) if line is not None else None
+        if ident is None and line is not None:
+            try:
+                ident = self.get_identifier_json(json.loads(line))
+            except Exception:
+                ident = None
+        if ident is None:
+            # nothing to hash: by position, and its links may be elsewhere
+            return Loader.should_make_record(self, path)
+        return self.mine(ident)
 
     def read_external_links(self):
         """``extAuths``, identifier -> external authority URIs, from LC's
-        external links file; empty, with a warning, when there is none."""
+        external links file: this source's records only (its
+        ``namespace``), and of those this slice's; empty, with a warning,
+        when there is none."""
         self.extAuths = {}
         name = self.config.get('externalLinksPath', 'external_links.nt')
         elp, tried = links_file(name, self.config.get('all_configs'))
@@ -83,36 +143,29 @@ class LcLoader(Loader):
                            f"(tried {', '.join(tried)}); loading the records without "
                            f"their external authorities (lux download --source lcsh)")
             return
+        ns = self.config.get("namespace") or "http://id.loc.gov/authorities/"
+        prefix = "<" + ns
         logger.info(f"{self.name}: reading LC's external links from {elp}")
         with open_links(elp) as fh:
             for line in fh:
                 # FIXME:  This needs to test for narrower / broader external authority and omit
-                if line.startswith('<http://id.loc.gov/authorities/') and \
+                if line.startswith(prefix) and \
                     ("CloseExternalAuthority" in line or "ExactExternalAuthority" in line):
                     # Split into triples
                     (s,p,o) = line[:-2].split(' ', 2)
                     identifier = s.rsplit('/', 1)[1][:-1]
+                    if not self.mine(identifier):
+                        continue
                     tgt = o.strip()[1:-1]
                     try:
                         self.extAuths[identifier].append(tgt)
                     except:
                         self.extAuths[identifier] = [tgt]
-        logger.info(f"{self.name}: external authorities for {len(self.extAuths):,} records")
+        which = f" in slice {self.my_slice} of {self.max_slice}" if self.sliced() else ""
+        logger.info(f"{self.name}: external authorities for {len(self.extAuths):,} records{which}")
 
     def get_identifier_raw(self, l):
-        try:
-            pos = l.rfind('"@id":')
-            end = l[pos:]
-            rest, ident = end.rsplit('/',1)
-            ident = ident.replace('"}', '')
-            return ident
-        except:
-            m = aboutre.search(l.decode('utf-8'))
-            if m:
-                uri = m.group(1)
-                ident = uri.rsplit('/', 1)[1]
-                return ident
-        return None
+        return line_identifier(l if isinstance(l, bytes) else l.encode("utf-8"))
 
     def get_identifier_json(self, js):
         try:
@@ -120,7 +173,10 @@ class LcLoader(Loader):
             return uri.rsplit('/', 1)[1]
         except:
             uri = js['@context']['about']
-            return uri.rsplit('/', 1)[1]            
+            return uri.rsplit('/', 1)[1]
+
+    def extract_identifier(self, data):
+        return self.get_identifier_json(data)
 
 
     def post_process_json(self, js):
