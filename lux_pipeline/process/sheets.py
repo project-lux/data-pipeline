@@ -359,8 +359,10 @@ class GoogleSheetImport(SheetImport):
     key file (`service_account_path`; the sheet shared with the account's
     email, as a viewer): nothing is minted, stored or refreshed, and no
     browser is needed, so it suits a build machine. Otherwise as a person:
-    OAuth credentials are ``<data_dir>/credentials.json``; the token minted
-    from them is kept in ``<data_dir>/token.json``."""
+    the OAuth client is ``~/.lux/google-credentials.json`` and the token
+    minted from it is kept in ``~/.lux/google-token.json`` (`oauth_paths`;
+    the old ``credentials.json`` / ``token.json`` in ``data_dir`` are read
+    when ``~/.lux`` has none, with a warning to move them)."""
 
     SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
     PAGE = 500
@@ -408,8 +410,7 @@ class GoogleSheetImport(SheetImport):
         if key:
             return build("sheets", "v4", credentials=self.service_account(key)).spreadsheets()
 
-        tokfn = os.path.join(self.data_dir, "token.json")
-        credfn = os.path.join(self.data_dir, "credentials.json")
+        tokfn, credfn = oauth_paths(self.data_dir)
         creds = (Credentials.from_authorized_user_file(tokfn, self.SCOPES)
                  if os.path.exists(tokfn) else None)
         if not creds or not creds.valid:
@@ -417,12 +418,14 @@ class GoogleSheetImport(SheetImport):
                 creds.refresh(Request())
             else:
                 if not os.path.exists(credfn):
-                    raise RuntimeError(f"no valid token in {tokfn} and no {credfn} "
-                                       f"to authorise with")
+                    raise RuntimeError(
+                        f"no valid Google token and no OAuth client to authorise with: put the "
+                        f"client's JSON in {lux_home_file(CREDENTIALS)} (or set "
+                        f"LUX_GOOGLE_SERVICE_ACCOUNT to a service account's key file)")
                 creds = InstalledAppFlow.from_client_secrets_file(
                     credfn, self.SCOPES).run_local_server(port=0)
-            with open(tokfn, "w") as fh:
-                fh.write(creds.to_json())
+            # always kept in ~/.lux, the token's own, never data_dir
+            write_secret(lux_home_file(TOKEN), creds.to_json())
         return build("sheets", "v4", credentials=creds).spreadsheets()
 
     def service_account(self, key):
@@ -460,6 +463,53 @@ class GoogleSheetImport(SheetImport):
                 return rows
             rows.extend(values)
             start += self.PAGE
+
+
+# the OAuth client and the token minted from it, in ~/.lux (`oauth_paths`),
+# and their old names in data_dir
+TOKEN, CREDENTIALS = "google-token.json", "google-credentials.json"
+OLD_NAMES = {TOKEN: "token.json", CREDENTIALS: "credentials.json"}
+_moved_warned = set()
+
+
+def lux_home_file(name):
+    """``~/.lux/<name>``: where a person's Google credentials live, beside
+    the ``.env`` (runtime.dotenv_paths), never in a data directory that is
+    copied and backed up."""
+    return os.path.join(os.path.expanduser("~"), ".lux", name)
+
+
+def oauth_paths(data_dir):
+    """``(token, credentials)``: each the file in ``~/.lux`` (`TOKEN`,
+    `CREDENTIALS`) when it is there, else its old name in `data_dir` when
+    that is there (a warning, once, to move it), else the ``~/.lux`` one."""
+    out = []
+    for name in (TOKEN, CREDENTIALS):
+        home = lux_home_file(name)
+        old = os.path.join(data_dir, OLD_NAMES[name])
+        if not os.path.exists(home) and os.path.exists(old):
+            if old not in _moved_warned:
+                _moved_warned.add(old)
+                logger.warning(f"{old}: Google credentials belong in ~/.lux, not data_dir: "
+                               f"mv {old} {home} && chmod 600 {home}")
+            out.append(old)
+        else:
+            out.append(home)
+    return tuple(out)
+
+
+def write_secret(path, text):
+    """Write `text` to `path`, its owner's alone (0600), its directory
+    created 0700 when it is not there."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
 
 
 def service_account_path(cfgs):
