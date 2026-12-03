@@ -50,6 +50,12 @@ reads it (see "The other files" below).
   once, kept by `ArtifactCache` (see "The cache and the manifest").
 * `<artifacts_dir>/<file>` for each file an artifact lists; subdirectories
   allowed (`sameAs/google.csv`).
+* `<indexes_dir>/artifacts/<file>` instead for an LMDB file (`.lmdb`: the
+  compiled stores), since `indexes_dir` may be a faster disk than
+  `artifacts_dir` (2026-12-03). With `indexes_dir` not set (it defaults to
+  `data_dir`) the two are the same directory. Making one again removes a
+  copy left in `artifacts_dir` from before; until then it is missing (an
+  error, which says so).
 
 ## Configuration records
 
@@ -263,8 +269,9 @@ written normalized (2-space, sorted, `/` unescaped) so it diffs well.
 1. checks each listed file exists, and its row count against the manifest's
    (`maxShrink`; `force` passes);
 2. renames each into place (temporary files are made in
-   `<artifacts_dir>/.tmp-<name>-<pid>/`, on the same filesystem, so atomic
-   per file);
+   `<artifacts_dir>/.tmp-<name>-<pid>/`, or for an artifact whose files are
+   all LMDB in `<indexes_dir>/artifacts/.tmp-…`, on the same filesystem, so
+   atomic per file);
 3. updates the artifact's entry in `manifest.json`: under an `fcntl` lock on
    `manifest.json.lock`, read the file, replace the entry, write a temporary
    file and rename it, so two artifacts made at once cannot lose each
@@ -470,7 +477,7 @@ The order in `post_mapping`:
 4. rules;
 5. record edits, which still win.
 
-All four stores are LMDB in `artifacts_dir`. A worker reads only the
+All four stores are LMDB, in `<indexes_dir>/artifacts` ("Layout"). A worker reads only the
 keys it needs instead of loading every file at start, and the processes
 on a machine share one copy in the page cache.
 

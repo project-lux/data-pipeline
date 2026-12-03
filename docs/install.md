@@ -211,11 +211,11 @@ lists them with what each is for:
 | `LUX_DATA_DIR` | `data_dir` | required |
 | `LUX_EXPORTS_DIR` | `exports_dir` | required |
 | `LUX_DUMPS_DIR`, `LUX_LOG_DIR` | `dumps_dir`, `log_dir` | unset |
-| `LUX_INDEXES_DIR` | `indexes_dir` | `data_dir` |
+| `LUX_INDEXES_DIR` | `indexes_dir`: the reconcile indexes and, in `artifacts/`, every artifact that is an LMDB | `data_dir` |
 | `LUX_TEMP_DIR` | `temp_dir` | `<base_dir>/tmp` |
 | `LUX_NT_DIR`, `LUX_DISTRIBUTION_DIR` | `nt_dir`, `distribution_dir` | `exports_dir` |
 | `LUX_BACKUP_DIR` | `backup_dir` | `<data_dir>/backups` |
-| `LUX_ARTIFACTS_DIR` | `artifacts_dir` | `<data_dir>/artifacts` |
+| `LUX_ARTIFACTS_DIR` | `artifacts_dir`: artifacts other than LMDB files, and the manifest | `<data_dir>/artifacts` |
 | `LUX_MAX_WORKERS` | `max_workers` | the cores less three |
 | `LUX_IDMAP_NAME` | `idmap_name` | the record's |
 | `LUX_GOOGLE_SHEET_ID` | `google_sheet_id`: the curators' Google Sheet, for the `google_sheets` artifact | `<data_dir>/google_sheet_id.txt`, with a warning |
