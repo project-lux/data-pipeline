@@ -125,3 +125,96 @@ def test_the_getty_fetcher_no_longer_refuses_ids():
     from lux_pipeline.process.base.fetcher import Fetcher
     from lux_pipeline.sources.getty.fetcher import GettyFetcher
     assert GettyFetcher.validate_identifier is Fetcher.validate_identifier
+
+
+# --- asked of a SPARQL endpoint: artifacts/getty.SparqlUriJudgments -----------------------------
+
+
+from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.artifacts.getty import ENDPOINT, SparqlUriJudgments
+
+QUERY = ("PREFIX gvp: <http://vocab.getty.edu/ontology#> SELECT ?uri WHERE "
+         "{ ?uri gvp:broaderPreferred <http://vocab.getty.edu/ulan/500355043> }")
+
+
+def asked(**extra):
+    return {"name": "unidentified", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.getty.SparqlUriJudgments",
+            "files": [LIST], "judgment": {"id": None}, "query": QUERY, "note": "no one", **extra}
+
+
+def answers(monkeypatch, bindings, status=200):
+    seen = []
+
+    class Answer:
+        def __init__(self):
+            self.status_code = status
+            self.text = json.dumps({"head": {"vars": ["uri"]}, "results": {"bindings": bindings}})
+
+    def get(url, params=None, timeout=None, headers=None):
+        seen.append((url, params["query"]))
+        return Answer()
+    monkeypatch.setattr(artifact_base.requests, "get", get)
+    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    return seen
+
+
+def uri(u):
+    return {"uri": {"type": "uri", "value": u}}
+
+
+def test_the_uris_a_query_selects_are_written_judged_and_compiled(tmp_path, monkeypatch):
+    seen = answers(monkeypatch, [uri(ULAN + "500385142"), uri(ULAN + "500385134"),
+                                 uri(ULAN + "500385134")])
+    cfgs = installed(tmp_path, asked(), store(["unidentified"]), text=None)
+    cache = cfgs.artifacts_cache
+    for name in cache.make_order(["unidentified"]):
+        cache.make(name)
+    assert seen == [(ENDPOINT, QUERY)]
+    entry = cache.entry("unidentified")
+    assert entry["files"][0]["rows"] == 2
+    assert entry["from"] == {"endpoint": ENDPOINT, "note": "no one"}
+    # the file a copied UriJudgments reads: what --from-file publishes
+    assert Path(cache.path("unidentified")).read_text() == (
+        f"uri\n{ULAN}500385134\n{ULAN}500385142\n")
+    s = JudgmentStore(cache.path("entity_judgments"))
+    assert s.get(ULAN + "500385134") == {
+        "id": None, "origin": [{"artifact": "unidentified", "line": 2}]}
+    s.close()
+
+
+@pytest.mark.parametrize("bindings, message", [
+    ([], "selects no URI; is the query right?"),
+    ([{"uri": {"type": "literal", "value": "x"}}], "a row that is not a URI"),
+])
+def test_nothing_or_not_uris_makes_nothing(tmp_path, monkeypatch, bindings, message):
+    answers(monkeypatch, bindings)
+    cfgs = installed(tmp_path, asked(), text=None)
+    with pytest.raises(ArtifactError, match=message):
+        cfgs.artifacts_cache.make("unidentified")
+    assert cfgs.artifacts_cache.entry("unidentified") is None
+
+
+def test_a_saved_answer_is_a_stand_in_until_the_endpoint_answers(tmp_path, monkeypatch):
+    answers(monkeypatch, [], status=403)
+    cfgs = installed(tmp_path, asked(), text=None)
+    cache = cfgs.artifacts_cache
+    with pytest.raises(ArtifactError, match="403"):
+        cache.make("unidentified")
+    saved = tmp_path / "saved.csv"
+    saved.write_text(f"uri\n{ULAN}500385134\n")
+    cache.stand_in("unidentified", {LIST: str(saved)})
+    assert cache.stale("unidentified")[1].startswith("a stand-in")
+    assert [u for u, _ in SparqlUriJudgments(asked(), cfgs).judgments(
+        {LIST: cache.path("unidentified")})] == [ULAN + "500385134"]
+
+
+@pytest.mark.parametrize("change, problem", [
+    ({"query": "SELECT ?x WHERE {}"}, "query should be a SPARQL query selecting ?uri"),
+    ({"files": ["a.csv", "b.csv"]}, "SparqlUriJudgments writes one .csv"),
+    ({"judgment": {"type": "Nothing"}}, "judgment: type: Nothing is not a Linked Art class"),
+])
+def test_sparql_uri_judgments_record_problems(tmp_path, change, problem):
+    assert any(problem in p for p in SparqlUriJudgments.record_problems(asked(**change)))
+    cfgs = installed(tmp_path, asked(), text=None)
+    assert config_store.artifact_problems("unidentified", asked(), cfgs) == []

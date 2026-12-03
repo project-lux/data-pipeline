@@ -8,6 +8,15 @@ judgment ``{"id": replacement}`` (`ReplacementUris.judgments`), and every
 reference to it names the replacement from the moment it is mapped
 (`Mapper.apply_judgments`).
 
+`SparqlUriJudgments` makes a list of URIs a query selects (``?uri``), one a
+line, each given the record's ``judgment`` as a member of the entity
+judgments store: ``unidentified_people_ulan``, the members of ULAN's
+"Unidentified Named People and Firms" (``gvp:broaderPreferred
+ulan:500355043``) and of its "Unidentified Named Non-Artists"
+(``500780113``), less the group nodes, each ``{"id": null}``. Its file is what `copied.UriJudgments` reads, so a list
+saved while the endpoint answers can be published with ``lux artifact
+--from-file`` when it does not.
+
 `DistinguishedFrom` makes the AAT, TGN and ULAN different-from pairs from
 Getty's "distinguished from" predicates (``gvp:aat2100_distinguished_from``,
 ``gvp:tgn3001_distinguished_from``, ``gvp:ulan1007_distinguished_from``):
@@ -19,6 +28,7 @@ import json
 import logging
 
 from .base import ArtifactError, ArtifactGenerator, sparql_json
+from .copied import judgment_record_problems, uri_judgments
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -61,6 +71,57 @@ class ReplacementUris(ArtifactGenerator):
                 js = json.load(fh)
             for b in js["results"]["bindings"]:
                 yield b["from"]["value"], {"id": b["to"]["value"]}
+
+
+class SparqlUriJudgments(ArtifactGenerator):
+    """``{"files": [one .csv], "query": "SELECT ?uri WHERE {...}",
+    "judgment": {...}}``: every URI the query selects at `endpoint`
+    (`ENDPOINT`), written sorted under a ``uri`` header, each given
+    `judgment` in the entity judgments store (`copied.uri_judgments`, its
+    origin its line). A row that is not a URI, or no row at all, is an
+    error: a typo in the query would otherwise judge nothing."""
+
+    required_keys = ("query", "judgment")
+    optional_keys = {"endpoint": ENDPOINT, "timeout": 600, "note": None}
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = judgment_record_problems(record)
+        query = record.get("query")
+        if query is not None and not (isinstance(query, str) and "?uri" in query):
+            problems.append("query should be a SPARQL query selecting ?uri")
+        files = record.get("files") or []
+        if len(files) != 1 or not str(files[0]).endswith(".csv"):
+            problems.append("files: SparqlUriJudgments writes one .csv")
+        return problems
+
+    def generate(self, out_dir):
+        problems = self.record_problems(self.config)
+        if problems:
+            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+        rel = self.config["files"][0]
+        endpoint = self.option("endpoint")
+        _, bindings = sparql_json(endpoint, self.config["query"], timeout=self.option("timeout"))
+        uris = set()
+        for b in bindings:
+            cell = b.get("uri") or {}
+            if cell.get("type") != "uri" or not cell.get("value"):
+                raise ArtifactError(f"{self.name}: {endpoint}: a row that is not a URI: {b}")
+            uris.add(cell["value"])
+        if not uris:
+            raise ArtifactError(f"{self.name}: {endpoint} selects no URI; is the query right?")
+        with open(self.out_path(out_dir, rel), "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(["uri"])
+            w.writerows([u] for u in sorted(uris))
+        self.made_from = {"endpoint": endpoint}
+        if self.option("note"):
+            self.made_from["note"] = self.option("note")
+        logger.info(f"{self.name}: {len(uris):,} URIs from {endpoint}")
+        return {rel: len(uris)}
+
+    def judgments(self, files):
+        return uri_judgments(self.name, self.config["judgment"], files)
 
 
 class DistinguishedFrom(ArtifactGenerator):
