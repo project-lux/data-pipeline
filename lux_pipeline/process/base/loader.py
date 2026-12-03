@@ -92,7 +92,9 @@ replaces the configured file for one run: see `Loader.override_file`.
 The legacy entry points (``load()``, ``load_export()``, ``load_export2()``
 and the ``get_identifier_*`` / ``filter_line`` hooks) are kept at the
 bottom for the sources that still override them; ``uses_dsl`` tells the
-load manager which path a source takes.
+load manager which path a source takes. A legacy loader whose ``load()``
+finds its own files sets ``reads_own_files``: its ``input_files`` are then
+only downloads.
 """
 
 import bz2
@@ -230,6 +232,10 @@ class Loader(Sliced):
     # and register their iterate_* functions in step_functions (see
     # sources/dnb/loader.py for one)
     extra_containers = ()
+    # a legacy loader whose load() finds and reads its own files: its
+    # input_files are only what lux download fetches, never DSL entries
+    # (sources/geonames/loader.py)
+    reads_own_files = False
 
     def __init__(self, config):
         self.config = config
@@ -1134,7 +1140,7 @@ class Loader(Sliced):
 
         self.files_seen = 0
         files = []
-        ifs = self.config.get("input_files") or {}
+        ifs = {} if self.reads_own_files else (self.config.get("input_files") or {})
         self.uses_dsl = bool(ifs) or bool(self.config.get("dumpFileType"))
         self.export_path = None
         if path is not None:
