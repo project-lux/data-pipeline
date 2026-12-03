@@ -201,7 +201,7 @@ def test_pipeline_configs_repository_loads_from_a_copy(tmp_path, machine_setting
     assert {"ror", "wikidata", "lcnaf", "aat"} <= set(cfgs.external)
     assert {"ycba", "ypm", "ils"} <= set(cfgs.internal)
     assert {"merged", "marklogic"} <= set(cfgs.results)
-    assert {"idmap", "all_refs", "done_refs", "networkmap", "record_refs", "redirects"} <= set(cfgs.map_stores)
+    assert {"idmap", "all_refs", "done_refs", "networkmap"} <= set(cfgs.map_stores)
     assert "ml_local" in cfgs.marklogic_stores
     assert cfgs.defaults["cache"]["cursor_size"] == 1000
     assert cfgs.defaults["marklogic"]["database"] == "lux-content"

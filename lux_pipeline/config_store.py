@@ -38,6 +38,13 @@ schema cannot say: classes that import, a source named as its key, map
 names unique, indexes that resolve, a source's ``matches`` ending where its
 namespace does.
 
+**Local overrides.** A machine's own changes are not written into the
+configuration (a git checkout, which a ``git pull`` must find as git left
+it) but kept as merge patches in the local override directory
+(``LUX_LOCAL_CONFIG``, `config.LocalOverrides`), which `Config` applies as
+it reads each record. `effective` is a record as Config sees it;
+`local_change` writes a patch, checked against the record it makes.
+
 **Reload after writing.** Nothing here changes `cfgs`' records: a process
 that goes on using the configuration must build it again
 (``runtime.reset_configs()``). Writing while a build runs is the caller's
@@ -651,19 +658,110 @@ def find(cfgs, key):
 
 
 def records(cfgs):
-    """``[{"key", "type", "name", "store", "path", "error"}]`` for every
-    record, in the order Config read them (a later one with the same key
-    replaced an earlier one, and only it is listed)."""
+    """``[{"key", "type", "name", "store", "path", "local", "error"}]`` for
+    every record, in the order Config read them (a later one with the same
+    key replaced an earlier one, and only it is listed); ``local`` is the
+    local override files that change it."""
     out = []
     for key, origin in cfgs.record_origins.items():
         row = {"key": key, "type": None, "name": None, "store": origin.get("store"),
-               "path": origin.get("path"), "error": None}
+               "path": origin.get("path"), "local": origin.get("local") or [], "error": None}
         try:
             data = find(cfgs, key).read(key)
             row["type"], row["name"] = data.get("type"), data.get("name")
         except (OSError, ConfigError) as e:
             row["error"] = str(e)
         out.append(row)
+    return out
+
+
+# --- local overrides --------------------------------------------------------------------------
+
+
+def local_overrides(cfgs):
+    """The configuration's `LocalOverrides`; ConfigError when it has none."""
+    local = getattr(cfgs, "local", None)
+    if local is None:
+        raise ConfigError("no local override directory: set LUX_LOCAL_CONFIG in the .env "
+                          "(lux initialize makes <installation>/local)")
+    return local
+
+
+def effective(cfgs, key, patches=None):
+    """Record `key` as Config sees it: its file with the local overrides
+    applied (`patches` instead of the files' for the keys it names)."""
+    data = find(cfgs, key).read(key)
+    local = getattr(cfgs, "local", None)
+    if local is None:
+        return data
+    return local.apply(key, data, patches)[0]
+
+
+def keys_of_type(cfgs, typ):
+    """The keys of the records whose file says they are of type `typ`."""
+    out = []
+    for key in cfgs.record_origins:
+        try:
+            if find(cfgs, key).read(key).get("type") == typ:
+                out.append(key)
+        except (OSError, ConfigError, AttributeError):
+            continue
+    return out
+
+
+def local_change(cfgs, key, patch):
+    """Make `patch` the local override of `key` (a record key, or
+    ``@<type>`` for every record of a type), once every record it changes
+    passes the checks; ``{}`` removes the override. Returns ``(path,
+    diff, warnings)``: the diff is of the record(s) as Config sees them.
+    ConfigError, writing nothing, when a changed record has an error."""
+    local = local_overrides(cfgs)
+    prefix = _config.TYPE_PATCH_PREFIX
+    keys = keys_of_type(cfgs, key[len(prefix):]) if key.startswith(prefix) else [key]
+    if not key.startswith(prefix) and key not in cfgs.record_origins:
+        raise unknown(cfgs, key)
+    diff, warnings, errors = [], [], []
+    for k in keys:
+        cache = find(cfgs, k)
+        before = effective(cfgs, k)
+        after = effective(cfgs, k, {key: patch})
+        if after is None:
+            if before is not None:
+                diff.append(f"--- {k}\n+++ {k}: removed here\n")
+            continue
+        for p in cache.validate(k, after):
+            (warnings if p.startswith("warning:") else errors).append(f"{k}: {p}")
+        a = cache.dumps(before).splitlines(keepends=True) if before is not None else []
+        b = cache.dumps(after).splitlines(keepends=True)
+        diff.extend(difflib.unified_diff(a, b, f"{k} (now)", f"{k} (with the local override)"))
+    if errors:
+        raise ConfigError("not written: " + "; ".join(errors))
+    path = local.write(key, patch)
+    return path, "".join(diff), warnings
+
+
+def local_problems(cfgs):
+    """``[(label, problem)]`` for the local override directory: a file
+    that patches no record (a warning), and each record a patch changes,
+    checked as Config sees it."""
+    local = getattr(cfgs, "local", None)
+    if local is None:
+        return []
+    out = []
+    for path, key in local.unused():
+        out.append((key, f"warning: {path} changes no record (none has the key or type)"))
+    for key, origin in cfgs.record_origins.items():
+        if not origin.get("local"):
+            continue
+        try:
+            problems = find(cfgs, key).validate(key, effective(cfgs, key))
+        except (OSError, ConfigError) as e:
+            problems = [str(e)]
+        for p in problems:
+            if p.startswith("warning:"):
+                out.append((key, f"warning: with local overrides: {p[len('warning:'):].strip()}"))
+            else:
+                out.append((key, f"with local overrides: {p}"))
     return out
 
 

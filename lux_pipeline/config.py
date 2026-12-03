@@ -1,3 +1,5 @@
+import copy
+import json
 import os
 import re
 import logging
@@ -303,6 +305,8 @@ ENV_SETTINGS = {
     # ... and the key file of a Google service account to read it as, instead
     # of the OAuth token (process/sheets.py GoogleSheetImport)
     "LUX_GOOGLE_SERVICE_ACCOUNT": "google_service_account",
+    # this machine's changes to the configuration's records (LocalOverrides)
+    "LUX_LOCAL_CONFIG": "local_config_dir",
 }
 # ... and the Postgres connection, over the cache defaults (every Postgres
 # cache and map reads them unless its own record says otherwise)
@@ -336,6 +340,154 @@ def env_values(names, environ=None):
                 raise ValueError(f"{var}={value!r}: a whole number is wanted")
         out[key] = value
     return out
+
+
+# --- local overrides ---------------------------------------------------------------
+
+# a local override file named "@<type>.json" changes every record of that type
+TYPE_PATCH_PREFIX = "@"
+
+
+def merge_patch(target, patch):
+    """`target` with the JSON merge patch `patch` applied (RFC 7386): an
+    object's keys are merged one by one, ``null`` removes a key, anything
+    else replaces the value; a patch that is not an object replaces the
+    whole value (``null``: none). `target` is not changed."""
+    if not isinstance(patch, dict):
+        return copy.deepcopy(patch)
+    out = dict(target) if isinstance(target, dict) else {}
+    for k, v in patch.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = merge_patch(out.get(k), v)
+    return out
+
+
+def patch_between(old, new):
+    """The merge patch that makes `old` into `new` (``{}``: none needed;
+    ``None`` when `new` is None: the record removed)."""
+    if new is None:
+        return None
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return copy.deepcopy(new)
+    out = {}
+    for k in old:
+        if k not in new:
+            out[k] = None
+    for k, v in new.items():
+        if k not in old:
+            out[k] = copy.deepcopy(v)
+        elif old[k] != v:
+            if isinstance(old[k], dict) and isinstance(v, dict):
+                out[k] = patch_between(old[k], v)
+            else:
+                out[k] = copy.deepcopy(v)
+    return out
+
+
+class LocalOverrides:
+    """This machine's changes to the configuration, kept out of it: the
+    directory ``LUX_LOCAL_CONFIG`` names (``lux initialize`` makes
+    ``<installation>/local``). Each ``<key>.json`` in it is a JSON merge
+    patch (RFC 7386, `merge_patch`) over the record with that key, in
+    whichever store it is: ``system.json`` holding ``{"max_distance": 2}``
+    changes only that key, ``null`` removes a key, and a file that is just
+    ``null`` removes the record. ``@<type>.json`` patches every record of
+    that type (``@external.json``: every external source), before a
+    record's own patch. The configuration's files, a git checkout, are
+    never written, so a ``git pull`` never meets a machine's edits, and a
+    record keeps every upstream change the patch does not touch.
+
+    The .env's machine settings still win over a patch of the system
+    record. Read once, when `Config` is built; a file that is not JSON, or
+    is not an object (or ``null``), stops it, naming the file."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.patches = {}         # record key -> (path, patch)
+        self.type_patches = {}    # record type -> (path, patch)
+        self.applied = set()      # the record keys and types a patch was applied to
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    patch = json.load(fh)
+            except ValueError as e:
+                raise ValueError(f"local override {path} is not JSON: {e}") from None
+            key = name[:-len(".json")]
+            if key.startswith(TYPE_PATCH_PREFIX):
+                if not isinstance(patch, dict):
+                    raise ValueError(f"local override {path} should be an object (a merge patch "
+                                     f"for every {key[1:]} record)")
+                self.type_patches[key[1:]] = (path, patch)
+            else:
+                if patch is not None and not isinstance(patch, dict):
+                    raise ValueError(f"local override {path} should be an object (a merge patch) "
+                                     f"or null (no such record here)")
+                self.patches[key] = (path, patch)
+
+    def path(self, key):
+        return os.path.join(self.directory, f"{key}.json")
+
+    def get(self, key):
+        """The patch for `key` (``@<type>`` for a type's), ``{}`` when
+        there is none: a copy, to change and `write`."""
+        if key.startswith(TYPE_PATCH_PREFIX):
+            found = self.type_patches.get(key[len(TYPE_PATCH_PREFIX):])
+        else:
+            found = self.patches.get(key)
+        return copy.deepcopy(found[1]) if found else {}
+
+    def apply(self, key, rec, patches=None):
+        """``(record, paths)``: `rec` with the patches for its type and its
+        key applied (None: removed here), and the files that changed it.
+        `patches` (``{key or @type: patch}``) stands in for what the files
+        say, to see a change before it is written."""
+        patches = patches or {}
+        paths = []
+        typ = rec.get("type") if isinstance(rec, dict) else None
+        tkey = TYPE_PATCH_PREFIX + str(typ)
+        if tkey in patches or typ in self.type_patches:
+            patch = patches[tkey] if tkey in patches else self.type_patches[typ][1]
+            rec = merge_patch(rec, patch)
+            paths.append(self.path(tkey))
+            self.applied.add(tkey)
+        if key in patches or key in self.patches:
+            patch = patches[key] if key in patches else self.patches[key][1]
+            rec = merge_patch(rec, patch)
+            paths.append(self.path(key))
+            self.applied.add(key)
+        return rec, paths
+
+    def unused(self):
+        """The files that patched nothing: ``[(path, key or @type)]``."""
+        out = [(p, k) for k, (p, _) in self.patches.items() if k not in self.applied]
+        out += [(p, TYPE_PATCH_PREFIX + t) for t, (p, _) in self.type_patches.items()
+                if TYPE_PATCH_PREFIX + t not in self.applied]
+        return sorted(out)
+
+    def write(self, key, patch):
+        """Write `key`'s patch (normalized JSON; ``{}`` deletes the file,
+        nothing left to change); returns the path."""
+        path = self.path(key)
+        if patch == {}:
+            if os.path.exists(path):
+                os.remove(path)
+            self.patches.pop(key, None)
+            self.type_patches.pop(key[len(TYPE_PATCH_PREFIX):], None)
+            return path
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(patch, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+        if key.startswith(TYPE_PATCH_PREFIX):
+            self.type_patches[key[len(TYPE_PATCH_PREFIX):]] = (path, patch)
+        else:
+            self.patches[key] = (path, patch)
+        return path
 
 
 PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache", "lux_pipeline.storage.cache.filesystem.FsCache")
@@ -381,6 +533,10 @@ class Config(object):
         self.record_origins = {}
         # "system" or "base": the record the machine settings came from
         self.base_record_key = None
+        # this machine's changes to the records (LUX_LOCAL_CONFIG), and the
+        # records they removed ({key: [patch files]})
+        self.local = None
+        self.local_removed = {}
         # {key: variable} of the settings the environment gave (ENV_SETTINGS,
         # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
         self.settings_from_env = {}
@@ -436,7 +592,14 @@ class Config(object):
         for key, value in env_values(ENV_SETTINGS).items():
             setattr(self, key, value)
             self.settings_from_env[key] = by_key[key]
-        self.process_base(base["data"])
+        base_data = base["data"]
+        self.local = self.read_local_overrides(base_data)
+        if self.local is not None:
+            base_data, _ = self.local.apply(self.base_record_key, base_data)
+            if not isinstance(base_data, dict):
+                raise ValueError(f"local override {self.local.path(self.base_record_key)} removes "
+                                 f"the {self.base_record_key} record")
+        self.process_base(base_data)
         missing = [k for k in REQUIRED_SETTINGS if not getattr(self, k, None)]
         if missing:
             raise ValueError(
@@ -528,10 +691,38 @@ class Config(object):
             by_key = {key: var for var, key in ENV_POSTGRES.items()}
             self.settings_from_env.update({f"cache.{k}": by_key[k] for k in pg})
 
+    def read_local_overrides(self, base_data):
+        """The `LocalOverrides` of ``LUX_LOCAL_CONFIG`` (relative to
+        ``base_dir``), or None when it is not set. One that is set but is
+        not a directory is an error."""
+        directory = getattr(self, "local_config_dir", None)
+        if not directory:
+            return None
+        if not os.path.isabs(directory):
+            top = getattr(self, "base_dir", None) or base_data.get("base_dir") or ""
+            directory = os.path.join(top, directory)
+        directory = os.path.abspath(directory)
+        if not os.path.isdir(directory):
+            raise ValueError(f"LUX_LOCAL_CONFIG names {directory}, which is not a directory "
+                             f"(lux initialize makes it)")
+        self.local_config_dir = directory
+        return LocalOverrides(directory)
+
     def handle_config_record(self, k, rec, origin=None):
         """File one configuration record where the rest of the code looks
         for it, by its `type`. Sub-config stores (item 35) reuse this.
-        `origin` (``{"store", "path"}``) is kept in `record_origins`."""
+        `origin` (``{"store", "path"}``) is kept in `record_origins`, with
+        ``local``, the local override files that changed it
+        (`LocalOverrides`); one they remove is not filed."""
+        local = getattr(self, "local", None)
+        if local is not None and type(rec) is dict:
+            rec, applied = local.apply(k, rec)
+            if rec is None:
+                self.local_removed[k] = applied
+                self.record_origins.pop(k, None)
+                return
+            if applied and origin is not None:
+                origin = {**origin, "local": applied}
         if type(rec) is not dict:
             raise ValueError(f"Config record {k} is a {type(rec).__name__}, not a dict")
         if "type" not in rec:

@@ -62,6 +62,20 @@ def init(rest, home=False):
     return initialize.CommandHandler(None).process(Namespace(command="initialize"), rest)
 
 
+def local_override(root, key):
+    """The local override `lux initialize` wrote for record `key` (its
+    checkout's records are never written), or None when there is none."""
+    path = root / "local" / f"{key}.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def wired_to_subs(root, bp, name="sources"):
+    """The checkout's store record is as it was, and its local override
+    points it at ../subs."""
+    return (json.load(open(bp / "config_cache" / f"{name}.json"))["base_dir"] != "../subs"
+            and local_override(root, name) == {"base_dir": "../subs"})
+
+
 def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     root = tmp_path / "inst"
     bp = init([str(root)])
@@ -206,7 +220,7 @@ def test_existing_database_is_adopted_and_no_create_db_never_asks(tmp_path, monk
     assert "database:" not in capsys.readouterr().out
 
 
-def test_create_db_in_a_checkout_edits_the_sub_store_map_record(tmp_path, monkeypatch, capsys, db_setup):
+def test_create_db_in_a_checkout_switches_the_idmap_in_a_local_override(tmp_path, monkeypatch, capsys, db_setup):
     src = fake_checkout(tmp_path / "checkout")
     cc = src / "system" / "config_cache"
     json.dump({"name": "cache", "type": "default", "host": "", "port": 5432, "user": "", "password": "", "dbname": ""},
@@ -223,7 +237,10 @@ def test_create_db_in_a_checkout_edits_the_sub_store_map_record(tmp_path, monkey
     assert json.load(open(bp / "config_cache" / "default_cache.json"))["dbname"] == ""
     assert "LUX_PG_DBNAME=lux" in (root / ".env").read_text().splitlines()
     installed_map = root / "pipeline-configs" / "subs" / "maps_cache" / "map_idmap.json"
-    assert json.load(open(installed_map))["storeClass"] == "storage.idmap.postgres.IdMap"
+    # the checkout's record stays as git has it; the switch is this machine's
+    assert json.load(open(installed_map))["storeClass"] == "storage.idmap.redis.IdMap"
+    assert local_override(root, "map_idmap") == {"storeClass": "storage.idmap.postgres.IdMap"}
+    assert Config(basepath=str(bp)).map_stores["idmap"]["storeClass"] == "storage.idmap.postgres.IdMap"
     assert json.load(open(mc / "map_idmap.json"))["storeClass"].endswith("redis.IdMap")   # the source untouched
     assert (root / "files" / "idmap_update_token.txt").exists()
 
@@ -310,7 +327,8 @@ def test_redis_question_at_a_tty(tmp_path, monkeypatch, capsys):
 def test_moving_maps_in_a_checkout(tmp_path, capsys):
     """The build machine's maps: a Redis idmap and reference map move to
     their Postgres stores, record_refs (a MultiMap) is removed, and the
-    edits are in the installed copy, never the source."""
+    edits are local overrides: neither the installed checkout nor the
+    source is written."""
     src = fake_checkout(tmp_path / "checkout")
     cc = src / "system" / "config_cache"
     json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/subs",
@@ -327,11 +345,26 @@ def test_moving_maps_in_a_checkout(tmp_path, capsys):
     init([str(root), "--configs", str(src), "--no-redis"])
     out = capsys.readouterr().out
     installed = root / "pipeline-configs" / "subs" / "maps_cache"
-    assert json.load(open(installed / "map_networkmap.json"))["storeClass"] == "storage.idmap.postgres.NetworkOperationMap"
-    assert json.load(open(installed / "map_allrefs.json")) == {
-        "type": "map", "name": "all_refs", "storeClass": "storage.idmap.postgres.ReferenceMap"}
-    assert not (installed / "map_recrefs.json").exists()
+    assert sorted(p.name for p in installed.iterdir()) == sorted(records)      # the checkout unwritten
+    assert all(json.load(open(installed / fn)) == {"type": "map", **rec} for fn, rec in records.items())
+    assert local_override(root, "map_networkmap") == {
+        "storeClass": "storage.idmap.postgres.NetworkOperationMap", "db": None}
+    assert local_override(root, "map_allrefs") == {
+        "storeClass": "storage.idmap.postgres.ReferenceMap", "host": None, "port": None}
+    assert (root / "local" / "map_recrefs.json").read_text() == "null\n"
+    # as lux reads them here
+    cfgs = Config(basepath=str(root / "pipeline-configs" / "system"))
+    assert cfgs.map_stores["all_refs"] == {"type": "map", "name": "all_refs",
+                                           "storeClass": "storage.idmap.postgres.ReferenceMap"}
+    assert cfgs.map_stores["networkmap"]["storeClass"] == "storage.idmap.postgres.NetworkOperationMap"
+    assert "record_refs" not in cfgs.map_stores
     assert "odd: left in Redis (RedisDictValue has no Postgres store)" in out
+    # a rerun moves nothing twice: only the map with no Postgres store is left
+    capsys.readouterr()
+    init([str(root), "--no-redis"])
+    out = capsys.readouterr().out
+    assert "networkmap:" not in out and "all_refs:" not in out and "record_refs:" not in out
+    assert "odd: left in Redis" in out
     assert sorted(p.name for p in mc.iterdir()) == sorted(records)            # the source untouched
     assert json.load(open(mc / "map_networkmap.json"))["storeClass"].endswith("redis.NetworkOperationMap")
 
@@ -493,9 +526,8 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     # the machine's settings are its .env's; the checkout's system record is not edited
     system = json.load(open(bp / "config_cache" / "system.json"))
     assert "base_dir" not in system
-    store = json.load(open(bp / "config_cache" / "sources.json"))
-    assert store["base_dir"] == "../subs"
-    assert (root / "input").is_dir() and (root / "logs" / "flags").is_dir()
+    assert wired_to_subs(root, bp)
+    assert (root / "input").is_dir() and (root / "logs" / "flags").is_dir() and (root / "local").is_dir()
     assert (root / "output" / "nt").is_dir() and (root / "backups").is_dir()
     assert (root / ".env").read_text() == "".join(
         f"{line}\n" for line in [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}",
@@ -521,7 +553,7 @@ def test_a_checkout_in_the_old_layout_installs_and_its_configs_dir_too(tmp_path)
     root = tmp_path / "old"
     bp = init([str(root), "--configs", str(src)])
     assert bp == root / "pipeline-configs" / "configs" / "system"
-    assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
+    assert wired_to_subs(root, bp)
     assert "aat" in Config(basepath=str(bp)).external
     assert init([str(root)]) == bp
     bp = init([str(tmp_path / "a"), "--configs", str(src / "configs")])
@@ -566,7 +598,7 @@ def test_configs_rejects_other_dirs(tmp_path):
     fake_checkout(root / "pipeline-configs")
     bp = init([str(root), "--configs", str(root / "pipeline-configs")])
     assert bp == root / "pipeline-configs" / "system"
-    assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
+    assert wired_to_subs(root, bp)
 
 
 def test_clone_runs_git_and_wires_the_result(tmp_path, monkeypatch):
@@ -582,7 +614,7 @@ def test_clone_runs_git_and_wires_the_result(tmp_path, monkeypatch):
     bp = init([str(root), "--clone"])
     assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
     assert bp == root / "pipeline-configs" / "system"
-    assert json.load(open(bp / "config_cache" / "sources.json"))["base_dir"] == "../subs"
+    assert wired_to_subs(root, bp)
     # a rerun does not clone again
     assert init([str(root), "--clone"]) == bp
     assert len(calls) == 1
@@ -626,7 +658,7 @@ def test_a_checkout_that_still_names_directories_keeps_them(tmp_path, capsys):
     bp = init([str(root), "--configs", str(src)])
     env = (root / ".env").read_text().splitlines()
     assert env == [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}", "LUX_NT_DIR=output/nt",
-                   "LUX_BACKUP_DIR=backups"]
+                   "LUX_BACKUP_DIR=backups", "LUX_LOCAL_CONFIG=local"]
     assert Config(basepath=str(bp)).data_dir == str(root / "files")
 
 

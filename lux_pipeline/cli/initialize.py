@@ -12,6 +12,15 @@ failure (Postgres not up yet, no network for the schemas, a wrong
 setting) and carries on from where it got to; nothing already in place
 is overwritten, and your edits to the installed records are kept.
 
+A pipeline-configs checkout is never written: ``git pull`` must find it
+as git left it. What this machine changes in its records (each sub-config
+store's ``base_dir``, the maps moved off Redis, the idmap switched to
+Postgres) goes in the local override directory, ``<dir>/local``
+(``LUX_LOCAL_CONFIG`` in the .env), as merge patches over the records
+(`config.LocalOverrides`, `change_record`). The samples' copy in
+``<dir>/config_cache`` is the installation's own and is edited in place,
+in the stores' normalized JSON (`write_json`).
+
 A directory with no configuration yet gets the live one: pipeline-configs
 is cloned into ``<dir>/pipeline-configs/`` (git must be installed and
 github.com reachable; ``--samples`` installs the shipped samples instead,
@@ -25,7 +34,7 @@ to ``<dir>``, and the installation's ``.env`` (below) points
 pipeline-configs checkout, it is copied (less ``.git``) or cloned to
 ``<dir>/pipeline-configs/`` the first time and reused after, each
 sub-config store's relative ``base_dir`` becomes ``../subs`` (what item 35
-resolves against the configuration directory), and the ``.env`` points at
+resolves against the configuration directory; a local override), and the ``.env`` points at
 ``<dir>/pipeline-configs/system`` (``.../configs/system`` for a checkout
 from before 2026-12-02, which had a ``configs/`` level: `configs_dir`;
 after a ``git pull`` past that change, a rerun points the ``.env`` at the new
@@ -92,7 +101,7 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config
+from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, patch_between
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 
 from . import _services
@@ -105,7 +114,7 @@ SAMPLES = Path(__file__).resolve().parent.parent.parent / "docs" / "sample_confi
 PIPELINE_CONFIGS_URL = "https://github.com/project-lux/pipeline-configs.git"
 POSTGRES_IDMAP = "storage.idmap.postgres.IdMap"
 DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "backup_dir", "indexes_dir", "log_dir",
-            "temp_dir")
+            "temp_dir", "local_config_dir")
 # The directories a pipeline-configs installation gets in its .env, under
 # LUX_BASE_DIR (the layout its system.json named before the machine
 # settings moved to the .env); one its system record sets is left to it
@@ -118,6 +127,8 @@ ENV_LAYOUT = {
     "LUX_LOG_DIR": "logs",
     "LUX_TEMP_DIR": "temp",
     "LUX_BACKUP_DIR": "backups",
+    # this machine's changes to the checkout's records (config.LocalOverrides)
+    "LUX_LOCAL_CONFIG": "local",
 }
 MACHINE_VARS = {**ENV_SETTINGS, **ENV_POSTGRES}
 
@@ -140,9 +151,26 @@ def read_json(path):
 
 
 def write_json(path, data):
-    with open(path, "w") as fh:
-        json.dump(data, fh, indent=4, ensure_ascii=False)
-        fh.write("\n")
+    """`data` to `path` as the configuration stores write records
+    (normalized: 2-space indent, non-ASCII as it is), so a diff shows
+    only what changed."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def change_record(fn, rec, local=None):
+    """Make the record in file `fn` into `rec` (None: remove it). With
+    `local` (a checkout's `LocalOverrides`) the file is never written: the
+    change is the record's local override, a merge patch over the file
+    that keeps any change already there; else the file itself is written
+    (or removed). Returns the path written."""
+    if local is None:
+        if rec is None:
+            fn.unlink()
+        else:
+            write_json(fn, rec)
+        return fn
+    return Path(local.write(fn.stem, patch_between(read_json(fn), rec)))
 
 
 def find_base_record(config_cache):
@@ -323,10 +351,11 @@ def dotenv_basepath(env_file):
     return ""
 
 
-def record_file(cfgs, predicate):
+def record_file(cfgs, predicate, local=None):
     """The file of the first configuration record `predicate` accepts,
     in the main directory or any sub-config store; ``(path, record)`` or
-    ``(None, None)``."""
+    ``(None, None)``. With `local` (`LocalOverrides`) the record is as
+    the local overrides make it, and one they remove is not found."""
     dirs = [Path(cfgs.config_dir) / "config_cache"]
     for store in cfgs.subconfig_stores.values():
         dc = store.get("datacache")
@@ -338,6 +367,8 @@ def record_file(cfgs, predicate):
                 rec = read_json(fn)
             except ValueError:
                 continue
+            if local is not None and isinstance(rec, dict):
+                rec = local.apply(fn.stem, rec)[0]
             if isinstance(rec, dict) and predicate(rec):
                 return fn, rec
     return None, None
@@ -382,16 +413,19 @@ REDIS_UNREAD = ("MultiMap", "TransitiveMultiMap")
 REDIS_KEYS = ("host", "port", "db")
 
 
-def move_maps_to_postgres(cfgs, out=print):
+def move_maps_to_postgres(cfgs, out=print, local=None):
     """Rewrite every map record kept in Redis to use Postgres: the store
     class swapped for the Postgres one and Redis's host / port / db
     dropped (the Postgres maps use the cache defaults' database); a map
-    whose Redis store nothing reads is removed. Returns the names left in
+    whose Redis store nothing reads is removed. With `local` (a
+    checkout's `LocalOverrides`) each change is a local override and the
+    checkout is not written (`change_record`). Returns the names left in
     Redis (a store with no Postgres equivalent)."""
     default = (cfgs.defaults.get("map") or {}).get("storeClass") or ""
     left = []
     for name in redis_maps(cfgs):
-        fn, rec = record_file(cfgs, lambda r, n=name: r.get("type") == "map" and r.get("name") == n)
+        fn, rec = record_file(cfgs, lambda r, n=name: r.get("type") == "map" and r.get("name") == n,
+                              local)
         if fn is None:
             left.append(name)
             out(f"  {name}: no record file found to change")
@@ -401,11 +435,13 @@ def move_maps_to_postgres(cfgs, out=print):
             rec["storeClass"] = REDIS_TO_POSTGRES[cls]
             for k in REDIS_KEYS:
                 rec.pop(k, None)
-            write_json(fn, rec)
-            out(f"  {name}: {fn.name} -> {rec['storeClass']}")
+            written = change_record(fn, rec, local)
+            out(f"  {name}: {fn.name} -> {rec['storeClass']}"
+                + (f" (local override {written})" if local is not None else ""))
         elif cls in REDIS_UNREAD:
-            fn.unlink()
-            out(f"  {name}: removed {fn.name} (a Redis {cls}, which nothing in the pipeline reads)")
+            written = change_record(fn, None, local)
+            out(f"  {name}: removed {fn.name} (a Redis {cls}, which nothing in the pipeline reads)"
+                + (f" (local override {written})" if local is not None else ""))
         else:
             left.append(name)
             out(f"  {name}: left in Redis ({cls} has no Postgres store)")
@@ -467,7 +503,7 @@ def ask(question, assume=None):
 DEFAULT_DBNAME = "lux"
 
 
-def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=None):
+def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=None, local=None):
     """Create (or adopt) Postgres database `name` for this installation and
     configure an empty idmap in it, asking first; every part is skipped
     when already done, so a rerun only completes and verifies. With no
@@ -475,7 +511,8 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
     or the database already configured); a script gets ``lux``. With
     `env_file` (a pipeline-configs installation) the database is named in
     that .env (``LUX_PG_DBNAME``, ``LUX_PG_USER``), not in the cache
-    defaults record."""
+    defaults record, and with `local` (its `LocalOverrides`) the idmap
+    record's switch is a local override (`change_record`)."""
     pg = _services.postgres_settings(cfgs.defaults.get("cache") or {})
     configured_db = (cfgs.defaults.get("cache") or {}).get("dbname")
 
@@ -487,7 +524,8 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
         base = cfgs.record_origins.get(cfgs.base_record_key or "", {}).get("path") or "the base record"
         raise ValueError(f'{base} has no idmap_name; add "idmap_name": "idmap" (the name of the '
                          f"idmap's map record) and rerun")
-    map_fn, map_rec = record_file(cfgs, lambda r: r.get("type") == "map" and r.get("name") == idmap_name)
+    map_fn, map_rec = record_file(cfgs, lambda r: r.get("type") == "map" and r.get("name") == idmap_name,
+                                  local)
     token_fn = Path(cfgs.data_dir) / "idmap_update_token.txt"
     if cache_fn is None:
         raise ValueError("no cache defaults record (caches.json or default_cache.json) to point at the database")
@@ -548,8 +586,9 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
         out(f"  cache defaults: {cache_fn.name} -> dbname {name}")
     if map_rec.get("storeClass") != POSTGRES_IDMAP:
         map_rec["storeClass"] = POSTGRES_IDMAP
-        write_json(map_fn, map_rec)
-        out(f"  idmap: {map_fn.name} -> {POSTGRES_IDMAP}")
+        written = change_record(map_fn, map_rec, local)
+        out(f"  idmap: {map_fn.name} -> {POSTGRES_IDMAP}"
+            + (f" (local override {written})" if local is not None else ""))
     if not token_fn.exists():
         token_fn.parent.mkdir(parents=True, exist_ok=True)
         token_fn.write_text(f"__{date.today().strftime('%Y%m%d')}__\n")
@@ -711,26 +750,35 @@ class CommandHandler(BaseHandler):
 
     def wire_checkout(self, root, configs, out=print):
         """Point the checkout's sub-config stores at it: each relative
-        base_dir made relative to the system directory. Only what differs
-        is written. The installation's directories are its .env's
-        (`ensure_machine_settings`), never the checkout's: the checkout
-        stays as git has it."""
+        base_dir made relative to the system directory. The changes are
+        written later, as local overrides (`write_wiring`), once the
+        local override directory is known: the checkout itself stays as
+        git has it, and so do the installation's directories, which are
+        its .env's (`ensure_machine_settings`)."""
         self.checkout = True
         system_dir = configs / "system"
         cc = system_dir / "config_cache"
         path, base = find_base_record(cc)
-        changed = []
+        self.wiring = []
         for fn in sorted(cc.glob("*.json")):
             rec = read_json(fn)
             if rec.get("type") != "config":
                 continue
             bd = rec.get("base_dir")
             if bd and not os.path.isabs(bd) and bd != "../subs" and (configs / "subs").is_dir():
-                rec["base_dir"] = "../subs"
-                write_json(fn, rec)
-                changed.append(f"{fn.name} base_dir -> ../subs")
-        out("  wiring: " + ("; ".join(changed) if changed else "already pointed at this installation"))
+                self.wiring.append((fn, {**rec, "base_dir": "../subs"}))
+        if not self.wiring:
+            out("  wiring: already pointed at this installation")
         return system_dir, base
+
+    def write_wiring(self, local, out=print):
+        """`wire_checkout`'s changes as local overrides (`change_record`)."""
+        changed = []
+        for fn, rec in getattr(self, "wiring", []):
+            change_record(fn, rec, local)
+            changed.append(f"{fn.name} base_dir -> ../subs")
+        if changed:
+            out("  wiring: " + "; ".join(changed) + f" (local overrides in {local.directory})")
 
     # --- the steps -----------------------------------------------------------------
 
@@ -841,7 +889,7 @@ class CommandHandler(BaseHandler):
         use_env_file(env)
         return machine_settings(base, env)
 
-    def ensure_redis(self, cfgs, args, out=print):
+    def ensure_redis(self, cfgs, args, out=print, local=None):
         """Probe the Redis the map records name and settle whether they stay
         there (``--redis``), move to Postgres (``--no-redis``), or, with no
         flag, whatever the person at the keyboard says; with no one there
@@ -860,7 +908,7 @@ class CommandHandler(BaseHandler):
         keep = redis_choice(args, names, reachable)
         if keep is False:
             out("  maps: moving the maps kept in Redis to Postgres")
-            move_maps_to_postgres(cfgs, out)
+            move_maps_to_postgres(cfgs, out, local)
             return True
         if not reachable:
             out(f"  redis: the maps {', '.join(names)} need it; start it, "
@@ -876,6 +924,7 @@ class CommandHandler(BaseHandler):
         root.mkdir(parents=True, exist_ok=True)
         print(f"Installation at {root}")
         self.checkout = False
+        self.wiring = []
         basepath, base = self.ensure_configuration(root, args)
         env = self.choose_env_file(root, args)
         self.ensure_dotenv(env, basepath)
@@ -884,6 +933,13 @@ class CommandHandler(BaseHandler):
         print(f"  directories: {len(created)} created, {len(existing)} existing"
               + (" (" + ", ".join(str(p.relative_to(root)) if str(p).startswith(str(root)) else str(p)
                                   for p in created) + ")" if created else ""))
+        local_dir = base.get("local_config_dir") if self.checkout else None
+        if self.checkout and not local_dir:
+            raise ValueError(f"{shown(env)} sets no LUX_LOCAL_CONFIG: the checkout's records are "
+                             f"never written, so this machine's changes need it")
+        if local_dir:
+            local_dir = Path(local_dir) if os.path.isabs(local_dir) else Path(base.get("base_dir") or root) / local_dir
+            self.write_wiring(LocalOverrides(str(local_dir)))
         data_dir = base.get("data_dir")
         if data_dir and not getattr(args, "no_schemas", False):
             data_dir = Path(data_dir) if os.path.isabs(data_dir) else Path(base.get("base_dir") or root) / data_dir
@@ -900,7 +956,7 @@ class CommandHandler(BaseHandler):
         else:
             print(f"  postgres: NOT REACHABLE: {detail}")
             problems.append("postgres")
-        if self.ensure_redis(cfgs, args):
+        if self.ensure_redis(cfgs, args, local=cfgs.local if self.checkout else None):
             # records were rewritten
             cfgs = Config(basepath=str(basepath))
         elif self.redis_problem:
@@ -909,7 +965,8 @@ class CommandHandler(BaseHandler):
             assume = True if getattr(args, "create_db", False) else None
             try:
                 setup_database(basepath, cfgs, args.dbname, assume,
-                               env_file=env if self.checkout else None)
+                               env_file=env if self.checkout else None,
+                               local=cfgs.local if self.checkout else None)
             except Exception as e:
                 print(f"  database: FAILED: {type(e).__name__}: {e}")
                 problems.append("the database")
