@@ -15,11 +15,13 @@ pairs, sorted and without duplicates, to
 ``<temp_dir>/differents/<source>-w<n>.csv`` (written as ``.tmp`` and
 renamed, so a part that exists is complete). The driver then merges the
 parts in order into ``<out_dir>/<source>.csv`` (default
-``<data_dir>/differentFrom``, where ``load-csv-map2.py --all`` looks),
+``<data_dir>/differentFrom``, where the ``PairFile`` artifact copies it from),
 again through a ``.tmp`` and a rename, so a failed run leaves the previous
 file in place. With ``--my-worker`` only the part is written; ``--merge-only``
-merges the parts once every slice is done. ``load`` then adds each CSV to
-the merged source's indexLoader (``diffs``), which adds and never clears.
+merges the parts once every slice is done. ``load`` then makes the
+artifacts that copy each CSV (a `lux_pipeline.artifacts.pairs.PairFile`
+record listing it, ``wikidata_differents``) and the stores they are members
+of (``pairs``): the pipeline reads the store, not the CSV.
 """
 
 import heapq
@@ -89,8 +91,14 @@ class DifferentsManager(TaskManager):
                              f"process_equivs{extra}")
         if self.skipped:
             logger.info(f"no different-from assertions in: {', '.join(self.skipped)}")
-        if self.load and self.configs.results.get("merged", {}).get("indexLoader") is None:
-            raise RuntimeError("the merged source has no indexLoader to load the CSVs into")
+        if self.load:
+            from lux_pipeline.artifacts.pairs import copying_artifacts
+            missing = [self.csv_path(name) for _, name in self.sources
+                       if not copying_artifacts(self.configs, self.csv_path(name))]
+            if missing:
+                raise ValueError(f"--load makes the artifacts that copy {', '.join(missing)}, and "
+                                 f"no artifact record does (a PairFile record listing it: "
+                                 f"docs/artifacts.md, Pairs)")
 
     # ----------------------------------------------------------- paths
 
@@ -158,17 +166,21 @@ class DifferentsManager(TaskManager):
             logger.info(f"{name}: {n:,} different-from pairs written to {dest}")
 
     def load_csvs(self):
-        loader = self.configs.results["merged"]["indexLoader"]
+        """Make the artifacts that copy each CSV, then their stores."""
+        from lux_pipeline.artifacts.pairs import copying_artifacts
+        cache = self.configs.artifacts_cache
+        names = []
         for _, name in self.sources:
-            path = self.csv_path(name)
-            logger.info(f"loading {path} into the merged differents index")
-            loader.load(path, "diffs")
-            self.loaded.append(path)
+            names += copying_artifacts(self.configs, self.csv_path(name))
+        for name in cache.make_order(list(dict.fromkeys(names))):
+            cache.make(name)
+            self.loaded.append(name)
 
     def summary(self):
         """``{source: {"records": n, "with": n, "pairs": n}}`` from the
         workers (``pairs`` before duplicates across workers are dropped),
-        plus ``written`` / ``loaded`` from the driver."""
+        plus ``written`` (``{source: (path, pairs)}``) and ``loaded`` (the
+        artifacts made with ``load``) from the driver."""
         per = {}
         for r in self.results or []:
             if not isinstance(r, dict):

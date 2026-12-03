@@ -398,8 +398,8 @@ The readers changed:
 | File | Reader |
 |---|---|
 | `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`process/utils/judgments.judgment_store`) |
-| `xpath_fixes.json` | `process/base/mapper.py` |
-| `sameAs/google.csv`, `differentFrom/google.csv`, `differentFrom/wikidata.csv` | `GlobalIndexLoader` (`sources/lux/final/index_loader.py`) and `SheetImport.load`: read the artifacts' files as well as the CSVs still in `data_dir/sameAs|differentFrom` |
+| `xpath_fixes.json` | read by no pipeline code since item 7: a member of `record_fixes`, which every mapper reads |
+| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`process/utils/pairs.pairs_store`). Nothing loads a CSV into an index any more |
 
 ## `lux artifact`
 
@@ -734,6 +734,55 @@ connect them, which is what a bad link almost always means.
 `lcsh/external_links.nt` is not a member. It is LC's own supplement,
 which the LC loader merges into the records, and the LC mapper chooses
 among its close matches. It is a download key on the LC sources.
+
+As built (item 9, 2026-12-03):
+
+* **The store.** `artifacts/stores.py` `Pairs` writes `pairs.lmdb` (under
+  `<indexes_dir>/artifacts`, like every LMDB artifact) with three
+  databases: `equivs` and `diffs`, each canonical URI to its partners
+  (both ways, in the order first given), and `origins`, `pair_key`
+  (`<which>\t<a>\t<b>`, the URIs in order) to where the pair came from
+  (`[{"artifact", "row" | "line" | "file"…}]`). `PairsStore` reads it;
+  `rows` in the manifest is the number of distinct pairs.
+* **Checked when compiled.** A pair that is not two http(s) URIs, has a
+  LUX URI (`internal_uri`; the old loader raised and loaded nothing), or a
+  URI the configuration cannot make canonical is left out, logged (the
+  first 20 one by one) and listed in `left_out` (the manifest keeps the
+  first 100 and `left_out_count`), a warning until it is made without any;
+  only a store with no good pair is not made. A pair whose two URIs are
+  the same record once canonical is counted (`itself`). A pair both same
+  and different is a warning; both are kept and different-from wins.
+* **Members.** The sheet (`SheetArtifact.pairs`: its two CSVs now keep
+  each pair's sheet row as a third column, the origin `{"row"}`), and
+  `artifacts/pairs.py` `PairFile`, the stopgap for a file made outside
+  the pipeline until it has a generator of its own: `relation`
+  (`sameAs` / `differentFrom`), `files` (copied from `<data_dir>/<file>`,
+  or where `from` says: `{file: path}`), `note` (where it came from, into
+  the manifest's `from` with each file's path and md5), `maxAgeDays:
+  null`. A first line that is not two URIs is a header (`s,o`); cells
+  after the second are ignored (`matches-llm.csv`'s labels).
+* **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
+  `Mapper.trash_different_from` through it, and identify's
+  `load_diff_pairs` read the store (`process/utils/pairs.pairs_store`,
+  once per process; its path resolved again once a minute,
+  `stores.store_path`, since `Config.artifact_path` reads the manifest).
+  With no `pairs` record they read the merged source's old
+  `global_equivs` / `global_diffs` indexes as they are, with a catch-up
+  warning; nothing writes them any more.
+* **Removed:** `GlobalIndexLoader`, `SheetImport.load`, `pair_files`,
+  `csv_files`, `sheet_file`, `lux sheets --load-only / --fetch-only /
+  --clear`, and the root `load-csv-map2.py`. `lux sheets` makes the sheet
+  and then its stores (`record_fixes`, `pairs`). `lux build-differents
+  --load` makes the artifacts that copy its CSV (`copying_artifacts`: a
+  `PairFile` listing it) and their stores, and refuses before any worker
+  when there is none.
+* `records.journey` has `pairs` (the record's URI's and its
+  equivalents', with origins); `lux show` and the web record page list
+  them.
+* pipeline-configs: `pairs` (members `google_sheets`, `yul_wiki_recon`,
+  `llm_matches`, `getty_differents`, `wikidata_differents`), the four
+  `PairFile` records, and the merged source without `indexLoaderClass`
+  and `indexes`. `quick_differents.csv` (3 pairs) goes into the sheet.
 
 ## The first artifacts
 
@@ -1073,11 +1122,10 @@ companion PR.
      so `lux build` refuses), then a build with `--clear`: records mapped
      before keep the old references, and the acquirer returns stored
      records without mapping them again.
-9. **Pairs.** `GlobalIndexLoader` builds `global_equivs` and
-   `global_diffs` from the members' pairs, with each pair's origin; `lux
-   sheets` makes the sheet artifact, then rebuilds the store. This
+9. **Pairs.** The `pairs` store from the members' pairs, with each pair's
+   origin; `lux sheets` makes the sheet artifact, then the store. This
    replaces loading every CSV in the two directories. pipeline-configs:
-   the record and its members.
+   the record and its members. As built: "Pairs" above.
 10. **Rules.** Rule records (`cfgs.rules`, catalogue, `lux config
     check`); `ParentheticalPlace`, with the LCNAF and library mappers'
     code removed and the table as a sheet tab; `PeriodComponents`;
@@ -1104,13 +1152,13 @@ names the family each belongs to ("Applied changes").
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
-| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a pairs member; in `data_dir/sameAs/` since 2026-12-02 (#432). Its origin, a reconciliation run, has no generator yet |
+| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a pairs member (`yul_wiki_recon`, a `PairFile`, item 9); in `data_dir/sameAs/` since 2026-12-02 (#432). Its origin, a reconciliation run, has no generator yet |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`); generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
-| `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member; generator wrapping the run, `maxAgeDays: null`, or kept as data with a recorded origin: Rob |
+| `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | a downloaded artifact, a pairs member (its `closeMatch` lines) |
 | `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
-| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | pairs members. Getty ones: origin unknown; a generator if they turn out to come from Getty's data. `quick_differents.csv` (3 pairs): into the sheet |
+| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | pairs members (`getty_differents`, a `PairFile` of the three, item 9). Getty ones: origin unknown (their `s,o` header looks like a SPARQL result); a generator if they turn out to come from Getty's data. `quick_differents.csv` (3 pairs): into the sheet |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
 | `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |

@@ -6,13 +6,19 @@ from lux_pipeline.process.base.reconciler import LmdbReconciler, TabLmdb, _UNOPE
 logger = logging.getLogger("lux_pipeline")
 
 class GlobalReconciler(LmdbReconciler):
+    """Same-as (``uri``) and different-from (``diffs``) partners of a
+    record's id and equivalents, from the ``pairs`` store
+    (`process.utils.pairs`); with no ``pairs`` record, from the merged
+    source's old ``reconcile_id`` / ``differents`` indexes as they are."""
 
     def __init__(self, config):
         super().__init__(config)
         # the index opens on first use (LazyIndexes); only the configuration
         # is checked here so a fresh instance can be built before the index is
-        if not index_path(config, "reconcile_id"):
-            logger.warning(f"Could not find global equivalents index?")
+        from lux_pipeline.process.utils.pairs import has_store
+        self._has_store = has_store(self.configs)
+        if not self._has_store and not index_path(config, "reconcile_id"):
+            logger.warning(f"No pairs artifact and no global equivalents index: no same-as pairs")
 
         # the differents index opens on first use too: opened here, it was
         # open in every process that built the merged source, and LMDB
@@ -21,8 +27,9 @@ class GlobalReconciler(LmdbReconciler):
         # open it to write
         self._diff_path = index_path(config, "differents", "")
         self._diff_index = _UNOPENED
-        if not self._diff_path:
-            logger.warning(f"No differentDbPath in merged for global differents index?")
+        if not self._has_store and not self._diff_path:
+            logger.warning(f"No pairs artifact and no global differents index: no different-from "
+                           f"pairs")
 
     @property
     def diff_index(self):
@@ -61,6 +68,15 @@ class GlobalReconciler(LmdbReconciler):
 
         # Only have a map of uris, no types
         vals = set([])
+        if ids and getattr(self, "_has_store", False):
+            from lux_pipeline.process.utils.pairs import pairs_store
+            store = pairs_store(self.configs)
+            if store is not None:
+                which = "equivs" if reconcileType == "uri" else "diffs"
+                ids = [i for i in ids if isinstance(i, str) and i]
+                for partners in store.partners(which, ids).values():
+                    vals.update(partners)
+                return vals
         idx = self.id_index if reconcileType == "uri" else self.diff_index
         if ids:
             for eq in ids:

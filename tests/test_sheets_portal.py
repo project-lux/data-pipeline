@@ -1,5 +1,6 @@
-"""`lux sheets` and `lux portal`: google-sames-diffs.py / load-csv-map2.py
-and post-build-portal.py as commands. The spreadsheet process against an
+"""`lux sheets` and `lux portal`: google-sames-diffs.py and
+post-build-portal.py as commands (nothing is loaded any more: the sheet's
+pairs are a member of the pairs store, tests/test_pairs.py). The spreadsheet process against an
 in-memory format, then each format: Google through a stub of the Sheets
 API, xlsx through a stub of openpyxl, and a real CSV directory. The caches
 are dicts and the process pools run in this process, so nothing is
@@ -37,27 +38,15 @@ class Cfgs:
     """A configuration with the google_sheets record (`sheet` False: none),
     the artifact not made: the sheet's files are data_dir's."""
 
-    def __init__(self, tmp_path, loader=None, sheet=True):
+    def __init__(self, tmp_path, sheet=True):
         self.artifacts = {sheets.ARTIFACT: {"name": sheets.ARTIFACT}} if sheet else {}
         self.data_dir = str(tmp_path / "data")
         os.makedirs(self.data_dir)
         Path(self.data_dir, "google_sheet_id.txt").write_text("SHEET-ID\n")
-        self.results = {"merged": {"indexLoader": loader}}
         self.log_dir = str(tmp_path / "logs")
 
     def canonicalize(self, uri):
         return None if "bad" in uri else uri.replace("http:", "https:")
-
-
-class Loader:
-    def __init__(self):
-        self.loaded = []
-
-    def load(self, fn, which):
-        self.loaded.append((which, os.path.basename(os.path.dirname(fn))))
-
-    def clear(self, which):
-        self.loaded.append(("clear", which))
 
 
 class Memory(sheets.SheetImport):
@@ -90,8 +79,10 @@ def data(cfgs, *parts):
 
 
 def assert_written(cfgs):
-    assert read_csv(data(cfgs, "sameAs", "google.csv")) == [["https://a/1", "https://b/1"]]
-    assert read_csv(data(cfgs, "differentFrom", "google.csv")) == [["https://a/3", "https://b/3"]]
+    # each pair with its sheet row: the pairs store's origin
+    assert read_csv(data(cfgs, "sameAs", "google.csv")) == [["https://a/1", "https://b/1", "2"]]
+    assert read_csv(data(cfgs, "differentFrom", "google.csv")) == [["https://a/3", "https://b/3",
+                                                                   "2"]]
     fixes = json.loads(data(cfgs, "xpath_fixes.json").read_text())
     assert fixes[0]["argument"] == "" and fixes[0]["operation"] == "delete"
     assert fixes[1] == {"source": "ypm", "identifier": "obj/2", "class": "Place",
@@ -137,68 +128,6 @@ def test_empty_or_missing_tabs_keep_previous_files(tmp_path):
     # an empty Fixes tab is an empty list of fixes, as the script wrote
     Memory(cfgs, {"Fixes": []}).fetch()
     assert data(cfgs, "xpath_fixes.json").read_text() == "[]"
-
-
-def test_load_adds_both_csvs(tmp_path):
-    loader = Loader()
-    cfgs = Cfgs(tmp_path, loader)
-    for d in ("sameAs", "differentFrom"):
-        data(cfgs, d).mkdir()
-        data(cfgs, d, "google.csv").write_text("")
-    assert len(Memory(cfgs, {}).load()) == 2
-    assert loader.loaded == [("equivs", "sameAs"), ("diffs", "differentFrom")]
-
-
-def test_load_reads_every_csv_in_both_directories(tmp_path):
-    """What load-csv-map2.py --all did: the sheet's CSVs and every other
-    one (Wikidata's differents, yul-wiki-recon.csv, ...), in name order."""
-    cfgs = Cfgs(tmp_path, Loader())
-    for d, names in (("sameAs", ["yul-wiki-recon.csv", "google.csv", "notes.txt"]),
-                     ("differentFrom", ["wikidata.csv", "google.csv"])):
-        data(cfgs, d).mkdir()
-        for n in names:
-            data(cfgs, d, n).write_text("")
-    loaded = Memory(cfgs, {}).load()
-    assert [os.path.relpath(p, cfgs.data_dir) for p in loaded] == [
-        "sameAs/google.csv", "differentFrom/google.csv",
-        "sameAs/yul-wiki-recon.csv", "differentFrom/wikidata.csv"]
-
-
-def test_without_the_record_there_is_no_sheet_to_load(tmp_path, caplog):
-    cfgs = Cfgs(tmp_path, Loader(), sheet=False)
-    for d, names in (("sameAs", ["google.csv"]), ("differentFrom", ["wikidata.csv", "google.csv"])):
-        data(cfgs, d).mkdir()
-        for n in names:
-            data(cfgs, d, n).write_text("")
-    data(cfgs, "xpath_fixes.json").write_text("[]")
-    with caplog.at_level("WARNING", logger="lux_pipeline"):
-        loaded = Memory(cfgs, {}).load()
-    assert [os.path.relpath(p, cfgs.data_dir) for p in loaded] == ["differentFrom/wikidata.csv"]
-    assert "no google_sheets record, so no sheet; delete it" in caplog.text
-    assert sheets.sheet_file(cfgs, "fixes") is None
-
-
-def test_load_clear_empties_both_indexes_first(tmp_path):
-    loader = Loader()
-    cfgs = Cfgs(tmp_path, loader)
-    data(cfgs, "sameAs").mkdir()
-    data(cfgs, "sameAs", "google.csv").write_text("")
-    Memory(cfgs, {}).load(clear=True)
-    assert loader.loaded == [("clear", "equivs"), ("clear", "diffs"), ("equivs", "sameAs")]
-
-
-def test_load_says_to_move_a_csv_left_in_data_dir(tmp_path, caplog):
-    cfgs = Cfgs(tmp_path, Loader())
-    data(cfgs, "yul-wiki-recon.csv").write_text("")
-    with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert Memory(cfgs, {}).load() == []
-    assert "yul-wiki-recon.csv is no longer read where it is: move it into" in caplog.text
-    assert "no sameAs CSV, of the sheet or in" in caplog.text
-
-
-def test_load_without_a_loader(tmp_path):
-    with pytest.raises(RuntimeError, match="indexLoader"):
-        Memory(Cfgs(tmp_path), {}).load()
 
 
 def test_the_base_class_needs_a_format(tmp_path):
@@ -355,35 +284,33 @@ def test_sheet_import_defaults_to_google(tmp_path):
 
 def command_calls(monkeypatch):
     """`lux sheets`'s steps recorded: the guard, making the artifact (with
-    --file's path), loading (with --clear)."""
+    --file's path) and its stores."""
     calls = []
     monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: calls.append("guard"))
     monkeypatch.setattr(sheets_cli, "make_artifact", lambda cfgs, path, force: calls.append(
         ("make", path)) or {"equivs": 1, "diffs": None, "fixes": 3})
-    monkeypatch.setattr(sheets.SheetImport, "load", lambda self, clear=False: calls.append(
-        "load+clear" if clear else "load") or [])
     return calls
 
 
-@pytest.mark.parametrize("opts,fetched,loaded", [
-    ([], True, True), (["--fetch-only"], True, False), (["--load-only"], False, True)])
-def test_sheets_command(tmp_path, monkeypatch, opts, fetched, loaded):
+def test_sheets_command(tmp_path, monkeypatch, capsys):
     calls = command_calls(monkeypatch)
     cfgs = Cfgs(tmp_path)
-    cfgs.artifacts_cache = Namespace(directory="artifacts")
+    cfgs.artifacts_cache = Namespace(directory="artifacts",
+                                     make_order=lambda names: names + ["record_fixes", "pairs"])
     book = tmp_path / "x.xlsx"
     book.write_bytes(b"")
-    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), opts + ["--file", str(book)])
-    assert calls == ["guard"] + [("make", str(book))] * fetched + ["load"] * loaded
+    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--file", str(book)])
+    assert calls == ["guard", ("make", str(book))]
+    out = capsys.readouterr().out
+    assert "1 same-as, no tab different-from, 3 fixes" in out
+    assert "made again: record_fixes, pairs" in out
 
 
-def test_sheets_command_clear(tmp_path, monkeypatch):
-    calls = command_calls(monkeypatch)
-    cfgs = Cfgs(tmp_path)
-    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--load-only", "--clear"])
-    assert calls == ["guard", "load+clear"]
-    with pytest.raises(SystemExit, match="--fetch-only loads nothing"):
-        sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--fetch-only", "--clear"])
+@pytest.mark.parametrize("opt", ["--load-only", "--fetch-only", "--clear"])
+def test_sheets_no_longer_loads(tmp_path, opt):
+    # the sheet's pairs are the pairs store's member: nothing to load
+    with pytest.raises(SystemExit):
+        sheets_cli.CommandHandler(Cfgs(tmp_path)).process(Namespace(command="sheets"), [opt])
 
 
 def test_without_the_record_the_command_fetches_nothing(tmp_path, monkeypatch, capsys):
@@ -392,17 +319,11 @@ def test_without_the_record_the_command_fetches_nothing(tmp_path, monkeypatch, c
     calls = command_calls(monkeypatch)
     cfgs = Cfgs(tmp_path, sheet=False)
     sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), [])
-    assert calls == ["guard", "load"]
+    assert calls == []
     assert "No sheet: the configuration has no google_sheets record" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="--file makes the google_sheets artifact, and the "
                                          "configuration has no google_sheets record"):
         sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--file", "x.xlsx"])
-
-
-def test_sheets_command_only_options_exclusive(tmp_path):
-    hdlr = sheets_cli.CommandHandler(Cfgs(tmp_path))
-    with pytest.raises(SystemExit):
-        hdlr.process(Namespace(command="sheets"), ["--fetch-only", "--load-only"])
 
 
 # --- portal ------------------------------------------------------------------

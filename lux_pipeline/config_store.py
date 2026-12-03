@@ -398,6 +398,9 @@ def artifact_problems(key, data, cfgs=None):
     for k in required:
         if data.get(k) in schema.EMPTY:
             problems.append(f"{k} is required by {cls.__name__}")
+    own = getattr(cls, "record_problems", None)
+    if callable(own):
+        problems.extend(own(data))
     for k in data:
         if k not in known:
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "

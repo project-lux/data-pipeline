@@ -24,7 +24,9 @@ the artifact's previous file.
 
 It is a member of the ``record_fixes`` store (`fix_rows`: the Fixes tab's
 rows, each with its sheet row as its origin), and is applied only through
-it: no mapper reads ``xpath_fixes.json``.
+it: no mapper reads ``xpath_fixes.json``. It is a member of the ``pairs``
+store too (`pairs`: the two CSVs, each pair with its sheet row, the CSVs'
+third column), and nothing else reads its CSVs.
 """
 
 import json
@@ -75,6 +77,20 @@ class SheetArtifact(ArtifactGenerator):
         logger.info(f"{self.name}: from {importer.describe()}: "
                     + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
         return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}
+
+    def pairs(self, files):
+        """The Same As (``equivs``) and Different From (``diffs``) tabs'
+        pairs for the ``pairs`` store, each with ``origin`` ``{"row": n}``,
+        its row in the sheet (the CSV's third cell; a CSV made before rows
+        were kept: ``{"line": n}``)."""
+        from .pairs import csv_pairs
+        for which in ("equivs", "diffs"):
+            path = files.get(sheets.SHEET_FILES[which])
+            if not path:
+                continue
+            for n, a, b, rest in csv_pairs(path):
+                row = rest[0].strip() if rest else ""
+                yield which, a, b, ({"row": int(row)} if row.isdigit() else {"line": n})
 
     def fix_rows(self, files):
         """The Fixes tab's rows for ``record_fixes``, in the sheet's order,

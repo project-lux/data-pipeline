@@ -1,9 +1,10 @@
 """`lux build-differents` (DifferentsManager): the wikidata process_equivs rules
 (P1889 and disambiguation pages) written as full URI pairs, sliced parts
 merged sorted and unique into <data_dir>/differentFrom/<source>.csv, a
-missing part refused, --my-worker writing only its part, --load adding the
-CSV to the merged index (rows the real merged loader accepts), and sources
-without process_equivs skipped -- against stub configurations."""
+missing part refused, --my-worker writing only its part, --load making the
+artifacts that copy the CSV and their stores (rows the pairs store reads as
+good pairs), and sources without process_equivs skipped -- against stub
+configurations."""
 
 import csv
 import os
@@ -47,13 +48,28 @@ class WdEquivs(WdConfigManager):
         self.disambiguations = ["Q4167410"]
 
 
-class Loader:
-    def __init__(self):
-        self.loaded = []
+class Maker:
+    """The artifacts cache: what it was asked to make."""
 
-    def load(self, path, which):
-        with open(path) as fh:
-            self.loaded.append((which, list(csv.reader(fh))))
+    def __init__(self):
+        self.made = []
+
+    def make_order(self, names):
+        return names + ["pairs"]
+
+    def make(self, name):
+        self.made.append(name)
+
+
+@pytest.fixture(autouse=True)
+def _copying(monkeypatch):
+    """wikidata_differents copies <data_dir>/differentFrom/wikidata.csv (or
+    the --out-dir one): a PairFile record listing it."""
+    from lux_pipeline.artifacts import pairs
+
+    def copying(cfgs, path):
+        return ["wikidata_differents"] if os.path.basename(path) == "wikidata.csv" else []
+    monkeypatch.setattr(pairs, "copying_artifacts", copying)
 
 
 def rec(qid, **props):
@@ -80,7 +96,8 @@ class Configs:
                                   "namespace": "https://x/", "mapper": object()}}
         self.external = {"wikidata": {"name": "wikidata", "namespace": NS,
                                       "datacache": Cache(RECORDS), "mapper": WdEquivs()}}
-        self.results = {"merged": {"name": "merged", "indexLoader": Loader()}}
+        self.results = {"merged": {"name": "merged"}}
+        self.artifacts_cache = Maker()
 
 
 def manager(cfgs, sources, workers=2, **opts):
@@ -135,14 +152,26 @@ def test_the_same_pairs_with_one_worker(tmp_path):
     assert read(os.path.join(cfgs.data_dir, "differentFrom", "wikidata.csv")) == EXPECTED
 
 
-def test_load_adds_rows_the_merged_loader_accepts(tmp_path):
+def test_load_makes_the_artifacts_that_copy_it_then_their_stores(tmp_path):
+    from lux_pipeline.artifacts.pairs import csv_pairs
     cfgs = Configs(tmp_path)
     m = manager(cfgs, ["wikidata"], load=True, out_dir=str(tmp_path / "out"))
     run(m, cfgs)
-    [(which, rows)] = cfgs.results["merged"]["indexLoader"].loaded
-    assert which == "diffs" and rows == EXPECTED
+    assert cfgs.artifacts_cache.made == ["wikidata_differents", "pairs"] == m.loaded
+    # every line a pair of URIs, no header: all of them pairs the store takes
+    rows = [(a, b) for _, a, b, _ in csv_pairs(tmp_path / "out" / "wikidata.csv")]
+    assert [list(r) for r in rows] == EXPECTED
     assert all(a.startswith("http") and b.startswith("http") for a, b in rows)
-    assert m.loaded == [str(tmp_path / "out" / "wikidata.csv")]
+
+
+def test_load_with_no_artifact_copying_it_refuses_before_any_worker(tmp_path, monkeypatch):
+    from lux_pipeline.artifacts import pairs
+    monkeypatch.setattr(pairs, "copying_artifacts", lambda cfgs, path: [])
+    cfgs = Configs(tmp_path)
+    m = manager(cfgs, ["wikidata"], load=True)
+    with pytest.raises(ValueError, match="no artifact record does"):
+        m.process("null")
+    assert cfgs.artifacts_cache.made == []
 
 
 def test_my_worker_writes_its_part_then_merge_only(tmp_path):
@@ -154,7 +183,7 @@ def test_my_worker_writes_its_part_then_merge_only(tmp_path):
     m = manager(cfgs, ["wikidata"], merge_only=True, load=True)
     m.process("mp")
     assert read(out) == EXPECTED
-    assert cfgs.results["merged"]["indexLoader"].loaded[0][0] == "diffs"
+    assert cfgs.artifacts_cache.made == ["wikidata_differents", "pairs"]
 
 
 def test_a_missing_part_writes_nothing(tmp_path):

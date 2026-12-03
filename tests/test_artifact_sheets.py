@@ -1,8 +1,9 @@
 """The curators' spreadsheet as the ``google_sheets`` artifact
 (docs/artifacts.md, item 4): `artifacts/sheets.SheetArtifact`, `lux sheets`
 making it from the Google Sheet or ``--file``, the manifest's ``from``, a
-tab missing keeping the previous file, the shrink check, the readers (the
-merged indexes' load; the fixes are read through ``record_fixes``,
+tab missing keeping the previous file, the shrink check, `lux sheets`
+making the stores it is a member of (its pairs are read through the
+``pairs`` store, tests/test_pairs.py; its fixes through ``record_fixes``,
 tests/test_record_fixes.py) and `lux build`'s artifact check. On the W00 installation; no database, no network (the Sheets API is
 stubbed)."""
 
@@ -100,8 +101,9 @@ def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     counts = sheets_cli.make_artifact(cfgs)
     assert counts == {"equivs": 2, "diffs": 1, "fixes": 1}
     cache = cfgs.artifacts_cache
+    # each pair with its row in the sheet: the pairs store's origin
     assert read_csv(cache.path("google_sheets", "sameAs/google.csv")) == [
-        [AAT + "1", OTHER + "1"], [AAT + "2", OTHER + "2"]]
+        [AAT + "1", OTHER + "1", "2"], [AAT + "2", OTHER + "2", "3"]]
     fixes = json.loads(Path(cache.path("google_sheets", "xpath_fixes.json")).read_text())
     assert fixes[0]["operation"] == "UPDATE" and fixes[0]["argument"] == "fixed"
     entry = cache.entry("google_sheets")
@@ -150,7 +152,7 @@ def test_a_file_makes_the_same_artifact_and_says_so(tmp_path, monkeypatch):
     sheets_cli.make_artifact(cfgs)
     entry = cfgs.artifacts_cache.entry("google_sheets")
     assert entry["from"] == {"sheet": "SHEET-ID"}
-    assert read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))[0] == \
+    assert read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))[0][:2] == \
         [AAT + "9", OTHER + "9"]
 
 
@@ -171,7 +173,8 @@ def test_a_missing_tab_keeps_the_previous_file(tmp_path, monkeypatch):
     cache = cfgs.artifacts_cache
     assert Path(cache.path("google_sheets", "xpath_fixes.json")).read_text() == before
     assert len(read_csv(cache.path("google_sheets", "sameAs/google.csv"))) == 2
-    assert read_csv(cache.path("google_sheets", "differentFrom/google.csv")) == [[AAT + "4", OTHER + "4"]]
+    assert read_csv(cache.path("google_sheets", "differentFrom/google.csv")) == [
+        [AAT + "4", OTHER + "4", "2"]]
 
 
 def test_a_first_make_keeps_what_data_dir_had_or_writes_empty(tmp_path):
@@ -212,69 +215,49 @@ def test_the_record_checks_clean(tmp_path):
 # --- the command -------------------------------------------------------------------------------
 
 
-class Loader:
-    def __init__(self):
-        self.loaded = []
-
-    def load(self, fn, which):
-        self.loaded.append((which, fn))
-
-    def clear(self, which):
-        pass
-
-
 def run_sheets(cfgs, *opts):
     return sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), list(opts))
 
 
-def test_lux_sheets_makes_the_artifact_then_loads_it(tmp_path, capsys):
-    cfgs = make_configs(install(tmp_path))
-    loader = cfgs.results["merged"]["indexLoader"] = Loader()
-    other = Path(cfgs.data_dir, "differentFrom", "wikidata.csv")
-    other.parent.mkdir(parents=True)
-    other.write_text(f"{AAT}5,{OTHER}5\n")
-    # an old copy of the sheet's pairs in data_dir is not loaded
+STORES = {"record_fixes": "lux_pipeline.artifacts.stores.RecordFixes",
+          "pairs": "lux_pipeline.artifacts.stores.Pairs"}
+
+
+def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
+    root = install(tmp_path)
+    for name, cls in STORES.items():
+        (root / "config_cache" / f"{name}.json").write_text(json.dumps(
+            {"name": name, "type": "artifact", "generatorClass": cls,
+             "files": [f"{name}.lmdb"], "artifacts": ["google_sheets"]}))
+    cfgs = make_configs(root)
+    # an old copy of the sheet's pairs in data_dir is not read
     old = Path(cfgs.data_dir, "sameAs", "google.csv")
     old.parent.mkdir(parents=True)
     old.write_text(f"{AAT}6,{OTHER}6\n")
-    counts, loaded = run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
+    counts = run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
     assert counts == {"equivs": 2, "diffs": 1, "fixes": 1}
     cache = cfgs.artifacts_cache
-    assert loader.loaded == [("equivs", cache.path("google_sheets", "sameAs/google.csv")),
-                             ("diffs", cache.path("google_sheets", "differentFrom/google.csv")),
-                             ("diffs", str(other))]
-    assert "artifact google_sheets in" in capsys.readouterr().out
-
-
-def test_load_before_the_artifact_is_made_reads_data_dir(tmp_path, caplog):
-    cfgs = make_configs(install(tmp_path))
-    loader = cfgs.results["merged"]["indexLoader"] = Loader()
-    old = Path(cfgs.data_dir, "sameAs", "google.csv")
-    old.parent.mkdir(parents=True)
-    old.write_text(f"{AAT}6,{OTHER}6\n")
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        run_sheets(cfgs, "--load-only")
-    assert loader.loaded == [("equivs", str(old))]
-    assert "artifact google_sheets has not been made: reading" in caplog.text
+    assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
+    from lux_pipeline.artifacts.stores import PairsStore
+    store = PairsStore(cache.path("pairs"))
+    canon = cfgs.canonicalize
+    assert store.partners("equivs", [canon(AAT + "1"), canon(AAT + "6")]) == {
+        canon(AAT + "1"): [canon(OTHER + "1")]}
+    assert store.origins("diffs", canon(AAT + "3"), canon(OTHER + "3")) == [
+        {"artifact": "google_sheets", "row": 2}]
+    out = capsys.readouterr().out
+    assert "artifact google_sheets in" in out and "made again: pairs, record_fixes" in out
 
 
 def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, caplog):
     """A new installation without the curators' sheet, or access to it:
     nothing is fetched (not even a google_sheet_id.txt left in data_dir is
-    tried), no sheet file is read, the other pairs still load."""
+    tried), and nothing made."""
     monkeypatch.setattr(sheets.GoogleSheetImport, "client",
                         lambda self: pytest.fail("the sheet was asked for"))
     cfgs = make_configs(install(tmp_path, record=None))
-    loader = cfgs.results["merged"]["indexLoader"] = Loader()
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("SHEET-ID\n")
-    Path(cfgs.data_dir, "xpath_fixes.json").write_text("[]")
-    other = Path(cfgs.data_dir, "sameAs", "matches.csv")
-    other.parent.mkdir(parents=True)
-    other.write_text(f"{AAT}5,{OTHER}5\n")
-    Path(cfgs.data_dir, "sameAs", "google.csv").write_text(f"{AAT}6,{OTHER}6\n")
-    run_sheets(cfgs)
-    assert loader.loaded == [("equivs", str(other))]
-    assert sheets.sheet_file(cfgs, "fixes") is None
+    assert run_sheets(cfgs) is None
     assert not Path(cfgs.artifacts_dir).exists()
     with pytest.raises(SystemExit, match="no google_sheets record"):
         run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))

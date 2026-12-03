@@ -18,6 +18,10 @@
 <p>Record fixes for {{ name }} ({{ rows|length }}):</p>
 <ul class="members">{% for r in rows %}<li class="detail">{{ r.text }}</li>{% endfor %}</ul>
 {% endfor %}
+{% if j.pairs %}
+<p>Pairs ({{ j.pairs|length }}):</p>
+<ul class="members">{% for p in j.pairs %}<li class="detail">{{ p.uri }}: {{ p.text }}</li>{% endfor %}</ul>
+{% endif %}
 {% if ref.kind != "yuid" and not j.mapped %}<p><a href="/records/show?{{ base }}&amp;mapped=1&amp;tab=mapped">Map it now</a>
   <span class="muted">(runs the source's mapper on the stored raw record; nothing is fetched or stored)</span></p>{% endif %}
 

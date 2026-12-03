@@ -205,43 +205,20 @@ def test_reconciler_and_index_loader_read_the_block(tmp_path):
     assert LmdbIndexLoader(cfg).inverse_path is None
 
 
-def test_global_loader_and_reconciler_read_differents_from_the_block(tmp_path):
-    from lux_pipeline.sources.lux.final.index_loader import GlobalIndexLoader
+def test_global_reconciler_reads_differents_from_the_block(tmp_path):
+    # with no pairs record, the merged source's old indexes as they are
     from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
     cfg = reader_config(tmp_path, name="merged",
                         indexes={"differents": {"path": str(tmp_path / "diffs.lmdb")},
                                  "reconcile_id": {"path": str(tmp_path / "equivs.lmdb")}})
-    diff, eq = GlobalIndexLoader(cfg).get_storage()
-    assert diff is not None and eq is not None
-    diff.close(); eq.close()
-    r = GlobalReconciler(cfg)
-    assert r.diff_index is not None
-    assert r._index_paths["id"] == str(tmp_path / "equivs.lmdb")
-
-
-def test_global_loader_loads_twice_beside_a_built_reconciler(tmp_path):
-    """`lux sheets` builds the merged source (its reconciler) and then loads
-    same-as and different-from in one process: LMDB refuses a second open of
-    an environment in a process, so neither may hold one open."""
-    from lux_pipeline.sources.lux.final.index_loader import GlobalIndexLoader
-    from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
-    cfg = reader_config(tmp_path, name="merged",
-                        indexes={"differents": {"path": str(tmp_path / "diffs.lmdb")},
-                                 "reconcile_id": {"path": str(tmp_path / "equivs.lmdb")}})
-    cfg["all_configs"].canonicalize = lambda uri: uri
-    same = tmp_path / "same.csv"
-    same.write_text("http://a.org/1,http://b.org/1\n")
-    diff = tmp_path / "diff.csv"
-    diff.write_text("http://a.org/2,http://b.org/2\n")
     for name in ("diffs.lmdb", "equivs.lmdb"):     # built by an earlier run
-        TabLmdb.open(str(tmp_path / name), "c").close()
+        db = TabLmdb.open(str(tmp_path / name), "c")
+        db["http://a.org/1"] = ["http://b.org/1"]
+        db.commit(); db.close()
     r = GlobalReconciler(cfg)
-    ldr = GlobalIndexLoader(cfg)
-    ldr.load(str(same), "equivs")
-    ldr.load(str(diff), "diffs")
-    ldr.clear("nothing")
-    assert r.id_index["http://a.org/1"] == "http://b.org/1"
-    assert r.diff_index["http://b.org/2"] == "http://a.org/2"
+    assert r._index_paths["id"] == str(tmp_path / "equivs.lmdb")
+    assert r.reconcile("http://a.org/1", "diffs") == {"http://b.org/1"}
+    assert r.reconcile("http://a.org/1", "uri") == {"http://b.org/1"}
 
 
 def test_identity_resolver_reads_differents_from_the_block(tmp_path, caplog):
@@ -335,8 +312,13 @@ def test_pipeline_configs_index_blocks_resolve(tmp_path, machine_settings, caplo
     for name in ("lcnaf", "viaf", "wikidata", "lcsh"):
         assert cfgs.external[name]["inverseEquivDbPath"].startswith(cfgs.indexes_dir)
     merged = cfgs.results["merged"]
-    assert merged["differentDbPath"].endswith("global_diffs.lmdb")
-    assert merged["inverseEquivDbPath"].endswith("global_equivs.lmdb")
+    if "pairs" in cfgs.artifacts:
+        # the pairs artifact replaced the merged source's two indexes
+        # (docs/artifacts.md, Pairs)
+        assert "differentDbPath" not in merged and "inverseEquivDbPath" not in merged
+    else:
+        assert merged["differentDbPath"].endswith("global_diffs.lmdb")
+        assert merged["inverseEquivDbPath"].endswith("global_equivs.lmdb")
     # pipeline-configs#2 made every record canonical: no legacy index names
     # or class paths left to warn about
     assert "update it to" not in caplog.text
