@@ -1,0 +1,220 @@
+"""Files made outside the pipeline, copied in as artifacts (docs/artifacts.md,
+"The other files"): the stopgap for a file that has no generator yet, or
+that is human work and has none.
+
+`CopiedFile` copies each of the record's ``files`` from ``<data_dir>/<file>``,
+or from where ``from`` says (``{file: path}``): a path relative to
+``data_dir``, an absolute one, or ``package:<package>/<path>``, a file kept
+in the codebase (`package_path`). The manifest's ``from`` records each
+file's source path and md5 and the record's ``note``; a source changed or
+gone since the copy makes the artifact stale (a warning, `CopiedFile.changed`)
+until ``lux artifact --type <name>`` makes it again. Its subclasses say what
+the file is to a store: `artifacts.pairs.PairFile` (pairs) and
+`UriJudgments` here (entity judgments).
+
+`UriJudgments`: a list of URIs, one a line (a CSV's first cell; a first line
+that is no URI is a header), each given the record's ``judgment``::
+
+    {"name": "unidentified_people_ulan", "type": "artifact",
+     "generatorClass": "lux_pipeline.artifacts.copied.UriJudgments",
+     "files": ["unidentified_people_ulan.csv"],
+     "judgment": {"id": null},
+     "note": "ULAN's unidentified people: no one in particular"}
+
+``{"id": null}`` unlinks every reference to the URIs and drops their own
+records as they are mapped (`process/utils/judgments.py`).
+"""
+
+import csv
+import importlib.util
+import logging
+import os
+import shutil
+
+from .base import ArtifactError, ArtifactGenerator, file_rows
+from .cache import md5_file
+
+logger = logging.getLogger("lux_pipeline")
+
+PACKAGE = "package:"
+
+
+def package_path(spec):
+    """The file ``package:<package>/<path>`` names: `path` under the
+    directory of the (namespace) package, wherever it is installed. An
+    `ArtifactError` when the package cannot be found."""
+    pkg, _, rel = spec[len(PACKAGE):].partition("/")
+    if not pkg or not rel:
+        raise ArtifactError(f"{spec}: a package file is package:<package>/<path>")
+    try:
+        found = importlib.util.find_spec(pkg)
+    except (ImportError, ValueError) as e:
+        raise ArtifactError(f"{spec}: no package {pkg}: {e}")
+    places = list(getattr(found, "submodule_search_locations", None) or []) if found else []
+    if not places:
+        raise ArtifactError(f"{spec}: no package {pkg}")
+    for place in places:
+        path = os.path.join(place, rel)
+        if os.path.isfile(path):
+            return path
+    return os.path.join(places[0], rel)
+
+
+def is_uri(text):
+    return isinstance(text, str) and text.strip().startswith("http")
+
+
+class CopiedFile(ArtifactGenerator):
+    """A file made outside the pipeline, copied in (module docstring). A
+    subclass sets `suffixes` (the kinds of file it reads), `rows` (what the
+    manifest counts) and `check` (what must hold before anything is
+    copied)."""
+
+    optional_keys = {"from": None, "note": None}
+    suffixes = None
+    kind = "files"
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.made_from = None
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = []
+        frm = record.get("from")
+        files = record.get("files") or []
+        if frm is not None:
+            if not isinstance(frm, dict) or not all(isinstance(v, str) and v for v in frm.values()):
+                problems.append("from should be {file: path}, each path relative to data_dir, "
+                                "absolute, or package:<package>/<path>")
+            else:
+                extra = sorted(set(frm) - set(files))
+                if extra:
+                    problems.append(f"from names {', '.join(extra)}, not one of its files")
+                for v in frm.values():
+                    if v.startswith(PACKAGE):
+                        try:
+                            if not os.path.isfile(package_path(v)):
+                                problems.append(f"from: {v} is not in the codebase")
+                        except ArtifactError as e:
+                            problems.append(f"from: {e}")
+        if cls.suffixes:
+            bad = [f for f in files if isinstance(f, str) and not f.endswith(cls.suffixes)]
+            if bad:
+                problems.append(f"files: {', '.join(bad)} is not a {' or '.join(cls.suffixes)}; "
+                                f"{cls.__name__} copies {cls.kind}")
+        return problems
+
+    def source_path(self, rel):
+        """Where file `rel` is copied from."""
+        frm = (self.option("from") or {}).get(rel) or rel
+        if frm.startswith(PACKAGE):
+            return package_path(frm)
+        return frm if os.path.isabs(frm) else os.path.join(self.configs.data_dir, frm)
+
+    def changed(self, entry):
+        """A file copied in whose source is gone, or differs from the copy
+        (by md5), since the artifact was made."""
+        made = ((entry or {}).get("from") or {}).get("files") or {}
+        for rel in self.config.get("files") or []:
+            md5 = (made.get(rel) or {}).get("md5")
+            if md5 is None:
+                continue
+            src = self.source_path(rel)
+            if not os.path.isfile(src):
+                return f"{src}, which {rel} is copied from, is gone"
+            if md5_file(src) != md5:
+                return f"{src} changed since {rel} was copied from it"
+        return None
+
+    def check(self):
+        """What must hold before anything is copied (an `ArtifactError`)."""
+
+    def rows(self, path):
+        """The manifest's row count for a copied file."""
+        return file_rows(path)
+
+    def generate(self, out_dir):
+        problems = self.record_problems(self.config)
+        if problems:
+            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+        self.check()
+        rows = {}
+        made_from = {}
+        for rel in self.config.get("files") or []:
+            src = self.source_path(rel)
+            if not os.path.isfile(src):
+                raise ArtifactError(f"{self.name}: {src} does not exist; put the file there, or "
+                                    f"say where it is with the record's from")
+            dest = self.out_path(out_dir, rel)
+            shutil.copyfile(src, dest)
+            rows[rel] = self.rows(dest)
+            made_from[rel] = {"path": src, "md5": md5_file(dest)}
+            logger.info(f"{self.name}: {rel}: {rows[rel]:,} rows from {src}")
+        self.made_from = {"files": made_from}
+        if self.option("note"):
+            self.made_from["note"] = self.option("note")
+        return rows
+
+
+def uri_lines(path):
+    """Yield ``(line, uri)`` for each line of the file at `path` with
+    text: its first CSV cell, stripped. A first line that is no URI is a
+    header, skipped; a later one is yielded as it is (the caller says what
+    is wrong with it)."""
+    with open(path, newline="", encoding="utf-8") as fh:
+        for n, row in enumerate(csv.reader(fh), 1):
+            cell = row[0].strip() if row else ""
+            if not cell:
+                continue
+            if n == 1 and not is_uri(cell):
+                continue
+            yield n, cell
+
+
+class UriJudgments(CopiedFile):
+    """A list of URIs copied in, each given the record's ``judgment``: a
+    member of the entity judgments store (module docstring)."""
+
+    required_keys = ("judgment",)
+    suffixes = (".csv", ".txt")
+    kind = "lists of URIs"
+
+    @classmethod
+    def record_problems(cls, record):
+        from .stores import judgment_problem
+        problems = super().record_problems(record)
+        judgment = record.get("judgment")
+        if judgment is not None:
+            if isinstance(judgment, dict) and "origin" in judgment:
+                problems.append("judgment: origin is each URI's file and line, not the record's")
+            else:
+                problem = judgment_problem(judgment)
+                if problem:
+                    problems.append(f"judgment: {problem}")
+        return problems
+
+    def check(self):
+        if "judgment" not in self.config:
+            raise ArtifactError(f"{self.name}: no judgment to give its URIs")
+
+    def rows(self, path):
+        return sum(1 for _ in uri_lines(path))
+
+    def judgments(self, files):
+        """``(uri, judgment)`` for every URI, its origin its line (and its
+        file, when there are several). A line that is no URI is left out
+        with a warning."""
+        judgment = self.config["judgment"]
+        several = len(files) > 1
+        for rel, path in files.items():
+            bad = []
+            for n, uri in uri_lines(path):
+                if not is_uri(uri):
+                    bad.append(n)
+                    continue
+                origin = {"file": rel, "line": n} if several else {"line": n}
+                yield uri, {**judgment, "origin": origin}
+            if bad:
+                logger.warning(f"{self.name}: {rel}: {len(bad)} lines that are not URIs left out "
+                               f"(lines {', '.join(map(str, bad[:10]))})")

@@ -33,46 +33,16 @@ and its stores after it; until then the artifact is stale (a warning:
 
 import csv
 import gzip
-import importlib.util
 import logging
 import os
 import re
-import shutil
 
 from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
-from .cache import md5_file
+from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
 from .stores import RELATIONS
 
 logger = logging.getLogger("lux_pipeline")
-
-PACKAGE = "package:"
-
-
-def package_path(spec):
-    """The file ``package:<package>/<path>`` names: `path` under the
-    directory of the (namespace) package, wherever it is installed. An
-    `ArtifactError` when the package cannot be found."""
-    pkg, _, rel = spec[len(PACKAGE):].partition("/")
-    if not pkg or not rel:
-        raise ArtifactError(f"{spec}: a package file is package:<package>/<path>")
-    try:
-        found = importlib.util.find_spec(pkg)
-    except (ImportError, ValueError) as e:
-        raise ArtifactError(f"{spec}: no package {pkg}: {e}")
-    places = list(getattr(found, "submodule_search_locations", None) or []) if found else []
-    if not places:
-        raise ArtifactError(f"{spec}: no package {pkg}")
-    for place in places:
-        path = os.path.join(place, rel)
-        if os.path.isfile(path):
-            return path
-    return os.path.join(places[0], rel)
-
-
-def is_uri(text):
-    return isinstance(text, str) and text.strip().startswith("http")
-
 
 def csv_pairs(path):
     """Yield ``(line, a, b, rest)`` for each line of the CSV at `path` with
@@ -96,88 +66,26 @@ def count_pairs(path):
     return sum(1 for _ in csv_pairs(path))
 
 
-class PairFile(ArtifactGenerator):
+class PairFile(CopiedFile):
     """A file of pairs made outside the pipeline, copied in from
-    ``data_dir`` (module docstring)."""
+    ``data_dir`` (module docstring; the copying is `CopiedFile`'s)."""
 
     required_keys = ("relation",)
-    optional_keys = {"from": None, "note": None}
-
-    def __init__(self, *args, **kw):
-        super().__init__(*args, **kw)
-        self.made_from = None
+    suffixes = (".csv",)
+    kind = "CSVs of pairs"
 
     @classmethod
     def record_problems(cls, record):
-        problems = relation_problems(record)
-        frm = record.get("from")
-        files = record.get("files") or []
-        if frm is not None:
-            if not isinstance(frm, dict) or not all(isinstance(v, str) and v for v in frm.values()):
-                problems.append("from should be {file: path}, each path relative to data_dir, "
-                                "absolute, or package:<package>/<path>")
-            else:
-                extra = sorted(set(frm) - set(files))
-                if extra:
-                    problems.append(f"from names {', '.join(extra)}, not one of its files")
-                for v in frm.values():
-                    if v.startswith(PACKAGE):
-                        try:
-                            if not os.path.isfile(package_path(v)):
-                                problems.append(f"from: {v} is not in the codebase")
-                        except ArtifactError as e:
-                            problems.append(f"from: {e}")
-        bad = [f for f in files if isinstance(f, str) and not f.endswith(".csv")]
-        if bad:
-            problems.append(f"files: {', '.join(bad)} is not a .csv; PairFile copies CSVs of pairs")
-        return problems
+        return relation_problems(record) + super().record_problems(record)
 
     def which(self):
         return relation_which(self.name, self.config.get("relation"))
 
-    def source_path(self, rel):
-        """Where file `rel` is copied from."""
-        frm = (self.option("from") or {}).get(rel) or rel
-        if frm.startswith(PACKAGE):
-            return package_path(frm)
-        return frm if os.path.isabs(frm) else os.path.join(self.configs.data_dir, frm)
-
-    def changed(self, entry):
-        """A file copied in whose source is gone, or differs from the copy
-        (by md5), since the artifact was made."""
-        made = ((entry or {}).get("from") or {}).get("files") or {}
-        for rel in self.config.get("files") or []:
-            md5 = (made.get(rel) or {}).get("md5")
-            if md5 is None:
-                continue
-            src = self.source_path(rel)
-            if not os.path.isfile(src):
-                return f"{src}, which {rel} is copied from, is gone"
-            if md5_file(src) != md5:
-                return f"{src} changed since {rel} was copied from it"
-        return None
-
-    def generate(self, out_dir):
-        problems = self.record_problems(self.config)
-        if problems:
-            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+    def check(self):
         self.which()
-        rows = {}
-        made_from = {}
-        for rel in self.config.get("files") or []:
-            src = self.source_path(rel)
-            if not os.path.isfile(src):
-                raise ArtifactError(f"{self.name}: {src} does not exist; put the file there, or "
-                                    f"say where it is with the record's from")
-            dest = self.out_path(out_dir, rel)
-            shutil.copyfile(src, dest)
-            rows[rel] = count_pairs(dest)
-            made_from[rel] = {"path": src, "md5": md5_file(dest)}
-            logger.info(f"{self.name}: {rel}: {rows[rel]:,} pairs from {src}")
-        self.made_from = {"files": made_from}
-        if self.option("note"):
-            self.made_from["note"] = self.option("note")
-        return rows
+
+    def rows(self, path):
+        return count_pairs(path)
 
     def pairs(self, files):
         return file_pairs(self.which(), files)

@@ -2,7 +2,6 @@ import logging
 from lux_pipeline.process.base.fetcher import Fetcher
 import requests
 import ujson as json
-import os
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -16,21 +15,9 @@ class GettyFetcher(Fetcher):
         # references to a replaced id name its replacement since they were
         # mapped (entity judgments), so a replaced id is not asked for here
 
-        fn = os.path.join(config["all_configs"].data_dir, "unidentified_people_ulan.csv")
-        self.bad_ulan_people = {}
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                data = fh.readlines()
-            for l in data:
-                if "http://vocab.getty.edu/ulan/" in l:
-                    l = l.replace("http://vocab.getty.edu/ulan/", "").strip()
-                    self.bad_ulan_people[l] = 1
-
-    def validate_identifier(self, identifier):
-        if identifier in self.bad_ulan_people:
-            return False
-        else:
-            return super().validate_identifier(identifier)
+        # ULAN's unidentified people are entity judgments now (the
+        # unidentified_people_ulan artifact, id null: references unlinked,
+        # the records dropped as they are mapped), not ids refused here
 
     def fetch(self, identifier):
         if not self.enabled:
