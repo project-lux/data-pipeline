@@ -85,3 +85,16 @@ class Fixed(ArtifactGenerator):
             with open(path) as fh:
                 for n, row in enumerate(json.load(fh), 1):
                     yield {"origin": {"row": n}, **row}
+
+
+from lux_pipeline.artifacts.base import ArtifactError
+
+
+class JudgedDown(Judged):
+    """Judged whose service is down: `generate` fails, but a file published
+    as a stand-in is read by `judgments` as Judged's own."""
+
+    required_keys = ()
+
+    def generate(self, out_dir):
+        raise ArtifactError("https://vocab.example/sparql answered 499: Service temporarily degraded")

@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline import config_store, runtime
 from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
@@ -307,6 +307,95 @@ def test_lux_artifact_skips_a_store_whose_member_failed(tmp_path, monkeypatch, c
     assert run("--all") == 1
     assert "not made: m, entity_judgments" in capsys.readouterr().err
     assert "its member m was not made" in caplog.text
+
+
+# --- stand-ins: published from files when the generator cannot make them -------------------------
+
+
+def manifest_of(root):
+    return json.loads((root / "data/files/artifacts/manifest.json").read_text())
+
+
+def test_a_stand_in_is_published_compiled_and_replaced_when_the_generator_works(
+        tmp_path, monkeypatch, caplog):
+    a, b = AAT + "300000001", AAT + "300000002"
+    root = install(tmp_path, judged("getty", [], generatorClass="artifact_fixtures.JudgedDown"),
+                   judged("langs", [[b, {"type": "Language", "replaces": "Type"}]]),
+                   store(["getty", "langs"]))
+    use_installation(monkeypatch, root, sources=SOURCES)
+    old = tmp_path / "old" / "getty.json"
+    old.parent.mkdir()
+    old.write_text(json.dumps([[a, {"id": None}]]))
+    assert run("--type", "getty") == 1                       # the service is down
+
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert run("--type", "getty", "--from-file", str(old)) == 0
+    # the store waits for its other member rather than failing
+    assert "entity_judgments not made yet: langs" in caplog.text.replace("member ", "")
+    entry = manifest_of(root)["getty"]
+    assert entry["stand_in"] is True and entry["files"][0]["rows"] == 1
+    given = entry["from"]["files"]["getty.json"]
+    assert given["path"] == str(old) and given["md5"] == entry["files"][0]["md5"]
+    assert given["modified"][:4].isdigit()
+    assert old.exists()                                       # copied, not moved
+
+    assert run("--type", "langs") == 0                        # ... and makes the store
+    s = JudgmentStore(str(root / "data/indexes/artifacts/entity_judgments.lmdb"))
+    assert s.get(a) == {"id": None, "origin": [{"artifact": "getty"}]}
+    s.close()
+    cache = make_configs(tmp_path, sources=SOURCES).artifacts_cache
+    level, why = cache.stale("getty")
+    assert level == "warning" and why.startswith(f"a stand-in, published from {old} (changed ")
+    assert cache.stale("entity_judgments") is None
+
+    # --stale tries the generator again; still down, the stand-in stays
+    assert run("--stale") == 1
+    assert manifest_of(root)["getty"] == entry
+
+    # the service is back: made by its generator, no longer a stand-in
+    (root / "config_cache" / "getty.json").write_text(json.dumps(
+        judged("getty", [[a, {"id": b}]])))
+    runtime.reset_configs()
+    assert run("--stale") == 0
+    made = manifest_of(root)["getty"]
+    assert "stand_in" not in made and "from" not in made
+    s = JudgmentStore(str(root / "data/indexes/artifacts/entity_judgments.lmdb"))
+    assert s.get(a)["id"] == b
+    s.close()
+
+
+def test_what_a_stand_in_refuses(tmp_path, monkeypatch, capsys):
+    root = install(tmp_path, judged("one", []),
+                   dict(judged("two", []), files=["two.json", "also.json"]), store(["one"]))
+    use_installation(monkeypatch, root, sources=SOURCES)
+    f = tmp_path / "f.json"
+    f.write_text(json.dumps([[AAT + "300000001", {"id": None}]] * 0))
+    cache = make_configs(tmp_path, sources=SOURCES).artifacts_cache
+    with pytest.raises(ArtifactError, match="is a store, compiled from one"):
+        cache.stand_in("entity_judgments", {"entity_judgments.lmdb": str(f)})
+    with pytest.raises(ArtifactError, match="give a file for each"):
+        cache.stand_in("two", {"two.json": str(f)})
+    with pytest.raises(ArtifactError, match="is not a file"):
+        cache.stand_in("one", {"one.json": str(tmp_path / "nothing.json")})
+
+    assert run("--from-file", str(f)) == 1
+    assert "--from-file needs --type naming the one artifact" in capsys.readouterr().err
+    assert run("--type", "one,two", "--from-file", str(f)) == 1
+    capsys.readouterr()
+    assert run("--type", "two", "--from-file", str(f)) == 1
+    assert "say which" in capsys.readouterr().err
+    assert run("--type", "two", "--from-file", f"nope.json={f}") == 1
+    assert "has no file nope.json" in capsys.readouterr().err
+    assert run("--type", "two", "--from-file", f"two.json={f}", "--from-file", f"also.json={f}") == 0
+    assert manifest_of(root)["two"]["stand_in"] is True
+
+    # the shrink check as for a made artifact
+    big = tmp_path / "big.json"
+    big.write_text(json.dumps([[AAT + f"30000000{n}", {"id": None}] for n in range(4)]))
+    assert run("--type", "one", "--from-file", str(big)) == 0
+    assert run("--type", "one", "--from-file", str(f)) == 1
+    assert "down from 4" in capsys.readouterr().err
+    assert run("--type", "one", "--from-file", str(f), "--force") == 0
 
 
 # --- the record checks -------------------------------------------------------------------------
