@@ -179,6 +179,51 @@ def sparql_json(endpoint, query, timeout=600, attempts=3, pause=10):
             time.sleep(wait)
 
 
+def _sparql_tsv_once(endpoint, query, path, timeout):
+    with requests.get(endpoint, params={"query": query}, timeout=timeout, stream=True,
+                      headers={"Accept": "text/tab-separated-values",
+                               "User-Agent": USER_AGENT}) as resp:
+        if resp.status_code != 200:
+            raise ArtifactError(f"{endpoint} answered {resp.status_code}: {resp.text[:200]}")
+        with open(path, "wb") as fh:
+            for chunk in resp.iter_content(chunk_size=1 << 20):
+                fh.write(chunk)
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        head = fh.readline().rstrip("\r\n")
+    names = head.split("\t") if head else []
+    if not names or not all(n.startswith("?") and len(n) > 1 for n in names):
+        raise ArtifactError(f"{endpoint} did not answer with a SPARQL TSV result: {head[:200]!r}")
+    return [n[1:] for n in names]
+
+
+def sparql_tsv(endpoint, query, path, timeout=600, attempts=3, pause=10):
+    """The variables of the SPARQL TSV result of `query` at `endpoint`,
+    streamed to the file at `path` (header line first), for an answer too
+    big to hold as JSON (Wikidata's different-from pairs: a million rows).
+    The first line is checked to be a header of ``?variables``; tried as
+    `sparql_json` is. `tsv_iri` reads a cell."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return _sparql_tsv_once(endpoint, query, path, timeout)
+        except (ArtifactError, requests.RequestException) as e:
+            if attempt == attempts:
+                if isinstance(e, ArtifactError):
+                    raise
+                raise ArtifactError(f"{endpoint}: {type(e).__name__}: {e}")
+            wait = pause * 2 ** (attempt - 1)
+            logger.warning(f"{endpoint}: {e}; asking again in {wait}s ({attempt} of {attempts})")
+            time.sleep(wait)
+
+
+def tsv_iri(cell):
+    """The IRI a SPARQL TSV cell holds (``<iri>``), else None (a literal,
+    a blank node, nothing)."""
+    cell = cell.strip()
+    if len(cell) > 2 and cell[0] == "<" and cell[-1] == ">":
+        return cell[1:-1]
+    return None
+
+
 # --- counting rows, for the manifest and the shrink check -------------------------------------
 
 

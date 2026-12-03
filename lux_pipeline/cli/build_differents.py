@@ -14,7 +14,8 @@ driver merges the slices into ``<data_dir>/differentFrom/<source>.csv``
 duplicates; a failed run leaves the previous file in place. With
 ``--my-worker`` only that slice's part is written; ``--merge-only`` merges
 the parts once every slice has run. ``--load`` makes the artifacts that copy
-the CSV (a ``PairFile`` record listing it: ``wikidata_differents``) and
+the CSV (a ``PairFile`` record listing it; ``wikidata_differents`` now asks
+Wikidata's SPARQL endpoint instead) and
 their stores (``pairs``), refusing while a build runs unless ``--force``,
 and before any worker starts when no artifact record copies it. The default ``--source all`` covers
 every source that has such assertions.

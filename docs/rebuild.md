@@ -62,10 +62,10 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 ### 1.6. Regenerate sameAs / differentFrom tables as needed
 
  * Wikidata will have new differentFroms frequently, whereas AAT will not
- * WIKIDATA: `lux build-differents --source wikidata --max-workers 24` writes
-   `data/differentFrom/wikidata.csv` from the datacache (`P1889`, and every
-   pair of items on a disambiguation page); `--load` also makes the
-   `wikidata_differents` artifact from it and the `pairs` store, as step 1.7 does
+ * WIKIDATA: `lux artifact --type wikidata_differents` asks Wikidata's SPARQL
+   endpoint for its different-from pairs (`P1889`, and every pair of items on a
+   disambiguation page) and remakes the `pairs` store after it; no datacache
+   needed
  * YALE: `lux sheets` makes the `google_sheets` artifact from the curators'
    Google Spreadsheet (its same-as and different-from pairs and its fixes),
    then the `record_fixes` and `pairs` stores (`lux build` does this in its
