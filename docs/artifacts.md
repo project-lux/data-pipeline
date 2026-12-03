@@ -123,15 +123,14 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/languages.py` | `LanguageTypes` (`type_overrides`) |
 | `artifacts/download.py` | `Download`, the generator of a downloaded artifact; `download_problems` |
 | `artifacts/sheets.py` | `SheetArtifact`, the curators' spreadsheet (`google_sheets`), over `process/sheets.py`'s `SheetImport` |
-| `artifacts/differents.py` | `wikidata_differents`, over `lux build-differents` |
+| `artifacts/pairs.py` | `PairFile` (a CSV of pairs made outside), `SparqlPairs` (pairs a SPARQL endpoint gives: `wikidata_differents`) |
 
 An artifact does not need a configured source unless its record names one
 in `sources`. A generator without `sources` reads public services (SPARQL
 endpoints, downloads) or files, never a source's datacache, so an
 installation without Wikidata as a source still gets `type_overrides` for
 languages. An artifact that is by nature derived from a source's data
-(`wikidata_differents` is the `differentFrom` pairs in the wikidata
-datacache) names it ("Sources an artifact needs").
+(the `differentFrom` pairs in the wikidata datacache would be) names it ("Sources an artifact needs").
 
 The base class:
 
@@ -714,7 +713,8 @@ part of this.
 Members:
 
 * the sheet's two tabs;
-* `wikidata_differents`;
+* `wikidata_differents`: Wikidata's P1889 from its SPARQL endpoint
+  (`SparqlPairs`, 2026-12-03);
 * the Getty different-from CSVs: origin unknown; a generator if they
   turn out to come from Getty's data;
 * `yul-wiki-recon.csv`;
@@ -792,7 +792,8 @@ As built (item 9, 2026-12-03):
   and then its stores (`record_fixes`, `pairs`). `lux build-differents
   --load` makes the artifacts that copy its CSV (`copying_artifacts`: a
   `PairFile` listing it) and their stores, and refuses before any worker
-  when there is none.
+  when there is none (since `wikidata_differents` asks Wikidata's SPARQL
+  endpoint, none in pipeline-configs does).
 * `records.journey` has `pairs` (the record's URI's and its
   equivalents', with origins); `lux show` and the web record page list
   them.
@@ -931,13 +932,25 @@ companion PR.
      `google.csv` in `data_dir` is not loaded), and the other CSVs still
      load. A new installation without the sheet, or access to it, never
      tries to read one.
-5. **`wikidata_differents`.** `lux build-differents` writes
-   `differentFrom/wikidata.csv` through `ArtifactCache.set` when its
-   merge finishes; the record has `"sources": ["wikidata"]` (so it is an
-   error to make it before wikidata is loaded, and a warning once wikidata
-   is loaded again), and the generator runs the command's manager. The 137 MB
-   `differentFrom/wikidata_differents.csv` in today's `data_dir` is the
-   older output under another name.
+5. **`wikidata_differents`.** Planned as `lux build-differents` over the
+   wikidata datacache. As built (2026-12-03, Rob): asked of Wikidata's
+   SPARQL endpoint (`https://query-next.wikidata.org/sparql`, QLever) by
+   `artifacts/pairs.SparqlPairs`, so it needs no wikidata datacache and
+   is as current as Wikidata. The record holds the queries, a file each:
+   `differentFrom/wikidata.csv`, P1889 between items, a disambiguation
+   page's (Q4167410) own statements left out, and
+   `differentFrom/wikidata_disambiguations.csv`, every two items one
+   disambiguation page says are different from it, as `lux
+   build-differents` read them. The two together give all but 5,621 of
+   the 846,423 pairs `build-differents` last wrote (May 2026; edits
+   since): 699,465 and 197,981 pairs, 15 s, 340 MB. Fetched as TSV and
+   streamed to disk (`base.sparql_tsv`; the JSON is 185 MB), written as
+   sorted `from,to` CSVs with each pair once either way round; a row that
+   is not two IRIs (Wikidata's unknown value, a property) is left out
+   with a warning, and the queries filter them anyway. `maxAgeDays` 90,
+   `errorAgeDays` 365. The 137 MB `differentFrom/wikidata_differents.csv`
+   and `build-differents`' `differentFrom/wikidata.csv` in `data_dir` are
+   no longer read.
 6. **`APPEND`** in `process/utils/xpath_ops.py`, as "Record edits"
    defines it, with tests; the sheet's Fixes tab can use it at once.
    Independent of the rest.

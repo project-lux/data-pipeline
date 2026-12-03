@@ -20,7 +20,8 @@ again through a ``.tmp`` and a rename, so a failed run leaves the previous
 file in place. With ``--my-worker`` only the part is written; ``--merge-only``
 merges the parts once every slice is done. ``load`` then makes the
 artifacts that copy each CSV (a `lux_pipeline.artifacts.pairs.PairFile`
-record listing it, ``wikidata_differents``) and the stores they are members
+record listing it; ``wikidata_differents`` now asks Wikidata's SPARQL
+endpoint instead) and the stores they are members
 of (``pairs``): the pipeline reads the store, not the CSV.
 """
 

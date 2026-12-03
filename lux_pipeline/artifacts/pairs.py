@@ -7,9 +7,9 @@ Same As and Different From tabs (`artifacts.sheets.SheetArtifact.pairs`)
 and every `PairFile` are read with it.
 
 `PairFile` is the stopgap for a file of pairs made outside the pipeline
-(a reconciliation run, an LLM run, Getty's different-from lists,
-``lux build-differents``' Wikidata list) until it has a generator of its
-own. Making it copies the file from ``data_dir`` into the artifacts, so the
+(an LLM run, a file a person made) until it has a generator of its own.
+`SparqlPairs` asks a SPARQL endpoint for them instead (Wikidata's
+different-from pairs). Making it copies the file from ``data_dir`` into the artifacts, so the
 store is built from a copy the manifest describes (size, md5, rows, and in
 ``from`` the file it was copied from, its md5 and the record's ``note``)::
 
@@ -37,7 +37,7 @@ import logging
 import os
 import shutil
 
-from .base import ArtifactError, ArtifactGenerator
+from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
 from .cache import md5_file
 from .stores import RELATIONS
 
@@ -106,10 +106,7 @@ class PairFile(ArtifactGenerator):
 
     @classmethod
     def record_problems(cls, record):
-        problems = []
-        rel = record.get("relation")
-        if rel is not None and rel not in RELATIONS:
-            problems.append(f"relation is {rel!r}, not one of {', '.join(RELATIONS)}")
+        problems = relation_problems(record)
         frm = record.get("from")
         files = record.get("files") or []
         if frm is not None:
@@ -133,11 +130,7 @@ class PairFile(ArtifactGenerator):
         return problems
 
     def which(self):
-        rel = self.config.get("relation")
-        if rel not in RELATIONS:
-            raise ArtifactError(f"{self.name}: relation is {rel!r}, not one of "
-                                f"{', '.join(RELATIONS)}")
-        return RELATIONS[rel]
+        return relation_which(self.name, self.config.get("relation"))
 
     def source_path(self, rel):
         """Where file `rel` is copied from."""
@@ -184,11 +177,135 @@ class PairFile(ArtifactGenerator):
         return rows
 
     def pairs(self, files):
-        which = self.which()
-        several = len(files) > 1
-        for rel, path in files.items():
-            for n, a, b, _ in csv_pairs(path):
-                yield which, a, b, ({"file": rel, "line": n} if several else {"line": n})
+        return file_pairs(self.which(), files)
+
+
+def relation_which(name, rel):
+    """The store's database for a record's ``relation`` (`RELATIONS`)."""
+    if rel not in RELATIONS:
+        raise ArtifactError(f"{name}: relation is {rel!r}, not one of {', '.join(RELATIONS)}")
+    return RELATIONS[rel]
+
+
+def relation_problems(record):
+    rel = record.get("relation")
+    if rel is not None and rel not in RELATIONS:
+        return [f"relation is {rel!r}, not one of {', '.join(RELATIONS)}"]
+    return []
+
+
+def file_pairs(which, files):
+    """Every pair in the CSVs `files` ({file: path}) as `which`, its origin
+    its line (and its file, when there are several)."""
+    several = len(files) > 1
+    for rel, path in files.items():
+        for n, a, b, _ in csv_pairs(path):
+            yield which, a, b, ({"file": rel, "line": n} if several else {"line": n})
+
+
+PAIR_HEADER = ["from", "to"]
+
+
+class SparqlPairs(ArtifactGenerator):
+    """Pairs a SPARQL endpoint gives, a file per query::
+
+        {"name": "wikidata_differents", "type": "artifact",
+         "generatorClass": "lux_pipeline.artifacts.pairs.SparqlPairs",
+         "relation": "differentFrom",
+         "files": ["differentFrom/wikidata.csv"],
+         "endpoint": "https://query-next.wikidata.org/sparql",
+         "queries": {"differentFrom/wikidata.csv":
+                     "SELECT ?from ?to WHERE { ?from <...P1889> ?to }"}}
+
+    Each query selects ``?from`` and ``?to``; the answer is fetched as TSV,
+    streamed to disk (`sparql_tsv`), and written as a ``from,to`` CSV,
+    sorted, each pair once whichever way round it came (both relations go
+    both ways). A row that is not two IRIs (a literal, Wikidata's unknown
+    value) is left out with a warning; better, the query filters them. A
+    query that gives no pair is an error: a mistake in it would otherwise
+    make an empty file. Members of the pairs store as ``relation``, each
+    pair's origin its file and line."""
+
+    required_keys = ("relation", "endpoint", "queries")
+    optional_keys = {"timeout": 600, "note": None}
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = relation_problems(record)
+        queries = record.get("queries")
+        files = [f for f in record.get("files") or [] if isinstance(f, str)]
+        if queries is None:
+            return problems
+        if not isinstance(queries, dict) or not all(
+                isinstance(q, str) and "?from" in q and "?to" in q for q in queries.values()):
+            return problems + ["queries should be {file: SPARQL query selecting ?from and ?to}"]
+        missing = [f for f in files if f not in queries]
+        if missing:
+            problems.append(f"queries has none for {', '.join(missing)}")
+        extra = sorted(set(queries) - set(files))
+        if extra:
+            problems.append(f"queries names {', '.join(extra)}, not one of its files")
+        bad = [f for f in files if not f.endswith(".csv")]
+        if bad:
+            problems.append(f"files: {', '.join(bad)} is not a .csv; SparqlPairs writes CSVs of "
+                            f"pairs")
+        return problems
+
+    def generate(self, out_dir):
+        problems = self.record_problems(self.config)
+        if problems:
+            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+        relation_which(self.name, self.config.get("relation"))
+        endpoint = self.option("endpoint")
+        rows = {}
+        for rel in self.config.get("files") or []:
+            dest = self.out_path(out_dir, rel)
+            pairs = self.ask(endpoint, self.config["queries"][rel], dest + ".tsv", rel)
+            with open(dest, "w", newline="", encoding="utf-8") as fh:
+                w = csv.writer(fh)
+                w.writerow(PAIR_HEADER)
+                w.writerows(sorted(pairs))
+            rows[rel] = len(pairs)
+            logger.info(f"{self.name}: {rel}: {len(pairs):,} pairs from {endpoint}")
+        self.made_from = {"endpoint": endpoint}
+        if self.option("note"):
+            self.made_from["note"] = self.option("note")
+        return rows
+
+    def ask(self, endpoint, query, tsv, rel):
+        """The set of pairs `query` gives, each ``(a, b)`` with ``a < b``."""
+        try:
+            names = sparql_tsv(endpoint, query, tsv, timeout=self.option("timeout"))
+            if "from" not in names or "to" not in names:
+                raise ArtifactError(f"{self.name}: {rel}: the answer has {', '.join(names)}, "
+                                    f"not from and to")
+            i, j = names.index("from"), names.index("to")
+            pairs, skipped, example = set(), 0, None
+            with open(tsv, encoding="utf-8") as fh:
+                next(fh)
+                for line in fh:
+                    cells = line.rstrip("\r\n").split("\t")
+                    a = tsv_iri(cells[i]) if len(cells) > i else None
+                    b = tsv_iri(cells[j]) if len(cells) > j else None
+                    if a is None or b is None:
+                        skipped += 1
+                        example = example or line.strip()
+                        continue
+                    if a != b:
+                        pairs.add((a, b) if a < b else (b, a))
+        finally:
+            if os.path.exists(tsv):
+                os.remove(tsv)
+        if skipped:
+            logger.warning(f"{self.name}: {rel}: {skipped:,} rows not two IRIs left out "
+                           f"(the first: {example[:200]})")
+        if not pairs:
+            raise ArtifactError(f"{self.name}: {endpoint} gives no pair for {rel}; is the query "
+                                f"right?")
+        return pairs
+
+    def pairs(self, files):
+        return file_pairs(relation_which(self.name, self.config.get("relation")), files)
 
 
 def copying_artifacts(cfgs, path):

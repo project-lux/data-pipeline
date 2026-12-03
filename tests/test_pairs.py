@@ -528,3 +528,135 @@ def test_a_copied_file_changed_or_gone_makes_it_stale_until_made_again(tmp_path)
     assert cache.stale("recon") is None
     src.unlink()
     assert cache.stale("recon") == ("warning", f"{src}, which {SAME} is copied from, is gone")
+
+
+# --- pairs a SPARQL endpoint gives (Wikidata's different-from) ---------------------------------
+
+from lux_pipeline.artifacts.pairs import SparqlPairs
+
+SPARQL_FILES = ["differentFrom/plain.csv", "differentFrom/disambiguations.csv"]
+SPARQL_RECORD = {"name": "wd_differents", "type": "artifact",
+                 "generatorClass": "lux_pipeline.artifacts.pairs.SparqlPairs",
+                 "relation": "differentFrom", "files": SPARQL_FILES,
+                 "endpoint": "https://sparql.example.org/sparql",
+                 "queries": {SPARQL_FILES[0]: "SELECT ?from ?to WHERE { plain }",
+                             SPARQL_FILES[1]: "SELECT ?to ?page ?from WHERE { disambiguations }"},
+                 "note": "P1889"}
+
+
+def tsv_answers(monkeypatch, answers, status=200):
+    """The endpoint stubbed: `answers` {word in the query: TSV text};
+    returns the (query, Accept) asked."""
+    asked = []
+
+    class Answer:
+        def __init__(self, text):
+            self.status_code, self.text = status, text
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def iter_content(self, chunk_size=None):
+            data = self.text.encode()
+            for k in range(0, len(data), 7):
+                yield data[k:k + 7]
+
+    def get(url, params=None, timeout=None, headers=None, stream=False):
+        asked.append((params["query"], headers["Accept"]))
+        word = params["query"].split("{ ", 1)[1].split(" }", 1)[0]
+        return Answer(answers[word])
+    monkeypatch.setattr(artifact_base.requests, "get", get)
+    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    return asked
+
+
+def tsv(names, *rows):
+    return "\t".join("?" + n for n in names) + "\n" + "".join(
+        "\t".join(f"<{c}>" if c.startswith("http") else c for c in r) + "\n" for r in rows)
+
+
+def test_sparql_pairs_are_asked_for_as_tsv_written_once_each_and_compiled(tmp_path, monkeypatch):
+    asked = tsv_answers(monkeypatch, {
+        # both ways round, twice, and a pair with itself: one pair
+        "plain": tsv(["from", "to"], (AAT + "2", AAT + "1"), (AAT + "1", AAT + "2"),
+                     (AAT + "2", AAT + "1"), (AAT + "3", AAT + "3")),
+        # columns in another order, a third one ignored
+        "disambiguations": tsv(["to", "page", "from"], (ULAN + "2", AAT + "9", ULAN + "1"))})
+    cfgs = made(tmp_path, SPARQL_RECORD)
+    assert asked == [(SPARQL_RECORD["queries"][f], "text/tab-separated-values")
+                     for f in SPARQL_FILES]
+    cache = cfgs.artifacts_cache
+    assert Path(cache.path("wd_differents", SPARQL_FILES[0])).read_text().splitlines() == [
+        "from,to", f"{AAT}1,{AAT}2"]
+    assert Path(cache.path("wd_differents", SPARQL_FILES[1])).read_text().splitlines() == [
+        "from,to", f"{ULAN}1,{ULAN}2"]
+    # no TSV left beside them
+    assert sorted(p.name for p in Path(cache.path("wd_differents", SPARQL_FILES[0])).parent.iterdir()
+                  if "plain" in p.name or "disamb" in p.name) == ["disambiguations.csv", "plain.csv"]
+    entry = cache.entry("wd_differents")
+    assert [f["rows"] for f in entry["files"]] == [1, 1]
+    assert entry["from"] == {"endpoint": SPARQL_RECORD["endpoint"], "note": "P1889"}
+    s = read(cfgs)
+    assert s.partners("diffs", [AAT + "1", ULAN + "2"]) == {AAT + "1": [AAT + "2"],
+                                                            ULAN + "2": [ULAN + "1"]}
+    assert s.origins("diffs", ULAN + "1", ULAN + "2") == [
+        {"artifact": "wd_differents", "file": SPARQL_FILES[1], "line": 2}]
+    assert cache.stale("wd_differents") is None
+
+
+def test_sparql_rows_not_two_iris_are_left_out_with_a_warning(tmp_path, monkeypatch, caplog):
+    tsv_answers(monkeypatch, {
+        "plain": tsv(["from", "to"], (AAT + "1", AAT + "2"), (AAT + "1", '"a literal"'),
+                     (AAT + "4", "_:b0"), (AAT + "5",)),
+        "disambiguations": tsv(["from", "to"], (ULAN + "1", ULAN + "2"))})
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        cfgs = made(tmp_path, SPARQL_RECORD)
+    assert Path(cfgs.artifacts_cache.path("wd_differents", SPARQL_FILES[0])).read_text(
+        ).splitlines() == ["from,to", f"{AAT}1,{AAT}2"]
+    assert "3 rows not two IRIs left out" in caplog.text
+
+
+@pytest.mark.parametrize("answer,error", [
+    (tsv(["from", "to"]), "gives no pair for differentFrom/plain.csv; is the query right"),
+    (tsv(["a", "b"], (AAT + "1", AAT + "2")), "the answer has a, b, not from and to"),
+    ("<html>busy</html>\n", "did not answer with a SPARQL TSV result"),
+])
+def test_a_sparql_answer_with_no_pairs_makes_nothing(tmp_path, monkeypatch, answer, error):
+    tsv_answers(monkeypatch, {"plain": answer,
+                              "disambiguations": tsv(["from", "to"], (ULAN + "1", ULAN + "2"))})
+    root = install(tmp_path, SPARQL_RECORD)
+    cache = make_configs(root, sources=SOURCES).artifacts_cache
+    with pytest.raises(ArtifactError, match=error):
+        cache.make("wd_differents")
+    assert cache.entry("wd_differents") is None
+
+
+def test_a_sparql_error_is_reported(tmp_path, monkeypatch):
+    tsv_answers(monkeypatch, {"plain": "syntax error", "disambiguations": ""}, status=400)
+    root = install(tmp_path, SPARQL_RECORD)
+    with pytest.raises(ArtifactError, match="answered 400: syntax error"):
+        make_configs(root, sources=SOURCES).artifacts_cache.make("wd_differents")
+
+
+@pytest.mark.parametrize("change,problem", [
+    ({"queries": {SPARQL_FILES[0]: "SELECT ?from ?to WHERE {}"}},
+     "queries has none for " + SPARQL_FILES[1]),
+    ({"queries": {**SPARQL_RECORD["queries"], "x.csv": "SELECT ?from ?to {}"}},
+     "queries names x.csv"),
+    ({"queries": {SPARQL_FILES[0]: "SELECT ?a ?b {}", SPARQL_FILES[1]: "SELECT ?from ?to {}"}},
+     "queries should be {file: SPARQL query selecting ?from and ?to}"),
+    ({"relation": "near"}, "relation is 'near', not one of"),
+])
+def test_sparql_pairs_record_problems(change, problem):
+    assert any(problem in p for p in SparqlPairs.record_problems({**SPARQL_RECORD, **change}))
+    assert SparqlPairs.record_problems(SPARQL_RECORD) == []
+
+
+def test_sparql_pairs_record_problems_in_config_check(tmp_path):
+    root = install(tmp_path, {**SPARQL_RECORD, "relation": "near"})
+    cfgs = make_configs(root, sources=SOURCES)
+    problems = config_store.artifact_problems("wd_differents", cfgs.artifacts["wd_differents"], cfgs)
+    assert any("relation is 'near'" in p for p in problems)
