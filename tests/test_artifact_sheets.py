@@ -28,7 +28,8 @@ from webui_fixtures import make_configs, make_installation
 
 AAT = "http://vocab.getty.edu/aat/"
 OTHER = AAT + "900"  # a second AAT id: the W00 installation has no ULAN
-FILES = ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json"]
+FILES = ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json",
+         "replacements.json"]
 RECORD = {"name": "google_sheets", "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
           "files": FILES, "maxAgeDays": 30}
@@ -99,7 +100,7 @@ def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     google(monkeypatch)
     cfgs = make_configs(install(tmp_path))
     counts = sheets_cli.make_artifact(cfgs)
-    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1}
+    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0}
     cache = cfgs.artifacts_cache
     # each pair with its row in the sheet: the pairs store's origin
     assert read_csv(cache.path("google_sheets", "sameAs/google.csv")) == [
@@ -201,7 +202,7 @@ def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
 def test_the_record_must_list_the_three_files(tmp_path):
     cfgs = make_configs(install(tmp_path, {**RECORD, "files": ["sameAs/google.csv"]}))
     with pytest.raises(ArtifactError, match="SheetArtifact writes sameAs/google.csv, "
-                                            "differentFrom/google.csv, xpath_fixes.json"):
+                                            "differentFrom/google.csv, xpath_fixes.json, replacements.json"):
         sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t")))
 
 
@@ -235,7 +236,7 @@ def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
     old.parent.mkdir(parents=True)
     old.write_text(f"{AAT}6,{OTHER}6\n")
     counts = run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
-    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1}
+    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0}
     cache = cfgs.artifacts_cache
     assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
     from lux_pipeline.artifacts.stores import PairsStore
@@ -283,3 +284,75 @@ def test_a_build_with_the_sheets_phase_does_not_need_it_made_first(tmp_path):
 def test_without_the_record_no_phase_makes_it(tmp_path):
     cfgs = make_configs(install(tmp_path, record=None))
     assert build_cli.made_by_phases(cfgs, ["sheets"]) == []
+
+
+# --- the Replacements tab: entity judgments -----------------------------------------------------
+
+from lux_pipeline.artifacts.stores import JudgmentStore
+
+YCBA = "https://ycba-lux.s3.amazonaws.com/v3/"
+REPLACEMENTS = [
+    [AAT + "10", YCBA + "obj/1", "HumanMadeObject", "a note"],   # replaced, a class
+    [AAT + "11", YCBA + "obj/2"],                                # replaced
+    [AAT + "12", "", "Place"],                                   # a class only
+    [AAT + "13", "None"],                                        # no record
+    ["", "", "", ""],                                            # blank
+    ["aat 14", YCBA + "obj/3"],                                  # not a URI
+    [AAT + "15"],                                                # nothing to say
+    [AAT + "16", "elsewhere"],                                   # B neither
+    [AAT + "17", "", "Nothing"],                                 # no such class
+    [AAT + "18", "https://unknown.example.org/1"],               # not canonical
+]
+
+
+def test_parse_replacements_keeps_the_good_rows_and_says_why_not(tmp_path, caplog):
+    cfgs = make_configs(install(tmp_path))
+    good, bad = sheets.SheetImport(cfgs).parse_replacements(REPLACEMENTS)
+    assert good == [
+        {"uri": AAT + "10", "id": YCBA + "obj/1", "type": "HumanMadeObject", "row": 2},
+        {"uri": AAT + "11", "id": YCBA + "obj/2", "row": 3},
+        {"uri": AAT + "12", "type": "Place", "row": 4},
+        {"uri": AAT + "13", "id": None, "row": 5},
+    ]
+    assert [n for n, _ in bad] == [7, 8, 9, 10, 11]
+    assert "'aat 14' in A is not a URI" in bad[0][1]
+    assert bad[1][1] == "neither a replacement (B) nor a class (C)"
+    assert "'elsewhere' in B is not a URI, nor none" in bad[2][1]
+    assert "Nothing is not a Linked Art class" in bad[3][1]
+    assert bad[4][1] == "https://unknown.example.org/1 cannot be made canonical"
+    assert "Replacements row 11:" in caplog.text
+
+
+def test_the_replacements_tab_is_an_entity_judgments_member(tmp_path):
+    store = {"name": "entity_judgments", "type": "artifact",
+             "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+             "files": ["entity_judgments.lmdb"], "artifacts": ["google_sheets"]}
+    root = install(tmp_path)
+    (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(store))
+    cfgs = make_configs(root)
+    d = tabs_dir(tmp_path / "export", {**TABS, "Replacements": REPLACEMENTS})
+    counts = sheets_cli.make_artifact(cfgs, str(d))
+    assert counts["judgments"] == 4
+    cache = cfgs.artifacts_cache
+    entry = cache.entry("google_sheets")
+    assert [b["origin"] for b in entry["left_out"]] == [
+        f"Replacements row {n}" for n in (7, 8, 9, 10, 11)]
+    level, why = cache.stale("google_sheets")
+    assert level == "warning" and why.startswith("5 left out when it was made")
+    s = JudgmentStore(cache.path("entity_judgments"))
+    assert s.get(AAT + "10") == {"id": YCBA + "obj/1", "type": "HumanMadeObject",
+                                 "origin": [{"artifact": "google_sheets", "row": 2}]}
+    assert s.get(AAT + "12") == {"type": "Place",
+                                 "origin": [{"artifact": "google_sheets", "row": 4}]}
+    assert s.get(AAT + "13")["id"] is None
+
+
+def test_no_replacements_tab_keeps_the_previous_file(tmp_path):
+    cfgs = make_configs(install(tmp_path))
+    d = tabs_dir(tmp_path / "first", {**TABS, "Replacements": REPLACEMENTS[:2]})
+    sheets_cli.make_artifact(cfgs, str(d))
+    path = cfgs.artifacts_cache.path("google_sheets", "replacements.json")
+    before = Path(path).read_text()
+    assert len(json.loads(before)) == 2
+    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "second")))
+    assert Path(cfgs.artifacts_cache.path("google_sheets", "replacements.json")).read_text() == before

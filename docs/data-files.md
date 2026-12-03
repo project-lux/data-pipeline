@@ -29,7 +29,7 @@ differently with no warning.
 | `metatypes.json` | `sources/lux/final/mapper.py:32` (merge); checked by `process/tasks/merge_task.py:119` | **Generated** by `lux metatypes` and reconcile's final step (`process/reference_manager.py:143`) |
 | `periods_by_name.json` | `sources/lc/mapper.py` (`LcshMapper`) | **Pre-built outside**: made by hand, and not good. To be generated with an AI model (docs/artifacts.md) |
 | `parenthetical_places.json` | `sources/lc/mapper.py` (`LcnafMapper`), `sources/yale/library/mapper.py` | **Pre-built outside**: made by hand. To be generated with an AI model (docs/artifacts.md) |
-| `stupid_table.json` | `sources/yale/library/mapper.py:51` | **Pre-built outside** |
+| `stupid_table.json` | nothing since 2026-12-03 | **Replaced** by the curators' sheet's Replacements tab (entity judgments through `google_sheets`) |
 | `ils-exhs.csv`, `ils-objs.csv` | `sources/yale/library/mapper.py` | **Pre-built outside**: from YCBA, out of date. To be downloaded from a stable S3 location YCBA has been asked for |
 | `lib_okay_parts.json` | `sources/yale/library/mapper.py:77` | **Pre-built outside** |
 | `lib_enhance_places.json` | not read since 2026-12-02 (the library mapper read it until then) | **Pre-built outside**, from an LLM run (`experiments/gemini-places.py`). To be made again as an artifact. |
