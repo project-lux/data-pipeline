@@ -29,7 +29,7 @@ from webui_fixtures import make_configs, make_installation
 AAT = "http://vocab.getty.edu/aat/"
 OTHER = AAT + "900"  # a second AAT id: the W00 installation has no ULAN
 FILES = ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json",
-         "replacements.json"]
+         "replacements.json", "parenthetical_places.json"]
 RECORD = {"name": "google_sheets", "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
           "files": FILES, "maxAgeDays": 30}
@@ -100,7 +100,7 @@ def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     google(monkeypatch)
     cfgs = make_configs(install(tmp_path))
     counts = sheets_cli.make_artifact(cfgs)
-    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0}
+    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     # each pair with its row in the sheet: the pairs store's origin
     assert read_csv(cache.path("google_sheets", "sameAs/google.csv")) == [
@@ -199,11 +199,21 @@ def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
     assert len(read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))) == 2
 
 
-def test_the_record_must_list_the_three_files(tmp_path):
-    cfgs = make_configs(install(tmp_path, {**RECORD, "files": ["sameAs/google.csv"]}))
+def test_the_record_lists_only_files_the_sheet_writes(tmp_path):
+    cfgs = make_configs(install(tmp_path, {**RECORD, "files": ["sameAs/google.csv", "x.csv"]}))
     with pytest.raises(ArtifactError, match="SheetArtifact writes sameAs/google.csv, "
-                                            "differentFrom/google.csv, xpath_fixes.json, replacements.json"):
+                                            "differentFrom/google.csv, xpath_fixes.json, "
+                                            "replacements.json, parenthetical_places.json, not "):
         sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t")))
+
+
+def test_a_record_listing_some_files_keeps_only_those_tabs(tmp_path, caplog):
+    # the configuration before it lists parenthetical_places.json
+    cfgs = make_configs(install(tmp_path, {**RECORD, "files": FILES[:4]}))
+    counts = sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t")))
+    assert counts["places"] is None and counts["equivs"] == 2
+    assert "does not list parenthetical_places.json" in caplog.text
+    assert [f["path"] for f in cfgs.artifacts_cache.entry("google_sheets")["files"]] == FILES[:4]
 
 
 def test_the_record_checks_clean(tmp_path):
@@ -236,7 +246,7 @@ def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
     old.parent.mkdir(parents=True)
     old.write_text(f"{AAT}6,{OTHER}6\n")
     counts = run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
-    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0}
+    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
     from lux_pipeline.artifacts.stores import PairsStore

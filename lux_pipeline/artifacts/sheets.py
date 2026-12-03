@@ -2,14 +2,18 @@
 
 `SheetArtifact` makes the ``google_sheets`` artifact: the Same As and
 Different From tabs as ``sameAs/google.csv`` and ``differentFrom/google.csv``,
-the Fixes tab as ``xpath_fixes.json`` and the Replacements tab as
-``replacements.json`` (`process.sheets.SHEET_FILES`), through
+the Fixes tab as ``xpath_fixes.json``, the Replacements tab as
+``replacements.json`` and the Parenthetical Places tab as
+``parenthetical_places.json`` (`process.sheets.SHEET_FILES`), through
 `process.sheets.SheetImport`. The record::
 
     {"name": "google_sheets", "type": "artifact",
      "generatorClass": "lux_pipeline.artifacts.sheets.SheetArtifact",
      "files": ["sameAs/google.csv", "differentFrom/google.csv", "xpath_fixes.json",
-               "replacements.json"]}
+               "replacements.json", "parenthetical_places.json"]}
+
+A record listing only some of them keeps only those tabs (a tab added to
+the code before the configuration lists its file).
 
 The sheet is this machine's ``LUX_GOOGLE_SHEET_ID`` (``.env``,
 env.template), never the record's: the configuration is public. Without it,
@@ -32,7 +36,9 @@ third column), and nothing else reads its CSVs; and of the
 ``entity_judgments`` store (`judgments`: the Replacements tab's rows). A
 Replacements row the sheet import left out (not a URI, no Linked Art
 class, a URI that cannot be made canonical) is in the manifest entry's
-``left_out``, a warning until it is corrected.
+``left_out``, a warning until it is corrected. And of the ``rule_tables``
+store (`table_rows`: the Parenthetical Places tab's rows as the
+``parenthetical_places`` table), its bad rows in ``left_out`` too.
 """
 
 import json
@@ -44,6 +50,9 @@ from lux_pipeline.process import sheets
 from .base import ArtifactError, ArtifactGenerator, file_rows
 
 logger = logging.getLogger("lux_pipeline")
+
+# the tabs whose rows the import may leave out, and their file (SHEET_FILES)
+TAB_FILES = {sheets.REPLACEMENTS_SHEET: "judgments", sheets.PLACES_SHEET: "places"}
 
 
 class SheetArtifact(ArtifactGenerator):
@@ -62,8 +71,11 @@ class SheetArtifact(ArtifactGenerator):
         tab the spreadsheet lacks: the made ones, else those left in
         ``data_dir`` before the artifact existed."""
         cache = self.configs.artifacts_cache
+        listed = set(self.config.get("files") or [])
         out = {}
         for which, rel in sheets.SHEET_FILES.items():
+            if rel not in listed:
+                continue
             path = cache.path(self.name, rel)
             if path is None:
                 legacy = os.path.join(self.configs.data_dir, rel)
@@ -74,14 +86,20 @@ class SheetArtifact(ArtifactGenerator):
     def generate(self, out_dir):
         files = list(self.config.get("files") or [])
         want = list(sheets.SHEET_FILES.values())
-        if sorted(files) != sorted(want):
+        unknown = [f for f in files if f not in want]
+        if unknown or not files:
             raise ArtifactError(f"{self.name}: SheetArtifact writes {', '.join(want)}, "
                                 f"not {', '.join(files) or 'nothing'}")
+        unlisted = [f for f in want if f not in files]
+        if unlisted:
+            logger.warning(f"{self.name}: its record does not list {', '.join(unlisted)}: "
+                           f"those tabs are not kept")
         importer = self.importer()
         counts = importer.fetch(out_dir, keep=self.previous())
         self.made_from = importer.made_from()
-        self.left_out = [{"origin": f"{sheets.REPLACEMENTS_SHEET} row {n}", "problem": why}
-                         for n, why in getattr(importer, "bad", None) or []]
+        self.left_out = [{"origin": f"{tab} row {n}", "problem": why}
+                         for tab, n, why in getattr(importer, "bad", None) or []
+                         if sheets.SHEET_FILES[TAB_FILES[tab]] in files]
         logger.info(f"{self.name}: from {importer.describe()}: "
                     + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
         return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}
@@ -126,3 +144,14 @@ class SheetArtifact(ArtifactGenerator):
         for row in rows:
             judgment = {k: row[k] for k in ("id", "type") if k in row}
             yield row["uri"], {**judgment, "origin": {"row": row["row"]}}
+
+    def table_rows(self, files):
+        """The Parenthetical Places tab's rows for ``rule_tables``: ``(
+        "parenthetical_places", text, URI, {"row": n})``."""
+        path = files.get(sheets.SHEET_FILES["places"])
+        if not path:
+            return
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        for row in rows:
+            yield sheets.PLACES_TABLE, row["key"], row["value"], {"row": row["row"]}

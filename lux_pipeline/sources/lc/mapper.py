@@ -568,15 +568,9 @@ class LcnafMapper(LcMapper):
         self.lc_transgender_male_uris = ["http://id.loc.gov/authorities/subjects/sh2018002395"]
 
         self.config = config
-        self.parens_re = re.compile("^(.+) \((.+)\)$")
-        cfgs = config["all_configs"]
-        fn = os.path.join(cfgs.data_dir, "parenthetical_places.json")
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                data = fh.read()
-            self.parenthetical_places = json.loads(data)
-        else:
-            self.parenthetical_places = {}
+        # a Place named "Name (Parent)" gets part_of Parent from the
+        # parenthetical_places rule (lux_pipeline.rules.places), as the
+        # record is mapped: no table read here
 
     def transform(self, record, rectype=None, reference=False):
         try:
@@ -604,16 +598,6 @@ class LcnafMapper(LcMapper):
             del top.identified_by
         else:
             self.map_common(new, top)
-
-            if topcls == model.Place:
-                # Test if () in name and add a broader if we know it
-                # https://id.loc.gov/authorities/names/n96039009.html
-                name = top._label.strip()
-                if name and (m := self.parens_re.match(name)):
-                    (nm, parent) = m.groups()
-                    if parent.strip() in self.parenthetical_places:
-                        uri = self.parenthetical_places[parent.strip()]
-                        top.part_of = model.Place(ident=uri, label=parent)
 
             # Now fill out the details from RWO
             # if we have one

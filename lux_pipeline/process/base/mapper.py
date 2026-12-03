@@ -6,7 +6,7 @@ import ujson as json
 from cromulent import model, vocab
 from lxml import etree
 
-from lux_pipeline.process.utils import judgments, record_fixes
+from lux_pipeline.process.utils import judgments, record_fixes, rules
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 
 logger = logging.getLogger("lux_pipeline")
@@ -414,8 +414,38 @@ class Mapper(object):
         record = self.apply_judgments(record)
         if record is None:
             return None
+        # the record rules: on ids and classes the judgments have settled
+        record = self.apply_rules(record)
         # last: the curators' fixes win over everything above
         return self.apply_record_fixes(record)
+
+    def apply_rules(self, record):
+        """Apply the record rules (docs/artifacts.md, "Record rules") that
+        list this source, for the record's class (`rules.RuleSet`), from the
+        ``rule_tables`` store: every key they could use read in one
+        transaction. The rules are built on first use, never in
+        ``__init__``; without any, or without the store, nothing changes."""
+        if not record:
+            return record
+        data = record.get("data")
+        if not isinstance(data, dict):
+            return record
+        rule_set = getattr(self, "_rule_set", None)
+        if rule_set is None:
+            rule_set = self._rule_set = rules.RuleSet(self.configs, self.name)
+        if not rule_set:
+            return record
+        mine = rule_set.for_class(data.get("type"))
+        if not mine:
+            return record
+        store = rules.tables_store(self.configs)
+        if store is None:
+            return record
+        done = rules.apply(mine, data, store)
+        if self.debug:
+            for name, what in done:
+                logger.debug(f"{self.name}: {data.get('id')}: rule {name}: {what}")
+        return record
 
     def apply_judgments(self, record):
         """Apply the entity judgments (docs/artifacts.md) to the record:

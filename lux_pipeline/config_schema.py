@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 # What Config.handle_config_record accepts. ("build", refactor_docs/42, is
 # not accepted until that item lands.)
 RECORD_TYPES = ("base", "system", "caches", "default", "globals", "internal", "external",
-                "results", "map", "marklogic", "config", "artifact")
+                "results", "map", "marklogic", "config", "artifact", "rule")
 SOURCE_TYPES = ("internal", "external", "results")
 # default records: name -> the kind of store they hold defaults for
 DEFAULT_KINDS = {"cache": "caches", "map": "map", "marklogic": "marklogic", "ml": "marklogic"}
@@ -215,6 +215,21 @@ ARTIFACT = {
     "*": _k("any", "The generator's own settings: see its required_keys and optional_keys."),
 }
 
+RULE = {
+    "name": _NAME,
+    "type": _TYPE,
+    "ruleClass": _k("class", "The rule (lux_pipeline.rules): what it looks for in a record and "
+                             "how it changes it.", required=True, nullable=False),
+    "table": _k("str", "The table the rule reads: rows the rule_tables store's members give "
+                       "under this name (the sheet's Parenthetical Places tab gives "
+                       "parenthetical_places).", required=True),
+    "sources": _k("list", "The sources whose mappers apply the rule.", required=True),
+    "classes": _k("list", "The classes of record it looks at (default: the rule class's)."),
+    "mode": _k("str", "replace (the default): the rule's value replaces the property's; "
+                      "add_if_none: only a record without the property gets it."),
+    "note": _k("str", "What the rule is for, for people."),
+}
+
 GLOBALS = {
     "type": _TYPE,
     "*": _k("str", "A name the code uses -> an AAT id (3...), a Wikidata Q-id, or a URI; looked "
@@ -312,7 +327,7 @@ SOURCE = {
 
 KEYS = {"base": BASE, "system": BASE, "caches": CACHES, "map": MAP, "marklogic": MARKLOGIC,
         "config": CONFIG, "globals": GLOBALS, "internal": SOURCE, "external": SOURCE,
-        "results": SOURCE, "artifact": ARTIFACT}
+        "results": SOURCE, "artifact": ARTIFACT, "rule": RULE}
 
 
 def keys_for(record):
@@ -364,6 +379,7 @@ TEMPLATES = {
     "config": lambda n: {"name": n, "type": "config", "base_dir": ""},
     "artifact": lambda n: {"name": n, "type": "artifact", "generatorClass": "",
                            "files": [], "maxAgeDays": 90, "errorAgeDays": 365},
+    "rule": lambda n: {"name": n, "type": "rule", "ruleClass": "", "table": n, "sources": []},
     "default": lambda n: {"name": n, "type": "default"},
     "globals": lambda n: {"type": "globals"},
     "caches": lambda n: {"name": "_caches", "type": "caches"},

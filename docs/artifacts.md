@@ -483,7 +483,7 @@ machinery from member artifacts:
 |---|---|---|---|
 | **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
 | **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks, `yul_headings.lmdb`; coming: `part_of` / `broader` links to remove, person names parsed into components |
-| **record rules** | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | `parenthetical_places.json`, `periods_by_name.json`, `ils-exhs.csv` / `ils-objs.csv` |
+| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; coming: `periods_by_name.json`, `ils-exhs.csv` / `ils-objs.csv` |
 | **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
 
 ### When: at mapping
@@ -727,6 +727,48 @@ The first rules:
 | `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper keeps a heading's components only when every one resolves; that all-or-nothing rule moves into the rule | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
 | `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
+
+As built (2026-12-03, `ParentheticalPlace` first):
+
+* **Records.** `"type": "rule"`, filed into `cfgs.rules`; in
+  pipeline-configs, the `rules` sub-config store (`subs/rules_cache/`).
+  `ruleClass` (a `lux_pipeline.rules.base.Rule`), `table`, `sources`
+  required; `classes` (default: the class's), `mode` (`replace` or
+  `add_if_none`), `note`. `lux config check` (`config_store.rule_problems`):
+  the class a `Rule`, the sources configured and the classes Linked Art
+  classes (warnings for sources), the mode, and warnings for no
+  `rule_tables` record and for two rules reading one table as different
+  classes.
+* **Tables.** One store, `rule_tables` (`artifacts/stores.py`
+  `RuleTables`, `TableStore`), compiled from its members' `table_rows`,
+  which yield `(table, key, value[, origin])`; `table` is the name a rule
+  record's `table` reads, so one member can give several tables (the
+  sheet). Keyed `<table>:<key>`, each value `{"value", "origin"}`. The
+  rule class reading a table checks its rows (`Rule.table_row`: a key
+  stripped, a `uri` value made canonical), so a bad row is left out when
+  the store is compiled, logged and in the manifest's `left_out`, not met
+  while mapping. Rows of a table no rule reads are not compiled (a
+  warning); a key given twice keeps the later row.
+* **Applied** by `Mapper.apply_rules` in `post_mapping`, after the entity
+  judgments and before the record fixes (`process/utils/rules.py`
+  `RuleSet`: the source's rules, built on first use, by class; one
+  `get_many` for every key the class's rules could use). A rule's
+  `keys(data)` says which keys it could use, `apply(data, found)` changes
+  the record. Values a rule adds are canonical but not judged: a table
+  naming a replaced URI keeps it (the entity judgments run first).
+* **`ParentheticalPlace`** (`lux_pipeline/rules/places.py`): the
+  record's first primary name, else its `_label`; the text in its closing
+  parentheses looked up whole first (as the LCNAF mapper did), then by
+  the library mapper's parser (each side of a `:`, a comma's second then
+  first part, either side of an `and`), each side stripped before it is
+  looked up (the library mapper looked up `" Paris, France"` and fell
+  back to France). `part_of` replaced (`replace`) or set only when there
+  is none (`add_if_none`); never a place part of itself. Its table is the
+  sheet's **Parenthetical Places** tab (A: the text in the parentheses,
+  B: the place URI, C: a note), `parenthetical_places.json`, the fifth
+  `google_sheets` file, given as table `parenthetical_places` by
+  `SheetArtifact.table_rows`. The rule record lists `lcnaf` and `ils`
+  (lcdgt, which shares the LCNAF mapper, has no places).
 
 ### Pairs
 
@@ -1245,7 +1287,9 @@ companion PR.
 10. **Rules.** Rule records (`cfgs.rules`, catalogue, `lux config
     check`); `ParentheticalPlace`, with the LCNAF and library mappers'
     code removed and the table as a sheet tab; `PeriodComponents`;
-    `IdentifierLookup` for ILS to YCBA.
+    `IdentifierLookup` for ILS to YCBA. The records, the store and
+    `ParentheticalPlace` as built: "Record rules" above (2026-12-03);
+    `PeriodComponents` and `IdentifierLookup` next.
 11. **Each existing or coming file as a member, as it arrives.** Each is
     a member of the store its family names:
     * class judgements, `stupid_table`, `unidentified_people_ulan`:
@@ -1287,7 +1331,7 @@ names the family each belongs to ("Applied changes").
 
 | File | Looks like | Proposed |
 |---|---|---|
-| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table; to be generated with an AI model (to look into) |
+| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03); the file is no longer read. To be generated with an AI model (to look into) |
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |

@@ -318,6 +318,8 @@ class ConfigCache(FsCache):
 
         if typ == "artifact":
             problems.extend(artifact_problems(key, data, self.configs))
+        if typ == "rule":
+            problems.extend(rule_problems(key, data, self.configs))
 
         if isinstance(data.get("indexes"), dict) and self.configs is not None:
             try:
@@ -448,6 +450,63 @@ def artifact_problems(key, data, cfgs=None):
         if k not in known:
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "
                             f"a typo is ignored")
+    return problems
+
+
+def rule_problems(key, data, cfgs=None):
+    """What a rule record's checks find beyond the schema's (docs/artifacts.md,
+    "Record rules"): its name is its key; ``ruleClass`` a `Rule`;
+    ``sources`` a list of source names, each configured; ``classes`` Linked
+    Art classes; ``mode`` one of `rules.base.MODES`; and, with the
+    configuration, a ``rule_tables`` store to read its table from (a
+    warning: without it the rule changes nothing), another rule reading the
+    same table with another class (a warning: the store checks the rows by
+    the first's), and the rule's own `Rule.record_problems`."""
+    from lux_pipeline.artifacts.stores import class_problem
+    from lux_pipeline.rules.base import MODES, rule_class
+    problems = []
+    if data.get("name") != key:
+        problems.append(f"name is {data.get('name')!r}: a rule's name must be its key {key!r}")
+    sources = data.get("sources")
+    if sources is not None and not (isinstance(sources, list)
+                                    and all(isinstance(s, str) and s for s in sources)):
+        problems.append(f"sources should be a list of source names, not {sources!r}")
+    elif isinstance(sources, list) and cfgs is not None:
+        missing = [s for s in sources if not any(
+            s in (getattr(cfgs, g, None) or {}) for g in ("internal", "external", "results"))]
+        if missing:
+            problems.append(f"warning: sources {', '.join(missing)} not configured: the rule "
+                            f"runs in no mapper of theirs")
+    classes = data.get("classes")
+    if classes is not None:
+        if not isinstance(classes, list):
+            problems.append(f"classes should be a list of class names, not {classes!r}")
+        else:
+            problems.extend(f"classes: {class_problem(c)}" for c in classes if class_problem(c))
+    mode = data.get("mode")
+    if mode is not None and mode not in MODES:
+        problems.append(f"mode should be one of {', '.join(MODES)}, not {mode!r}")
+    table = data.get("table")
+    if table is not None and not (isinstance(table, str) and table.strip()):
+        problems.append(f"table should be a table name, not {table!r}")
+    cls, error = rule_class(data) if data.get("ruleClass") else (None, None)
+    if data.get("ruleClass") and cls is None and "is not a Rule" in (error or ""):
+        problems.append(f"ruleClass: {error}")
+    if cfgs is not None:
+        if "rule_tables" not in (getattr(cfgs, "artifacts", None) or {}):
+            problems.append("warning: no rule_tables artifact in the configuration: the rule's "
+                            "table is never compiled, so it changes nothing")
+        if cls is not None and isinstance(table, str):
+            for other, rec in sorted((getattr(cfgs, "rules", None) or {}).items()):
+                if other == key or rec.get("table") != table:
+                    continue
+                ocls, _ = rule_class(rec)
+                if ocls is not None and ocls is not cls:
+                    problems.append(f"warning: rule {other} reads table {table} too, as a "
+                                    f"{ocls.__name__}: its rows are checked as the first rule's "
+                                    f"by name")
+    if cls is not None:
+        problems.extend(cls.record_problems(data))
     return problems
 
 

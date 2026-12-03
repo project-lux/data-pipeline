@@ -63,7 +63,10 @@ def test_templates_ask_only_for_what_a_person_must_fill_in(typ, tmp_path):
     data = schema.template(typ, name)
     assert data["type"] == typ
     problems = store.store_cache(cfgs).validate("newone", data, new=True)
-    assert all(("is empty" in p or "is missing" in p) for p in problems), problems
+    # a warning does not block (a new rule in an installation with no
+    # rule_tables store says it will change nothing)
+    assert all(("is empty" in p or "is missing" in p or p.startswith("warning:"))
+               for p in problems), problems
     with pytest.raises(ValueError):
         schema.template("base", "base")
 
