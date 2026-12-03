@@ -124,6 +124,7 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/download.py` | `Download`, the generator of a downloaded artifact; `download_problems` |
 | `artifacts/sheets.py` | `SheetArtifact`, the curators' spreadsheet (`google_sheets`), over `process/sheets.py`'s `SheetImport` |
 | `artifacts/pairs.py` | `PairFile` (a CSV of pairs made outside), `SparqlPairs` (pairs a SPARQL endpoint gives: `wikidata_differents`) |
+| `artifacts/pairs.py` `NtPairs` | `dnb_mappings`: downloaded N-Triples whose links are pairs |
 | `artifacts/wikidata.py` | `SourceDifferents` (`wikidata_source_differents`: different records of one authority, through Wikidata) |
 
 An artifact does not need a configured source unless its record names one
@@ -189,7 +190,7 @@ while an artifact's manifest has an entry per file. It is not supported in
 now (`lux config check` says so, and `Download` refuses) until an artifact needs it; then
 `files` would name the directory and the manifest list what arrived in it.
 
-`macs.nt` (DNB) and `lcsh/external_links.nt`, downloaded by hand today,
+`macs.nt` (DNB; now `dnb_mappings`, made 2026-12-03) and `lcsh/external_links.nt`, downloaded by hand,
 become downloaded artifacts ("The other files").
 
 ### Later: generated in one place, downloaded everywhere else
@@ -755,6 +756,27 @@ Members:
   every worker today and adds each match as an equivalent; that code
   goes.
 
+  As built (2026-12-03): `dnb_mappings`, `artifacts/pairs.NtPairs`, a
+  `Download` that is also a pairs member: every triple whose predicate
+  the record's `relations` names ({predicate URI: sameAs or
+  differentFrom}) is a pair, origin its file and line. MACS is now
+  `https://data.dnb.de/opendata/mapping-authorities-gnd-lcsh-ram_lds.nt.gz`
+  (the old `macs.nt.gz` URL is a 404): GND to LCSH (and a few LCNAF) and
+  to RAMEAU (BnF), `skos:closeMatch` and `exactMatch` both ways; the
+  record also downloads `…-gnd-embne_lds.nt.gz`, GND to BNE. 305,651
+  links, 211,336 distinct same-as pairs in the store with the others (was
+  91,779). A triple with whitespace in an IRI (two in MACS,
+  `https://data.bnf.fr/ ark:/…`) is left out with a warning, not as a
+  bad pair. BnF's other URI forms in it (`ark.bnf.fr/ark:/12148/`,
+  `data.bnf.fr/{fr,en,de}/ark:/12148/`, 112 links) became `matches` of
+  the bnf source in pipeline-configs; 29 left are DNB's errors (typing
+  slips like `dataf.bnf.fr`, short ids with no ark, LC URIs without
+  `subjects/`), left out as bad pairs. `lux config check` takes a
+  `generatorClass` that is a `Download` with download keys as a download
+  (`config_store._downloads`), not as the unsupported generate-and-
+  download. The DNB mapper's `process_macs_nt_file` and the equivalents
+  it added are gone.
+
 Bad equivalent links, when they come, are different-from pairs, not
 edits. A different-from pair removes the equivalent at mapping
 (`trash_different_from`), stops the reconcilers adding it, and makes
@@ -1217,7 +1239,7 @@ names the family each belongs to ("Applied changes").
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`); generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
-| `macs.nt` (DNB) | downloaded by hand | a downloaded artifact, a pairs member (its `closeMatch` lines) |
+| `macs.nt` (DNB) | downloaded by hand | `dnb_mappings` (2026-12-03): downloaded from DNB's open data under its new name, with the GND-to-BNE mapping, a pairs member (`NtPairs`); the file in `data_dir` is no longer read |
 | `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): in the sheet's Different From tab (2026-12-03); the file is no longer read |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |

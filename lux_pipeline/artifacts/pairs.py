@@ -32,13 +32,16 @@ and its stores after it; until then the artifact is stale (a warning:
 """
 
 import csv
+import gzip
 import importlib.util
 import logging
 import os
+import re
 import shutil
 
 from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
 from .cache import md5_file
+from .download import Download
 from .stores import RELATIONS
 
 logger = logging.getLogger("lux_pipeline")
@@ -319,3 +322,81 @@ class SparqlPairs(ArtifactGenerator):
     def pairs(self, files):
         return file_pairs(relation_which(self.name, self.config.get("relation")), files)
 
+
+
+# --- pairs in downloaded N-Triples --------------------------------------------------------------
+
+# an N-Triples line whose object is an IRI: subject, predicate, object
+NT_TRIPLE = re.compile(r"^\s*<([^>]*)>\s+<([^>]*)>\s+<([^>]*)>\s*\.\s*$")
+
+
+def nt_triples(path):
+    """Yield ``(line, subject, predicate, object)`` for each line of the
+    N-Triples file at `path` (gzipped or not) whose object is an IRI."""
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+        for n, line in enumerate(fh, 1):
+            m = NT_TRIPLE.match(line)
+            if m:
+                yield (n, *m.groups())
+
+
+class NtPairs(Download):
+    """Downloaded N-Triples files whose links are pairs (DNB's subject
+    mappings: GND to LCSH and RAMEAU, the old ``macs.nt``, and GND to
+    BNE)::
+
+        {"name": "dnb_mappings", "type": "artifact",
+         "generatorClass": "lux_pipeline.artifacts.pairs.NtPairs",
+         "files": ["dnb/mapping-authorities-gnd-lcsh-ram_lds.nt.gz"],
+         "input_files": {"records": [{"url": "https://data.dnb.de/opendata/mapping-authorities-gnd-lcsh-ram_lds.nt.gz",
+                                      "path": "dnb/mapping-authorities-gnd-lcsh-ram_lds.nt.gz"}]},
+         "relations": {"http://www.w3.org/2004/02/skos/core#closeMatch": "sameAs",
+                       "http://www.w3.org/2004/02/skos/core#exactMatch": "sameAs"}}
+
+    Made as `Download` makes any downloaded artifact. A member of the pairs
+    store: every triple whose predicate ``relations`` names is a pair of
+    its relation (``sameAs`` or ``differentFrom``), its origin the file and
+    line; other triples (labels, notes) are passed over. An IRI with
+    whitespace in it is not one (DNB's file has a few,
+    ``https://data.bnf.fr/ ark:/…``): its triple is left out with a warning
+    here, not listed as a bad pair, since nobody here can correct it."""
+
+    required_keys = ("relations",)
+    optional_keys = {**Download.optional_keys, "note": None}
+
+    @classmethod
+    def record_problems(cls, record):
+        rels = record.get("relations")
+        if rels is None:
+            return []
+        if not isinstance(rels, dict) or not rels or not all(
+                isinstance(k, str) and k.startswith("http") for k in rels):
+            return ["relations should be {predicate URI: sameAs or differentFrom}"]
+        return [f"relations: {k} is {v!r}, not one of {', '.join(RELATIONS)}"
+                for k, v in rels.items() if v not in RELATIONS]
+
+    def generate(self, out_dir):
+        problems = self.record_problems(self.config)
+        if problems:
+            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+        rows = super().generate(out_dir)
+        if self.option("note"):
+            self.made_from = {"note": self.option("note")}
+        return rows
+
+    def pairs(self, files):
+        which = {p: relation_which(self.name, r) for p, r in self.config["relations"].items()}
+        several = len(files) > 1
+        for rel, path in files.items():
+            spaced = []
+            for n, s, p, o in nt_triples(path):
+                if p not in which:
+                    continue
+                if any(c.isspace() for c in s + o):
+                    spaced.append(n)
+                    continue
+                yield which[p], s, o, ({"file": rel, "line": n} if several else {"line": n})
+            if spaced:
+                logger.warning(f"{self.name}: {rel}: {len(spaced)} triples with whitespace in an "
+                               f"IRI left out (lines {', '.join(map(str, spaced[:10]))})")

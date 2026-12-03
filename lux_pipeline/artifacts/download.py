@@ -5,10 +5,10 @@ generator of its own. Its record carries the download keys a source has,
 with the same meaning, and `Download` is the generator it gets when it
 names no ``generatorClass``::
 
-    {"name": "dnb_macs", "type": "artifact",
-     "files": ["macs.nt"],
-     "input_files": {"records": [{"url": "https://…/macs.nt",
-                                  "path": "macs.nt",
+    {"name": "some_file", "type": "artifact",
+     "files": ["some/file.nt.gz"],
+     "input_files": {"records": [{"url": "https://…/file.nt.gz",
+                                  "path": "some/file.nt.gz",
                                   "checksum": "sha256:…"}]},
      "maxAgeDays": 365}
 
@@ -22,6 +22,10 @@ and sends the same ``User-Agent`` as ``lux download``. The difference is
 where the files go: each ``path`` is relative to ``artifacts_dir`` and one
 of the record's ``files``, written under `ArtifactCache.make`'s temporary
 directory and published from there.
+
+A generator that is a subclass of `Download` (`artifacts.pairs.NtPairs`:
+the files are also members of the pairs store) is named in
+``generatorClass`` beside the download keys.
 
 ``rsync`` brings a directory, not files known in advance, and is refused
 until an artifact needs it.
