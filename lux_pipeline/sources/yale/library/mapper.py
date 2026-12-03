@@ -1,6 +1,3 @@
-import csv
-import os
-
 import ujson as json
 
 from lux_pipeline.process.base.mapper import Mapper
@@ -40,36 +37,17 @@ single_props = [
 class YulMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
-        cfgs = config["all_configs"]
         self.config = config
         # the headings index is opened on first use (see headings_index): a
         # Config is built by every command on every machine, and the ils
         # record may name no index loader at all
         self._headings_index = None
-        data_dir = cfgs.data_dir
         # library nodes that are another unit's objects (once
         # stupid_table.json) are entity judgments now: the sheet's
         # Replacements tab, applied to every source in post_mapping
-
-        ycbaexhs = {}
-        ycbaobjs = {}
-        fn1 = os.path.join(data_dir, "ils-exhs.csv")
-        fn2 = os.path.join(data_dir, "ils-objs.csv")
-        if os.path.exists(fn1):
-            with open(fn1, "r") as file:
-                reader = csv.reader(file)
-                exhslist = list(reader)
-                for e in exhslist:
-                    ycbaexhs[e[0]] = e[1:]
-        if os.path.exists(fn2):
-            with open(fn2, "r") as file:
-                reader = csv.reader(file)
-                objslist = list(reader)
-                for o in objslist:
-                    ycbaobjs[o[0]] = o[1:]
-        self.ycbaobjs = ycbaobjs
-        self.ycbaexhs = ycbaexhs
-
+        # YCBA's objects and exhibitions about a library record (once two
+        # CSVs from YCBA in data_dir) are the ils_ycba_* IdentifierLookup
+        # rules (lux_pipeline.rules.identifiers), applied in post_mapping
 
     def walk_multi(self, node, top=False):
         for k, v in node.items():
@@ -163,19 +141,8 @@ class YulMapper(Mapper):
             # elif represents:
             #     del data["represents"]
 
-            # Add YCBA objects/exhibitions
-            ilsnum = None
-            for ident in data.get("identified_by", []):
-                if ident.get("content", "").startswith("ils:yul:"):
-                    ilsnum = ident["content"].split(":")[-1]
-                    break
-            if ilsnum:
-                new_about.extend(
-                    {"id": obj_id, "type": "HumanMadeObject"} for obj_id in self.ycbaobjs.get(ilsnum, []) if obj_id
-                )
-                new_about.extend(
-                    {"id": exh_id, "type": "Activity"} for exh_id in self.ycbaexhs.get(ilsnum, []) if exh_id
-                )
+            # YCBA objects/exhibitions about it: the ils_ycba_* rules, in
+            # post_mapping
 
             if new_about:
                 data["about"] = new_about

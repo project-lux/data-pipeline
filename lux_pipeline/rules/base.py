@@ -14,8 +14,12 @@ record, filed into ``cfgs.rules``::
 
 ``sources`` is required: a rule runs only in the mappers it lists.
 ``classes`` narrows it to records of those classes (default: the class's
-`classes`). ``mode`` is ``replace`` (the default) or ``add_if_none``,
-which changes a property only when the record has none. ``table`` names
+`classes`). ``mode`` is one of the class's `modes`: ``replace``, the
+default of most, ``add_if_none``, which changes a property only when the
+record has none, or ``append``, which adds to it. A class's own keys are
+its `required_keys` and `optional_keys` (``{key: default}``, read with
+`option`), checked by ``lux config check`` like an artifact
+generator's. ``table`` names
 the table the rule reads: the rows the ``rule_tables`` store's members
 give under that name (`ArtifactGenerator.table_rows`), compiled into one
 LMDB keyed ``<table>:<key>`` (`lux_pipeline.artifacts.stores.RuleTables`).
@@ -36,7 +40,8 @@ from lux_pipeline.config import resolve_object
 
 logger = logging.getLogger("lux_pipeline")
 
-MODES = ("replace", "add_if_none")
+# every mode a rule class may take; each class lists its own (`Rule.modes`)
+MODES = ("replace", "add_if_none", "append")
 DEFAULT_MODE = "replace"
 
 
@@ -45,8 +50,14 @@ class Rule:
     classes = ()
     # what the table's values are: "uri", made canonical when the store is
     # compiled (a value the configuration cannot make canonical is left
-    # out), or "text"
+    # out), or "text"; a class with another kind ("uris") has its own
+    # `table_row`
     value_kind = "text"
+    # the modes it takes, the first its default
+    modes = ("replace", "add_if_none")
+    # the rule's own keys in its record, beyond every rule's
+    required_keys = ()
+    optional_keys = {}
 
     def __init__(self, config, cfgs):
         self.config = config
@@ -55,7 +66,12 @@ class Rule:
         self.table = config.get("table")
         self.sources = tuple(config.get("sources") or ())
         self.classes = tuple(config.get("classes") or type(self).classes)
-        self.mode = config.get("mode") or DEFAULT_MODE
+        self.mode = config.get("mode") or type(self).modes[0]
+
+    def option(self, key):
+        """The record's `key`, else its default in `optional_keys`."""
+        value = self.config.get(key)
+        return self.optional_keys.get(key) if value is None else value
 
     def applies_to(self, cls):
         """Whether records of class `cls` are the rule's."""

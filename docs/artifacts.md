@@ -728,15 +728,19 @@ The first rules:
 | `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
 
-As built (2026-12-03, `ParentheticalPlace` first):
+As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
+`IdentifierLookup`):
 
 * **Records.** `"type": "rule"`, filed into `cfgs.rules`; in
   pipeline-configs, the `rules` sub-config store (`subs/rules_cache/`).
   `ruleClass` (a `lux_pipeline.rules.base.Rule`), `table`, `sources`
-  required; `classes` (default: the class's), `mode` (`replace` or
-  `add_if_none`), `note`. `lux config check` (`config_store.rule_problems`):
+  required; `classes` (default: the class's), `mode` (one of the class's
+  `modes`, the first its default: `replace`, `add_if_none`, `append`),
+  `note`, and the class's own keys (`required_keys`, `optional_keys`, as
+  an artifact generator's). `lux config check` (`config_store.rule_problems`):
   the class a `Rule`, the sources configured and the classes Linked Art
-  classes (warnings for sources), the mode, and warnings for no
+  classes (warnings for sources), the mode, the class's required keys and
+  a warning for a key it does not know, and warnings for no
   `rule_tables` record and for two rules reading one table as different
   classes.
 * **Tables.** One store, `rule_tables` (`artifacts/stores.py`
@@ -769,6 +773,40 @@ As built (2026-12-03, `ParentheticalPlace` first):
   `google_sheets` file, given as table `parenthetical_places` by
   `SheetArtifact.table_rows`. The rule record lists `lcnaf` and `ils`
   (lcdgt, which shares the LCNAF mapper, has no places).
+* **Copied tables.** A table made outside the pipeline is a
+  `artifacts/copied.py` `TableFile` member: `files` copied from
+  `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
+  object, `{key: value}`, a `.csv` a key in the first cell and the
+  other cells with text its value, a list. `periods_by_name`
+  (`periods_by_name.json`) and `ils_ycba_links` (`ils-objs.csv`,
+  `ils-exhs.csv`) are two, members of `rule_tables` after the sheet.
+* **`PeriodComponents`** (`lux_pipeline/rules/periods.py`): the LCSH
+  mapper maps a heading's blank-node components as placeholders,
+  `{"type": "Period", "_label": ...}` with no `id`, in
+  `created_by.influenced_by`; the rule gives each its `id` from table
+  `periods_by_name` (key the label stripped and lower-cased, value
+  `yul:<uuid>`, the library's node, or a URI, made canonical when
+  compiled), and drops `created_by` when any is left: the mapper's
+  all-or-nothing. Without the rule or its table, `LcshMapper.post_mapping`
+  drops it after the rules (`drop_unresolved`), so a placeholder never
+  leaves the mapper and a heading keeps its components only as it did
+  before. The mapper no longer reads `periods_by_name.json` (nor opens
+  it in `__init__`). Unlike before, an unknown period no longer stops
+  the mapper looking up the components after it. In the file two keys
+  padded with no-break spaces (`1945-`, `1991-`) are the same key
+  stripped, with another period: the later row is kept, a warning.
+* **`IdentifierLookup`** (`lux_pipeline/rules/identifiers.py`): the
+  record's first identifier starting with `prefix`, its last
+  `:`-separated part the key; a reference of class `referenceType` to
+  each URI the table gives it, in `property` (default `about`); modes
+  `append` (the default, a URI the property has already not added
+  again), `replace`, `add_if_none`. A row's URIs are made canonical when
+  compiled, a row with one that cannot be left out. Two rules, `ils_ycba_objects`
+  (`HumanMadeObject`) and `ils_ycba_exhibitions` (`Activity`), for `ils`
+  `LinguisticObject`, `VisualItem` and `Set`, replace the library mapper's
+  lookup (it no longer reads `ils-objs.csv` / `ils-exhs.csv`, nor opens them
+  in `__init__`). Applied in name order, the exhibitions now come before
+  the objects in `about`.
 
 ### Pairs
 
@@ -1289,7 +1327,9 @@ companion PR.
     code removed and the table as a sheet tab; `PeriodComponents`;
     `IdentifierLookup` for ILS to YCBA. The records, the store and
     `ParentheticalPlace` as built: "Record rules" above (2026-12-03);
-    `PeriodComponents` and `IdentifierLookup` next.
+    `PeriodComponents` and `IdentifierLookup` too (2026-12-03), their
+    tables copied in (`TableFile`) until they are generated or
+    downloaded.
 11. **Each existing or coming file as a member, as it arrives.** Each is
     a member of the store its family names:
     * class judgements, `stupid_table`, `unidentified_people_ulan`:
@@ -1334,8 +1374,8 @@ names the family each belongs to ("Applied changes").
 | `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03); the file is no longer read. To be generated with an AI model (to look into) |
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
-| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
-| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
+| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03): copied in as the `periods_by_name` artifact (`TableFile`); no mapper reads it. To be generated with an AI model (to look into) |
+| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. A downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Its file is what `UriJudgments` reads, so an answer saved while Getty works is published with `lux artifact --from-file` when it does not |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |

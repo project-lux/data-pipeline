@@ -225,9 +225,11 @@ RULE = {
                        "parenthetical_places).", required=True),
     "sources": _k("list", "The sources whose mappers apply the rule.", required=True),
     "classes": _k("list", "The classes of record it looks at (default: the rule class's)."),
-    "mode": _k("str", "replace (the default): the rule's value replaces the property's; "
-                      "add_if_none: only a record without the property gets it."),
+    "mode": _k("str", "One of the rule class's modes, the first its default. replace: the "
+                      "rule's value replaces the property's; add_if_none: only a record "
+                      "without the property gets it; append: added to the property."),
     "note": _k("str", "What the rule is for, for people."),
+    "*": _k("any", "The rule class's own settings: see its required_keys and optional_keys."),
 }
 
 GLOBALS = {

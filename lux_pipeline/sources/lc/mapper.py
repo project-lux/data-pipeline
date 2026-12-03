@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 import sys
 
@@ -8,12 +7,10 @@ from cromulent import model, vocab
 
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
+from lux_pipeline.rules.periods import drop_unresolved
 
 logger = logging.getLogger("lux_pipeline")
 
-
-# the library's node namespace: periods_by_name.json abbreviates it "yul:"
-YUL_NODE = "https://linked-art.library.yale.edu/node/"
 
 
 class LcMapper(Mapper):
@@ -374,24 +371,20 @@ class LcMapper(Mapper):
 class LcshMapper(LcMapper):
     def __init__(self, config):
         LcMapper.__init__(self, config)
-        fn = os.path.join(config["all_configs"].data_dir, "periods_by_name.json")
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                self.period_names = json.load(fh)
-        else:
-            self.period_names = {}
         self.lcnaf_mapper = None
 
-    def period_uri(self, label):
-        """The library period `periods_by_name.json` names for `label`
-        (lower-cased), as a URI: its values are ``yul:<uuid>`` (or a full
-        URI). "" when it names none. From 2025-07 to 2026-12 the prefix was
-        written ``https://linkedhttps://linked-art...``, so no LCSH
-        component period ever pointed at its library record."""
-        uri = self.period_names.get(label.lower(), "")
-        if uri.startswith("yul:"):
-            uri = YUL_NODE + uri[len("yul:"):]
-        return uri
+    def post_mapping(self, record, xformtype=None):
+        """After the rules: a heading whose component periods the
+        ``PeriodComponents`` rule did not all resolve (no rule configured,
+        no table, a label it does not know) keeps no components, so no
+        placeholder leaves the mapper (`rules.periods.drop_unresolved`)."""
+        record = LcMapper.post_mapping(self, record, xformtype)
+        if record and isinstance(record.get("data"), dict):
+            left = drop_unresolved(record["data"])
+            if left and self.debug:
+                logger.debug(f"{self.name}: {record['data'].get('id')}: created_by dropped: "
+                             f"{left} component periods unresolved")
+        return record
 
     def transform(self, record, rectype=None, reference=False):
         rec = record["data"]
@@ -450,53 +443,22 @@ class LcshMapper(LcMapper):
                     if type(comps) is dict and "@list" in comps:
                         comps = comps["@list"]
                     if type(comps) is list:
-                        add_comps = True
                         for c in comps:
                             # add c to influenced_by in the Creation after mapping it to the right class
                             if type(c) is dict and "@id" in c:
                                 uri = c["@id"]
                                 if uri[0] == "_":
-                                    # blank node, try to reconcile based on name
+                                    # blank node: a period, by its label
                                     lbl = c.get("madsrdf:authoritativeLabel", {"@value": ""})
                                     if type(lbl) is list:
                                         lbl = lbl[0]
                                     if type(lbl) is dict:
                                         lbl = lbl["@value"]
-                                    # first check Periods in the mapper
-                                    uri = self.period_uri(lbl)
-                                    if uri:
-                                        ref = model.Period(uri, label=lbl)
-                                    else:
-                                        # Now do reconciliation
-                                        # ... in practice, this never matches
-                                        ref = None
-                                        add_comps = False
-                                        break
-
-                                        # typ = c["@type"]
-                                        # if type(typ) is list:
-                                        #     try:
-                                        #         typ.remove("madsrdf:Authority")
-                                        #     except:
-                                        #         pass
-                                        #     typ = typ[0]
-                                        # lbl = c.get("madsrdf:authoritativeLabel", {"@value": ""})
-                                        # if type(lbl) is dict:
-                                        #     lbl = lbl.get("@value", "")
-                                        # clsnm = self.type_map.get(typ, "")
-                                        # if not clsnm:
-                                        #     # Now what? Just strip it?
-                                        #     ref = None
-                                        # else:
-                                        #     refid = self.build_recs_and_reconcile(lbl, clsnm)
-                                        #     if refid is not None:
-                                        #         cls = getattr(model, clsnm)
-                                        #         ...
-                                        #     else:
-                                        #         ref = None
-                                        #     print(f"{typ} -- {lbl}: {ref}")
-                                    if ref:
-                                        cre.influenced_by = ref
+                                    # a placeholder: the PeriodComponents rule
+                                    # gives it its id by label in post_mapping,
+                                    # or the heading keeps no components
+                                    # (lux_pipeline.rules.periods)
+                                    cre.influenced_by = model.Period(label=lbl)
                                 else:
                                     uri = uri.replace("rwo/agents", "authorities/names")
                                     # Need to know what class this is
@@ -513,8 +475,7 @@ class LcshMapper(LcMapper):
                                     cre.influenced_by = ref
                             else:
                                 logger.debug(f"Unknown form of component: {c}")
-                        if add_comps:
-                            top.created_by = cre
+                        top.created_by = cre
 
         js = model.factory.toJSON(top)
         return {"identifier": record["identifier"], "data": js, "source": self.name}
