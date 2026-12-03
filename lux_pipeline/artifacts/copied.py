@@ -9,8 +9,8 @@ in the codebase (`package_path`). The manifest's ``from`` records each
 file's source path and md5 and the record's ``note``; a source changed or
 gone since the copy makes the artifact stale (a warning, `CopiedFile.changed`)
 until ``lux artifact --type <name>`` makes it again. Its subclasses say what
-the file is to a store: `artifacts.pairs.PairFile` (pairs) and
-`UriJudgments` here (entity judgments).
+the file is to a store: `artifacts.pairs.PairFile` (pairs), and
+`UriJudgments` (entity judgments) and `TableFile` (rule tables) here.
 
 `UriJudgments`: a list of URIs, one a line (a CSV's first cell; a first line
 that is no URI is a header), each given the record's ``judgment``::
@@ -26,10 +26,24 @@ records as they are mapped (`process/utils/judgments.py`).
 ``unidentified_people_ulan`` is now asked of Getty instead
 (`artifacts.getty.SparqlUriJudgments`), which writes the same kind of file
 and shares `uri_judgments`.
+
+`TableFile`: tables for the record rules, a member of the ``rule_tables``
+store (`table_rows`). ``tables`` names the table each file gives::
+
+    {"name": "ils_ycba_links", "type": "artifact",
+     "generatorClass": "lux_pipeline.artifacts.copied.TableFile",
+     "files": ["ils-objs.csv", "ils-exhs.csv"],
+     "tables": {"ils-objs.csv": "ils_ycba_objects", "ils-exhs.csv": "ils_ycba_exhibitions"}}
+
+A ``.json`` file is one object, each key a row and its value the row's
+value; a ``.csv`` file's first cell is a row's key and its other cells,
+those with text, its value, a list (no header). The rule reading the
+table checks each row when the store is compiled (`Rule.table_row`).
 """
 
 import csv
 import importlib.util
+import json
 import logging
 import os
 import shutil
@@ -228,3 +242,67 @@ def uri_judgments(name, judgment, files):
         if bad:
             logger.warning(f"{name}: {rel}: {len(bad)} lines that are not URIs left out "
                            f"(lines {', '.join(map(str, bad[:10]))})")
+
+
+class TableFile(CopiedFile):
+    """Tables for the record rules copied in: each of ``files`` the table
+    ``tables`` names, a member of the ``rule_tables`` store (module
+    docstring)."""
+
+    required_keys = ("tables",)
+    suffixes = (".json", ".csv")
+    kind = "tables (a JSON object, or a CSV of key and values)"
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = super().record_problems(record)
+        tables = record.get("tables")
+        files = [f for f in record.get("files") or [] if isinstance(f, str)]
+        if tables is None:
+            return problems
+        if not isinstance(tables, dict) or not all(isinstance(v, str) and v.strip()
+                                                   for v in tables.values()):
+            return problems + ["tables should be {file: table name}"]
+        missing = [f for f in files if f not in tables]
+        extra = sorted(set(tables) - set(files))
+        if missing:
+            problems.append(f"tables names no table for {', '.join(missing)}")
+        if extra:
+            problems.append(f"tables names {', '.join(extra)}, not one of its files")
+        return problems
+
+    def check(self):
+        if not isinstance(self.config.get("tables"), dict):
+            raise ArtifactError(f"{self.name}: no tables to say which table each file is")
+
+    def rows(self, path):
+        return sum(1 for _ in table_file_rows(path))
+
+    def table_rows(self, files):
+        """``(table, key, value, origin)`` for every row of every file, its
+        origin its line (a CSV) or entry (JSON), and its file when there
+        are several."""
+        several = len(files) > 1
+        for rel, path in files.items():
+            table = self.config["tables"][rel]
+            for where, key, value in table_file_rows(path):
+                yield table, key, value, ({"file": rel, **where} if several else where)
+
+
+def table_file_rows(path):
+    """``(origin, key, value)`` for each row of a table file (`TableFile`):
+    a JSON object's entries (``{"entry": n}``), or a CSV's lines with a key
+    (``{"line": n}``, the value the line's other cells with text)."""
+    if path.endswith(".json"):
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ArtifactError(f"{path}: a JSON table is one object, {{key: value}}")
+        for n, (key, value) in enumerate(data.items(), 1):
+            yield {"entry": n}, key, value
+        return
+    with open(path, newline="", encoding="utf-8") as fh:
+        for n, row in enumerate(csv.reader(fh), 1):
+            if not row or not row[0].strip():
+                continue
+            yield {"line": n}, row[0], [c.strip() for c in row[1:] if c.strip()]

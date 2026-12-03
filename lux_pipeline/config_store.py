@@ -457,7 +457,9 @@ def rule_problems(key, data, cfgs=None):
     """What a rule record's checks find beyond the schema's (docs/artifacts.md,
     "Record rules"): its name is its key; ``ruleClass`` a `Rule`;
     ``sources`` a list of source names, each configured; ``classes`` Linked
-    Art classes; ``mode`` one of `rules.base.MODES`; and, with the
+    Art classes; ``mode`` one of the class's `Rule.modes` (of
+    `rules.base.MODES` without one); the class's `required_keys` given and
+    no key it does not know (a warning); and, with the
     configuration, a ``rule_tables`` store to read its table from (a
     warning: without it the rule changes nothing), another rule reading the
     same table with another class (a warning: the store checks the rows by
@@ -483,15 +485,25 @@ def rule_problems(key, data, cfgs=None):
             problems.append(f"classes should be a list of class names, not {classes!r}")
         else:
             problems.extend(f"classes: {class_problem(c)}" for c in classes if class_problem(c))
-    mode = data.get("mode")
-    if mode is not None and mode not in MODES:
-        problems.append(f"mode should be one of {', '.join(MODES)}, not {mode!r}")
     table = data.get("table")
     if table is not None and not (isinstance(table, str) and table.strip()):
         problems.append(f"table should be a table name, not {table!r}")
     cls, error = rule_class(data) if data.get("ruleClass") else (None, None)
     if data.get("ruleClass") and cls is None and "is not a Rule" in (error or ""):
         problems.append(f"ruleClass: {error}")
+    modes = cls.modes if cls is not None else MODES
+    mode = data.get("mode")
+    if mode is not None and mode not in modes:
+        problems.append(f"mode should be one of {', '.join(modes)}, not {mode!r}")
+    if cls is not None:
+        for k in cls.required_keys:
+            if data.get(k) in schema.EMPTY:
+                problems.append(f"{k} is required by {cls.__name__}")
+        known = set(schema.RULE) | set(cls.required_keys) | set(cls.optional_keys)
+        for k in data:
+            if k not in known:
+                problems.append(f"warning: {k} is not a key of {cls.__name__} or of every rule: "
+                                f"a typo is ignored")
     if cfgs is not None:
         if "rule_tables" not in (getattr(cfgs, "artifacts", None) or {}):
             problems.append("warning: no rule_tables artifact in the configuration: the rule's "
