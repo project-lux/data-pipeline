@@ -35,7 +35,7 @@ SKIP = ("equivalent", "access_point", "conforms_to")
 # a record's own keys that are not Linked Art properties
 OWN = ("id", "type", "_label", "@context")
 
-# the property a record of a class names its parent with (break_cycles' table)
+# the property a record of a class names its parent with
 PARENT_PROPERTY = {"Place": "part_of", "Group": "member_of", "Type": "broader",
                    "Language": "broader", "Material": "broader", "MeasurementUnit": "broader",
                    "Currency": "broader"}

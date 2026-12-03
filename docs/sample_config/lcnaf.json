@@ -17,7 +17,6 @@
     "inverseEquivDbPath": "id_to_lcnaf.sqlite",
     "dumpFilePath": "lcnaf/names.madsrdf.jsonld.gz",
     "externalLinksPath": "lcsh/external_links.nt",
-    "cycleBreakPath": "lcnaf_cycle_breaks.json",
     
     "totalRecords": 11000000
 }

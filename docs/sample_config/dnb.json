@@ -16,7 +16,6 @@
     "mapperClass": "sources.dnb.mapper.DnbMapper",
     "loaderClass": "sources.dnb.loader.DnbLoader",
     "dumpFilePath": "dnb/authorities-gnd_entityfacts.jsonld.gz",
-    "cycleBreakPath": "dnb_cycle_breaks.json",
     "dumps_dir": "dnb",
     "input_files": {
         "records": [

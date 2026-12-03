@@ -292,7 +292,6 @@ SOURCE = {
     "differentDbPath": _k("path", "The different-from index (merged)."),
     "mapSizeExponent": _k("int", "LMDB map size of the source's indexes, as a power of two "
                                  "(default 30)."),
-    "cycleBreakPath": _k("path", "Broader-term cycles to break (relative to data_dir)."),
     "reconcileDumpPath": _k("path", "The dump the index loader reads."),
     "dumpFilePath": _k("path", "The dump file the loader reads (relative to dumps_dir)."),
     "dumpFileType": _k("str", "The dump's format, e.g. tar.gz/json."),
