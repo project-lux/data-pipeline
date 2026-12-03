@@ -314,7 +314,7 @@ SOURCE = {
                         "summaries dump into (default 24)."),
     "downloadUrlBase": _k("url", "Read by the oclc downloader."),
     "downloadXPath": _k("str", "Read by the ror and oclc downloaders."),
-    "externalLinksPath": _k("path", "Read by the lc loader."),
+    "externalLinksPath": _k("path", "LC's external links (external_links.nt, or .nt.zip as downloaded), under data_dir else dumps_dir: the lc loader merges them into the records; loads without them, with a warning, when missing."),
     "headingsPath": _k("path", "Read by the Yale library index loader."),
     "networkmap_name": _k("str", "The map that records failed fetches (default networkmap)."),
     "validate_on_acquire": _k("bool", "Validate each record as it is mapped."),
