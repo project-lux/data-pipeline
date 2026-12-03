@@ -761,6 +761,15 @@ As built (item 9, 2026-12-03):
   the manifest's `from` with each file's path and md5), `maxAgeDays:
   null`. A first line that is not two URIs is a header (`s,o`); cells
   after the second are ignored (`matches-llm.csv`'s labels).
+  `getty_differents` has a generator of its own (2026-12-03):
+  `artifacts/getty.py` `DistinguishedFrom` asks Getty's SPARQL endpoint
+  for each file's predicate (`predicates`: `{file: predicate URI}`;
+  `gvp:aat2100_distinguished_from`, `gvp:tgn3001_distinguished_from`,
+  `gvp:ulan1007_distinguished_from`) and writes the pairs as a sorted
+  `from,to` CSV; a predicate with no pair, or a row that is not two URIs,
+  makes nothing. Its rows in December 2026: AAT 4,948, TGN 1,086, ULAN
+  470 (the old hand-copied files, from March 2023: 4,746, 1,074 and 404,
+  under an `s,o` header: the same queries).
 * **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
   `Mapper.trash_different_from` through it, and identify's
   `load_diff_pairs` read the store (`process/utils/pairs.pairs_store`,
@@ -780,9 +789,10 @@ As built (item 9, 2026-12-03):
   equivalents', with origins); `lux show` and the web record page list
   them.
 * pipeline-configs: `pairs` (members `google_sheets`, `yul_wiki_recon`,
-  `llm_matches`, `getty_differents`, `wikidata_differents`), the four
-  `PairFile` records, and the merged source without `indexLoaderClass`
-  and `indexes`. `quick_differents.csv` (3 pairs) goes into the sheet.
+  `llm_matches`, `getty_differents`, `wikidata_differents`), three
+  `PairFile` records and `getty_differents` (`DistinguishedFrom`,
+  `maxAgeDays` 90, `errorAgeDays` 365, as `getty_replacement_uris`), and
+  the merged source without `indexLoaderClass` and `indexes`. `quick_differents.csv` (3 pairs) goes into the sheet.
 
 ## The first artifacts
 
@@ -1158,7 +1168,7 @@ names the family each belongs to ("Applied changes").
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | a downloaded artifact, a pairs member (its `closeMatch` lines) |
 | `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
-| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | pairs members (`getty_differents`, a `PairFile` of the three, item 9). Getty ones: origin unknown (their `s,o` header looks like a SPARQL result); a generator if they turn out to come from Getty's data. `quick_differents.csv` (3 pairs): into the sheet |
+| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): into the sheet |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
 | `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |

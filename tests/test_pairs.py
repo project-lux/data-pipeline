@@ -383,3 +383,94 @@ def test_journey_without_the_record_has_no_pairs(tmp_path):
 
 def test_pair_key_is_either_way_round():
     assert pair_key("diffs", "b", "a") == pair_key("diffs", "a", "b") == "diffs\ta\tb"
+
+
+# --- Getty's distinguished-from pairs -----------------------------------------------------------
+
+from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.artifacts import getty
+
+GETTY_FILES = ["differentFrom/aat_different_from.csv", "differentFrom/ulan_different_from.csv"]
+GETTY_RECORD = {"name": "getty_differents", "type": "artifact",
+                "generatorClass": "lux_pipeline.artifacts.getty.DistinguishedFrom",
+                "files": GETTY_FILES,
+                "predicates": {GETTY_FILES[0]: getty.DISTINGUISHED_FROM["aat"],
+                               GETTY_FILES[1]: getty.DISTINGUISHED_FROM["ulan"]}}
+
+
+def getty_answers(monkeypatch, answers):
+    """Getty's endpoint stubbed: `answers` {predicate: [(from, to) or a
+    binding]}; returns the queries asked."""
+    asked = []
+
+    class Answer:
+        status_code = 200
+
+        def __init__(self, text):
+            self.text = text
+
+    def get(url, params=None, timeout=None, headers=None):
+        asked.append(params["query"])
+        pred = params["query"].split("<", 1)[1].split(">", 1)[0]
+        rows = [r if isinstance(r, dict) else {"from": {"type": "uri", "value": r[0]},
+                                               "to": {"type": "uri", "value": r[1]}}
+                for r in answers.get(pred, [])]
+        return Answer(json.dumps({"head": {"vars": ["from", "to"]},
+                                  "results": {"bindings": rows}}))
+    monkeypatch.setattr(artifact_base.requests, "get", get)
+    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    return asked
+
+
+AAT_PAIRS = [(AAT + "300000002", AAT + "300000001"), (AAT + "300000001", AAT + "300000002"),
+             (AAT + "300000002", AAT + "300000001")]
+ULAN_PAIRS = [(ULAN + "500000001", ULAN + "500000002")]
+
+
+def test_getty_distinguished_from_pairs_are_asked_for_and_compiled(tmp_path, monkeypatch):
+    asked = getty_answers(monkeypatch, {getty.DISTINGUISHED_FROM["aat"]: AAT_PAIRS,
+                                        getty.DISTINGUISHED_FROM["ulan"]: ULAN_PAIRS})
+    cfgs = made(tmp_path, GETTY_RECORD)
+    assert asked == [
+        f"SELECT ?from ?to WHERE {{ ?from <{getty.GVP}aat2100_distinguished_from> ?to }}",
+        f"SELECT ?from ?to WHERE {{ ?from <{getty.GVP}ulan1007_distinguished_from> ?to }}"]
+    cache = cfgs.artifacts_cache
+    # sorted, each pair once (both ways round kept: the store makes them one)
+    assert Path(cache.path("getty_differents", GETTY_FILES[0])).read_text().splitlines() == [
+        "from,to", f"{AAT}300000001,{AAT}300000002", f"{AAT}300000002,{AAT}300000001"]
+    assert [f["rows"] for f in cache.entry("getty_differents")["files"]] == [2, 1]
+    s = read(cfgs)
+    assert s.partners("diffs", [AAT + "300000001", ULAN + "500000002"]) == {
+        AAT + "300000001": [AAT + "300000002"], ULAN + "500000002": [ULAN + "500000001"]}
+    assert s.origins("diffs", AAT + "300000001", AAT + "300000002") == [
+        {"artifact": "getty_differents", "file": GETTY_FILES[0], "line": 2},
+        {"artifact": "getty_differents", "file": GETTY_FILES[0], "line": 3}]
+    assert cache.stale("getty_differents") is None
+
+
+def test_a_getty_predicate_with_no_pair_makes_nothing(tmp_path, monkeypatch):
+    getty_answers(monkeypatch, {getty.DISTINGUISHED_FROM["aat"]: AAT_PAIRS})
+    root = install(tmp_path, GETTY_RECORD)
+    with pytest.raises(ArtifactError, match="no pair for .*ulan1007_distinguished_from; is the "
+                                            "predicate right"):
+        make_configs(root, sources=SOURCES).artifacts_cache.make("getty_differents")
+
+
+def test_a_getty_row_that_is_not_two_uris_makes_nothing(tmp_path, monkeypatch):
+    literal = {"from": {"type": "uri", "value": AAT + "1"}, "to": {"type": "literal", "value": "x"}}
+    getty_answers(monkeypatch, {getty.DISTINGUISHED_FROM["aat"]: [literal],
+                                getty.DISTINGUISHED_FROM["ulan"]: ULAN_PAIRS})
+    root = install(tmp_path, GETTY_RECORD)
+    with pytest.raises(ArtifactError, match="a row that is not two URIs"):
+        make_configs(root, sources=SOURCES).artifacts_cache.make("getty_differents")
+
+
+@pytest.mark.parametrize("predicates,problem", [
+    ({GETTY_FILES[0]: getty.DISTINGUISHED_FROM["aat"]}, "predicates has none for " + GETTY_FILES[1]),
+    ({**GETTY_RECORD["predicates"], "x.csv": getty.GVP + "x"}, "predicates names x.csv"),
+    ({GETTY_FILES[0]: "aat2100", GETTY_FILES[1]: 3}, "predicates should be {file: predicate URI}"),
+])
+def test_getty_record_problems(predicates, problem):
+    rec = {**GETTY_RECORD, "predicates": predicates}
+    assert any(problem in p for p in getty.DistinguishedFrom.record_problems(rec))
+    assert getty.DistinguishedFrom.record_problems(GETTY_RECORD) == []
