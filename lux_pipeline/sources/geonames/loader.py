@@ -7,6 +7,9 @@ download`` fetches ``allCountries.zip`` and ``hierarchy.zip`` there (its
 ``<name>.txt`` when that is there (unzipped by hand, as before), else from
 ``<name>.zip``, without unpacking it. ``lux load --file`` names the
 ``allCountries`` file, its ``hierarchy`` beside it.
+
+``lux load --source geonames`` loads in parallel: each worker takes every
+N-th line of ``allCountries`` (`GnLoader.load`).
 """
 
 import io
@@ -102,14 +105,35 @@ class GnLoader(Loader):
                 (p,c,t) = l.split('\t')
                 self.child_parent[c] = p
 
-    def load(self):
+    def load(self, my_slice=None, max_slice=None):
+        """Load ``allCountries``; with `my_slice` of `max_slice` (``lux
+        load`` gives each worker its own), only every `max_slice`-th line
+        from line `my_slice`: every worker reads the file (and the
+        hierarchy) and builds and stores its own lines, so no two write
+        the same key. Commits are batched (`defer_commits`), a record at a
+        time being a commit at a time."""
+        sliced = max_slice is not None and max_slice > 1
         allc, hiers = self.files()
         self.read_hierarchy(hiers)
-        logger.info(f"geonames: loading {allc}")
+        logger.info(f"geonames: loading {allc}"
+                    + (f", slice {my_slice} of {max_slice}" if sliced else ""))
+        cache = self.out_cache
+        deferring = hasattr(cache, "defer_commits")
+        if deferring:
+            cache.defer_commits(every=1000)
+        try:
+            self._load_lines(allc, my_slice if sliced else 0, max_slice if sliced else 1)
+        finally:
+            if deferring:
+                cache.resume_commits()
+
+    def _load_lines(self, allc, my_slice, max_slice):
         with open_dump(allc) as fh:
-            self.start_progress()
+            self.start_progress(slices=max_slice)
             x = 0
-            for l in fh:
+            for n, l in enumerate(fh):
+                if n % max_slice != my_slice:
+                    continue
                 x += 1
                 self.progress(advance=1)
                 stuff = l.split('\t')
@@ -134,3 +158,5 @@ class GnLoader(Loader):
                         top.part_of = model.Place(ident=f"{self.namespace}{parent}")
                     data = model.factory.toJSON(top)
                     self.out_cache[gnid] = data
+                    if hasattr(self.out_cache, "checkpoint"):
+                        self.out_cache.checkpoint()
