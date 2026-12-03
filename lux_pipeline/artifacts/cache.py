@@ -25,8 +25,8 @@ in ``data_dir`` and a warning when an artifact is stale.
 older than its record's ``errorAgeDays``, a source in its ``sources`` not
 configured or with an empty datacache), which stops ``lux build`` and fails
 ``lux testinstall``, or a **warning** (older than ``maxAgeDays``, its record
-or generator changed since it was made, a source loaded since), which says
-to make it again. A new code commit alone does not make it stale.
+or generator changed since it was made, a source loaded since, a file it
+copies changed: `ArtifactGenerator.changed`), which says to make it again. A new code commit alone does not make it stale.
 
 A compiled store (`lux_pipeline.artifacts.stores`) lists its member
 artifacts in ``artifacts``: it is an error when one is not configured, and
@@ -526,6 +526,10 @@ class ArtifactCache:
         changed = self.members_changed(name, entry)
         if changed:
             return (WARNING, f"{', '.join(changed)} changed since it was compiled")
+        if check_sources:
+            why = self.inputs_changed(name, entry)
+            if why:
+                return (WARNING, why)
         left_out = entry.get("left_out")
         if left_out:
             first = left_out[0]
@@ -540,6 +544,17 @@ class ArtifactCache:
             if newer:
                 return (WARNING, f"{', '.join(newer)} loaded since it was made")
         return None
+
+    def inputs_changed(self, name, entry):
+        """Its generator's `changed`: why what artifact `name` was made from
+        changed since `entry`, or None (also when the generator cannot be
+        built: the record check says why)."""
+        try:
+            gen = self.generator_class(name)(self.record(name), self.configs)
+            return gen.changed(entry)
+        except Exception as e:
+            logger.debug(f"artifact {name}: its inputs not checked: {type(e).__name__}: {e}")
+            return None
 
     def versions(self, names=None):
         """``{name: {"generated_at", "md5"}}`` of artifacts `names` (default:

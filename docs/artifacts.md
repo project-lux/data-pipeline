@@ -761,6 +761,14 @@ As built (item 9, 2026-12-03):
   the manifest's `from` with each file's path and md5), `maxAgeDays:
   null`. A first line that is not two URIs is a header (`s,o`); cells
   after the second are ignored (`matches-llm.csv`'s labels).
+  `from` may also be `package:<package>/<path>`, a file kept in the
+  codebase: `yul-wiki-recon.csv`, YUL nodes matched to Wikidata by hand
+  and not to be made again, is
+  `lux_pipeline/sources/yale/library/data/yul-wiki-recon.csv` (package
+  data), copied in by `yul_wiki_recon` (2026-12-03). A source file that
+  changed or is gone since the copy was made (by md5) is a warning
+  (`ArtifactGenerator.changed`, which `ArtifactCache.stale` asks when it
+  checks inputs) until it is made again.
   `getty_differents` has a generator of its own (2026-12-03):
   `artifacts/getty.py` `DistinguishedFrom` asks Getty's SPARQL endpoint
   for each file's predicate (`predicates`: `{file: predicate URI}`;
@@ -1162,7 +1170,7 @@ names the family each belongs to ("Applied changes").
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table; to be generated with an AI model (to look into) |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rule's tables; a downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
-| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity | a pairs member (`yul_wiki_recon`, a `PairFile`, item 9); in `data_dir/sameAs/` since 2026-12-02 (#432). Its origin, a reconciliation run, has no generator yet |
+| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`); generator over Getty's SPARQL endpoint (by label or hierarchy) |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
