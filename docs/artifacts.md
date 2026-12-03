@@ -350,7 +350,9 @@ Warnings:
   --stale` after the harvest clears it;
 * its generator left something out when it was made (the entry's
   `left_out`, `[{"origin", "problem"}]`: a store's bad rows), until it is
-  made without any.
+  made without any;
+* it is a stand-in (`"stand_in": true`, "Stand-ins" under `lux artifact`),
+  until its generator makes it.
 
 A new code commit alone does not make an artifact stale (it changes on
 nearly every merge); the manifest records it so a file can be traced to the
@@ -416,10 +418,38 @@ A `BaseHandler` (sequential, one-shot; gets a run record from
 | `--check` | recompute sizes and md5s against the manifest; exit 1 on a mismatch |
 | `--force` | past the shrink check and the build guard |
 | `--json` | `--list` / `--check` as JSON (for the web UI) |
+| `--type NAME --from-file [FILE=]PATH` | publish existing files as artifact NAME instead of running its generator: a stand-in (below) |
 
 Making an artifact refuses while a build runs (`refuse_while_building`):
 mappers read these files as they start, so workers would see different
 versions. Listing and checking never refuse.
+
+### Stand-ins
+
+Added 2026-12-03, when Getty's SPARQL endpoint answered 499 ("Service
+temporarily degraded") for a day and `entity_judgments` could not be
+compiled because `getty_replacement_uris` and `type_overrides` had never
+been made: old data is better than none. `lux artifact --type NAME
+--from-file PATH` (`ArtifactCache.stand_in`) publishes files that exist
+already, typically the copy still in `data_dir`, as artifact NAME. `FILE=`
+says which of the record's files PATH is, needed only when it has more
+than one; each needs one. The files are copied (the originals stay), counted
+and checked as a made artifact's are (the shrink check, `--force`), and the
+entry gets `"stand_in": true` and `from`: `{"files": {FILE: {"path",
+"md5", "modified"}}}`.
+
+* It is a warning until its generator makes it ("a stand-in, published from
+  PATH (changed DATE), not made by its generator"), so `lux artifact
+  --stale` tries the generator each time and keeps the stand-in while it
+  fails.
+* Its age counts from when it was published, not from the files' dates: a
+  file from 2023 would otherwise be past `errorAgeDays` at once, an error
+  that stops the build the stand-in is there for. The warning gives the
+  date instead.
+* The stores compiled from it are made again, as for a made member; a store
+  with another member never made waits for it (a warning, not a failure),
+  so stand-ins can be given one after the other.
+* A store cannot be a stand-in: it is compiled from its members.
 
 Also:
 

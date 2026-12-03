@@ -26,7 +26,17 @@ older than its record's ``errorAgeDays``, a source in its ``sources`` not
 configured or with an empty datacache), which stops ``lux build`` and fails
 ``lux testinstall``, or a **warning** (older than ``maxAgeDays``, its record
 or generator changed since it was made, a source loaded since, a file it
-copies changed: `ArtifactGenerator.changed`), which says to make it again. A new code commit alone does not make it stale.
+copies changed: `ArtifactGenerator.changed`, a stand-in), which says to
+make it again. A new code commit alone does not make it stale.
+
+A **stand-in** (`stand_in`, ``lux artifact --type NAME --from-file PATH``)
+is an artifact published from files that exist already, an old copy kept in
+``data_dir``, when its generator cannot make it (the service it asks is
+down): better old data than none. Its entry's ``from`` says which files and
+when they were last changed, and ``stand_in`` is true; it is a warning
+until its generator makes it, so ``lux artifact --stale`` tries again. The
+age checks count from when it was published, not from the files' dates:
+it would otherwise be an error at once and stop the build it is there for.
 
 A compiled store (`lux_pipeline.artifacts.stores`) lists its member
 artifacts in ``artifacts``: it is an error when one is not configured, and
@@ -53,7 +63,7 @@ import time
 from lux_pipeline.config import importObject
 from lux_pipeline.progress import null_progress
 
-from .base import ArtifactError
+from .base import ArtifactError, file_rows
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -515,6 +525,8 @@ class ArtifactCache:
         if errors:
             return (ERROR, "; ".join(errors))
 
+        if entry.get("stand_in"):
+            return (WARNING, stand_in_why(entry))
         max_age = rec.get("maxAgeDays")
         if max_age is not None and age > max_age:
             return (WARNING, f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}")
@@ -661,7 +673,7 @@ class ArtifactCache:
     # --- writing -------------------------------------------------------------------
 
     def set(self, name, files, generator=None, seconds=None, force=False, members=None,
-            made_from=None, left_out=None):
+            made_from=None, left_out=None, stand_in=False):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
@@ -671,7 +683,8 @@ class ArtifactCache:
         chose it: the sheet, or a file instead) as ``from``; `left_out`
         (what the generator read and did not use, and why) as ``left_out``
         (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
-        more), a warning (`stale`) until it is made without any. Returns the
+        more), a warning (`stale`) until it is made without any; `stand_in`
+        marks files its generator did not make (`stand_in`). Returns the
         entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
@@ -723,6 +736,8 @@ class ArtifactCache:
             entry["artifacts"] = members
         if made_from is not None:
             entry["from"] = made_from
+        if stand_in:
+            entry["stand_in"] = True
         if left_out:
             entry["left_out"] = left_out[:LEFT_OUT_KEPT]
             if len(left_out) > LEFT_OUT_KEPT:
@@ -815,3 +830,52 @@ class ArtifactCache:
                             left_out=getattr(gen, "left_out", None))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def stand_in(self, name, paths, force=False):
+        """Publish existing files as artifact `name` without running its
+        generator (module docstring, "stand-in"): `paths` is ``{relative
+        path: file}``, one for each of the record's files. Each is copied
+        beside where it goes and `set` (row counts and the shrink check as
+        for a made artifact), its entry's ``from`` the files' paths, md5s
+        and modification times. Not for a store: compile it from its
+        members. Returns the entry; the files given are left as they were."""
+        if self.members(name):
+            raise ArtifactError(f"artifact {name} is a store, compiled from "
+                                f"{', '.join(self.members(name))}: make it, not from a file")
+        want = self.files(name)
+        if set(paths) != set(want):
+            raise ArtifactError(f"artifact {name} has the files {', '.join(want)}: give a file "
+                                f"for each, not {', '.join(sorted(paths)) or 'none'}")
+        for rel, path in paths.items():
+            if not os.path.isfile(path):
+                raise ArtifactError(f"artifact {name}: {rel}: {path} is not a file")
+        homes = {self.home(rel) for rel in want}
+        parent = homes.pop() if len(homes) == 1 else self.directory
+        os.makedirs(parent, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=parent)
+        try:
+            files, made_from = {}, {}
+            for rel, path in paths.items():
+                dest = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copy2(path, dest)
+                files[rel] = (dest, file_rows(dest))
+                made_from[rel] = {
+                    "path": os.path.abspath(path), "md5": md5_file(dest),
+                    "modified": datetime.datetime.fromtimestamp(
+                        os.path.getmtime(path), datetime.timezone.utc).isoformat(timespec="seconds")}
+            logger.warning(f"artifact {name}: published from "
+                           f"{', '.join(f['path'] for f in made_from.values())}, not made by its "
+                           f"generator; a warning until it is")
+            return self.set(name, files, generator=generator_path(self.record(name)), force=force,
+                            made_from={"files": made_from}, stand_in=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def stand_in_why(entry):
+    """What `ArtifactCache.stale` says of a stand-in's `entry`."""
+    files = ((entry.get("from") or {}).get("files") or {}).values()
+    said = ", ".join(f"{f.get('path')} (changed {str(f.get('modified') or '?')[:10]})"
+                     for f in files) or "files"
+    return f"a stand-in, published from {said}, not made by its generator"

@@ -5,6 +5,7 @@
     lux artifact --stale                     # make every stale one again
     lux artifact --all
     lux artifact --check                     # sizes and md5s against the manifest
+    lux artifact --type getty_replacement_uris --from-file <data_dir>/getty_replacement_uris.json
 
 An artifact is a file a build reads that a generator makes, or a download
 fetches, from a configuration record (``"type": "artifact"``): the Getty
@@ -23,6 +24,14 @@ its ``maxShrink``; ``--force`` overrides both. Listing and checking never
 refuse. A compiled store (``"artifacts": [members]``) is made after its
 members, and making a member makes the stores compiled from it again. Needs no database, except to check the datacaches of the sources
 an artifact names in ``sources``.
+
+``--from-file [FILE=]PATH`` publishes files that exist already as one
+artifact (``--type`` naming just it) when its generator cannot make it, the
+service it asks being down: a stand-in (`ArtifactCache.stand_in`), better
+old data than none. ``FILE=`` says which of the record's files `PATH` is,
+needed only when it has more than one; give one for each. The stores
+compiled from it are made again. It is a warning until its generator makes
+it, so ``lux artifact --stale`` tries again.
 """
 
 import json
@@ -73,12 +82,16 @@ class CommandHandler(BaseHandler):
                         help="Make them even while a build runs, or when a file shrinks "
                              "by more than its maxShrink")
         ap.add_argument("--json", action="store_true", help="--list and --check as JSON")
+        ap.add_argument("--from-file", dest="from_file", action="append", metavar="[FILE=]PATH",
+                        help="Publish this existing file as the --type artifact's file FILE "
+                             "instead of running its generator (a stand-in, when what it asks "
+                             "is down); once for each of its files")
 
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         cache = cfgs.artifacts_cache
-        making = bool(args.type or args.stale or args.all)
+        making = bool(args.type or args.stale or args.all or args.from_file)
         if making:
             self.make(cfgs, cache, args)
         if args.list or not (making or args.check):
@@ -97,6 +110,8 @@ class CommandHandler(BaseHandler):
                 raise SystemExit(1)
 
     def make(self, cfgs, cache, args):
+        if args.from_file:
+            return self.from_files(cfgs, cache, args)
         if args.type:
             names = [n.strip() for n in args.type.split(",") if n.strip()]
             unknown = [n for n in names if n not in cache.records]
@@ -115,6 +130,49 @@ class CommandHandler(BaseHandler):
         added = [n for n in order if n not in names]
         if added:
             logger.info(f"Also making {', '.join(added)}: compiled from what is made")
+        self.make_all(cache, order, args.force)
+
+    def from_files(self, cfgs, cache, args):
+        """``--from-file``: publish the files as the one ``--type`` artifact
+        (`ArtifactCache.stand_in`), then make the stores compiled from it."""
+        names = [n.strip() for n in (args.type or "").split(",") if n.strip()]
+        if len(names) != 1:
+            raise ArtifactError("--from-file needs --type naming the one artifact the files are")
+        name = names[0]
+        if name not in cache.records:
+            raise ArtifactError(f"no artifact record {name}; configured: "
+                                f"{', '.join(sorted(cache.records)) or 'none'}")
+        want = cache.files(name)
+        paths = {}
+        for given in args.from_file:
+            rel, sep, path = given.partition("=")
+            if not sep:
+                if len(want) != 1:
+                    raise ArtifactError(f"artifact {name} has the files {', '.join(want)}: say "
+                                        f"which {given} is, as FILE=PATH")
+                rel, path = want[0], given
+            if rel not in want:
+                raise ArtifactError(f"artifact {name} has no file {rel}; its files: "
+                                    f"{', '.join(want)}")
+            if rel in paths:
+                raise ArtifactError(f"--from-file gives {rel} twice")
+            paths[rel] = path
+        refuse_while_building(cfgs, "artifact", args.force)
+        cache.stand_in(name, paths, force=args.force)
+        stores = cache.make_order([name])[1:]
+        # a store with another member not made yet waits for it, as making
+        # that member makes the store (stand-ins given one after the other)
+        waiting = [s for s in stores if cache.member_problems(s)]
+        for s in waiting:
+            logger.warning(f"artifact {s} not made yet: {'; '.join(cache.member_problems(s))}")
+        stores = [s for s in stores if s not in waiting]
+        if stores:
+            logger.info(f"Also making {', '.join(stores)}: compiled from {name}")
+            self.make_all(cache, stores, args.force)
+
+    def make_all(self, cache, order, force):
+        """Make each of `order` in turn, a store not when a member failed;
+        raise naming those not made."""
         failed = []
         for name in order:
             blocked = [m for m in cache.members(name) if m in failed]
@@ -124,7 +182,7 @@ class CommandHandler(BaseHandler):
                 failed.append(name)
                 continue
             try:
-                cache.make(name, force=args.force)
+                cache.make(name, force=force)
             except Exception as e:
                 logger.error(f"artifact {name} not made: {type(e).__name__}: {e}")
                 failed.append(name)
