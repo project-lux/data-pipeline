@@ -94,7 +94,8 @@ and the ``get_identifier_*`` / ``filter_line`` hooks) are kept at the
 bottom for the sources that still override them; ``uses_dsl`` tells the
 load manager which path a source takes. A legacy loader whose ``load()``
 finds its own files sets ``reads_own_files``: its ``input_files`` are then
-only downloads.
+only downloads. Such a loader may still be read by the DSL: a class
+``dump_type`` stands in for ``dumpFileType`` (sources/lc/loader.py).
 """
 
 import bz2
@@ -236,6 +237,10 @@ class Loader(Sliced):
     # input_files are only what lux download fetches, never DSL entries
     # (sources/geonames/loader.py)
     reads_own_files = False
+    # the dump's type when the config gives no ``dumpFileType``: a source
+    # whose dump has one known shape is read by the DSL, and sliced,
+    # without configuring it (sources/lc/loader.py)
+    dump_type = None
 
     def __init__(self, config):
         self.config = config
@@ -896,7 +901,7 @@ class Loader(Sliced):
         """The ``identifier`` rule of the config's one entry for
         `load_type`, applied to `spec` (None when there is not exactly
         one, or it has none)."""
-        entries = (self.config.get("input_files") or {}).get(load_type) or []
+        entries = self.configured_entries(load_type)
         return self.entry_identifier(entries[0], spec) if len(entries) == 1 else None
 
     def _post_process_json(self, data, identifier):
@@ -1014,15 +1019,28 @@ class Loader(Sliced):
                 if self.max_records > 0 and self.handled >= self.max_records:
                     raise _StopLoad()
 
+    def dump_file_type(self):
+        """The config's ``dumpFileType``, else the class's `dump_type`."""
+        return self.config.get("dumpFileType") or self.dump_type
+
+    def configured_entries(self, load_type):
+        """The config's ``input_files`` entries for `load_type`; none for
+        a loader whose ``input_files`` are only downloads
+        (``reads_own_files``)."""
+        if self.reads_own_files:
+            return []
+        return (self.config.get("input_files") or {}).get(load_type) or []
+
     def configured_type(self, load_type):
         """The spec the config gives its file for `load_type`, when it
         configures exactly one: an ``input_files`` entry's ``type``, or
-        ``dumpFileType`` for records. ``None`` otherwise."""
-        entries = (self.config.get("input_files") or {}).get(load_type) or []
+        ``dumpFileType`` (else `dump_type`) for records. ``None``
+        otherwise."""
+        entries = self.configured_entries(load_type)
         if len(entries) == 1:
             return entries[0].get("type")
         if not entries and load_type == "records":
-            return self.config.get("dumpFileType")
+            return self.dump_file_type()
         return None
 
     def entry_include(self, entry):
@@ -1041,13 +1059,13 @@ class Loader(Sliced):
     def configured_include(self, load_type):
         """The ``include`` of the config's one entry for `load_type` (None
         when there is not exactly one, or it has none)."""
-        entries = (self.config.get("input_files") or {}).get(load_type) or []
+        entries = self.configured_entries(load_type)
         return self.entry_include(entries[0]) if len(entries) == 1 else None
 
     def configured_slice(self, load_type):
         """How the config's one entry for `load_type` is sliced
         (``records`` when there is not exactly one)."""
-        entries = (self.config.get("input_files") or {}).get(load_type) or []
+        entries = self.configured_entries(load_type)
         return self.entry_slice(entries[0]) if len(entries) == 1 else "records"
 
     def entry_slice(self, entry):
@@ -1141,7 +1159,7 @@ class Loader(Sliced):
         self.files_seen = 0
         files = []
         ifs = {} if self.reads_own_files else (self.config.get("input_files") or {})
-        self.uses_dsl = bool(ifs) or bool(self.config.get("dumpFileType"))
+        self.uses_dsl = bool(ifs) or bool(self.dump_file_type())
         self.export_path = None
         if path is not None:
             self.override_file(path, path_type, load_type)
@@ -1175,7 +1193,7 @@ class Loader(Sliced):
                     info["identifier"] = rule
                 files.append(info)
         if not files and load_type == "records" and (dfp := self.config.get("dumpFilePath")):
-            fmt = self.config.get("dumpFileType")
+            fmt = self.dump_file_type()
             if fmt:
                 files.append({"path": dfp, "fmt": self.process_fmt(fmt)})
             elif self.uses_dsl:
