@@ -20,14 +20,15 @@ configuration the directory already has.
 
 With the shipped samples, ``<dir>/config_cache/`` holds a copy of every
 sample record (missing ones are added on a rerun), ``base_dir`` is set
-to ``<dir>``, and ``.env`` points ``LUX_BASEPATH`` at ``<dir>``. With a
+to ``<dir>``, and the installation's ``.env`` (below) points
+``LUX_BASEPATH`` at ``<dir>``. With a
 pipeline-configs checkout, it is copied (less ``.git``) or cloned to
 ``<dir>/pipeline-configs/`` the first time and reused after, each
 sub-config store's relative ``base_dir`` becomes ``../subs`` (what item 35
-resolves against the configuration directory), and ``.env`` points at
+resolves against the configuration directory), and the ``.env`` points at
 ``<dir>/pipeline-configs/system`` (``.../configs/system`` for a checkout
 from before 2026-12-02, which had a ``configs/`` level: `configs_dir`;
-after a ``git pull`` past that change, a rerun points ``.env`` at the new
+after a ``git pull`` past that change, a rerun points the ``.env`` at the new
 place, as it does for any ``LUX_BASEPATH`` with no ``config_cache``).
 The checkout's records stay as
 they are: this machine's settings go in the ``.env`` (env.template),
@@ -64,17 +65,25 @@ idmap record is switched to the Postgres store, a dated
 created. Each of those is skipped when already done, and a database
 already configured is only verified.
 
-``lux`` reads ``./.env`` and then ``~/.lux/.env``. When ``~/.lux/.env``
-does not exist you are asked whether to write it, pointing at this
-installation, so that ``lux`` works from any directory
-(``--home-dotenv`` writes it without asking, ``--no-home-dotenv`` never
-asks; with no one at the keyboard it is not written). An existing one is
-never changed. Finish with ``lux testinstall``.
+The installation's ``.env`` (its ``LUX_BASEPATH``, its machine settings,
+and ``LUX_GOOGLE_SHEET_ID`` with no value, to fill in) is in ``~/.lux``
+(`choose_env_file`), so ``lux`` works from any directory: on the first
+install ``~/.lux/default.env``, with ``~/.lux/.env`` a symlink to it, so
+``lux --env default`` names it too; a later installation, when one of
+those exists, ``~/.lux/<name>.env`` (``<name>`` the directory's name),
+for ``lux --env <name>``. You are asked first (``--home-dotenv`` answers
+yes, ``--no-home-dotenv`` no; with no one at the keyboard, yes); no puts
+it in ``<dir>/.env`` instead, read when ``lux`` runs from ``<dir>``. A
+rerun uses the one it wrote: ``<dir>/.env`` when there is one (as every
+installation had before 2026-12-03), else the ``~/.lux`` file whose
+``LUX_BASEPATH`` is in ``<dir>``. ``~/.lux`` is created mode 0700.
+Finish with ``lux testinstall``.
 """
 
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -170,6 +179,74 @@ def read_env_file(env_file):
     if not Path(env_file).is_file():
         return {}
     return {k: v for k, v in dotenv_values(env_file).items() if k.startswith("LUX_") and v is not None}
+
+
+# the settings of the first installation in ~/.lux, and the name of the
+# symlink to it lux reads from anywhere (runtime.dotenv_paths)
+DEFAULT_ENV = "default.env"
+HOME_ENV = ".env"
+# a .env every installation gets, to fill in (env.template)
+BLANK_ENV_VALUES = {"LUX_GOOGLE_SHEET_ID": ""}
+
+
+def lux_home():
+    """``~/.lux``, where `choose_env_file` keeps an installation's .env."""
+    return Path.home() / ".lux"
+
+
+def env_name(root, home):
+    """A name for `root`'s file in `home`, ``<name>.env`` for ``lux --env
+    <name>``: the directory's name, made safe, never ``default``, with a
+    number added when another installation has it."""
+    base = re.sub(r"[^A-Za-z0-9_.-]+", "-", root.name).strip(".-") or "lux"
+    if base == "default":
+        base = "lux-default"
+    name, n = base, 1
+    while (home / f"{name}.env").exists() or (home / f"{name}.env").is_symlink():
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
+def env_for_installation(root, home):
+    """The .env in `home` an earlier run wrote for the installation at
+    `root`: the one whose LUX_BASEPATH is `root` or under it (a layout
+    change since moves it: `ensure_dotenv` points it back). None for none."""
+    if not home.is_dir():
+        return None
+    found = []
+    for fn in sorted(home.iterdir()):
+        if fn.name == HOME_ENV or not fn.name.endswith(".env") or not fn.is_file():
+            continue
+        bp = dotenv_basepath(fn)
+        if bp and (Path(bp) == root or root in Path(bp).parents):
+            found.append(fn)
+    # the plain ~/.lux/.env of an installation from before default.env
+    plain = home / HOME_ENV
+    if not found and plain.is_file() and not plain.is_symlink():
+        bp = dotenv_basepath(plain)
+        if bp and (Path(bp) == root or root in Path(bp).parents):
+            found.append(plain)
+    return found[0] if found else None
+
+
+def shown(env):
+    """`env` as initialize reports it: ``~/.lux/<file>`` in ``~/.lux``,
+    ``.env`` in the installation."""
+    env = Path(env)
+    if env.parent == lux_home():
+        return f"~/.lux/{env.name}"
+    return env.name
+
+
+def ask_yes(question, assume=None):
+    """``assume`` True/False decides without asking; otherwise ask when a
+    person is at the keyboard, and answer yes when not (or on Enter)."""
+    if assume is not None:
+        return assume
+    if not sys.stdin.isatty():
+        return True
+    return input(f"{question} [Y/n] ").strip().lower() not in ("n", "no")
 
 
 # a .env's mode: its owner's alone. It may hold the database's password
@@ -527,10 +604,11 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--no-redis", action="store_true",
                         help="Move the maps the configuration puts in Redis to Postgres, without asking")
         ap.add_argument("--home-dotenv", action="store_true",
-                        help="Write ~/.lux/.env pointing at this installation, without asking, "
-                             "when it does not exist")
+                        help="Keep a new installation's .env in ~/.lux (default.env, with ~/.lux/.env "
+                             "linked to it, on the first install; else <name>.env) without asking")
         ap.add_argument("--no-home-dotenv", action="store_true",
-                        help="Never offer to write ~/.lux/.env")
+                        help="Keep a new installation's .env in its directory, <dir>/.env, "
+                             "not in ~/.lux; read when lux runs from there")
         ap.add_argument("directory", nargs="?", default=".",
                         help="Where the installation lives (default: the current directory)")
         ap.add_argument("--configs", metavar="PATH",
@@ -681,64 +759,87 @@ class CommandHandler(BaseHandler):
         """A new installation: the live configuration, cloned."""
         return self.clone(root, PIPELINE_CONFIGS_URL, out)
 
-    def ensure_dotenv(self, root, basepath, out=print):
-        env = root / ".env"
+    def choose_env_file(self, root, args, out=print):
+        """Where the installation's settings go (module docstring): a
+        rerun's file, else ``~/.lux/default.env`` (``~/.lux/.env`` linked
+        to it) on the first install, ``~/.lux/<name>.env`` after, or, when
+        the user says no to ``~/.lux``, ``<root>/.env``. Sets
+        ``self.env_name``, the ``--env`` name a later command needs (None
+        when ``lux`` finds the file by itself)."""
+        self.env_name = None
+        home = lux_home()
+        if (root / ".env").exists():
+            return root / ".env"
+        earlier = env_for_installation(root, home)
+        if earlier is not None:
+            if earlier.name not in (DEFAULT_ENV, HOME_ENV):
+                self.env_name = earlier.name[:-len(".env")]
+            return earlier
+        if getattr(args, "no_home_dotenv", False):
+            assume = False
+        elif getattr(args, "home_dotenv", False):
+            assume = True
+        else:
+            assume = None
+        if not ask_yes(f"Keep this installation's settings in {home}, so lux works from any "
+                       f"directory?", assume):
+            out(f"  .env: in {root}, not {home}: run lux from there")
+            return root / ".env"
+        if not home.exists():
+            home.mkdir(mode=0o700, parents=True)
+        link = home / HOME_ENV
+        default = home / DEFAULT_ENV
+        if not default.exists() and not default.is_symlink() \
+                and not link.exists() and not link.is_symlink():
+            os.symlink(DEFAULT_ENV, link)
+            out(f"  ~/.lux/.env: a link to {DEFAULT_ENV} (lux reads it from anywhere; "
+                f"lux --env default names it too)")
+            return default
+        name = env_name(root, home)
+        self.env_name = name
+        out(f"  ~/.lux/.env: kept (another installation's); this one is ~/.lux/{name}.env: "
+            f"lux --env {name}")
+        return home / f"{name}.env"
+
+    def ensure_dotenv(self, env, basepath, out=print):
+        """`env` (`choose_env_file`) points at `basepath`, and has the
+        variables every installation gets to fill in (`BLANK_ENV_VALUES`).
+        One pointing at another installation is left alone."""
+        label = shown(env)
         wanted = f"LUX_BASEPATH={basepath}\n"
         if env.exists():
             current = dotenv_basepath(env)
             if current == str(basepath):
-                out(f"  .env: kept (LUX_BASEPATH={basepath})")
+                out(f"  {label}: kept (LUX_BASEPATH={basepath})")
+            elif current and (Path(current) / "config_cache").is_dir():
+                out(f"  {label}: kept; it points at {current}, not {basepath} -- edit it to switch")
                 return
-            if current and (Path(current) / "config_cache").is_dir():
-                out(f"  .env: kept; it points at {current}, not {basepath} -- edit it to switch")
-                return
-            out(f"  .env: rewritten (was LUX_BASEPATH={current or '<unset>'}, which has no config_cache)")
-            set_env_values(env, {"LUX_BASEPATH": basepath}, replace=True)
-            return
-        out(f"  .env: written (LUX_BASEPATH={basepath})")
-        write_private(env, wanted)
+            else:
+                out(f"  {label}: rewritten (was LUX_BASEPATH={current or '<unset>'}, which has no "
+                    f"config_cache)")
+                set_env_values(env, {"LUX_BASEPATH": basepath}, replace=True)
+        else:
+            out(f"  {label}: written (LUX_BASEPATH={basepath})")
+            write_private(env, wanted)
+        added = set_env_values(env, BLANK_ENV_VALUES)
+        if added:
+            out(f"  {label}: {', '.join(added)} added with no value, to fill in (env.template)")
 
-    def ensure_machine_settings(self, root, base, out=print):
+    def ensure_machine_settings(self, root, base, env, out=print):
         """A pipeline-configs installation's machine settings, in its .env:
         ``LUX_BASE_DIR`` (`root`) and the directories of `ENV_LAYOUT` the
         system record does not set. A variable the .env already sets is
         kept. Then this process reads them (`use_env_file`). Returns the
         settings as `Config` will see them."""
-        env = root / ".env"
         if getattr(self, "checkout", False):
             wanted = {"LUX_BASE_DIR": str(root)}
             wanted.update({var: rel for var, rel in ENV_LAYOUT.items()
                            if not base.get(ENV_SETTINGS[var])})
             added = set_env_values(env, wanted)
-            out("  .env: " + (f"machine settings added: {', '.join(added)}" if added
-                              else "machine settings kept"))
+            out(f"  {shown(env)}: " + (f"machine settings added: {', '.join(added)}" if added
+                                       else "machine settings kept"))
         use_env_file(env)
         return machine_settings(base, env)
-
-    def offer_home_dotenv(self, basepath, args, out=print):
-        """Write ``~/.lux/.env`` (``LUX_BASEPATH=<basepath>``) when it does
-        not exist and the user says so. An existing one is only reported.
-        Returns True when written."""
-        from lux_pipeline.runtime import dotenv_paths
-        env = dotenv_paths()[-1]
-        if env.exists():
-            current = dotenv_basepath(env)
-            note = "" if current == str(basepath) else "; edit it to use this installation from anywhere"
-            out(f"  ~/.lux/.env: kept (LUX_BASEPATH={current or '<unset>'}){note}")
-            return False
-        if getattr(args, "no_home_dotenv", False):
-            out("  ~/.lux/.env: not written (--no-home-dotenv)")
-            return False
-        assume = True if getattr(args, "home_dotenv", False) else None
-        if not ask(f"Write {env} pointing at this installation, so lux works from any directory?",
-                   assume):
-            out("  ~/.lux/.env: not written; run lux from the installation directory, "
-                "or copy its .env there")
-            return False
-        env.parent.mkdir(parents=True, exist_ok=True)
-        write_private(env, f"LUX_BASEPATH={basepath}\n")
-        out(f"  ~/.lux/.env: written (LUX_BASEPATH={basepath})")
-        return True
 
     def ensure_redis(self, cfgs, args, out=print):
         """Probe the Redis the map records name and settle whether they stay
@@ -776,8 +877,9 @@ class CommandHandler(BaseHandler):
         print(f"Installation at {root}")
         self.checkout = False
         basepath, base = self.ensure_configuration(root, args)
-        self.ensure_dotenv(root, basepath)
-        base = self.ensure_machine_settings(root, base)
+        env = self.choose_env_file(root, args)
+        self.ensure_dotenv(env, basepath)
+        base = self.ensure_machine_settings(root, base, env)
         created, existing = make_directories(root, base)
         print(f"  directories: {len(created)} created, {len(existing)} existing"
               + (" (" + ", ".join(str(p.relative_to(root)) if str(p).startswith(str(root)) else str(p)
@@ -807,17 +909,17 @@ class CommandHandler(BaseHandler):
             assume = True if getattr(args, "create_db", False) else None
             try:
                 setup_database(basepath, cfgs, args.dbname, assume,
-                               env_file=root / ".env" if self.checkout else None)
+                               env_file=env if self.checkout else None)
             except Exception as e:
                 print(f"  database: FAILED: {type(e).__name__}: {e}")
                 problems.append("the database")
-        self.offer_home_dotenv(basepath, args)
         print("Next:")
         if problems:
             print(f"  start or configure {' and '.join(problems)} (the cache defaults and the map records in "
                   f"{basepath}/config_cache), then run lux initialize {root} again: it carries on from here")
+        lux = (f"cd {root} && lux" if env == root / ".env"
+               else f"lux --env {self.env_name}" if self.env_name else "lux")
         if getattr(cfgs, "artifacts", None):
-            print(f"  cd {root} && lux artifact --stale   # the files a build reads "
-                  f"(docs/artifacts.md)")
-        print(f"  cd {root} && lux testinstall")
+            print(f"  {lux} artifact --stale   # the files a build reads (docs/artifacts.md)")
+        print(f"  {lux} testinstall")
         return basepath

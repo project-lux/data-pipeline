@@ -69,7 +69,7 @@ See [web.md](web.md).
 ## 3. An installation
 
 `lux initialize` creates the data directories, installs a configuration,
-writes the `.env` that points `lux` at it, fetches the Linked Art schemas
+writes the `.env` that points `lux` at it (in `~/.lux`, below), fetches the Linked Art schemas
 the validator reads and creates the database tables. By default the
 configuration is the live one, cloned from
 [pipeline-configs](https://github.com/project-lux/pipeline-configs) into
@@ -86,7 +86,7 @@ the directory already has. `LUX_BASEPATH` is the checkout's `system/`
 directory (`~/lux/data/pipeline-configs/system`); its sub-config stores
 are in `subs/`. The clone is a git checkout: `git status` in it shows what
 `lux initialize` changed (the maps, if you chose not to use Redis; this
-machine's directories and database are in its `.env`, not the checkout),
+machine's directories and database are in the `.env`, not the checkout),
 and `git pull` picks up later configuration changes (if it refuses because
 a file it changes has those local edits: `git stash`, `git pull`,
 `git stash pop`).
@@ -95,8 +95,8 @@ Until 2026-12-02 pipeline-configs had both under a `configs/` directory,
 so an older installation's `.env` names `.../pipeline-configs/configs/system`.
 After a `git pull` past that change, run `lux initialize` in the
 installation again: it points `LUX_BASEPATH` at the new place and keeps
-the rest of the `.env`. A `~/.lux/.env` or `~/.lux/<name>.env` naming the
-old place needs the same edit by hand.
+the rest of the `.env`, wherever it is: the installation's own, or the
+`~/.lux` file `lux initialize` wrote for it.
 
 When map records keep maps in Redis you are asked whether to keep using
 it; no (or `--no-redis`) switches `networkmap` to
@@ -112,8 +112,7 @@ machine (directories, `LUX_MAX_WORKERS`, the Postgres connection; see
 everything:
 
 ```
-cd ~/lux/data
-lux testinstall
+lux testinstall                 # lux --env <name> testinstall for a later installation
 ```
 
 It prints one line per check and stops at the first failure: the `.env`,
@@ -170,22 +169,33 @@ environment, else the `.env` in the current directory, else
 `~/.lux/.env` (parent directories are not searched). A `.env` sets only
 `LUX_` variables (others are ignored, with a warning), and one owned by
 another user or writable by others is not read: the configuration names
-the code `lux` runs. `lux initialize`
-writes the `.env` into the installation directory, and offers to write
-`~/.lux/.env` too when there is none (`--home-dotenv` / `--no-home-dotenv`
-answer for a script), so `lux` works from any directory; a `.env` in the
-current directory still wins. To do it by hand:
+the code `lux` runs.
 
-```
-mkdir -p ~/.lux && cp ~/lux/data/.env ~/.lux/
-```
+`lux initialize` writes the installation's `.env` in `~/.lux` (made mode
+0700; every `.env` it writes is mode 0600), so `lux` works from any
+directory:
+
+* the first installation on the machine: `~/.lux/default.env`, with
+  `~/.lux/.env` a symlink to it, so plain `lux` and `lux --env default`
+  both use it;
+* a later one, when either of those exists: `~/.lux/<name>.env`, `<name>`
+  the installation directory's name (`lux --env <name>`); `~/.lux/.env`
+  is left as it is.
+
+It asks first (`--home-dotenv` answers yes, `--no-home-dotenv` no; with no
+one at the keyboard, yes). No puts it in the installation directory,
+`<dir>/.env`, read when `lux` runs from there; a `.env` in the current
+directory still wins over `~/.lux/.env`. A rerun uses the file it wrote,
+and an installation that already has `<dir>/.env` keeps it. Every new
+`.env` has `LUX_GOOGLE_SHEET_ID=` with no value: the curators' sheet,
+filled in on the machine that runs `lux sheets`.
 
 To switch between installations, give each one a named file in `~/.lux/`
 and pick it with the global `--env` option, which wins over the shell's
 `LUX_BASEPATH` and both `.env` files:
 
 ```
-cp ~/lux/data/.env ~/.lux/prod.env
+cp ~/lux/data/.env ~/.lux/prod.env        # an installation whose .env is in its directory
 cp ~/lux-test/data/.env ~/.lux/test.env
 lux --env test counts          # ~/.lux/test.env
 lux --env prod counts          # ~/.lux/prod.env

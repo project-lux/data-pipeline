@@ -53,8 +53,13 @@ def _no_network(monkeypatch, tmp_path):
 REAL_DEFAULT = initialize.CommandHandler.default_configuration
 
 
-def init(rest):
-    return initialize.CommandHandler(None).process(Namespace(command="initialize"), list(rest))
+def init(rest, home=False):
+    """`lux initialize` with `rest`; the installation's .env in its
+    directory (--no-home-dotenv) unless `home` or `rest` says otherwise."""
+    rest = list(rest)
+    if not home and not {"--home-dotenv", "--no-home-dotenv"} & set(rest):
+        rest.append("--no-home-dotenv")
+    return initialize.CommandHandler(None).process(Namespace(command="initialize"), rest)
 
 
 def test_samples_layout_config_and_dotenv(tmp_path, capsys):
@@ -69,7 +74,7 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     for key in ("data_dir", "dumps_dir", "exports_dir", "indexes_dir", "log_dir", "temp_dir"):
         assert (root / base[key]).is_dir(), key
     assert (root / base["log_dir"] / "flags").is_dir()
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\n"
+    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
     out = capsys.readouterr().out
     assert f"Installation at {root}" in out and "lux testinstall" in out
     assert "schemas: 0 present, 11 fetched" in out
@@ -362,7 +367,7 @@ def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
     assert json.load(open(cc / "caches.json"))["dbname"] == "mine"           # the edit survives
     assert (cc / "ror.json").exists() and (root / "data" / "input").is_dir()
     assert "directories: 1 created, 5 existing (data/input)" in out
-    assert ".env: written" in out and (root / ".env").read_text() == f"LUX_BASEPATH={root}\n"
+    assert ".env: written" in out and (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
     assert "schemas: 11 present, 0 fetched" in out
     capsys.readouterr()
     init([str(root)])
@@ -440,7 +445,7 @@ def test_dotenv_pointing_at_another_valid_install_is_kept_a_stale_one_rewritten(
     (root / ".env").write_text("LUX_BASEPATH=/nowhere\n")
     init([str(root)])
     assert ".env: rewritten (was LUX_BASEPATH=/nowhere" in capsys.readouterr().out
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\n"
+    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
 
 
 def test_default_directory_is_the_current_one(tmp_path, monkeypatch):
@@ -493,7 +498,7 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     assert (root / "input").is_dir() and (root / "logs" / "flags").is_dir()
     assert (root / "output" / "nt").is_dir() and (root / "backups").is_dir()
     assert (root / ".env").read_text() == "".join(
-        f"{line}\n" for line in [f"LUX_BASEPATH={bp}", f"LUX_BASE_DIR={root}",
+        f"{line}\n" for line in [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}",
                                   *(f"{k}={v}" for k, v in initialize.ENV_LAYOUT.items())])
     # the source checkout is untouched
     assert json.load(open(src / "system" / "config_cache" / "sources.json"))["base_dir"] == "pipeline-configs/subs"
@@ -607,7 +612,7 @@ def test_a_new_installation_clones_pipeline_configs(tmp_path, monkeypatch, capsy
     assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
     assert bp == root / "pipeline-configs" / "system"
     assert not (root / "config_cache").exists()
-    assert (root / ".env").read_text().startswith(f"LUX_BASEPATH={bp}\nLUX_BASE_DIR={root}\n")
+    assert (root / ".env").read_text().startswith(f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\nLUX_BASE_DIR={root}\n")
     # a rerun keeps the checkout and does not clone again
     assert init([str(root)]) == bp and len(calls) == 1
 
@@ -620,7 +625,7 @@ def test_a_checkout_that_still_names_directories_keeps_them(tmp_path, capsys):
     root = tmp_path / "inst"
     bp = init([str(root), "--configs", str(src)])
     env = (root / ".env").read_text().splitlines()
-    assert env == [f"LUX_BASEPATH={bp}", f"LUX_BASE_DIR={root}", "LUX_NT_DIR=output/nt",
+    assert env == [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}", "LUX_NT_DIR=output/nt",
                    "LUX_BACKUP_DIR=backups"]
     assert Config(basepath=str(bp)).data_dir == str(root / "files")
 
@@ -920,59 +925,123 @@ def test_testinstall_skip_pg_tune(installed, monkeypatch, capsys):
     assert "postgres tuned" not in capsys.readouterr().out
 
 
-# --- ~/.lux/.env -------------------------------------------------------------
+# --- the .env in ~/.lux ---------------------------------------------------------
 
 
-def home_env():
-    return Path(os.environ["HOME"]) / ".lux" / ".env"
+def lux_dir():
+    return Path(os.environ["HOME"]) / ".lux"
 
 
-def test_an_existing_home_dotenv_is_kept_and_reported(tmp_path, capsys):
-    init([str(tmp_path / "a")])
-    assert home_env().read_text() == "LUX_BASEPATH=/elsewhere\n"
-    assert "~/.lux/.env: kept (LUX_BASEPATH=/elsewhere); edit it" in capsys.readouterr().out
+def fresh_home():
+    """No ~/.lux at all: a machine's first install."""
+    import shutil
+    shutil.rmtree(lux_dir())
 
 
-def test_home_dotenv_offered_at_a_tty_and_written_on_yes(tmp_path, monkeypatch, capsys):
-    home_env().unlink()
+def from_anywhere(monkeypatch, where):
+    monkeypatch.chdir(where)
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    runtime.reset_configs()
+    return runtime.get_basepath()
+
+
+def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monkeypatch, capsys):
+    fresh_home()
+    root = tmp_path / "inst"
+    bp = init([str(root), "--no-create-db"], home=True)       # no tty: yes
+    default, link = lux_dir() / "default.env", lux_dir() / ".env"
+    assert default.read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert link.is_symlink() and os.readlink(link) == "default.env"
+    assert not (root / ".env").exists()
+    assert lux_dir().stat().st_mode & 0o777 == 0o700
+    assert default.stat().st_mode & 0o777 == 0o600
+    out = capsys.readouterr().out
+    assert "~/.lux/default.env: written" in out and f"  lux testinstall" in out
+    # lux finds it from anywhere, and --env default names it
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    assert from_anywhere(monkeypatch, elsewhere) == str(bp)
+    assert runtime.resolve_env("default") == default
+    # a rerun uses it, and asks nothing
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
+    monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
+    init([str(root), "--no-create-db"], home=True)
+    assert "~/.lux/default.env: kept" in capsys.readouterr().out
+    assert sorted(p.name for p in lux_dir().iterdir()) == [".env", "default.env"]
+
+
+def test_a_checkouts_machine_settings_go_in_default_env(tmp_path):
+    fresh_home()
+    src = fake_checkout(tmp_path / "src")
+    root = tmp_path / "inst"
+    bp = init([str(root), "--configs", str(src), "--no-create-db"], home=True)
+    env = (lux_dir() / "default.env").read_text().splitlines()
+    assert env[:3] == [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}"]
+    assert not (root / ".env").exists()
+
+
+def test_a_later_install_is_named_for_its_directory(tmp_path, monkeypatch, capsys):
+    fresh_home()
+    first = init([str(tmp_path / "first")], home=True)
+    second = init([str(tmp_path / "lux data")], home=True)
+    named = lux_dir() / "lux-data.env"
+    assert named.read_text() == f"LUX_BASEPATH={second}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={first}\n")
+    out = capsys.readouterr().out
+    assert "this one is ~/.lux/lux-data.env: lux --env lux-data" in out
+    assert "  lux --env lux-data testinstall" in out
+    assert runtime.resolve_env("lux-data") == named
+    # another directory of the same name gets a number
+    init([str(tmp_path / "x" / "lux data")], home=True)
+    assert (lux_dir() / "lux-data-2.env").exists()
+
+
+def test_an_existing_plain_home_dotenv_is_kept(tmp_path, capsys):
+    # ~/.lux/.env from before default.env, for another installation
+    bp = init([str(tmp_path / "a")], home=True)
+    assert (lux_dir() / ".env").read_text() == "LUX_BASEPATH=/elsewhere\n"
+    assert (lux_dir() / "a.env").read_text().startswith(f"LUX_BASEPATH={bp}\n")
+    assert "~/.lux/.env: kept (another installation's)" in capsys.readouterr().out
+
+
+def test_no_to_home_keeps_it_in_the_installation(tmp_path, monkeypatch, capsys):
+    fresh_home()
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     asked = []
-    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "y")
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
     root = tmp_path / "a"
-    bp = init([str(root), "--no-create-db"])
-    assert asked == [f"Write {home_env()} pointing at this installation, so lux works from "
-                     f"any directory? [y/N] "]
-    assert home_env().read_text() == f"LUX_BASEPATH={bp}\n"
-    assert "~/.lux/.env: written" in capsys.readouterr().out
-    # and lux now finds it from anywhere
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("LUX_BASEPATH", "")
-    monkeypatch.delenv("LUX_BASEPATH")
-    assert runtime.get_basepath() == str(bp)
+    bp = init([str(root), "--no-create-db"], home=True)
+    assert asked == [f"Keep this installation's settings in {lux_dir()}, so lux works from any "
+                     f"directory? [Y/n] "]
+    assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert not lux_dir().exists()
+    assert f"cd {root} && lux testinstall" in capsys.readouterr().out
+    # a rerun keeps using it, without asking
+    asked.clear()
+    init([str(root), "--no-create-db"], home=True)
+    assert asked == [] and not lux_dir().exists()
 
 
-def test_home_dotenv_not_written_on_no_or_without_a_tty(tmp_path, monkeypatch, capsys):
-    home_env().unlink()
-    init([str(tmp_path / "a")])                  # no tty: not asked, not written
-    assert not home_env().exists()
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
-    monkeypatch.setattr("builtins.input", lambda q: "")
-    init([str(tmp_path / "a"), "--no-create-db"])
-    assert not home_env().exists()
-    assert "~/.lux/.env: not written" in capsys.readouterr().out
-
-
-def test_home_dotenv_flags(tmp_path, monkeypatch, capsys):
-    home_env().unlink()
+def test_home_dotenv_flags(tmp_path, monkeypatch):
+    fresh_home()
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
     init([str(tmp_path / "a"), "--no-create-db", "--no-home-dotenv"])
-    assert not home_env().exists()
-    bp = init([str(tmp_path / "a"), "--no-create-db", "--home-dotenv"])
-    assert home_env().read_text() == f"LUX_BASEPATH={bp}\n"
+    assert (tmp_path / "a" / ".env").exists() and not lux_dir().exists()
+    bp = init([str(tmp_path / "b"), "--no-create-db", "--home-dotenv"])
+    assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={bp}\n")
+
+
+def test_an_answer_at_enter_is_yes(tmp_path, monkeypatch):
+    fresh_home()
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
+    monkeypatch.setattr("builtins.input", lambda q: "")
+    init([str(tmp_path / "a"), "--no-create-db"], home=True)
+    assert (lux_dir() / "default.env").exists()
 
 
 def test_install_is_initialize(tmp_path, capsys):
@@ -1012,12 +1081,12 @@ def test_every_dotenv_written_is_mode_0600(tmp_path, monkeypatch, capsys):
         init([str(root), "--no-create-db", "--no-schemas"])
         assert ".env: rewritten" in capsys.readouterr().out
         assert mode(root / ".env") == 0o600
-        # ~/.lux/.env, written when asked
+        # ~/.lux/default.env, a first install's
         home = tmp_path / "home2"
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
-        init([str(root), "--no-create-db", "--no-schemas", "--home-dotenv"])
-        assert mode(home / ".lux" / ".env") == 0o600
+        init([str(tmp_path / "inst2"), "--samples", "--no-create-db", "--no-schemas"], home=True)
+        assert mode(home / ".lux" / "default.env") == 0o600
     finally:
         os.umask(old)
 
