@@ -27,8 +27,8 @@ A generator that is a subclass of `Download` (`artifacts.pairs.NtPairs`:
 the files are also members of the pairs store) is named in
 ``generatorClass`` beside the download keys.
 
-``rsync`` brings a directory, not files known in advance, and is refused
-until an artifact needs it.
+``rsync`` and ``s3`` bring a directory, not files known in advance, and
+are refused until an artifact needs them.
 """
 
 import logging
@@ -42,7 +42,7 @@ logger = logging.getLogger("lux_pipeline")
 
 # the keys that make a record a download (any one of them): a
 # downloaderClass may find its URLs itself, behind a splash page
-DOWNLOAD_KEYS = ("input_files", "remoteDumpFile", "rsync", "downloaderClass")
+DOWNLOAD_KEYS = ("input_files", "remoteDumpFile", "rsync", "s3", "downloaderClass")
 DEFAULT_DOWNLOADER = "lux_pipeline.process.base.downloader.BaseDownloader"
 GENERATOR = "lux_pipeline.artifacts.download.Download"
 
@@ -54,15 +54,16 @@ def is_download(record):
 
 def download_problems(record):
     """What stops a download record from working, before anything is
-    fetched: an ``rsync`` entry, a ``remoteDumpFile`` without its
+    fetched: an ``rsync`` or ``s3`` entry, a ``remoteDumpFile`` without its
     ``dumpFilePath``, an entry without a ``url``, and a ``path`` that is not
     one of the record's ``files``. ``[]`` when there is nothing to say."""
     problems = []
     files = record.get("files") or []
     files = [files] if isinstance(files, str) else list(files)
-    if record.get("rsync"):
-        problems.append("rsync is not supported for an artifact yet (an rsync download is a "
-                        "directory, not a list of files): use input_files")
+    for key in ("rsync", "s3"):
+        if record.get(key):
+            problems.append(f"{key} is not supported for an artifact yet (an {key} download is "
+                            f"a directory, not a list of files): use input_files")
     targets = []
     if record.get("remoteDumpFile"):
         if not record.get("dumpFilePath"):
@@ -95,7 +96,8 @@ class Download(ArtifactGenerator):
     # the download keys, read by the downloader; listed so that lux config
     # check knows them
     optional_keys = {"input_files": None, "remoteDumpFile": None, "dumpFilePath": None,
-                     "rsync": None, "download_verify_ssl": None, "downloaderClass": None}
+                     "rsync": None, "s3": None, "download_verify_ssl": None,
+                     "downloaderClass": None}
 
     def downloader(self, out_dir):
         """The record's downloader, its files resolved under `out_dir`."""
@@ -124,8 +126,9 @@ class Download(ArtifactGenerator):
         root = os.path.realpath(out_dir)
         rows = {}
         for item in urls:
-            if item.get("rsync"):
-                raise ArtifactError(f"{self.name}: rsync is not supported for an artifact yet")
+            for key in ("rsync", "s3"):
+                if item.get(key):
+                    raise ArtifactError(f"{self.name}: {key} is not supported for an artifact yet")
             path = os.path.realpath(item["path"])
             rel = os.path.relpath(path, root)
             if rel.startswith(".."):

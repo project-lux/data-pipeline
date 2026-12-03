@@ -37,6 +37,15 @@ Configuration keys, all per source and all optional:
     `lux_pipeline.process.base.rsync`. Each entry is one download, run by
     one worker, with the bar following rsync's progress.
 
+``s3``
+    A bucket prefix (or one object) to copy, as ``aws s3 sync`` would, one
+    entry or a list: ``{"source": "s3://bucket/prefix/", "path": "subdir",
+    "include": [...], "exclude": [...], "delete": false, "unsigned":
+    false, "region": "...", "type": "records"}`` or just the ``s3://``
+    string. See `lux_pipeline.process.base.s3` (boto3, the ``.[s3]``
+    extra). Inside AWS the transfer stays in the region. Each entry is one
+    download, run by one worker.
+
 ``dumps_dir``
     A sub-directory of the base configuration's ``dumps_dir`` where this
     source's files live. Relative paths resolve against it, exactly as the
@@ -65,7 +74,7 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.process.base import rsync
+from lux_pipeline.process.base import rsync, s3
 from lux_pipeline.progress import Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -115,10 +124,10 @@ class BaseDownloader(Sliced):
 
         ``type`` is ``all`` or a key of ``input_files`` (``records``,
         ``export``, …). The ``remoteDumpFile`` pair counts as ``records``,
-        as does an ``rsync`` entry unless it gives its own ``type``; an
-        rsync entry's ``path`` is its destination directory and it
-        carries the entry as ``rsync``. A source that configures no
-        downloads returns an empty list.
+        as does an ``rsync`` or ``s3`` entry unless it gives its own
+        ``type``; such an entry's ``path`` is its destination directory and
+        it carries the entry as ``rsync`` or ``s3``. A source that
+        configures no downloads returns an empty list.
         """
         urls = []
         url = self.config.get("remoteDumpFile")
@@ -130,6 +139,11 @@ class BaseDownloader(Sliced):
             if type in ("all", spec.get("type") or "records"):
                 urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
                              "rsync": spec})
+
+        for spec in s3.s3_specs(self.config):
+            if type in ("all", spec.get("type") or "records"):
+                urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
+                             "s3": spec})
 
         for rtype, entries in (self.config.get("input_files") or {}).items():
             if type not in ("all", rtype):
@@ -245,10 +259,13 @@ class BaseDownloader(Sliced):
         Returns 1 when a file was written and 0 when an existing file was
         kept because ``overwrite`` is false. Raises on any HTTP or transfer
         error, or a ``checksum`` mismatch, after removing the partial file.
-        An ``rsync`` entry goes to `process_rsync`.
+        An ``rsync`` entry goes to `process_rsync`, an ``s3`` one to
+        `process_s3`.
         """
         if download.get("rsync"):
             return self.process_rsync(download, overwrite)
+        if download.get("s3"):
+            return self.process_s3(download, overwrite)
         url = download["url"]
         path = download["path"]
         filename = os.path.basename(path)
@@ -305,4 +322,14 @@ class BaseDownloader(Sliced):
         dest = download["path"]
         label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
         files, _ = rsync.transfer(spec, dest, self.progress, label, overwrite=overwrite)
+        return 1 if files else 0
+
+    def process_s3(self, download, overwrite=True):
+        """Bring ``download["path"]`` up to date with its S3 prefix
+        (`s3.transfer`): 1 when files arrived, 0 when there was nothing to
+        fetch. ``overwrite`` false keeps every file already there."""
+        spec = download["s3"]
+        dest = download["path"]
+        label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
+        files, _ = s3.transfer(spec, dest, self.progress, label, overwrite=overwrite)
         return 1 if files else 0
