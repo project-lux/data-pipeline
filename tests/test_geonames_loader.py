@@ -144,3 +144,83 @@ def test_constructing_the_loader_opens_no_file(tmp_path, monkeypatch):
     GnLoader({"name": "geonames", "namespace": NS, "datacache": {},
               "dumpFilePath": str(tmp_path / "geonames")})
     assert opened == []
+
+
+# --- in parallel -------------------------------------------------------------------------------
+
+
+class DeferringCache(dict):
+    """A dict that records the deferred-commit calls a Postgres cache gets."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def defer_commits(self, every=100, batch=0):
+        self.calls.append(("defer", every))
+
+    def checkpoint(self):
+        self.calls.append("checkpoint")
+
+    def resume_commits(self):
+        self.calls.append("resume")
+
+
+def many(directory, n):
+    directory.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(directory / "allCountries.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("allCountries.txt", "".join(row(i, f"Place {i}") for i in range(1, n + 1)))
+    with zipfile.ZipFile(directory / "hierarchy.zip", "w") as zf:
+        zf.writestr("hierarchy.txt", "".join(f"1\t{i}\tADM\n" for i in range(2, n + 1)))
+
+
+def test_the_slices_take_every_line_once(tmp_path):
+    d = tmp_path / "geonames"
+    many(d, 10)
+    seen = []
+    for my_slice in range(3):
+        ldr = loader(d, datacache=DeferringCache())
+        progress = ldr.progress
+        ldr.load(my_slice, 3)
+        seen.append(sorted(ldr.out_cache, key=int))
+        # each slice's share of the bar, and a step per line it took
+        assert [c["total"] for c in progress.calls if "total" in c] == [12363290 // 3]
+        assert sum(c.get("advance", 0) for c in progress.calls) == len(ldr.out_cache)
+        # every record has its parent, whichever slice took the parent's line
+        assert all(ldr.out_cache[k]["part_of"][0]["id"] == NS + "1" for k in ldr.out_cache if k != "1")
+    assert seen == [["1", "4", "7", "10"], ["2", "5", "8"], ["3", "6", "9"]]
+
+
+def test_commits_are_batched_and_landed(tmp_path):
+    d = tmp_path / "geonames"
+    many(d, 4)
+    ldr = loader(d, datacache=DeferringCache())
+    ldr.load(0, 1)
+    calls = ldr.out_cache.calls
+    assert calls[0] == ("defer", 1000) and calls[-1] == "resume" and calls.count("checkpoint") == 4
+
+
+def test_a_failed_load_still_lands_what_it_stored(tmp_path):
+    class Failing(DeferringCache):
+        def __setitem__(self, key, value):
+            if len(self) == 2:
+                raise OSError("disk full")
+            super().__setitem__(key, value)
+
+    d = tmp_path / "geonames"
+    many(d, 4)
+    ldr = loader(d, datacache=Failing())
+    with pytest.raises(OSError, match="disk full"):
+        ldr.load(0, 1)
+    assert ldr.out_cache.calls[-1] == "resume" and sorted(ldr.out_cache) == ["1", "2"]
+
+
+def test_lux_load_runs_one_slice_per_worker(tmp_path):
+    from lux_pipeline.process.tasks.load_task import accepts_slices
+    d = tmp_path / "geonames"
+    many(d, 4)
+    ldr = loader(d)
+    assert accepts_slices(ldr.load)
+    # no slice: the whole file, as before
+    ldr.load()
+    assert sorted(ldr.out_cache, key=int) == ["1", "2", "3", "4"]
