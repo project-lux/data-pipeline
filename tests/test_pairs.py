@@ -707,3 +707,105 @@ def test_source_differents_makes_lc_values_names_or_subjects(tmp_path, monkeypat
 def test_source_differents_record_problems(change, problem):
     assert any(problem in p for p in SourceDifferents.record_problems({**WD_RECORD, **change}))
     assert SourceDifferents.record_problems(WD_RECORD) == []
+
+
+# --- pairs in downloaded N-Triples (DNB's subject mappings) ---------------------------------
+
+import gzip
+import http.server
+import threading
+
+from lux_pipeline.artifacts.pairs import NtPairs, nt_triples
+
+SKOS = "http://www.w3.org/2004/02/skos/core#"
+NT_LINES = [
+    f"<{AAT}1> <{SKOS}prefLabel> \"Acting\"@en .",
+    f"<{AAT}1> <{SKOS}closeMatch> <{ULAN}500000001> .",
+    f"<{ULAN}500000001> <{SKOS}closeMatch> <{AAT}1> .",
+    f"<{AAT}2> <{SKOS}exactMatch> <{ULAN}500000002> .",
+    f"<{AAT}3> <http://purl.org/dc/terms/isPartOf> <{ULAN}500000003> .",
+    f"<{AAT}4> <{SKOS}closeMatch> <http://vocab.getty.edu/ ulan/500000004> .",
+    f"<{AAT}5> <{SKOS}closeMatch> <https://elsewhere.example.org/5> .",
+]
+
+
+@pytest.fixture
+def served(tmp_path):
+    root = tmp_path / "served"
+    root.mkdir()
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(root), **kw)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield root, f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def nt_record(base, **extra):
+    f = "dnb/mapping.nt.gz"
+    return {"name": "dnb_mappings", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.pairs.NtPairs", "files": [f],
+            "input_files": {"records": [{"url": f"{base}/mapping.nt.gz", "path": f}]},
+            "relations": {SKOS + "closeMatch": "sameAs", SKOS + "exactMatch": "sameAs"},
+            "note": "DNB", "maxAgeDays": 180, **extra}
+
+
+def test_nt_triples_reads_iri_objects_gzipped_or_not(tmp_path):
+    plain, packed = tmp_path / "a.nt", tmp_path / "a.nt.gz"
+    plain.write_text("\n".join(NT_LINES) + "\n")
+    with gzip.open(packed, "wt") as fh:
+        fh.write("\n".join(NT_LINES) + "\n")
+    got = list(nt_triples(plain))
+    assert got == list(nt_triples(packed))
+    assert [n for n, *_ in got] == [2, 3, 4, 5, 6, 7]    # the label is a literal
+    assert got[0] == (2, AAT + "1", SKOS + "closeMatch", ULAN + "500000001")
+
+
+def test_nt_pairs_downloads_and_gives_its_relations_pairs(tmp_path, served, caplog):
+    root, base = served
+    with gzip.open(root / "mapping.nt.gz", "wt") as fh:
+        fh.write("\n".join(NT_LINES) + "\n")
+    rec = nt_record(base)
+    caplog.set_level(logging.WARNING, logger="lux_pipeline")
+    cfgs = made(tmp_path, rec)
+    assert config_store.artifact_problems("dnb_mappings", rec, cfgs) == []
+    entry = cfgs.artifacts_cache.entry("dnb_mappings")
+    assert entry["generator"] == "lux_pipeline.artifacts.pairs.NtPairs"
+    assert entry["files"][0]["rows"] == len(NT_LINES) and entry["from"] == {"note": "DNB"}
+    s = read(cfgs)
+    assert s.partners("equivs", [AAT + "1", AAT + "2", AAT + "3"]) == {
+        AAT + "1": [ULAN + "500000001"], AAT + "2": [ULAN + "500000002"]}
+    assert s.origins("equivs", AAT + "1", ULAN + "500000001") == [
+        {"artifact": "dnb_mappings", "line": 2}, {"artifact": "dnb_mappings", "line": 3}]
+    # an IRI with a space: left out here with a warning, not a bad pair
+    assert "1 triples with whitespace in an IRI left out (lines 6)" in caplog.text
+    # a URI no source has: a bad pair, as for any member
+    assert [b["origin"] for b in cfgs.artifacts_cache.entry("pairs")["left_out"]] == [
+        "dnb_mappings line 7"]
+
+
+@pytest.mark.parametrize("relations,problem", [
+    ({SKOS + "closeMatch": "close"}, "is 'close', not one of"),
+    ({"closeMatch": "sameAs"}, "relations should be {predicate URI: sameAs or differentFrom}"),
+    ({}, "relations should be"),
+])
+def test_nt_pairs_record_problems(relations, problem):
+    assert any(problem in p for p in NtPairs.record_problems({"relations": relations}))
+
+
+def test_a_download_with_a_download_generator_is_no_warning(tmp_path):
+    rec = nt_record("http://127.0.0.1:1")
+    root = install(tmp_path, rec)
+    cfgs = make_configs(root, sources=SOURCES)
+    assert config_store.artifact_problems("dnb_mappings", rec, cfgs) == []
+    other = {**rec, "generatorClass": "lux_pipeline.artifacts.pairs.PairFile",
+             "relation": "sameAs"}
+    assert any("both a generatorClass and something to download" in p
+               for p in config_store.artifact_problems("dnb_mappings", other, cfgs))

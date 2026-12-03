@@ -1,5 +1,4 @@
 import logging
-import os
 
 from cromulent import model, vocab
 
@@ -17,33 +16,9 @@ class DnbMapper(Mapper):
         Mapper.__init__(self, config)
         self.male = "https://d-nb.info/standards/vocab/gnd/gender#male"
         self.female = "https://d-nb.info/standards/vocab/gnd/gender#female"
-        self.process_macs_nt_file(config)
-
-    # process entity graph dump file
-    def process_macs_nt_file(self, config):
-        cfgs = config["all_configs"]
-        data_dir = cfgs.data_dir
-        fn = os.path.join(data_dir, "macs.nt")
-        close = {}
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                lines = fh.readlines()
-            for l in lines:
-                l = l.strip()
-                # <https://d-nb.info/gnd/4129090-2> <http://www.w3.org/2004/02/skos/core#closeMatch> <http://id.loc.gov/authorities/subjects/sh85000691> .
-                if l.startswith("<https://d-nb.info/gnd/") and "closeMatch" in l:
-                    l = l.replace(" .", "")
-                    (a, b, c) = l.split(" ")
-                    gnd = a.rsplit("/", 1)[1][:-1]
-                    tgt = c[1:-1]
-                    try:
-                        close[gnd].append(tgt)
-                    except:
-                        close[gnd] = [tgt]
-            self.closeMatches = close
-        else:
-            self.closeMatches = {}
-            return None
+        # DNB's subject mappings (GND to LCSH, RAMEAU and BNE; the old
+        # macs.nt) are pairs now: the dnb_mappings artifact, a member of
+        # the pairs store (artifacts.pairs.NtPairs)
 
     # person specific attributes from entity graph data
     def handle_person(self, rec, top):
@@ -400,10 +375,6 @@ class DnbMapper(Mapper):
                     aa = model.AttributeAssignment()
                     aa.assigned = model.Place(ident=val["@id"])
                     top.attributed_by = aa
-
-        if record["identifier"] in self.closeMatches:
-            for cm in self.closeMatches[record["identifier"]]:
-                top.equivalent = topcls(ident=cm)
 
         data = model.factory.toJSON(top)
         return {"identifier": record["identifier"], "data": data, "source": "dnb"}

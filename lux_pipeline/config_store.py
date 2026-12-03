@@ -419,7 +419,7 @@ def artifact_problems(key, data, cfgs=None):
         if data.get("generatorClass") != "":    # an empty one: the schema says so
             problems.append("generatorClass is missing, and there is nothing to download "
                             "(input_files, remoteDumpFile or downloaderClass): nothing makes it")
-    elif data.get("generatorClass") and is_download(data):
+    elif data.get("generatorClass") and is_download(data) and not _downloads(data):
         problems.append("warning: both a generatorClass and something to download: the "
                         "generator makes it and the download is not used (one record doing both "
                         "waits for publishing, docs/artifacts.md)")
@@ -449,6 +449,15 @@ def artifact_problems(key, data, cfgs=None):
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "
                             f"a typo is ignored")
     return problems
+
+
+def _downloads(data):
+    """Whether an artifact record's generatorClass is a `Download`: a
+    download with more to it (`artifacts.pairs.NtPairs`), whose download
+    keys are used."""
+    from lux_pipeline.artifacts.download import Download
+    cls, error, _ = resolve_class(data.get("generatorClass"))
+    return not error and isinstance(cls, type) and issubclass(cls, Download)
 
 
 def store_problems(key, data, cls, cfgs=None):

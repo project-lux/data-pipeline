@@ -33,7 +33,7 @@ differently with no warning.
 | `ils-exhs.csv`, `ils-objs.csv` | `sources/yale/library/mapper.py` | **Pre-built outside**: from YCBA, out of date. To be downloaded from a stable S3 location YCBA has been asked for |
 | `lib_okay_parts.json` | `sources/yale/library/mapper.py:77` | **Pre-built outside** |
 | `lib_enhance_places.json` | not read since 2026-12-02 (the library mapper read it until then) | **Pre-built outside**, from an LLM run (`experiments/gemini-places.py`). To be made again as an artifact. |
-| `macs.nt` | `sources/dnb/mapper.py:26` | **Pre-built outside**: downloaded by hand from DNB (`checkDataUpdates.py` only checks the URL) |
+| `macs.nt` | nothing since 2026-12-03 | **Replaced** by the `dnb_mappings` artifact: DNB's subject mappings downloaded (`mapping-authorities-gnd-lcsh-ram_lds.nt.gz`, MACS's new name, and `…-gnd-embne_lds.nt.gz`), their `closeMatch` / `exactMatch` links pairs (`artifacts/pairs.NtPairs`). The DNB mapper no longer reads `macs.nt`; DNB's old URL is a 404 (`checkDataUpdates.py` still names it) |
 | `unidentified_people_ulan.csv` | `sources/getty/fetcher.py:33` | **Pre-built outside** |
 | `indexes_dir/yuid_personname.lmdb` | `sources/lux/final/mapper.py:39` (merge) | **Pre-built outside**. `LlmNameIndexLoader` (`sources/lux/final/index_loader.py:16`) builds it from a JSONL of LLM-parsed names, but no config or command uses that class. The LMDB is keyed by YUID. |
 
