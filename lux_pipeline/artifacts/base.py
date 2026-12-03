@@ -126,6 +126,13 @@ class ArtifactGenerator:
         the pair is (``{"row": 12}``, ``{"line": 40}``)."""
         return ()
 
+    def changed(self, entry):
+        """Why what the artifact was made from changed since its manifest
+        `entry` was written (a warning in `ArtifactCache.stale`), or None.
+        Only for an input the generator can check cheaply and offline (a
+        file it copies); the default says nothing."""
+        return None
+
     @classmethod
     def record_problems(cls, record):
         """What ``lux config check`` should say of this generator's own keys

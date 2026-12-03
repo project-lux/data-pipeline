@@ -474,3 +474,57 @@ def test_getty_record_problems(predicates, problem):
     rec = {**GETTY_RECORD, "predicates": predicates}
     assert any(problem in p for p in getty.DistinguishedFrom.record_problems(rec))
     assert getty.DistinguishedFrom.record_problems(GETTY_RECORD) == []
+
+
+# --- a file kept in the codebase, and a copied file's source changing -------------------------
+
+from lux_pipeline.artifacts.pairs import package_path
+
+YUL = "package:lux_pipeline.sources.yale.library/data/yul-wiki-recon.csv"
+
+
+def test_yul_wiki_recon_is_kept_in_the_library_source():
+    # curated by hand, not to be made again: preserved in the codebase
+    path = package_path(YUL)
+    assert path.endswith("lux_pipeline/sources/yale/library/data/yul-wiki-recon.csv")
+    first = next(csv_pairs(path))
+    assert first[1].startswith("https://linked-art.library.yale.edu/node/")
+    assert first[2].startswith("https://www.wikidata.org/entity/Q")
+    assert sum(1 for _ in csv_pairs(path)) == 11991
+
+
+def test_a_pair_file_from_the_codebase(tmp_path):
+    rec = pair_file("yul_wiki_recon", "sameAs", "sameAs/yul-wiki-recon.csv",
+                    **{"from": {"sameAs/yul-wiki-recon.csv": YUL}})
+    root = install(tmp_path, rec)
+    cfgs = make_configs(root, sources=SOURCES)
+    assert config_store.errors_only(config_store.artifact_problems("yul_wiki_recon", rec, cfgs)) \
+        == []
+    entry = cfgs.artifacts_cache.make("yul_wiki_recon")
+    assert entry["files"][0]["rows"] == 11991
+    assert entry["from"]["files"]["sameAs/yul-wiki-recon.csv"]["path"] == package_path(YUL)
+    assert cfgs.artifacts_cache.stale("yul_wiki_recon") is None
+
+
+@pytest.mark.parametrize("spec,problem", [
+    ("package:lux_pipeline.sources.yale.library/data/nope.csv", "is not in the codebase"),
+    ("package:lux_pipeline.no_such_package/x.csv", "no package lux_pipeline.no_such_package"),
+    ("package:lux_pipeline.sources", "a package file is package:<package>/<path>"),
+])
+def test_a_package_file_that_is_not_there_is_a_record_problem(spec, problem):
+    rec = pair_file("x", "sameAs", "sameAs/x.csv", **{"from": {"sameAs/x.csv": spec}})
+    assert any(problem in p for p in PairFile.record_problems(rec))
+
+
+def test_a_copied_file_changed_or_gone_makes_it_stale_until_made_again(tmp_path):
+    cfgs = made(tmp_path)
+    cache = cfgs.artifacts_cache
+    src = Path(cfgs.data_dir, SAME)
+    src.write_text(FILES[SAME] + f"{AAT}5,{AAT}6\n")
+    assert cache.stale("recon") == ("warning", f"{src} changed since {SAME} was copied from it")
+    # a worker reading a store does not read its members' inputs
+    assert cache.stale("recon", check_sources=False) is None
+    cache.make("recon")
+    assert cache.stale("recon") is None
+    src.unlink()
+    assert cache.stale("recon") == ("warning", f"{src}, which {SAME} is copied from, is gone")

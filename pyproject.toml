@@ -49,3 +49,5 @@ namespaces = true
 
 [tool.setuptools.package-data]
 "lux_pipeline.web" = ["templates/*.html", "templates/*/*.html", "static/*"]
+# data kept in the codebase, beside its reader (docs/artifacts.md, "The other files")
+"lux_pipeline.sources.yale.library" = ["data/*.csv"]

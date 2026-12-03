@@ -22,12 +22,17 @@ store is built from a copy the manifest describes (size, md5, rows, and in
 
 ``relation`` is ``sameAs`` or ``differentFrom``, for every file of the
 record. Each file is copied from ``<data_dir>/<file>``, or from where
-``from`` says (``{file: path}``, a path relative to ``data_dir`` or
-absolute). Copy a new version there and ``lux artifact --type <name>``
-makes it again, and its stores after it.
+``from`` says (``{file: path}``): a path relative to ``data_dir``, an
+absolute one, or ``package:<package>/<path>``, a file kept in the codebase
+(`package_path`; ``yul-wiki-recon.csv``, curated by hand and not to be made
+again, is ``package:lux_pipeline.sources.yale.library/data/yul-wiki-recon.csv``).
+Copy a new version there and ``lux artifact --type <name>`` makes it again,
+and its stores after it; until then the artifact is stale (a warning:
+`PairFile.changed`).
 """
 
 import csv
+import importlib.util
 import logging
 import os
 import shutil
@@ -37,6 +42,29 @@ from .cache import md5_file
 from .stores import RELATIONS
 
 logger = logging.getLogger("lux_pipeline")
+
+PACKAGE = "package:"
+
+
+def package_path(spec):
+    """The file ``package:<package>/<path>`` names: `path` under the
+    directory of the (namespace) package, wherever it is installed. An
+    `ArtifactError` when the package cannot be found."""
+    pkg, _, rel = spec[len(PACKAGE):].partition("/")
+    if not pkg or not rel:
+        raise ArtifactError(f"{spec}: a package file is package:<package>/<path>")
+    try:
+        found = importlib.util.find_spec(pkg)
+    except (ImportError, ValueError) as e:
+        raise ArtifactError(f"{spec}: no package {pkg}: {e}")
+    places = list(getattr(found, "submodule_search_locations", None) or []) if found else []
+    if not places:
+        raise ArtifactError(f"{spec}: no package {pkg}")
+    for place in places:
+        path = os.path.join(place, rel)
+        if os.path.isfile(path):
+            return path
+    return os.path.join(places[0], rel)
 
 
 def is_uri(text):
@@ -86,12 +114,19 @@ class PairFile(ArtifactGenerator):
         files = record.get("files") or []
         if frm is not None:
             if not isinstance(frm, dict) or not all(isinstance(v, str) and v for v in frm.values()):
-                problems.append("from should be {file: path}, each path relative to data_dir "
-                                "or absolute")
+                problems.append("from should be {file: path}, each path relative to data_dir, "
+                                "absolute, or package:<package>/<path>")
             else:
                 extra = sorted(set(frm) - set(files))
                 if extra:
                     problems.append(f"from names {', '.join(extra)}, not one of its files")
+                for v in frm.values():
+                    if v.startswith(PACKAGE):
+                        try:
+                            if not os.path.isfile(package_path(v)):
+                                problems.append(f"from: {v} is not in the codebase")
+                        except ArtifactError as e:
+                            problems.append(f"from: {e}")
         bad = [f for f in files if isinstance(f, str) and not f.endswith(".csv")]
         if bad:
             problems.append(f"files: {', '.join(bad)} is not a .csv; PairFile copies CSVs of pairs")
@@ -107,7 +142,24 @@ class PairFile(ArtifactGenerator):
     def source_path(self, rel):
         """Where file `rel` is copied from."""
         frm = (self.option("from") or {}).get(rel) or rel
+        if frm.startswith(PACKAGE):
+            return package_path(frm)
         return frm if os.path.isabs(frm) else os.path.join(self.configs.data_dir, frm)
+
+    def changed(self, entry):
+        """A file copied in whose source is gone, or differs from the copy
+        (by md5), since the artifact was made."""
+        made = ((entry or {}).get("from") or {}).get("files") or {}
+        for rel in self.config.get("files") or []:
+            md5 = (made.get(rel) or {}).get("md5")
+            if md5 is None:
+                continue
+            src = self.source_path(rel)
+            if not os.path.isfile(src):
+                return f"{src}, which {rel} is copied from, is gone"
+            if md5_file(src) != md5:
+                return f"{src} changed since {rel} was copied from it"
+        return None
 
     def generate(self, out_dir):
         problems = self.record_problems(self.config)
