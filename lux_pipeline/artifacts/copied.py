@@ -23,6 +23,9 @@ that is no URI is a header), each given the record's ``judgment``::
 
 ``{"id": null}`` unlinks every reference to the URIs and drops their own
 records as they are mapped (`process/utils/judgments.py`).
+``unidentified_people_ulan`` is now asked of Getty instead
+(`artifacts.getty.SparqlUriJudgments`), which writes the same kind of file
+and shares `uri_judgments`.
 """
 
 import csv
@@ -182,17 +185,7 @@ class UriJudgments(CopiedFile):
 
     @classmethod
     def record_problems(cls, record):
-        from .stores import judgment_problem
-        problems = super().record_problems(record)
-        judgment = record.get("judgment")
-        if judgment is not None:
-            if isinstance(judgment, dict) and "origin" in judgment:
-                problems.append("judgment: origin is each URI's file and line, not the record's")
-            else:
-                problem = judgment_problem(judgment)
-                if problem:
-                    problems.append(f"judgment: {problem}")
-        return problems
+        return super().record_problems(record) + judgment_record_problems(record)
 
     def check(self):
         if "judgment" not in self.config:
@@ -202,19 +195,36 @@ class UriJudgments(CopiedFile):
         return sum(1 for _ in uri_lines(path))
 
     def judgments(self, files):
-        """``(uri, judgment)`` for every URI, its origin its line (and its
-        file, when there are several). A line that is no URI is left out
-        with a warning."""
-        judgment = self.config["judgment"]
-        several = len(files) > 1
-        for rel, path in files.items():
-            bad = []
-            for n, uri in uri_lines(path):
-                if not is_uri(uri):
-                    bad.append(n)
-                    continue
-                origin = {"file": rel, "line": n} if several else {"line": n}
-                yield uri, {**judgment, "origin": origin}
-            if bad:
-                logger.warning(f"{self.name}: {rel}: {len(bad)} lines that are not URIs left out "
-                               f"(lines {', '.join(map(str, bad[:10]))})")
+        """``(uri, judgment)`` for every URI (`uri_judgments`)."""
+        return uri_judgments(self.name, self.config["judgment"], files)
+
+
+def judgment_record_problems(record):
+    """What is wrong with a record's ``judgment`` (given to each of its
+    URIs): ``[]`` or problems."""
+    from .stores import judgment_problem
+    judgment = record.get("judgment")
+    if judgment is None:
+        return []
+    if isinstance(judgment, dict) and "origin" in judgment:
+        return ["judgment: origin is each URI's file and line, not the record's"]
+    problem = judgment_problem(judgment)
+    return [f"judgment: {problem}"] if problem else []
+
+
+def uri_judgments(name, judgment, files):
+    """``(uri, judgment)`` for every URI of the lists of URIs `files`
+    (``{rel: path}``, `uri_lines`), its origin its line (and its file, when
+    there are several). A line that is no URI is left out with a warning."""
+    several = len(files) > 1
+    for rel, path in files.items():
+        bad = []
+        for n, uri in uri_lines(path):
+            if not is_uri(uri):
+                bad.append(n)
+                continue
+            origin = {"file": rel, "line": n} if several else {"line": n}
+            yield uri, {**judgment, "origin": origin}
+        if bad:
+            logger.warning(f"{name}: {rel}: {len(bad)} lines that are not URIs left out "
+                           f"(lines {', '.join(map(str, bad[:10]))})")
