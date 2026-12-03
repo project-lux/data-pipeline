@@ -169,7 +169,7 @@ A downloaded artifact uses a source's download keys and code, not new ones:
 |---|---|
 | `input_files` | `{type: [{"url", "path", "checksum"}]}`; each `path` is relative to `artifacts_dir` and must be one of `files`; the type (`records`, …) is not used |
 | `remoteDumpFile` + `dumpFilePath` | one URL and the file it is saved to, `dumpFilePath` being one of `files` |
-| `rsync` | the same entries; see below |
+| `rsync`, `s3` | the same entries; see below |
 | `download_verify_ssl` | the same, and the base configuration's applies too |
 | `downloaderClass` | optional, default `BaseDownloader`: a subclass finds the real URL behind a splash page (`get_urls`, `get_value_from_json`, …), as sources' do |
 
@@ -185,8 +185,8 @@ the file's kind (`line_rows` for CSV, TSV, N-Triples and JSON lines, also
 gzipped; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
 download that comes back nearly empty.
 
-An `rsync` entry brings a directory, not a list of files known in advance,
-while an artifact's manifest has an entry per file. It is not supported in
+An `rsync` or `s3` entry brings a directory, not a list of files known in advance,
+while an artifact's manifest has an entry per file. Neither is supported
 now (`lux config check` says so, and `Download` refuses) until an artifact needs it; then
 `files` would name the directory and the manifest list what arrived in it.
 
@@ -1025,7 +1025,7 @@ companion PR.
    "Sources an artifact needs" and "Stale: warnings and errors":
    * `artifacts/download.py` `Download` over `BaseDownloader` and the
      source download keys; `generatorClass` optional when a download key is
-     there; `rsync` refused by `lux config check` for now;
+     there; `rsync` and `s3` refused by `lux config check` for now;
    * the record's `sources`, checked by `lux config check` (configured) and
      by `lux artifact` before generating (configured, datacache not
      empty), handed to the generator; `needs_sources` becomes the class's
