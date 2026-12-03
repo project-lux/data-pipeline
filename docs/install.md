@@ -1,10 +1,11 @@
 # Installing the LUX pipeline
 
 From a fresh machine to `lux counts`. The pipeline needs Python 3.11 or
-later and PostgreSQL. Redis is optional: the samples and the build
-machine keep `networkmap` (and `redirects`, `record_refs`, which nothing
-reads) in it, and `lux initialize` asks whether to keep them there or move
-them to Postgres (`--redis` / `--no-redis`).
+later and PostgreSQL. Redis is not needed: pipeline-configs keeps every map in
+Postgres (since 2026-12-03). The samples still keep `networkmap` (and
+`redirects`, `record_refs`, which nothing reads) in it, and `lux
+initialize` asks whether to keep them there or move them to Postgres
+(`--redis` / `--no-redis`).
 
 
 ## 1. System packages
@@ -84,12 +85,38 @@ lux initialize ~/lux/data --samples                        # the samples in docs
 `lux install` is the same command. A rerun keeps whichever configuration
 the directory already has. `LUX_BASEPATH` is the checkout's `system/`
 directory (`~/lux/data/pipeline-configs/system`); its sub-config stores
-are in `subs/`. The clone is a git checkout: `git status` in it shows what
-`lux initialize` changed (the maps, if you chose not to use Redis; this
-machine's directories and database are in the `.env`, not the checkout),
-and `git pull` picks up later configuration changes (if it refuses because
-a file it changes has those local edits: `git stash`, `git pull`,
-`git stash pop`).
+are in `subs/`. The clone is a git checkout, and `lux initialize` never
+writes into it: this machine's directories and database go in the `.env`,
+and any change to a record in the local override directory (below), so
+`git pull` always picks up later configuration changes cleanly. (An
+installation made before 2026-12-03 may have edits in the checkout, the
+maps moved off Redis: `git checkout -- subs/maps_cache` before pulling;
+pipeline-configs makes the same change.)
+
+### This machine's changes to the configuration
+
+A record changed for this machine only (a smaller `max_distance` on a
+test machine, `allow_network` on, a source pointed at another file) is a
+JSON merge patch in the local override directory, which the `.env`'s
+`LUX_LOCAL_CONFIG` names (`lux initialize` makes `<installation>/local`).
+`<key>.json` changes the record with that key and leaves the rest of it
+as the configuration has it, so later upstream changes still arrive;
+`@<type>.json` changes every record of a type; `null` removes a key, and a
+file that is just `null` removes the record:
+
+```
+lux config set system max_distance 2 --local         # local/system.json: {"max_distance": 2}
+lux config set @external allow_network false --local # every external source
+lux config unset aat merge_order --local             # local/aat.json: {"merge_order": null}
+lux config show system --effective                   # the record as lux reads it here
+lux config revert system max_distance                # the configuration's value again
+lux config list                                      # marks the records changed here
+lux config check                                     # checks them as changed
+```
+
+The `.env`'s machine settings still win over a patch of the system record.
+Without `--local`, `lux config set` edits the record's file: in a checkout,
+a change to commit and share.
 
 Until 2026-12-02 pipeline-configs had both under a `configs/` directory,
 so an older installation's `.env` names `.../pipeline-configs/configs/system`.
@@ -102,7 +129,8 @@ When map records keep maps in Redis you are asked whether to keep using
 it; no (or `--no-redis`) switches `networkmap` to
 `storage.idmap.postgres.NetworkOperationMap` (any Redis idmap or reference
 map to its Postgres store) and removes the `redirects` / `record_refs`
-records, so Postgres is the only server needed.
+records, so Postgres is the only server needed. In a checkout these are
+local overrides, not edits to its files.
 
 Every step checks its own state, so if one fails (Postgres not running,
 no network) fix the cause and run the same command again; nothing already

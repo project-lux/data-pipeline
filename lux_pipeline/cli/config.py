@@ -14,6 +14,13 @@
     lux config new wd2 --store sources --file wd2.json
     lux config delete wd2                    # asks for the key to be typed; --force does not
 
+    lux config set system max_distance 2 --local     # this machine only (below)
+    lux config set @external allow_network false --local   # every external source
+    lux config unset aat merge_order --local         # removed here only
+    lux config revert system max_distance            # the configuration's value again
+    lux config revert aat                            # every local change to aat
+    lux config show system --effective               # the record as lux reads it here
+
 Records are read from and written to the stores they came from: the
 configuration directory, or the sub-config store that held them
 (each a `ConfigCache`, an `FsCache`: `lux_pipeline.config_store`). They are written as
@@ -28,8 +35,20 @@ that replaces one of the same key in an earlier store. ``set``,
 workers read the configuration as they start); ``--force`` writes anyway.
 The configuration is read, never instantiated: nothing connects to a
 database.
+
+``--local`` changes this machine's configuration only. The record's file
+(in a pipeline-configs checkout, which a ``git pull`` should find as git
+left it) is not written; the change goes in the local override directory
+the .env's ``LUX_LOCAL_CONFIG`` names, as a JSON merge patch over the
+record, ``<key>.json`` (``@<type>.json`` for every record of a type:
+`config.LocalOverrides`), checked against the record it makes first.
+``revert`` takes a local change back out. ``list`` marks the records a
+local override changes, ``show`` says so (``--effective`` prints the
+record as lux reads it), and ``check`` checks each one as changed and
+warns of an override that changes nothing.
 """
 
+import copy
 import json
 import os
 import shlex
@@ -41,10 +60,22 @@ from lux_pipeline import config_schema, runtime
 from lux_pipeline import config_store as store
 from lux_pipeline.config_store import ConfigError
 
+from lux_pipeline.config import TYPE_PATCH_PREFIX
+
 from ._handler import BaseHandler, refuse_while_building
 
-ACTIONS = ("list", "show", "check", "set", "unset", "edit", "diff", "new", "delete")
-WRITES = ("set", "unset", "edit", "new", "delete")
+
+def prune_empty(patch):
+    """Drop the objects a revert left empty in a merge patch."""
+    for k in [k for k, v in patch.items() if isinstance(v, dict)]:
+        prune_empty(patch[k])
+        if not patch[k]:
+            del patch[k]
+    return patch
+
+ACTIONS = ("list", "show", "check", "set", "unset", "edit", "diff", "new", "delete", "revert")
+WRITES = ("set", "unset", "edit", "new", "delete", "revert")
+LOCAL_ACTIONS = ("set", "unset")
 
 
 class CommandHandler(BaseHandler):
@@ -58,6 +89,11 @@ class CommandHandler(BaseHandler):
                              "any number of keys")
         ap.add_argument("--path", dest="only_path", action="store_true",
                         help="show: print only the record's file")
+        ap.add_argument("--effective", action="store_true",
+                        help="show: the record as lux reads it here, local overrides applied")
+        ap.add_argument("--local", action="store_true",
+                        help="set, unset: change this machine's configuration only, in the local "
+                             "override directory (LUX_LOCAL_CONFIG), not the record's file")
         ap.add_argument("--type", dest="record_type", choices=config_schema.RECORD_TYPES,
                         help="new: the record's type (for the template)")
         ap.add_argument("--store", help="new: the sub-config store to put the record in "
@@ -131,7 +167,11 @@ class CommandHandler(BaseHandler):
         print("  ".join(h.ljust(w) for (h, _), w in zip(cols, widths)) + "  FILE")
         for r in rows:
             cells = [str(r[k] or "-").ljust(w) for (_, k), w in zip(cols, widths)]
-            print("  ".join(cells) + "  " + (r["path"] or "-") + (f"  ({r['error']})" if r["error"] else ""))
+            local = f"  (local: {', '.join(os.path.basename(p) for p in r['local'])})" if r["local"] else ""
+            print("  ".join(cells) + "  " + (r["path"] or "-") + local
+                  + (f"  ({r['error']})" if r["error"] else ""))
+        for key, paths in getattr(cfgs, "local_removed", {}).items():
+            print(f"{key}: removed here by {', '.join(paths)}")
         return rows
 
     def do_show(self, cfgs, args):
@@ -139,8 +179,16 @@ class CommandHandler(BaseHandler):
         if args.only_path:
             print(store.find(cfgs, key).path(key))
             return store.find(cfgs, key).path(key)
-        text = store.find(cfgs, key).text(key)
+        local = (cfgs.record_origins.get(key) or {}).get("local")
+        if args.effective:
+            data = store.effective(cfgs, key)
+            text = store.find(cfgs, key).dumps(data)
+        else:
+            text = store.find(cfgs, key).text(key)
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
+        if local and not args.effective:
+            print(f"# changed here by {', '.join(local)}: --effective shows the record as lux "
+                  f"reads it", file=sys.stderr)
         return text
 
     def do_check(self, cfgs, args):
@@ -151,6 +199,12 @@ class CommandHandler(BaseHandler):
             problems = store.find(cfgs, key).check(key) if key in cfgs.record_origins else \
                 [str(store.unknown(cfgs, key))]
             found[key] = problems
+        # the local overrides: each record as changed, and any that changes nothing
+        for key, problem in store.local_problems(cfgs):
+            if args.items and key not in args.items:
+                continue
+            found.setdefault(key, []).append(problem)
+        for key, problems in found.items():
             for p in problems:
                 print(f"{key}: {p}")
                 if p.startswith("warning:"):
@@ -164,13 +218,61 @@ class CommandHandler(BaseHandler):
 
     def do_set(self, cfgs, args):
         key, path, value = self.one_key(args, "set", 2)
+        if args.local:
+            patch = self.local_patch(cfgs, key)
+            return self.write_local(cfgs, key, store.set_key(patch, path, store.parse_value(value)))
         data = store.set_key(store.find(cfgs, key).read(key), path, store.parse_value(value))
         return self.write(cfgs, key, data)
 
     def do_unset(self, cfgs, args):
         key, path = self.one_key(args, "unset", 1)
+        if args.local:
+            if not key.startswith(TYPE_PATCH_PREFIX):
+                # there to remove, as lux reads it here
+                store.unset_key(copy.deepcopy(store.effective(cfgs, key)), path)
+            # null in a merge patch removes the key
+            return self.write_local(cfgs, key, store.set_key(self.local_patch(cfgs, key), path, None))
         data = store.unset_key(store.find(cfgs, key).read(key), path)
         return self.write(cfgs, key, data)
+
+    # --- local overrides ---------------------------------------------------------------
+
+    @staticmethod
+    def local_patch(cfgs, key):
+        patch = store.local_overrides(cfgs).get(key)
+        if patch is None:
+            raise ConfigError(f"{key} is removed here by its local override; "
+                              f"lux config revert {key} first")
+        return patch
+
+    def write_local(self, cfgs, key, patch):
+        path, diff, warnings = store.local_change(cfgs, key, patch)
+        if not diff:
+            print("no change to the record as lux reads it")
+        sys.stdout.write(diff)
+        self.say_written(path, warnings)
+        return path
+
+    def do_revert(self, cfgs, args):
+        """Take a local change back out: KEY, every one to that record (or
+        type), or KEY PATH, one key of it."""
+        items = args.items or []
+        if len(items) not in (1, 2):
+            raise ValueError("lux config revert takes KEY [PATH]")
+        local = store.local_overrides(cfgs)
+        key = items[0]
+        if not os.path.exists(local.path(key)):
+            raise ConfigError(f"no local override of {key} ({local.path(key)})")
+        if len(items) == 1:
+            patch = {}
+        else:
+            patch = local.get(key)
+            if not isinstance(patch, dict):
+                raise ConfigError(f"the local override of {key} removes the record: "
+                                  f"lux config revert {key}")
+            store.unset_key(patch, items[1])
+            prune_empty(patch)
+        return self.write_local(cfgs, key, patch)
 
     def edit_file(self, path):
         """Run the editor on `path` (``$VISUAL``, ``$EDITOR``, else vi)."""
@@ -248,6 +350,8 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
+        if args.local and args.action not in LOCAL_ACTIONS:
+            raise ValueError(f"--local goes with {' and '.join(LOCAL_ACTIONS)}, not {args.action}")
         cfgs = self.configs_for()
         if args.action in WRITES:
             refuse_while_building(cfgs, "config", args.force)
