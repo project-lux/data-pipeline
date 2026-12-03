@@ -319,21 +319,3 @@ class SparqlPairs(ArtifactGenerator):
     def pairs(self, files):
         return file_pairs(relation_which(self.name, self.config.get("relation")), files)
 
-
-def copying_artifacts(cfgs, path):
-    """The configured artifacts whose generator is a `PairFile` copying the
-    file at `path` (``lux build-differents --load`` makes them)."""
-    cache = cfgs.artifacts_cache
-    real = os.path.realpath(path)
-    out = []
-    for name, rec in (getattr(cfgs, "artifacts", None) or {}).items():
-        try:
-            cls = cache.generator_class(name)
-        except ArtifactError:
-            continue
-        if not (isinstance(cls, type) and issubclass(cls, PairFile)):
-            continue
-        gen = cls(rec, cfgs)
-        if any(os.path.realpath(gen.source_path(rel)) == real for rel in rec.get("files") or []):
-            out.append(name)
-    return out

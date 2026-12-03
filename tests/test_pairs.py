@@ -3,8 +3,8 @@ different-from pairs as a compiled store (`artifacts/stores.Pairs`), its
 members (`artifacts/pairs.PairFile` for a file made outside the pipeline,
 the sheet's two tabs: tests/test_artifact_sheets.py), what reads it (the
 merged source's `GlobalReconciler`, every mapper's `trash_different_from`
-through it, identify's `load_diff_pairs`), `lux build-differents --load`'s
-`copying_artifacts`, and the pairs `lux show` lists. On the W00
+through it, identify's `load_diff_pairs`), and the pairs `lux show`
+lists. On the W00
 installation, no database."""
 
 import json
@@ -21,7 +21,7 @@ from lux_pipeline import config_store, records
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts import stores
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.artifacts.pairs import PairFile, copying_artifacts, csv_pairs
+from lux_pipeline.artifacts.pairs import PairFile, csv_pairs
 from lux_pipeline.artifacts.stores import PairsStore, pair_key
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process import identity_resolver as ir
@@ -336,19 +336,7 @@ def test_the_store_path_is_resolved_once_a_minute(tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
-# --- lux build-differents --load and lux show ---------------------------------------------------
-
-
-def test_copying_artifacts_are_the_pair_files_that_copy_a_path(tmp_path):
-    root = install(tmp_path, pair_file("wikidata_differents", "differentFrom",
-                                       "differentFrom/wikidata.csv"),
-                   pair_file("elsewhere", "sameAs", "sameAs/x.csv",
-                             **{"from": {"sameAs/x.csv": "/abs/wikidata.csv"}}))
-    cfgs = make_configs(root, sources=SOURCES)
-    assert copying_artifacts(cfgs, str(Path(cfgs.data_dir, "differentFrom", "wikidata.csv"))) == [
-        "wikidata_differents"]
-    assert copying_artifacts(cfgs, "/abs/wikidata.csv") == ["elsewhere"]
-    assert copying_artifacts(cfgs, "/nowhere.csv") == []
+# --- lux show ---------------------------------------------------------------------------------
 
 
 def test_journey_and_lux_show_list_a_records_pairs(tmp_path):

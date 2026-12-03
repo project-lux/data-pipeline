@@ -280,7 +280,7 @@ written normalized (2-space, sorted, `/` unescaped) so it diffs well.
    previous files and entry as they were.
 
 `make` is what `lux artifact` calls. A command that is a generator in its
-own right (`lux build-differents`'s merge, `lux sheets`) calls `set` with
+own right (`lux sheets`) calls `set` with
 what it wrote, and gets the same checks and manifest entry.
 
 `Config.artifacts_cache` is built on first use, not at construction, like
@@ -820,11 +820,9 @@ As built (item 9, 2026-12-03):
 * **Removed:** `GlobalIndexLoader`, `SheetImport.load`, `pair_files`,
   `csv_files`, `sheet_file`, `lux sheets --load-only / --fetch-only /
   --clear`, and the root `load-csv-map2.py`. `lux sheets` makes the sheet
-  and then its stores (`record_fixes`, `pairs`). `lux build-differents
-  --load` makes the artifacts that copy its CSV (`copying_artifacts`: a
-  `PairFile` listing it) and their stores, and refuses before any worker
-  when there is none (since `wikidata_differents` asks Wikidata's SPARQL
-  endpoint, none in pipeline-configs does).
+  and then its stores (`record_fixes`, `pairs`). `lux build-differents`
+  (and `copying_artifacts`) was removed on 2026-12-03, once
+  `wikidata_differents` asked Wikidata's SPARQL endpoint instead.
 * `records.journey` has `pairs` (the record's URI's and its
   equivalents', with origins); `lux show` and the web record page list
   them.
@@ -832,7 +830,7 @@ As built (item 9, 2026-12-03):
   `llm_matches`, `getty_differents`, `wikidata_differents`), three
   `PairFile` records and `getty_differents` (`DistinguishedFrom`,
   `maxAgeDays` 90, `errorAgeDays` 365, as `getty_replacement_uris`), and
-  the merged source without `indexLoaderClass` and `indexes`. `quick_differents.csv` (3 pairs) goes into the sheet.
+  the merged source without `indexLoaderClass` and `indexes`. `quick_differents.csv` (3 pairs) is in the sheet's Different From tab (Rob, 2026-12-03).
 
 ## The first artifacts
 
@@ -981,7 +979,8 @@ companion PR.
    with a warning, and the queries filter them anyway. `maxAgeDays` 90,
    `errorAgeDays` 365. The 137 MB `differentFrom/wikidata_differents.csv`
    and `build-differents`' `differentFrom/wikidata.csv` in `data_dir` are
-   no longer read.
+   no longer read, and `lux build-differents` (`DifferentsManager`) is
+   removed (Rob, 2026-12-03).
 6. **`APPEND`** in `process/utils/xpath_ops.py`, as "Record edits"
    defines it, with tests; the sheet's Fixes tab can use it at once.
    Independent of the rest.
@@ -1220,7 +1219,7 @@ names the family each belongs to ("Applied changes").
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | a downloaded artifact, a pairs member (its `closeMatch` lines) |
 | `lcsh/external_links.nt` | downloaded by hand | not an artifact: a download key on the LC sources (LC's own supplement, which the LC mapper chooses from) |
-| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): into the sheet |
+| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): in the sheet's Different From tab (2026-12-03); the file is no longer read |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | not in the download: the mappers skip them silently. Generator from cycle detection over the source's datacache (`needs_sources`), compiled into `record_fixes` (`DELETE`), or drop the key |
 | `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
 | `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |

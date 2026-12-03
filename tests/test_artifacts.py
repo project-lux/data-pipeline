@@ -255,8 +255,8 @@ def test_set_wants_exactly_the_records_files(tmp_path):
 
 
 def test_set_publishes_what_a_command_wrote(tmp_path):
-    """A command that is a generator in its own right (lux sheets, lux
-    build-differents) hands its files to set and gets the same entry."""
+    """A command that is a generator in its own right (lux sheets) hands
+    its files to set and gets the same entry."""
     install(tmp_path, lines_record())
     cfgs = make_configs(tmp_path)
     written = tmp_path / "elsewhere.txt"
