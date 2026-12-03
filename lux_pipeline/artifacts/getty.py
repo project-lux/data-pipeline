@@ -10,9 +10,10 @@ reference to it names the replacement from the moment it is mapped
 
 `SparqlUriJudgments` makes a list of URIs a query selects (``?uri``), one a
 line, each given the record's ``judgment`` as a member of the entity
-judgments store: ``unidentified_people_ulan``, ULAN's "Unidentified Named
-People and Firms" (``gvp:broaderPreferred ulan:500355043``), each
-``{"id": null}``. Its file is what `copied.UriJudgments` reads, so a list
+judgments store: ``unidentified_people_ulan``, the members of ULAN's
+"Unidentified Named People and Firms" (``gvp:broaderPreferred
+ulan:500355043``) and of its "Unidentified Named Non-Artists"
+(``500780113``), less the group nodes, each ``{"id": null}``. Its file is what `copied.UriJudgments` reads, so a list
 saved while the endpoint answers can be published with ``lux artifact
 --from-file`` when it does not.
 
