@@ -115,6 +115,45 @@ def matches_problems(data):
     return problems + [problem]
 
 
+WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
+
+
+def wikidata_problems(data):
+    """Warnings where a source's ``wikidata_property`` and the wikidata
+    source's lists (`WIKIDATA_LISTS`: ``PREF_MAP``, a property to the key
+    prefix its values are indexed under, and its inverse
+    ``NAMESPACE_PREFIXES``) disagree: a property listed that is not
+    indexed, or whose prefix no namespace inside this source's leads to (so
+    the reconciler never looks this source's URIs up by it), and a property
+    indexed for URIs in this namespace that is not listed."""
+    from lux_pipeline.sources.wikidata.base import NAMESPACE_PREFIXES, PREF_MAP
+    ns, props = data.get("namespace"), data.get("wikidata_property")
+    if props is None:
+        props = []
+    elif isinstance(props, str):
+        props = [props]
+    if not isinstance(ns, str) or not ns or not isinstance(props, list):
+        return []
+    prefixes = {pre for n, pre in NAMESPACE_PREFIXES.items() if n.startswith(ns)}
+    problems = []
+    for p in props:
+        if p not in PREF_MAP:
+            problems.append(f"warning: wikidata_property {p} is not in PREF_MAP ({WIKIDATA_LISTS}): "
+                            f"Wikidata's {p} values are not indexed, so no record is reconciled "
+                            f"to Wikidata through them")
+        elif PREF_MAP[p] not in prefixes:
+            problems.append(f"warning: wikidata_property {p} is indexed as {PREF_MAP[p]}:, but "
+                            f"NAMESPACE_PREFIXES ({WIKIDATA_LISTS}) has no namespace for "
+                            f"{PREF_MAP[p]} inside {ns}, so this source's URIs are never looked "
+                            f"up by it")
+    missing = [p for p, pre in PREF_MAP.items() if pre in prefixes and p not in props]
+    if missing:
+        problems.append(f"warning: PREF_MAP ({WIKIDATA_LISTS}) indexes {', '.join(missing)} for "
+                        f"URIs in {ns}: add {'it' if len(missing) == 1 else 'them'} to "
+                        f"wikidata_property")
+    return problems
+
+
 def _overrides_fix_identifier(path):
     if not isinstance(path, str) or not path:
         return False
@@ -223,7 +262,8 @@ class ConfigCache(FsCache):
         store (they are looked up by name); every ``*Class`` value
         importable, with a warning for a pre-rename path; ``indexes``
         resolving; a source's ``matches`` ending where its namespace
-        does (`matches_problems`); for base / system, the directories ``path_types`` names
+        does (`matches_problems`) and its ``wikidata_property`` agreeing
+        with the wikidata source's lists (`wikidata_problems`, warnings); for base / system, the directories ``path_types`` names
         and a positive ``max_workers``; for an artifact, `artifact_problems`;
         for a new record, a key free in every store. A key the catalogue
         does not know never stops a write (for an artifact, one its
@@ -245,6 +285,9 @@ class ConfigCache(FsCache):
             problems.append(f"name is {data.get('name')!r}: a source's name must be its key {key!r}")
         if typ in schema.SOURCE_TYPES:
             problems.extend(matches_problems(data))
+            external = getattr(self.configs, "external", None) or {}
+            if "wikidata_property" in data or "wikidata" in external:
+                problems.extend(wikidata_problems(data))
         if typ in (*schema.SOURCE_TYPES, "map"):
             # Config refuses to load a record with one of these (store_name_problem)
             found = []

@@ -660,3 +660,62 @@ def test_sparql_pairs_record_problems_in_config_check(tmp_path):
     cfgs = make_configs(root, sources=SOURCES)
     problems = config_store.artifact_problems("wd_differents", cfgs.artifacts["wd_differents"], cfgs)
     assert any("relation is 'near'" in p for p in problems)
+
+
+# --- different-from inside each source, through Wikidata -----------------------------------
+
+from lux_pipeline.artifacts.wikidata import SourceDifferents
+
+WD_FILES = ["differentFrom/wikidata_aat.csv", "differentFrom/wikidata_ulan.csv"]
+WD_RECORD = {"name": "wd_source_differents", "type": "artifact",
+             "generatorClass": "lux_pipeline.artifacts.wikidata.SourceDifferents",
+             "relation": "differentFrom", "files": WD_FILES,
+             "properties": {WD_FILES[0]: "P1014", WD_FILES[1]: "P245"},
+             "query": "SELECT ?from ?to WHERE { {property} }",
+             "endpoint": "https://sparql.example.org/sparql"}
+
+
+def test_source_differents_asks_each_property_and_makes_its_values_uris(tmp_path, monkeypatch):
+    asked = tsv_answers(monkeypatch, {
+        "P1014": '?from\t?to\n"300000002"\t"300000001"\n"300000001"\t"300000002"\n'
+                 '"300000003"\t<http://example.org/an-iri>\n',
+        "P245": '?to\t?from\n"500000002"\t"500000001"^^<http://www.w3.org/2001/XMLSchema#string>\n'})
+    cfgs = made(tmp_path, WD_RECORD)
+    assert [q for q, _ in asked] == ["SELECT ?from ?to WHERE { P1014 }",
+                                     "SELECT ?from ?to WHERE { P245 }"]
+    cache = cfgs.artifacts_cache
+    assert Path(cache.path("wd_source_differents", WD_FILES[0])).read_text().splitlines() == [
+        "from,to", f"{AAT}300000001,{AAT}300000002"]
+    s = read(cfgs)
+    assert s.partners("diffs", [AAT + "300000001", ULAN + "500000001"]) == {
+        AAT + "300000001": [AAT + "300000002"], ULAN + "500000001": [ULAN + "500000002"]}
+    assert s.origins("diffs", ULAN + "500000001", ULAN + "500000002") == [
+        {"artifact": "wd_source_differents", "file": WD_FILES[1], "line": 2}]
+
+
+def test_source_differents_makes_lc_values_names_or_subjects(tmp_path, monkeypatch):
+    rec = {**WD_RECORD, "files": ["differentFrom/wikidata_lc.csv"],
+           "properties": {"differentFrom/wikidata_lc.csv": "P244"}}
+    tsv_answers(monkeypatch, {"P244": '?from\t?to\n"n79021164"\t"sh85000001"\n"x1"\t"n2"\n'})
+    root = install(tmp_path, rec)
+    cache = make_configs(root, sources=SOURCES).artifacts_cache
+    cache.make("wd_source_differents")
+    assert Path(cache.path("wd_source_differents", "differentFrom/wikidata_lc.csv")
+                ).read_text().splitlines() == [
+        "from,to", "http://id.loc.gov/authorities/names/n79021164,"
+                   "http://id.loc.gov/authorities/subjects/sh85000001"]
+
+
+@pytest.mark.parametrize("change,problem", [
+    ({"properties": {WD_FILES[0]: "P1014"}}, "properties has none for " + WD_FILES[1]),
+    ({"properties": {WD_FILES[0]: "P1014", WD_FILES[1]: "ulan"}},
+     "properties should be {file: Wikidata property, P...}"),
+    ({"properties": {WD_FILES[0]: "P1014", WD_FILES[1]: "P99999"}}, "P99999 (" + WD_FILES[1]
+     + ") is not in the wikidata source's PREF_MAP"),
+    ({"properties": {WD_FILES[0]: "P1014", WD_FILES[1]: "P305"}}, "P305 (" + WD_FILES[1]
+     + ") has no URI form"),
+    ({"query": "SELECT ?from ?to WHERE { ?a wdt:P1667 ?from }"}, "with {property} where"),
+])
+def test_source_differents_record_problems(change, problem):
+    assert any(problem in p for p in SourceDifferents.record_problems({**WD_RECORD, **change}))
+    assert SourceDifferents.record_problems(WD_RECORD) == []
