@@ -37,7 +37,7 @@ logger = logging.getLogger("lux_pipeline")
 GROUPS = {
     "phases": ("download", "harvest", "load", "load-index", "reconcile", "merge", "export",
                "portal", "sheets", "build"),
-    "steps": ("identify", "metatypes", "new-token", "write-refs", "build-differents", "refetch",
+    "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain"),
     "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",

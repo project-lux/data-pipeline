@@ -23,8 +23,7 @@ class GlobalReconciler(LmdbReconciler):
         # the differents index opens on first use too: opened here, it was
         # open in every process that built the merged source, and LMDB
         # refuses a second open of one environment in a process -- so
-        # GlobalIndexLoader (lux sheets, build-differents --load) could not
-        # open it to write
+        # GlobalIndexLoader (since removed) could not open it to write
         self._diff_path = index_path(config, "differents", "")
         self._diff_index = _UNOPENED
         if not self._has_store and not self._diff_path:
