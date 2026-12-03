@@ -356,6 +356,10 @@ class Config(object):
         # instantiated. The ArtifactCache over them is built on first use
         self.artifacts = {}
         self._artifacts_cache = None
+        # {record key: record} for "type": "rule" records: the record rules
+        # (lux_pipeline.rules) mappers apply, each reading a table of the
+        # rule_tables store (docs/artifacts.md, "Record rules")
+        self.rules = {}
         self.globals = {}
         self.globals_cfg = {}
         self.validator = None
@@ -571,6 +575,8 @@ class Config(object):
             self.subconfig_stores[k] = rec
         elif typ == "artifact":
             self.artifacts[k] = rec
+        elif typ == "rule":
+            self.rules[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
 

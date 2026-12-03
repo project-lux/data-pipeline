@@ -98,3 +98,23 @@ class JudgedDown(Judged):
 
     def generate(self, out_dir):
         raise ArtifactError("https://vocab.example/sparql answered 499: Service temporarily degraded")
+
+
+class Tabled(ArtifactGenerator):
+    """A member of the rule tables store: writes the record's `rows`
+    (``[[table, key, value], ...]``) to its one file, and gives them back as
+    `table_rows`, each with ``origin`` ``{"row": n}``."""
+
+    required_keys = ("rows",)
+
+    def generate(self, out_dir):
+        rel = self.config["files"][0]
+        with open(self.out_path(out_dir, rel), "w") as fh:
+            json.dump(self.config["rows"], fh)
+        return {rel: len(self.config["rows"])}
+
+    def table_rows(self, files):
+        for path in files.values():
+            with open(path) as fh:
+                for n, (table, key, value) in enumerate(json.load(fh), 1):
+                    yield table, key, value, {"row": n}

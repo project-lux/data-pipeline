@@ -9,11 +9,12 @@ Replaces `google-sames-diffs.py` and the two `load-csv-map2.py --same /
 --different .../google.csv` calls of `run-all.sh`; `lux build` runs it as
 its `sheets` phase. Makes the ``google_sheets`` artifact (docs/artifacts.md):
 ``sameAs/google.csv``, ``differentFrom/google.csv`` (each pair with its
-sheet row), ``xpath_fixes.json`` and ``replacements.json`` in ``artifacts_dir``, with a manifest
+sheet row), ``xpath_fixes.json``, ``replacements.json`` and ``parenthetical_places.json``
+in ``artifacts_dir``, with a manifest
 entry saying which spreadsheet they came from (the sheet id, or
 ``--file``'s path and md5; made from the sheet again, it replaces a
 file's), then every compiled store it is a member of (``record_fixes``,
-``pairs``, ``entity_judgments``), which is what the pipeline reads: nothing is loaded into an
+``pairs``, ``entity_judgments``, ``rule_tables``), which is what the pipeline reads: nothing is loaded into an
 index. The sheet is ``LUX_GOOGLE_SHEET_ID`` (the ``.env``), else the id in
 ``<data_dir>/google_sheet_id.txt`` (a warning). A configuration with no
 ``google_sheets`` record has no sheet: nothing is fetched (``--file``
@@ -37,7 +38,8 @@ logger = logging.getLogger("lux_pipeline")
 def make_artifact(cfgs, path=None, force=False):
     """Make the ``google_sheets`` artifact (from `path` instead of the
     sheet when given), then every compiled store it is a member of.
-    Returns ``{"equivs", "diffs", "fixes", "judgments"}``: the rows of each file made."""
+    Returns ``{"equivs", "diffs", "fixes", "judgments", "places"}``: the rows of each file
+    made (None: a tab the record does not list)."""
     cache = cfgs.artifacts_cache
     entry = None
     for name in cache.make_order([sheets.ARTIFACT]):
@@ -75,7 +77,8 @@ class CommandHandler(BaseHandler):
         stores = self.configs.artifacts_cache.make_order([sheets.ARTIFACT])[1:]
         print(f"{importer.describe()}: {shown['equivs']} same-as, {shown['diffs']} "
               f"different-from, {shown['fixes']} fixes, {shown.get('judgments', 'no tab')} "
-              f"replacements (artifact {sheets.ARTIFACT} in "
+              f"replacements, {shown.get('places', 'no tab')} parenthetical places "
+              f"(artifact {sheets.ARTIFACT} in "
               f"{self.configs.artifacts_cache.directory})"
               + (f"; made again: {', '.join(stores)}" if stores else ""))
         return counts

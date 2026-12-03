@@ -24,6 +24,9 @@ the order they are applied. `FixesStore` reads it.
 `Pairs` is the third: same-as and different-from pairs of canonical URIs,
 each URI to its partners in ``equivs`` and ``diffs`` and each pair's
 origins in ``origins``. `PairsStore` reads it.
+
+`RuleTables` is the fourth: the tables the record rules read
+(`lux_pipeline.rules`), keyed ``<table>:<key>``. `TableStore` reads it.
 """
 
 import datetime
@@ -626,6 +629,115 @@ class FixesStore(StoreReader):
     ``get_many`` give a key's rows."""
 
     db_name = RecordFixes.db_name
+
+
+# --- rule tables --------------------------------------------------------------------------------
+
+
+class RuleTables(CompiledStore):
+    """``{"files": ["rule_tables.lmdb"], "artifacts": [members]}``: the
+    tables the record rules read (docs/artifacts.md, "Record rules"), from
+    each member's ``(table, key, value[, origin])`` rows
+    (`ArtifactGenerator.table_rows`), keyed ``<table>:<key>``, each value
+    ``{"value", "origin": {"artifact": member, ...}}``.
+
+    A row is checked by the class of the rule reading its table
+    (`Rule.table_row`: a URI made canonical, say) and left out, logged and
+    listed in `left_out` when it fails, the store made with the rest. Rows
+    of a table no configured rule reads are not compiled (a warning: a rule
+    not configured yet, or a misspelt table). A key given twice keeps the
+    later row (member order, then row order), a warning when the values
+    differ. Only when rows were bad and none was good is nothing made."""
+
+    compiles = "table_rows"
+    db_name = b"tables"
+
+    def compile(self):
+        """``(entries, counts)``."""
+        from lux_pipeline.rules.base import table_rules
+        rules = table_rules(self.configs)
+        entries = {}
+        counts = {m: {"rows": 0, "bad": 0, "no rule": 0} for m in self.members}
+        tables = {}
+        unread = {}
+        self.left_out = []
+        first_bad = None
+        conflicts = 0
+        for member, item in self.member_items():
+            try:
+                table, key, value, *rest = item
+            except (TypeError, ValueError):
+                raise ArtifactError(f"{self.name}: member {member} gave {item!r}, not "
+                                    f"(table, key, value[, origin])")
+            extra = rest[0] if rest and isinstance(rest[0], dict) else {}
+            origin = {"artifact": member, **extra}
+            c = counts[member]
+            cls = rules.get(table)
+            if cls is None:
+                c["no rule"] += 1
+                unread[table] = unread.get(table, 0) + 1
+                continue
+            try:
+                key, value = cls.table_row(key, value, self.configs)
+            except ValueError as e:
+                here = f"{where(origin)} ({table})"
+                first_bad = first_bad or (here, str(e))
+                c["bad"] += 1
+                logger.error(f"{self.name}: {here} left out: {e}")
+                self.left_out.append({"origin": here, "problem": str(e)})
+                continue
+            k = f"{table}:{key}"
+            have = entries.get(k)
+            if have is not None and have["value"] != value:
+                conflicts += 1
+                logger.debug(f"{self.name}: {k}: {where(origin)} gives {value}, not "
+                             f"{have['value']} ({where(have['origin'])})")
+            if have is None:
+                tables[table] = tables.get(table, 0) + 1
+            entries[k] = {"value": value, "origin": origin}
+            c["rows"] += 1
+        bad = sum(c["bad"] for c in counts.values())
+        if bad and not entries:
+            raise ArtifactError(f"{self.name}: no good row; {bad:,} bad, the first "
+                                f"{first_bad[0]}: {first_bad[1]}")
+        if bad:
+            logger.warning(f"{self.name}: {bad:,} bad rows left out, made with the other "
+                           f"{len(entries):,}; correct them in the member")
+        if unread:
+            logger.warning(f"{self.name}: no configured rule reads "
+                           + ", ".join(f"{t} ({n:,} rows)" for t, n in sorted(unread.items()))
+                           + ": not compiled")
+        if conflicts:
+            logger.warning(f"{self.name}: {conflicts:,} keys given twice with different values; "
+                           f"the later is kept")
+        return entries, {"members": counts, "tables": tables, "conflicts": conflicts,
+                         "left out": len(self.left_out)}
+
+    def generate(self, out_dir):
+        rel = self.one_file()
+        entries, counts = self.compile()
+        meta = {"store": self.name, "kind": "rule tables",
+                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **counts}
+        written = write_store(self.out_path(out_dir, rel), self.db_name, entries, meta)
+        logger.info(f"{self.name}: "
+                    + (", ".join(f"{t} {n:,}" for t, n in sorted(counts["tables"].items()))
+                       or "no rows")
+                    + (f"; {written['too long']:,} keys too long for LMDB left out"
+                       if written["too long"] else ""))
+        return {rel: written["entries"]}
+
+
+class TableStore(StoreReader):
+    """The rule tables store's file (`RuleTables`), read."""
+
+    db_name = RuleTables.db_name
+
+    def lookup(self, wanted):
+        """``{(table, key): value}`` for those of `wanted`, ``[(table,
+        key)]``, the store has: one transaction."""
+        keys = {f"{t}:{k}": (t, k) for t, k in wanted}
+        return {keys[k]: v["value"] for k, v in self.get_many(list(keys)).items()}
 
 
 # --- pairs --------------------------------------------------------------------------------------

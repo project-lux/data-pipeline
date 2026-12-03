@@ -1,11 +1,13 @@
 """The curators' spreadsheet: same-as / different-from pairs and record fixes.
 
-The spreadsheet has four tabs, each with a header row:
+The spreadsheet has five tabs, each with a header row:
 
-    Same As          A: URI, B: URI
-    Different From   A: URI, B: URI
-    Fixes            A-G: source, identifier, class, equivalent, path, operation, argument
-    Replacements     A: URI, B: replace with (a URI, none, or blank), C: class, D: note
+    Same As               A: URI, B: URI
+    Different From        A: URI, B: URI
+    Fixes                 A-G: source, identifier, class, equivalent, path, operation, argument
+    Replacements          A: URI, B: replace with (a URI, none, or blank), C: class, D: note
+    Parenthetical Places  A: the text in a place name's parentheses, B: the place's URI,
+                          C: note
 
 A Replacements row is an entity judgment (docs/artifacts.md, "Entity
 judgments") on the URI in A: replaced by B (references and equivalents
@@ -13,12 +15,18 @@ renamed, its own record dropped), or no record at all when B is ``none``
 (references unlinked), and of class C (references retyped; with B blank,
 the record itself retyped). B or C must be given; D is the curators'.
 
+A Parenthetical Places row is a row of the ``parenthetical_places`` table
+the `ParentheticalPlace` rule reads (docs/artifacts.md, "Record rules"):
+a Place named ``Name (A)`` is part of the place B. The rule's class checks
+and canonicalizes B when the ``rule_tables`` store is compiled.
+
 `SheetImport` is the process, whatever the spreadsheet is kept in: `fetch`
 reads the tabs and writes `SHEET_FILES`, ``sameAs/google.csv``,
 ``differentFrom/google.csv`` (each pair with its sheet row),
-``xpath_fixes.json`` and ``replacements.json``, into a directory. Nothing
-loads them: they are members of the ``pairs``, ``record_fixes`` and
-``entity_judgments`` stores (docs/artifacts.md),
+``xpath_fixes.json``, ``replacements.json`` and
+``parenthetical_places.json``, into a directory. Nothing loads them: they
+are members of the ``pairs``, ``record_fixes``, ``entity_judgments`` and
+``rule_tables`` stores (docs/artifacts.md),
 which every reader reads. A subclass only says how to read a tab's rows
 (`read_rows`) and where they came from (`made_from`):
 
@@ -51,6 +59,9 @@ SAME_SHEET = "Same As"
 DIFFERENT_SHEET = "Different From"
 FIXES_SHEET = "Fixes"
 REPLACEMENTS_SHEET = "Replacements"
+PLACES_SHEET = "Parenthetical Places"
+# the rule table the Parenthetical Places tab is (a rule record's "table")
+PLACES_TABLE = "parenthetical_places"
 NO_RECORD = "none"  # Replacements column B: no record at all
 FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument")
 FIRST_ROW = 2  # row 1 is the header
@@ -59,9 +70,10 @@ FIRST_ROW = 2  # row 1 is the header
 # artifacts_dir, as they were to data_dir)
 ARTIFACT = "google_sheets"
 SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv",
-               "fixes": "xpath_fixes.json", "judgments": "replacements.json"}
+               "fixes": "xpath_fixes.json", "judgments": "replacements.json",
+               "places": "parenthetical_places.json"}
 # what an empty file of each is
-EMPTY = {"equivs": "", "diffs": "", "fixes": "[]", "judgments": "[]"}
+EMPTY = {"equivs": "", "diffs": "", "fixes": "[]", "judgments": "[]", "places": "[]"}
 
 
 def has_artifact(cfgs):
@@ -114,7 +126,7 @@ class SheetImport:
     def __init__(self, cfgs):
         self.configs = cfgs
         self.data_dir = cfgs.data_dir
-        # the Replacements rows `fetch` left out: [(row, problem)]
+        # the rows `fetch` left out: [(tab, row, problem)]
         self.bad = []
 
     # --- what a format supplies --------------------------------------------
@@ -223,6 +235,28 @@ class SheetImport:
             out.append({"uri": key, **judgment, "row": n})
         return out, bad
 
+    def parse_places(self, rows):
+        """``(rows, bad)``: the Parenthetical Places tab as ``{"key",
+        "value", "row"}`` (A, B stripped) and ``[(row, problem)]`` for the
+        rows left out: A empty, B not a URI. The URI is checked and made
+        canonical by the rule's class when the store is compiled."""
+        out, bad = [], []
+        for n, row in enumerate(rows, FIRST_ROW):
+            cells = [c.strip() for c in row[:2]] + [""] * (2 - len(row[:2]))
+            key, uri = cells
+            if not any(cells):
+                continue
+            if not key:
+                problem = "nothing in A"
+            elif not uri.startswith("http"):
+                problem = f"{uri!r} in B is not a URI"
+            else:
+                out.append({"key": key, "value": uri, "row": n})
+                continue
+            logger.warning(f"{PLACES_SHEET} row {n}: {problem}; left out")
+            bad.append((n, problem))
+        return out, bad
+
     def write_pairs(self, path, pairs):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", newline="") as fh:
@@ -250,7 +284,7 @@ class SheetImport:
     def fetch(self, out_dir=None, keep=None):
         """Read every tab, then write the two CSVs and ``xpath_fixes.json``
         (`SHEET_FILES`) under `out_dir` (default ``data_dir``). Returns
-        ``{"equivs": n, "diffs": n, "fixes": n, "judgments": n}``, ``None`` for a tab the
+        ``{"equivs", "diffs", "fixes", "judgments", "places"}`` counts, ``None`` for a tab the
         spreadsheet does not have. An empty or missing tab keeps the
         previous file (`keep`; an empty Fixes tab still writes an empty
         list, as the script did). Read errors propagate before anything is
@@ -260,7 +294,8 @@ class SheetImport:
         try:
             tabs = {name: self.read_rows(name, last_col)
                     for name, last_col in ((DIFFERENT_SHEET, "B"), (SAME_SHEET, "B"),
-                                           (FIXES_SHEET, "G"), (REPLACEMENTS_SHEET, "C"))}
+                                           (FIXES_SHEET, "G"), (REPLACEMENTS_SHEET, "C"),
+                                           (PLACES_SHEET, "B"))}
         finally:
             self.close()
 
@@ -292,21 +327,25 @@ class SheetImport:
             counts["fixes"] = len(fixes)
             logger.info(f"{FIXES_SHEET}: {len(fixes)} fixes written to {fixfn}")
 
-        # Replacements: a tab missing keeps the previous file; an empty one
-        # writes an empty list, as Fixes does. Rows left out are `self.bad`.
-        repfn = paths["judgments"]
+        # Replacements and Parenthetical Places: a tab missing keeps the
+        # previous file; an empty one writes an empty list, as Fixes does.
+        # Rows left out are `self.bad`.
         self.bad = []
-        if tabs[REPLACEMENTS_SHEET] is None:
-            logger.warning(f"no {REPLACEMENTS_SHEET} tab; {self.keep('judgments', repfn, keep)}")
-            counts["judgments"] = None
-        else:
-            judgments, self.bad = self.parse_replacements(tabs[REPLACEMENTS_SHEET])
-            os.makedirs(os.path.dirname(repfn), exist_ok=True)
-            with open(repfn, "w") as fh:
-                fh.write(json.dumps(judgments))
-            counts["judgments"] = len(judgments)
-            logger.info(f"{REPLACEMENTS_SHEET}: {len(judgments)} written to {repfn}"
-                        + (f", {len(self.bad)} rows left out" if self.bad else ""))
+        for which, name, parse in (("judgments", REPLACEMENTS_SHEET, self.parse_replacements),
+                                   ("places", PLACES_SHEET, self.parse_places)):
+            fn = paths[which]
+            if tabs[name] is None:
+                logger.warning(f"no {name} tab; {self.keep(which, fn, keep)}")
+                counts[which] = None
+                continue
+            rows, bad = parse(tabs[name])
+            self.bad.extend((name, n, why) for n, why in bad)
+            os.makedirs(os.path.dirname(fn), exist_ok=True)
+            with open(fn, "w") as fh:
+                fh.write(json.dumps(rows))
+            counts[which] = len(rows)
+            logger.info(f"{name}: {len(rows)} written to {fn}"
+                        + (f", {len(bad)} rows left out" if bad else ""))
         return counts
 
 
@@ -439,7 +478,7 @@ class CsvSheetImport(SheetImport):
 
     def made_from(self):
         tabs = {}
-        for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET, REPLACEMENTS_SHEET):
+        for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET, REPLACEMENTS_SHEET, PLACES_SHEET):
             fn = os.path.join(self.path, f"{name}.csv")
             if os.path.exists(fn):
                 tabs[f"{name}.csv"] = md5_of(fn)

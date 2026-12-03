@@ -1,6 +1,5 @@
 import csv
 import os
-import re
 
 import ujson as json
 
@@ -71,14 +70,6 @@ class YulMapper(Mapper):
         self.ycbaobjs = ycbaobjs
         self.ycbaexhs = ycbaexhs
 
-        fn = os.path.join(data_dir, "parenthetical_places.json")
-        if os.path.exists(fn):
-            with open(fn) as fh:
-                data = fh.read()
-            self.parenthetical_places = json.loads(data)
-        else:
-            self.parenthetical_places = {}
-        self.parens_re = re.compile("^(.+) \((.+)\)$")
 
     def walk_multi(self, node, top=False):
         for k, v in node.items():
@@ -257,55 +248,8 @@ class YulMapper(Mapper):
         # if data['type'] == 'Place' and 'part_of' in data:
         #    del data['part_of']
 
-        if data["type"] == "Place":
-            primary = "http://vocab.getty.edu/aat/300404670"
-            name = ""
-            for n in data["identified_by"]:
-                if "classified_as" in n:
-                    cxns = [x["id"] for x in n["classified_as"]]
-                    if primary in cxns:
-                        name = n["content"]
-                        break
-            name = name.strip()
-            if name and (m := self.parens_re.match(name)):
-                (nm, par) = m.groups()
-                par = par.strip()
-                if ":" in par:
-                    test = par.split(":", 1)
-                    # Now test both to find which is right
-                    # Could be: 'Abbey : Paris, France'
-                    # or: (Norfolk, England : Parish)
-                    # or: (Sweden : Kommun)
-                    # (etc)
-                else:
-                    test = [par]
-                parent = None
-
-                for t in test:
-                    if "," in t and not t in self.parenthetical_places:
-                        (a, b) = t.split(",", 1)
-                        if b.strip() in self.parenthetical_places:
-                            # (Potsdam, Germany)
-                            parent = b.strip()
-                            break
-                        elif a.strip() in self.parenthetical_places:
-                            parent = a.strip()
-                            break
-                    elif t.strip() in self.parenthetical_places:
-                        parent = t.strip()
-                        break
-
-                if parent is None and " and " in par and not par in self.parenthetical_places:
-                    (a, b) = par.split(" and ", 1)
-                    # just pick the first
-                    if a.strip() in self.parenthetical_places:
-                        parent = a.strip()
-                    elif b.strip() in self.parenthetical_places:
-                        parent = b.strip()
-
-                if parent:
-                    uri = self.parenthetical_places[parent]
-                    rec["data"]["part_of"] = [{"id": uri, "type": "Place", "_label": parent}]
+        # A Place named "Name (Parent)" gets part_of Parent from the
+        # parenthetical_places rule (lux_pipeline.rules.places) in post_mapping
 
         # Swap MarcGT to AAT equivalents
         if "classified_as" in data:

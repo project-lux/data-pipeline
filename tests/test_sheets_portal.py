@@ -95,9 +95,10 @@ def assert_written(cfgs):
 def test_the_process_writes_the_three_files(tmp_path):
     cfgs = Cfgs(tmp_path)
     imp = Memory(cfgs, TABS)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None}
+    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
-    assert imp.events == ["open", "Different From", "Same As", "Fixes", "Replacements", "close"]
+    assert imp.events == ["open", "Different From", "Same As", "Fixes", "Replacements",
+                          "Parenthetical Places", "close"]
 
 
 def test_a_read_error_writes_nothing_and_closes(tmp_path):
@@ -122,7 +123,7 @@ def test_empty_or_missing_tabs_keep_previous_files(tmp_path):
     data(cfgs, "sameAs", "google.csv").write_text("https://old,https://older\n")
     data(cfgs, "xpath_fixes.json").write_text("[1]")
     counts = Memory(cfgs, {"Same As": [], "Different From": []}).fetch()
-    assert counts == {"equivs": 0, "diffs": 0, "fixes": None, "judgments": None}
+    assert counts == {"equivs": 0, "diffs": 0, "fixes": None, "judgments": None, "places": None}
     assert read_csv(data(cfgs, "sameAs", "google.csv")) == [["https://old", "https://older"]]
     assert data(cfgs, "xpath_fixes.json").read_text() == "[1]"
     # an empty Fixes tab is an empty list of fixes, as the script wrote
@@ -173,7 +174,7 @@ def test_google(tmp_path):
     cfgs = Cfgs(tmp_path)
     imp = sheets.GoogleSheetImport(cfgs, Sheet(TABS))
     # (the fake answers a tab it does not have with no rows)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": 0}
+    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": 0, "places": 0}
     assert_written(cfgs)
     assert imp.describe() == "Google Sheet SHEET-ID"
 
@@ -207,7 +208,7 @@ def test_csv_directory(tmp_path):
         write_tab(d / f"{name}.csv", rows)
     imp = sheets.sheet_import(cfgs, str(d))
     assert isinstance(imp, sheets.CsvSheetImport)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None}
+    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
 
 
@@ -217,7 +218,7 @@ def test_csv_directory_without_a_tab(tmp_path):
     d.mkdir()
     write_tab(d / "Same As.csv", TABS["Same As"])
     assert sheets.CsvSheetImport(cfgs, str(d)).fetch() == {"equivs": 1, "diffs": None,
-                                                          "fixes": None, "judgments": None}
+                                                          "fixes": None, "judgments": None, "places": None}
 
 
 # --- xlsx --------------------------------------------------------------------
@@ -256,7 +257,7 @@ def test_xlsx(tmp_path, monkeypatch):
         load_workbook=lambda path, read_only, data_only: opened.append(path) or wb))
     imp = sheets.sheet_import(cfgs, str(book))
     assert isinstance(imp, sheets.XlsxSheetImport)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None}
+    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
     assert opened == [str(book)] and wb.closed
 
