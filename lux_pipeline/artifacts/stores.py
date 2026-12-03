@@ -432,11 +432,21 @@ class RecordFixes(CompiledStore):
          "operation", "argument"? (typed: `typed_argument`),
          "origin": {"artifact": member, ...}}
 
-    Checked once, here: a bad row (`fix_row_problem`) is an error naming
-    its origin, and nothing is made. A row for a source the configuration
-    does not have, or whose equivalents it cannot make canonical (nor an
-    UNLINK target), is left out and counted, with a warning; so are two
-    members changing the same path of the same record."""
+    Checked once, here. A row left out is logged and listed in the
+    generator's `left_out` (the manifest entry's ``left_out``, a warning in
+    ``lux artifact --stale`` and ``lux build`` until the store is made
+    without any), and the store is made with the rest: one mistake in a
+    sheet curated by hand does not hold back every other fix. Left out:
+
+    * a bad row (`fix_row_problem`; an error in the log, naming its origin);
+    * a row for a source the configuration does not have;
+    * a row none of whose equivalents (or whose UNLINK target) the
+      configuration can make canonical; a row with some keeps those.
+
+    Only when rows were bad and none was good is nothing made (an
+    `ArtifactError`); so is a member giving something that is not a row
+    (its generator is wrong). Two members changing the same path of the
+    same record is a warning."""
 
     compiles = "fix_rows"
     db_name = b"fixes"
@@ -447,8 +457,9 @@ class RecordFixes(CompiledStore):
             name in (getattr(cfgs, g, None) or {}) for g in ("internal", "external", "results"))
 
     def check(self, member, item):
-        """The member's `item` as a compiled row (without ``n``), or an
-        `ArtifactError`."""
+        """``(row, None)``: the member's `item` as a compiled row (without
+        ``n``); or ``(None, (where, problem))`` for a bad one. An item that
+        is not a dict is an `ArtifactError`."""
         if not isinstance(item, dict):
             raise ArtifactError(f"{self.name}: member {member} gave {item!r}, not a row")
         row = {k: _text(v) for k, v in item.items() if k not in ("argument", "origin")}
@@ -461,35 +472,45 @@ class RecordFixes(CompiledStore):
             path = row.get("path")
             row["argument"] = typed_argument(item.get("argument"), path if isinstance(path, str) else "")
         except ValueError as e:
-            raise ArtifactError(f"{self.name}: {here}: argument is not JSON: {e}")
+            return None, (here, f"argument is not JSON: {e}")
         row["origin"] = origin
         problem = fix_row_problem(row)
         if problem:
-            raise ArtifactError(f"{self.name}: {here}: {problem}")
+            return None, (here, problem)
         out = {k: row[k] for k in ("source", "class", "identifier", "path", "operation",
                                    "argument") if row.get(k) not in (None, "")}
         if not row.get("identifier"):
             eq = row["equivalent"]
             out["equivalent"] = eq.split() if isinstance(eq, str) else list(eq)
         out["origin"] = origin
-        return out
+        return out, None
 
     def compile(self):
         """``(entries, counts)``."""
         canon = self.configs.canonicalize
         entries = {}
-        counts = {m: {"rows": 0, "source not configured": 0, "not canonical": 0}
+        counts = {m: {"rows": 0, "bad": 0, "source not configured": 0, "not canonical": 0}
                   for m in self.members}
         skipped = {"source not configured": [], "not canonical": []}
+        self.left_out = []
+        first_bad = None
         changes = {}   # (key, path) -> the first member changing it
         conflicts = 0
         n = 0
         for member, item in self.member_items():
-            row = self.check(member, item)
+            row, bad = self.check(member, item)
             c = counts[member]
+            if bad is not None:
+                first_bad = first_bad or bad
+                c["bad"] += 1
+                logger.error(f"{self.name}: {bad[0]} left out: {bad[1]}")
+                self.left_out.append({"origin": bad[0], "problem": bad[1]})
+                continue
             if not self.known_source(row["source"]):
                 c["source not configured"] += 1
                 skipped["source not configured"].append(where(row["origin"]))
+                self.left_out.append({"origin": where(row["origin"]),
+                                      "problem": f"source {row['source']} is not configured"})
                 continue
             if "equivalent" in row:
                 uris = [canon(u) for u in row["equivalent"]]
@@ -498,6 +519,9 @@ class RecordFixes(CompiledStore):
                     skipped["not canonical"].append(where(row["origin"]))
                     uris = [u for u in uris if u is not None]
                     if not uris:
+                        self.left_out.append({"origin": where(row["origin"]),
+                                              "problem": "no equivalent the configuration can "
+                                                         "make canonical"})
                         continue
                 row["equivalent"] = list(dict.fromkeys(uris))
             if row["operation"] == "UNLINK":
@@ -505,6 +529,9 @@ class RecordFixes(CompiledStore):
                 if target is None:
                     c["not canonical"] += 1
                     skipped["not canonical"].append(where(row["origin"]))
+                    self.left_out.append({"origin": where(row["origin"]),
+                                          "problem": f"UNLINK target {row['argument']} is not "
+                                                     f"canonical"})
                     continue
                 row["argument"] = target
             row = {"n": n, **row}
@@ -517,6 +544,13 @@ class RecordFixes(CompiledStore):
                     logger.debug(f"{self.name}: {key} {row['path']}: changed by {first} "
                                  f"and {member}")
             c["rows"] += 1
+        bad = sum(c["bad"] for c in counts.values())
+        if bad and not n:
+            raise ArtifactError(f"{self.name}: no good row; {bad:,} bad, the first "
+                                f"{first_bad[0]}: {first_bad[1]}")
+        if bad:
+            logger.warning(f"{self.name}: {bad:,} bad rows left out, made with the other {n:,}; "
+                           f"correct them in the member")
         for why, origins in skipped.items():
             if origins:
                 logger.warning(f"{self.name}: {len(origins):,} rows left out, "
@@ -527,7 +561,8 @@ class RecordFixes(CompiledStore):
         if conflicts:
             logger.warning(f"{self.name}: {conflicts:,} paths of a record changed by two members; "
                            f"both are applied, in member order")
-        return entries, {"members": counts, "conflicts": conflicts, "rows": n}
+        return entries, {"members": counts, "conflicts": conflicts, "rows": n,
+                         "left out": len(self.left_out)}
 
     def generate(self, out_dir):
         rel = self.one_file()

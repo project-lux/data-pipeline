@@ -116,9 +116,40 @@ def test_rows_are_compiled_typed_and_keyed(tmp_path):
     s.close()
 
 
-def test_a_bad_row_is_an_error_naming_it_and_nothing_is_made(tmp_path):
-    with pytest.raises(ArtifactError, match=r"record_fixes: m row 2: UPDATE needs an argument"):
-        made(tmp_path, ("m", [row(), row(argument="")]))
+BROKEN = "/created_by/part/carried_out_by[id='https://lux.collections.yale.edu/data/person/1'"
+
+
+def test_a_bad_row_is_left_out_and_the_store_made_with_the_rest(tmp_path, caplog):
+    """A sheet curated by hand: one mistake (row 101 of the live sheet, a
+    predicate never closed) must not hold back every other fix."""
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        cache = made(tmp_path, ("m", [row(), row(identifier="obj/2", path=BROKEN, operation="DELETE",
+                                                 argument=""), row(identifier="obj/3", argument="")]))
+    assert "record_fixes: m row 2 left out: path" in caplog.text
+    assert "record_fixes: m row 3 left out: UPDATE needs an argument" in caplog.text
+    assert "2 bad rows left out, made with the other 1" in caplog.text
+    s = read(cache)
+    assert len(s) == 1 and s.get("ycba:obj/1")[0]["argument"] == "fixed"
+    assert s.meta()["members"]["m"]["bad"] == 2 and s.meta()["left out"] == 2
+    s.close()
+    entry = cache.entry("record_fixes")
+    assert [o["origin"] for o in entry["left_out"]] == ["m row 2", "m row 3"]
+    assert "does not parse" in entry["left_out"][0]["problem"]
+    # a warning until it is made without them; an error never
+    level, why = cache.stale("record_fixes")
+    assert level == "warning" and why.startswith("2 left out when it was made, the first m row 2: ")
+
+
+def test_a_store_made_without_rows_left_out_has_no_left_out(tmp_path):
+    cache = made(tmp_path, ("m", [row()]))
+    assert "left_out" not in cache.entry("record_fixes")
+    assert cache.stale("record_fixes") is None
+
+
+def test_with_no_good_row_nothing_is_made(tmp_path):
+    with pytest.raises(ArtifactError, match=r"record_fixes: no good row; 1 bad, the first m row 1: "
+                                            r"UPDATE needs an argument"):
+        made(tmp_path, ("m", [row(argument="")]))
 
 
 def test_unconfigured_sources_and_uncanonical_uris_are_left_out_with_a_warning(tmp_path, caplog):
@@ -135,7 +166,12 @@ def test_unconfigured_sources_and_uncanonical_uris_are_left_out_with_a_warning(t
     s = read(cache)
     # the row with one canonical equivalent of two is kept, under that one
     assert len(s) == 1 and s.get(f"uri:{AAT}1")[0]["equivalent"] == [AAT + "1"]
-    assert s.meta()["members"]["m"] == {"rows": 1, "source not configured": 1, "not canonical": 3}
+    assert s.meta()["members"]["m"] == {"rows": 1, "bad": 0, "source not configured": 1,
+                                        "not canonical": 3}
+    # the rows dropped whole are listed in the manifest; the one kept under
+    # its canonical equivalent is not
+    assert [o["origin"] for o in cache.entry("record_fixes")["left_out"]] == [
+        "m row 1", "m row 2", "m row 4"]
     s.close()
 
 

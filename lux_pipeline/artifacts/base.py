@@ -76,6 +76,10 @@ class ArtifactGenerator:
         # {relative path: absolute path})}, each checked to be made
         # (ArtifactCache.generator); nothing opened
         self.members = members or {}
+        # what the generator read but did not use, for the manifest entry
+        # (``left_out``) and a warning until it is made without them:
+        # ``[{"origin": where, "problem": why}]`` (a store's bad rows)
+        self.left_out = []
 
     def option(self, key):
         """The record's value for `key`, else the generator's default."""
