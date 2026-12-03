@@ -99,6 +99,11 @@ BASE = {
     "google_sheet_id": _k("str", "The curators' Google Sheet, which the google_sheets artifact "
                                  "is made from. LUX_GOOGLE_SHEET_ID: keep it in the .env, not "
                                  "a public configuration."),
+    "google_service_account": _k("path", "The key file (JSON) of a Google service account the "
+                                         "sheet is read as, instead of the OAuth token in "
+                                         "data_dir; the sheet must be shared with it. "
+                                         "LUX_GOOGLE_SERVICE_ACCOUNT: keep it in the .env, not "
+                                         "a public configuration."),
     "internal_uri": _k("url", "The namespace of LUX's own records; YUIDs are minted under it."),
     "validatorClass": _k("class", "The record validator (reads <data_dir>/schema)."),
     "validate_allow_underscore_properties": _k("bool", "Whether properties starting with _ pass "

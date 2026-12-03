@@ -300,6 +300,9 @@ ENV_SETTINGS = {
     # the curators' Google Sheet (the google_sheets artifact): not in the
     # configuration, which is public
     "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
+    # ... and the key file of a Google service account to read it as, instead
+    # of the OAuth token (process/sheets.py GoogleSheetImport)
+    "LUX_GOOGLE_SERVICE_ACCOUNT": "google_service_account",
 }
 # ... and the Postgres connection, over the cache defaults (every Postgres
 # cache and map reads them unless its own record says otherwise)

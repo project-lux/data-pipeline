@@ -353,9 +353,14 @@ class GoogleSheetImport(SheetImport):
     """The Google Sheet `sheet_id` (``LUX_GOOGLE_SHEET_ID``), else the one
     whose id is in ``<data_dir>/google_sheet_id.txt`` (with a warning to
     move it to the ``.env``). Needs the optional Google client libraries (``pip install -e
-    '.[google]'``), imported only when the sheet is opened. OAuth
-    credentials are ``<data_dir>/credentials.json``; the token minted from
-    them is kept in ``<data_dir>/token.json``."""
+    '.[google]'``), imported only when the sheet is opened.
+
+    Read as a service account when ``LUX_GOOGLE_SERVICE_ACCOUNT`` names its
+    key file (`service_account_path`; the sheet shared with the account's
+    email, as a viewer): nothing is minted, stored or refreshed, and no
+    browser is needed, so it suits a build machine. Otherwise as a person:
+    OAuth credentials are ``<data_dir>/credentials.json``; the token minted
+    from them is kept in ``<data_dir>/token.json``."""
 
     SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
     PAGE = 500
@@ -386,9 +391,10 @@ class GoogleSheetImport(SheetImport):
             self.sheet = self.client()
 
     def client(self):
-        """The Sheets API ``spreadsheets()`` resource, authorised from the
-        token, refreshing it or running the browser flow on
-        ``credentials.json`` when it is missing or expired."""
+        """The Sheets API ``spreadsheets()`` resource, authorised as the
+        service account `service_account_path` names, else from the token,
+        refreshing it or running the browser flow on ``credentials.json``
+        when it is missing or expired."""
         try:
             from google.auth.transport.requests import Request
             from google.oauth2.credentials import Credentials
@@ -397,6 +403,10 @@ class GoogleSheetImport(SheetImport):
         except ImportError as e:
             raise RuntimeError(f"the Google client libraries are not installed ({e}); "
                                f"pip install -e '.[google]'") from e
+
+        key = service_account_path(self.configs)
+        if key:
+            return build("sheets", "v4", credentials=self.service_account(key)).spreadsheets()
 
         tokfn = os.path.join(self.data_dir, "token.json")
         credfn = os.path.join(self.data_dir, "credentials.json")
@@ -415,18 +425,52 @@ class GoogleSheetImport(SheetImport):
                 fh.write(creds.to_json())
         return build("sheets", "v4", credentials=creds).spreadsheets()
 
+    def service_account(self, key):
+        """Credentials for the service account whose key file is `key`. A
+        key file other users can read is a warning (chmod 600)."""
+        from google.oauth2 import service_account
+        if not os.path.isfile(key):
+            raise RuntimeError(f"LUX_GOOGLE_SERVICE_ACCOUNT names {key}, which is not a file")
+        if os.stat(key).st_mode & 0o077:
+            logger.warning(f"{key}, a service account's private key, can be read by other "
+                           f"users: chmod 600 {key}")
+        creds = service_account.Credentials.from_service_account_file(key, scopes=self.SCOPES)
+        self.account = creds.service_account_email
+        logger.info(f"reading the sheet as service account {self.account}")
+        return creds
+
     def read_rows(self, name, last_col):
         """A page of rows at a time until a page comes back empty."""
         rows = []
         start = FIRST_ROW
         while True:
             rng = f"{name}!A{start}:{last_col}{start + self.PAGE - 1}"
-            values = (self.sheet.values().get(spreadsheetId=self.sheet_id, range=rng)
-                      .execute().get("values", []))
+            try:
+                values = (self.sheet.values().get(spreadsheetId=self.sheet_id, range=rng)
+                          .execute().get("values", []))
+            except Exception as e:
+                account = getattr(self, "account", None)
+                status = getattr(getattr(e, "resp", None), "status", None)
+                if account and status in (403, 404):
+                    raise RuntimeError(f"the sheet {self.sheet_id} answered {status} to service "
+                                       f"account {account}: share the sheet with {account} "
+                                       f"(Viewer)") from e
+                raise
             if not values:
                 return rows
             rows.extend(values)
             start += self.PAGE
+
+
+def service_account_path(cfgs):
+    """The service account key file ``LUX_GOOGLE_SERVICE_ACCOUNT`` names
+    (`Config.google_service_account`): ``~`` expanded, a relative path under
+    ``data_dir``. None when it is not set: the OAuth token is used."""
+    path = getattr(cfgs, "google_service_account", None)
+    if not path:
+        return None
+    path = os.path.expanduser(str(path))
+    return path if os.path.isabs(path) else os.path.join(cfgs.data_dir, path)
 
 
 class XlsxSheetImport(SheetImport):

@@ -192,6 +192,105 @@ def test_google_without_its_libraries_says_how_to_install(tmp_path, monkeypatch)
         sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch()
 
 
+def fake_google(monkeypatch, sheet, key_seen):
+    """The Google client libraries, enough for `GoogleSheetImport.client`:
+    `build` hands back `sheet`; a service account's key file is recorded in
+    `key_seen`; the OAuth token path fails the test."""
+    import types
+
+    def module(name, **attrs):
+        mod = types.ModuleType(name)
+        mod.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, mod)
+        return mod
+
+    class Creds:
+        service_account_email = "lux-sheets@project.iam.gserviceaccount.com"
+
+        @classmethod
+        def from_service_account_file(cls, path, scopes):
+            key_seen.append((path, scopes))
+            return cls()
+
+    def no_token(*a, **kw):
+        pytest.fail("the OAuth token was used")
+
+    module("google")
+    sa = module("google.oauth2.service_account", Credentials=Creds)
+    module("google.oauth2", service_account=sa)
+    module("google.oauth2.credentials", Credentials=Namespace(from_authorized_user_file=no_token))
+    module("google.auth")
+    module("google.auth.transport")
+    module("google.auth.transport.requests", Request=object)
+    module("google_auth_oauthlib")
+    module("google_auth_oauthlib.flow", InstalledAppFlow=Namespace(from_client_secrets_file=no_token))
+    module("googleapiclient")
+    module("googleapiclient.discovery",
+           build=lambda api, version, credentials: Namespace(spreadsheets=lambda: sheet))
+
+
+def test_google_as_a_service_account(tmp_path, monkeypatch, caplog):
+    import logging
+    cfgs = Cfgs(tmp_path)
+    key = tmp_path / "key.json"
+    key.write_text("{}")
+    key.chmod(0o600)
+    cfgs.google_service_account = str(key)
+    seen = []
+    fake_google(monkeypatch, Sheet(TABS), seen)
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert sheets.GoogleSheetImport(cfgs).fetch()["fixes"] == 2
+    assert seen == [(str(key), sheets.GoogleSheetImport.SCOPES)]
+    assert "as service account lux-sheets@project.iam.gserviceaccount.com" in caplog.text
+    assert "can be read by other users" not in caplog.text
+    assert not Path(cfgs.data_dir, "token.json").exists()
+
+
+def test_a_service_account_key_under_data_dir_readable_by_others(tmp_path, monkeypatch, caplog):
+    cfgs = Cfgs(tmp_path)
+    Path(cfgs.data_dir, "sa.json").write_text("{}")
+    Path(cfgs.data_dir, "sa.json").chmod(0o644)
+    cfgs.google_service_account = "sa.json"
+    assert sheets.service_account_path(cfgs) == os.path.join(cfgs.data_dir, "sa.json")
+    seen = []
+    fake_google(monkeypatch, Sheet(TABS), seen)
+    sheets.GoogleSheetImport(cfgs).fetch()
+    assert seen[0][0] == os.path.join(cfgs.data_dir, "sa.json")
+    assert "can be read by other users: chmod 600" in caplog.text
+
+
+def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monkeypatch):
+    cfgs = Cfgs(tmp_path)
+    cfgs.google_service_account = str(tmp_path / "nowhere.json")
+    fake_google(monkeypatch, Sheet(TABS), [])
+    with pytest.raises(RuntimeError, match="nowhere.json, which is not a file"):
+        sheets.GoogleSheetImport(cfgs).fetch()
+
+    class Refused(Exception):
+        resp = Namespace(status=403)
+
+    class Unshared(Sheet):
+        def get(self, spreadsheetId, range):
+            def execute():
+                raise Refused("forbidden")
+            return Namespace(execute=execute)
+
+    key = tmp_path / "key.json"
+    key.write_text("{}")
+    cfgs.google_service_account = str(key)
+    fake_google(monkeypatch, Unshared(TABS), [])
+    with pytest.raises(RuntimeError, match=r"share the sheet with lux-sheets@project\.iam\."
+                                           r"gserviceaccount\.com \(Viewer\)"):
+        sheets.GoogleSheetImport(cfgs).fetch()
+
+
+def test_without_a_service_account_the_token_is_used(tmp_path):
+    cfgs = Cfgs(tmp_path)
+    assert sheets.service_account_path(cfgs) is None
+    cfgs.google_service_account = "~/k.json"
+    assert sheets.service_account_path(cfgs) == os.path.expanduser("~/k.json")
+
+
 # --- CSV directory -----------------------------------------------------------
 
 
