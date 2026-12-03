@@ -215,6 +215,31 @@ def sparql_tsv(endpoint, query, path, timeout=600, attempts=3, pause=10):
             time.sleep(wait)
 
 
+_TSV_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", '"': '"', "'": "'", "\\": "\\"}
+
+
+def tsv_literal(cell):
+    """The lexical form of the literal a SPARQL TSV cell holds
+    (``"7000084"``, ``"x"@en``, ``"1"^^<...>``; escapes undone), else None
+    (an IRI, a blank node, nothing)."""
+    cell = cell.strip()
+    if len(cell) < 2 or cell[0] != '"':
+        return None
+    end = cell.rfind('"')
+    if end == 0:
+        return None
+    body, out, k = cell[1:end], [], 0
+    while k < len(body):
+        c = body[k]
+        if c == "\\" and k + 1 < len(body):
+            out.append(_TSV_ESCAPES.get(body[k + 1], body[k + 1]))
+            k += 2
+        else:
+            out.append(c)
+            k += 1
+    return "".join(out)
+
+
 def tsv_iri(cell):
     """The IRI a SPARQL TSV cell holds (``<iri>``), else None (a literal,
     a blank node, nothing)."""

@@ -228,6 +228,7 @@ class SparqlPairs(ArtifactGenerator):
 
     required_keys = ("relation", "endpoint", "queries")
     optional_keys = {"timeout": 600, "note": None}
+    row_kind = "IRIs"
 
     @classmethod
     def record_problems(cls, record):
@@ -260,7 +261,8 @@ class SparqlPairs(ArtifactGenerator):
         rows = {}
         for rel in self.config.get("files") or []:
             dest = self.out_path(out_dir, rel)
-            pairs = self.ask(endpoint, self.config["queries"][rel], dest + ".tsv", rel)
+            pairs = self.ask(endpoint, self.query_for(rel), dest + ".tsv", rel,
+                             self.value_for(rel))
             with open(dest, "w", newline="", encoding="utf-8") as fh:
                 w = csv.writer(fh)
                 w.writerow(PAIR_HEADER)
@@ -272,8 +274,18 @@ class SparqlPairs(ArtifactGenerator):
             self.made_from["note"] = self.option("note")
         return rows
 
-    def ask(self, endpoint, query, tsv, rel):
-        """The set of pairs `query` gives, each ``(a, b)`` with ``a < b``."""
+    def query_for(self, rel):
+        """The query that gives file `rel`'s pairs."""
+        return self.config["queries"][rel]
+
+    def value_for(self, rel):
+        """What makes a cell of `rel`'s answer a URI (None: left out)."""
+        return tsv_iri
+
+    def ask(self, endpoint, query, tsv, rel, value=tsv_iri):
+        """The set of pairs `query` gives, each ``(a, b)`` with ``a < b``:
+        each cell made a URI by `value` (default: the IRI it holds), a row
+        it makes None of left out."""
         try:
             names = sparql_tsv(endpoint, query, tsv, timeout=self.option("timeout"))
             if "from" not in names or "to" not in names:
@@ -285,8 +297,8 @@ class SparqlPairs(ArtifactGenerator):
                 next(fh)
                 for line in fh:
                     cells = line.rstrip("\r\n").split("\t")
-                    a = tsv_iri(cells[i]) if len(cells) > i else None
-                    b = tsv_iri(cells[j]) if len(cells) > j else None
+                    a = value(cells[i]) if len(cells) > i else None
+                    b = value(cells[j]) if len(cells) > j else None
                     if a is None or b is None:
                         skipped += 1
                         example = example or line.strip()
@@ -297,8 +309,8 @@ class SparqlPairs(ArtifactGenerator):
             if os.path.exists(tsv):
                 os.remove(tsv)
         if skipped:
-            logger.warning(f"{self.name}: {rel}: {skipped:,} rows not two IRIs left out "
-                           f"(the first: {example[:200]})")
+            logger.warning(f"{self.name}: {rel}: {skipped:,} rows not two {self.row_kind} left "
+                           f"out (the first: {example[:200]})")
         if not pairs:
             raise ArtifactError(f"{self.name}: {endpoint} gives no pair for {rel}; is the query "
                                 f"right?")

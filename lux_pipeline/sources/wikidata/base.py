@@ -6,6 +6,148 @@ import logging
 logger = logging.getLogger("lux_pipeline")
 
 
+# Wikidata's identifier properties for other authorities, and the key prefix
+# each one's values are indexed under (process_equivs: ``tgn:7000084`` ->
+# the Wikidata item). NAMESPACE_PREFIXES is the inverse the reconciler uses
+# to look up a record's equivalent URIs: keep the two in step. A configured
+# source's ``wikidata_property`` lists the properties here whose URIs fall
+# in its namespace, and ``lux config check`` warns when they do not match
+# (config_store.wikidata_problems).
+PREF_MAP = {
+    "P244": "lc",
+    "P2163": "fast",
+    "P214": "viaf",
+    "P1014": "aat",
+    "P245": "ulan",
+    "P1667": "tgn",
+    "P8902": "aspace",
+    "P1566": "geonames",
+    "P6766": "wof",
+    "P846": "gbif",
+    "P830": "eol",
+    "P6944": "bionomia",
+    "P243": "oclcnum",
+    "P305": "lang",
+    "P4801": "lcvoc",
+    "P1149": "lcc",
+    "P269": "idref",
+    "P227": "gnd",
+    "P213": "isni",
+    "P11858": "nsf",
+    "P6782": "ror",  # https://ror.org/00qb4ds53
+    "P3430": "snac",  # https://snaccooperative.org/ark:/99166/{ident}
+    "P496": "orcid",  # https://orcid.org/<ident>
+    "P8516": "lcpm",  # https://id.loc.gov/authorities/performanceMediums/{ident}
+    "P3763": "mimo",  # http://www.mimo-db.eu/InstrumentsKeywords/{ident}
+    "P402": "osm",  # Open Street Map relation id
+    "P349": "ndl",  # Japan
+    "P5587": "snl",  # Sweden
+    "P8714": "gadm",
+    "P6108": "iiif",
+    "P10283": "openalex",
+    "P268": "bnf",  # 11888092r -> https://data.bnf.fr/ark:/12148/cb11888092r
+    "P950": "bne",  # XX1719671 -> https://datos.bne.es/resource/XX1719671
+    "P1584": "pleiades",  # 579885 -> https://pleiades.stoa.org/places/579885
+}
+
+# a record's equivalent URI (canonical) -> the PREF_MAP key it is looked up
+# by: the URI with the namespace replaced by ``<prefix>:``
+NAMESPACE_PREFIXES = {
+    "http://id.worldcat.org/fast/": "fast",
+    "http://vocab.getty.edu/aat/": "aat",
+    "http://vocab.getty.edu/ulan/": "ulan",
+    "http://vocab.getty.edu/tgn/": "tgn",
+    "http://viaf.org/viaf/": "viaf",  # the canonical form (the viaf source's namespace)
+    "https://viaf.org/viaf/": "viaf",
+    "https://sws.geonames.org/": "geonames",
+    "https://d-nb.info/gnd/": "gnd",
+    "http://id.loc.gov/vocabulary/": "lcvoc",
+    "https://id.loc.gov/vocabulary/": "lcvoc",
+    "http://id.loc.gov/authorities/subjects/": "lc",
+    "http://id.loc.gov/authorities/names/": "lc",
+    "https://www.idref.fr/": "idref",
+    "https://archives.yale.edu/agents/": "aspace",
+    "http://isni.org/isni/": "isni",  # isni:0000 0005 0342 4893
+    "https://www.gbif.org/species/": "gbif",
+    "https://eol.org/pages/": "eol",
+    "https://www.worldcat.org/oclc/": "oclcnum",
+    "https://ror.org/": "ror",
+    "https://snaccooperative.org/ark:/99166/": "snac",
+    "https://orcid.org/": "orcid",
+    "https://id.loc.gov/authorities/performanceMediums/": "lcmp",
+    "http://www.mimo-db.eu/InstrumentsKeywords/": "mimo",
+    "http://id.ndl.go.jp/auth/ndlna/": "ndl",
+    "http://id.ndl.go.jp/auth/ndlsh/": "ndl",
+    "http://data.whosonfirst.org/": "wof",
+    "https://libris.kb.se/": "snl",
+    "https://bionomia.net/": "bionomia",
+    "https://nsf.gov/data/awards/": "nsf",
+    "https://ringgold.com/": "ringgold",  # ringgold:5755 == Yale/Q49112
+    "https://data.bnf.fr/ark:/12148/cb": "bnf",  # Wikidata's value is the id after cb
+    "https://datos.bne.es/resource/": "bne",
+    "https://pleiades.stoa.org/places/": "pleiades",
+}
+# 'P305': 'lang', # this is the IETF/BCP47 language tag, not an actual URI
+# 'P1149': 'lcc', # https://id.loc.gov/authorities/classification/ Not useful?
+# 'P402': 'osm', # Open Street Map relation -- osm:2964696
+
+# a property's value -> the equivalent URI the mapper gives the Wikidata
+# record (made canonical later, as every equivalent is); P244 and P6766 are
+# built in property_uri
+EQUIVALENT_URIS = {
+    "P2163": "http://id.worldcat.org/fast/{ident}",
+    "P1014": "http://vocab.getty.edu/aat/{ident}",
+    "P245": "http://vocab.getty.edu/ulan/{ident}",
+    "P1667": "http://vocab.getty.edu/tgn/{ident}",
+    "P214": "https://viaf.org/viaf/{ident}",
+    "P1566": "https://sws.geonames.org/{ident}",
+    "P227": "https://d-nb.info/gnd/{ident}",
+    "P4801": "http://id.loc.gov/vocabulary/{ident}",
+    "P268": "http://data.bnf.fr/ark:/12148/cb{ident}",
+    "P8516": "https://id.loc.gov/authorities/performanceMediums/{ident}",
+    "P3763": "http://www.mimo-db.eu/InstrumentsKeywords/{ident}",
+    "P846": "https://www.gbif.org/species/{ident}",
+    "P11858": "https://nsf.gov/awards/{ident}",
+    "P3500": "https://ringgold.com/{ident}",
+    "P6782": "https://ror.org/{ident}",
+    "P496": "https://orcid.org/{ident}",
+    "P3430": "https://snaccooperative.org/ark:/99166/{ident}",
+    "P950": "https://datos.bne.es/resource/{ident}",
+    "P1584": "https://pleiades.stoa.org/places/{ident}",
+}
+
+
+def property_uri(prop, value, recid=None):
+    """The equivalent URI for Wikidata's `value` of identifier property
+    `prop` (`EQUIVALENT_URIS`; LC's P244 by its first letter, ``sh`` a
+    subject and ``n`` a name; Who's On First's P6766 as its path), or None
+    for a property or value it cannot make one of."""
+    if not isinstance(value, str) or not value:
+        return None
+    if prop in EQUIVALENT_URIS:
+        return EQUIVALENT_URIS[prop].format(ident=value)
+    if prop == "P244":
+        if value[0] == "s":
+            return f"http://id.loc.gov/authorities/subjects/{value}"
+        if value[0] == "n":
+            return f"http://id.loc.gov/authorities/names/{value}"
+        logger.debug(f"   --- unknown LC type: {value} in {recid}")
+        return None
+    if prop == "P6766":
+        # https://data.whosonfirst.org/890/424/287/890424287.geojson
+        chunks = []
+        npid = value
+        while npid:
+            if len(npid) > 3:
+                chunks.append(npid[:3])
+                npid = npid[3:]
+            else:
+                chunks.append(npid)
+                npid = ""
+        return f"https://data.whosonfirst.org/{'/'.join(chunks)}/{value}.geojson"
+    return None
+
+
 class WdConfigManager(object):
     def __init__(self, config):
         self.config = config
@@ -25,41 +167,7 @@ class WdConfigManager(object):
                         except:
                             self.property_to_source[p] = [source]
 
-        # Make sure to update the inverse in reconciler
-        # if you add something to pref_map
-        self.pref_map = {
-            "P244": "lc",
-            "P2163": "fast",
-            "P214": "viaf",
-            "P1014": "aat",
-            "P245": "ulan",
-            "P1667": "tgn",
-            "P8902": "aspace",
-            "P1566": "geonames",
-            "P6766": "wof",
-            "P846": "gbif",
-            "P830": "eol",
-            "P6944": "bionomia",
-            "P243": "oclcnum",
-            "P305": "lang",
-            "P4801": "lcvoc",
-            "P1149": "lcc",
-            "P269": "idref",
-            "P227": "gnd",
-            "P213": "isni",
-            "P11858": "nsf",
-            "P6782": "ror",  # https://ror.org/00qb4ds53
-            "P3430": "snac",  # https://snaccooperative.org/ark:/99166/{ident}
-            "P496": "orcid",  # https://orcid.org/<ident>
-            "P8516": "lcpm",  # https://id.loc.gov/authorities/performanceMediums/{ident}
-            "P3763": "mimo",  # http://www.mimo-db.eu/InstrumentsKeywords/{ident}
-            "P402": "osm",  # Open Street Map relation id
-            "P349": "ndl",  # Japan
-            "P5587": "snl",  # Sweden
-            "P8714": "gadm",
-            "P6108": "iiif",
-            "P10283": "openalex"
-        }
+        self.pref_map = dict(PREF_MAP)
         self.different_prop = "P1889"
         self.instance_of_prop = "P31"
         self.disambiguations = ["Q4167410"]

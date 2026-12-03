@@ -1,5 +1,5 @@
 import logging
-from .base import WdConfigManager
+from .base import EQUIVALENT_URIS, WdConfigManager, property_uri
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
@@ -25,26 +25,7 @@ class WdMapper(Mapper, WdConfigManager):
             "Q1097630": vocab.instances["intersex"],
         }  # intersex --> aat:300438739
 
-        self.ext_hash = {
-            "P2163": "http://id.worldcat.org/fast/{ident}",
-            "P1014": "http://vocab.getty.edu/aat/{ident}",
-            "P245": "http://vocab.getty.edu/ulan/{ident}",
-            "P1667": "http://vocab.getty.edu/tgn/{ident}",
-            "P214": "https://viaf.org/viaf/{ident}",
-            "P1566": "https://sws.geonames.org/{ident}",
-            "P227": "https://d-nb.info/gnd/{ident}",
-            "P4801": "http://id.loc.gov/vocabulary/{ident}",
-            "P268": "http://data.bnf.fr/ark:/12148/cb{ident}",
-            "P8516": "https://id.loc.gov/authorities/performanceMediums/{ident}",
-            "P3763": "http://www.mimo-db.eu/InstrumentsKeywords/{ident}",
-            "P846": "https://www.gbif.org/species/{ident}",
-            "P227": "https://d-nb.info/gnd/{ident}",
-            "P11858": "https://nsf.gov/awards/{ident}",
-            "P3500": "https://ringgold.com/{ident}",
-            "P6782": "https://ror.org/{ident}",
-            "P496": "https://orcid.org/{ident}",
-            "P3430": "https://snaccooperative.org/ark:/99166/{ident}",
-        }
+        self.ext_hash = dict(EQUIVALENT_URIS)
 
         self.nat_map = {
             "Q30": "http://vocab.getty.edu/aat/300107956",
@@ -379,38 +360,13 @@ class WdMapper(Mapper, WdConfigManager):
                     sames.append(v.format(ident=ki))
 
         # P349 is both japan (ndlna) / japansh (ndlsh)
-        # No way to distinguish, unlike LC below
-
-        # Need to look at first character to determine which authority :(
-        lc = data.get("P244", [])
-        if lc:
-            for x in lc:
-                if x[0] == "s":
-                    u = f"http://id.loc.gov/authorities/subjects/{x}"
-                elif x[0] == "n":
-                    u = f"http://id.loc.gov/authorities/names/{x}"
-                else:
-                    logger.debug(f"   --- unknown LC type: {x} in {data['id']}")
-                    continue
-                sames.append(u)
-
-        # URGH
-        # https://data.whosonfirst.org/890/424/287/890424287.geojson
-        wofid = data.get("P6766", [])
-        if wofid:
-            for x in wofid:
-                # f"https://data.whosonfirst.org/{x[:3]}/{x[3:6]}/.../{x}.geojson"
-                chunks = []
-                npid = x
-                while npid:
-                    if len(npid) > 3:
-                        chunks.append(npid[:3])
-                        npid = npid[3:]
-                    else:
-                        chunks.append(npid)
-                        npid = ""
-                uri = f"https://data.whosonfirst.org/{'/'.join(chunks)}/{x}.geojson"
-                sames.append(uri)
+        # No way to distinguish, unlike LC (P244: names or subjects by its
+        # first letter) and WOF (P6766: a path), which property_uri builds
+        for prop in ("P244", "P6766"):
+            for x in data.get(prop) or []:
+                u = property_uri(prop, x, data.get("id"))
+                if u:
+                    sames.append(u)
 
         try:
             lbl = top._label

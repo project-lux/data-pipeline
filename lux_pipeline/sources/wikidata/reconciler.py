@@ -1,6 +1,6 @@
 
 import logging
-from .base import WdConfigManager
+from .base import NAMESPACE_PREFIXES, WdConfigManager
 from lux_pipeline.process.base.reconciler import LmdbReconciler
 
 logger = logging.getLogger("lux_pipeline")
@@ -10,42 +10,7 @@ class WdReconciler(LmdbReconciler, WdConfigManager):
     def __init__(self, config):
         WdConfigManager.__init__(self, config)
         LmdbReconciler.__init__(self, config)
-        self.ext_hash = {
-            "http://id.worldcat.org/fast/": "fast",
-            "http://vocab.getty.edu/aat/": "aat",
-            "http://vocab.getty.edu/ulan/": "ulan",
-            "http://vocab.getty.edu/tgn/": "tgn",
-            "https://viaf.org/viaf/": "viaf",
-            "https://sws.geonames.org/": "geonames",      
-            "https://d-nb.info/gnd/": "gnd",
-            "http://id.loc.gov/vocabulary/": "lcvoc",
-            "https://id.loc.gov/vocabulary/": "lcvoc",
-            "http://id.loc.gov/authorities/subjects/": "lc",
-            "http://id.loc.gov/authorities/names/": "lc",
-            "https://www.idref.fr/": "idref",
-            "https://archives.yale.edu/agents/": "aspace",
-            "http://isni.org/isni/": "isni",          # isni:0000 0005 0342 4893
-            "https://www.gbif.org/species/": "gbif",
-            "https://eol.org/pages/": "eol",
-            "https://www.worldcat.org/oclc/": "oclcnum",
-            "https://ror.org/": "ror",
-            "https://snaccooperative.org/ark:/99166/": "snac",
-            "https://orcid.org/": "orcid",
-            "https://id.loc.gov/authorities/performanceMediums/": "lcmp",
-            "http://www.mimo-db.eu/InstrumentsKeywords/": "mimo",
-            "http://id.ndl.go.jp/auth/ndlna/": "ndl",
-            "http://id.ndl.go.jp/auth/ndlsh/": "ndl",
-            "http://data.whosonfirst.org/": "wof",
-            "https://libris.kb.se/": "snl",
-            "https://bionomia.net/": "bionomia",
-            "https://nsf.gov/data/awards/": "nsf",
-            "https://ringgold.com/": "ringgold"    # ringgold:5755 == Yale/Q49112
-        }
-
-        # 'P305': 'lang', # this is the IETF/BCP47 language tag, not an actual URI
-        # 'P1149': 'lcc', # https://id.loc.gov/authorities/classification/ Not useful?
-        # 'P402': 'osm', # Open Street Map relation -- osm:2964696
-
+        self.ext_hash = dict(NAMESPACE_PREFIXES)
 
     def should_reconcile(self, rec, reconcileType="all"):
         if not LmdbReconciler.should_reconcile(self, rec, reconcileType):

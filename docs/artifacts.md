@@ -124,6 +124,7 @@ beside `lux_pipeline/sources/` (a namespace package like the rest: no
 | `artifacts/download.py` | `Download`, the generator of a downloaded artifact; `download_problems` |
 | `artifacts/sheets.py` | `SheetArtifact`, the curators' spreadsheet (`google_sheets`), over `process/sheets.py`'s `SheetImport` |
 | `artifacts/pairs.py` | `PairFile` (a CSV of pairs made outside), `SparqlPairs` (pairs a SPARQL endpoint gives: `wikidata_differents`) |
+| `artifacts/wikidata.py` | `SourceDifferents` (`wikidata_source_differents`: different records of one authority, through Wikidata) |
 
 An artifact does not need a configured source unless its record names one
 in `sources`. A generator without `sources` reads public services (SPARQL
@@ -715,6 +716,36 @@ Members:
 * the sheet's two tabs;
 * `wikidata_differents`: Wikidata's P1889 from its SPARQL endpoint
   (`SparqlPairs`, 2026-12-03);
+* `wikidata_source_differents` (Rob, 2026-12-03): different records of
+  the same authority, through Wikidata. Two items Wikidata says are
+  different (P1889, or both on one disambiguation page), each with an
+  identifier in one authority (P1667 for TGN), make the two identifiers a
+  different-from pair: they stay apart at reconcile and identify even when
+  neither record reaches Wikidata, so a reconciliation mistake is caught
+  where it is made. `artifacts/wikidata.SourceDifferents`: `properties`
+  {file: property}, one `query` with `{property}` in it, asked per file;
+  each value made a URI as the wikidata mapper makes its equivalents
+  (`sources/wikidata/base.property_uri`: LC's P244 names or subjects by
+  its first letter, BnF's `cb`, Who's On First's path), the store making
+  them canonical. One file per property a configured source lists in
+  `wikidata_property`: 14, 194,757 pairs in 29 s (VIAF 51,628, GeoNames
+  51,965, DNB 25,759, LC 23,998). The first build of the store found 12
+  LCNAF pairs `matches-llm.csv` says are the same and Wikidata says are
+  different (different-from wins).
+
+  The properties are the wikidata source's lists, `PREF_MAP` (a property's
+  values indexed as `<prefix>:<value>`) and its inverse
+  `NAMESPACE_PREFIXES` (a record's equivalent URI looked up by the same
+  key), now module constants in `sources/wikidata/base.py` with
+  `EQUIVALENT_URIS` / `property_uri` (the mapper's equivalent URIs).
+  `lux config check` warns where a source's `wikidata_property` and the
+  lists disagree (`config_store.wikidata_problems`, when the source sets
+  the key or a wikidata source is configured). Made to agree: P268 (bnf),
+  P950 (bne) and P1584 (pleiades) added to the lists (the mapper now
+  gives bne and pleiades equivalents), and `http://viaf.org/viaf/`, VIAF's
+  canonical form, added to `NAMESPACE_PREFIXES`, which had only `https`:
+  no record was reconciled to Wikidata through VIAF. These take effect
+  when wikidata is loaded again and its index rebuilt.
 * the Getty different-from CSVs: origin unknown; a generator if they
   turn out to come from Getty's data;
 * `yul-wiki-recon.csv`;
