@@ -89,6 +89,24 @@ def test_slices_split_both_files(dumps):
     assert seen == {"1", "2", "shared", "s1", "s2"}
 
 
+def test_ndjson_lines_with_no_id_are_skipped_and_counted(tmp_path, caplog):
+    """The 2026-11 dump: one record a line (lines.gz/json), and lines with
+    no @id, empty stubs and sameAs-only, which have nothing to map."""
+    described = {"valid": "2026-11-13T07:00:09Z", "@id": "https://hub.culturegraph.org/entityfacts/19-X"}
+    stub = {"@context": "context/v1/entityfacts.jsonld", "@type": "organisation", "describedBy": described}
+    links = {**stub, "sameAs": [{"@id": "http://viaf.org/viaf/140115592"}]}
+    d = tmp_path / "dnb"
+    d.mkdir()
+    with gzip.open(d / "authorities-gnd_entityfacts.ndjson.gz", "wt") as fh:
+        for rec in (entity("1"), stub, entity("2"), links, stub):
+            fh.write(json.dumps(rec) + "\n")
+    ldr = make(tmp_path, [{"path": "authorities-gnd_entityfacts.ndjson.gz", "type": "lines.gz/json"}])
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        assert ldr.process() == 2
+    assert set(ldr.out_cache) == {"1", "2"}
+    assert "skipped 3 entityfacts line(s) with no @id (2 empty, 1 with only sameAs)" in caplog.text
+
+
 def test_extract_identifier_handles_both_shapes():
     ldr = DnbLoader({"name": "dnb", "datacache": {}})
     assert ldr.extract_identifier(entity("7")) == "7"
