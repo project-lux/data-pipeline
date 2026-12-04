@@ -9,6 +9,15 @@ from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from lux_pipeline.rules.periods import drop_unresolved
 
+
+def is_temporal(component):
+    """Whether a heading's component is a period: ``madsrdf:Temporal``
+    among its types (an ``@type`` string or list)."""
+    typ = component.get("@type", [])
+    if isinstance(typ, str):
+        typ = [typ]
+    return "madsrdf:Temporal" in (typ or [])
+
 logger = logging.getLogger("lux_pipeline")
 
 
@@ -448,7 +457,17 @@ class LcshMapper(LcMapper):
                             if type(c) is dict and "@id" in c:
                                 uri = c["@id"]
                                 if uri[0] == "_":
-                                    # blank node: a period, by its label
+                                    # blank node: only a madsrdf:Temporal one
+                                    # is a period. LC writes topic, place,
+                                    # genre and name subdivisions as blank
+                                    # nodes too; with no URI there is nothing
+                                    # to refer to, so they are left out and
+                                    # the heading keeps its other components
+                                    # (until 2026-12 each became a Period
+                                    # placeholder no table knew, which
+                                    # dropped every component of the heading)
+                                    if not is_temporal(c):
+                                        continue
                                     lbl = c.get("madsrdf:authoritativeLabel", {"@value": ""})
                                     if type(lbl) is list:
                                         lbl = lbl[0]
@@ -475,7 +494,8 @@ class LcshMapper(LcMapper):
                                     cre.influenced_by = ref
                             else:
                                 logger.debug(f"Unknown form of component: {c}")
-                        top.created_by = cre
+                        if getattr(cre, "influenced_by", None):
+                            top.created_by = cre
 
         js = model.factory.toJSON(top)
         return {"identifier": record["identifier"], "data": js, "source": self.name}

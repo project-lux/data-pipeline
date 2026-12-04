@@ -1,5 +1,6 @@
 """An LCSH heading's period components (blank nodes such as "1789-1799")
-get the library's period records by label: the `PeriodComponents` rule
+(``madsrdf:Temporal``; other blank nodes are left out) get the library's
+period records by label: the `PeriodComponents` rule
 (lux_pipeline/rules/periods.py) and its table ``periods_by_name``, copied
 in from ``periods_by_name.json`` (`artifacts.copied.TableFile`). A heading
 keeps its components only when every one resolves, with the rule or
@@ -47,9 +48,13 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(rule_utils, "_stores", {})
 
 
-def heading(*labels, subject=None):
+def heading(*labels, subject=None, blanks=()):
+    """A heading with period components `labels`, a component with a URI
+    (`subject`) and other blank components `blanks`: (madsrdf type, label)."""
     comps = [{"@id": f"_:b{n}", "@type": ["madsrdf:Temporal"],
               "madsrdf:authoritativeLabel": {"@value": lbl}} for n, lbl in enumerate(labels)]
+    comps += [{"@id": f"_:o{n}", "@type": ["madsrdf:Authority", typ],
+               "madsrdf:authoritativeLabel": {"@value": lbl}} for n, (typ, lbl) in enumerate(blanks)]
     if subject:
         comps.insert(0, {"@id": SH + subject, "@type": "madsrdf:Geographic"})
     return {"identifier": "sh0000001", "data": {"@graph": [{
@@ -92,6 +97,27 @@ def test_every_period_or_no_components(tmp_path):
     data = mapped(src, heading("1789-1799", subject="sh85051369"))
     assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369", NODE]
     assert "created_by" not in mapped(src, heading("1789-1799", "1800-1899", subject="sh85051369"))
+
+
+def test_only_temporal_blank_nodes_are_periods(tmp_path):
+    """LC writes topic, place, genre and name subdivisions as blank nodes
+    too. They are not periods: left out, so the heading keeps its other
+    components (each was a Period placeholder no table knew, which dropped
+    every component of the heading)."""
+    src = lcsh(tmp_path, {"1789-1799": f"yul:{UUID}"})
+    blanks = [("madsrdf:Topic", "Group instruction"), ("madsrdf:Geographic", "Stockholm"),
+              ("madsrdf:GenreForm", "Patterns"), ("madsrdf:PersonalName", "Elijah (Biblical prophet)")]
+    data = mapped(src, heading("1789-1799", subject="sh85051369", blanks=blanks))
+    assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369", NODE]
+    # a type given as a string, not a list
+    rec = heading(subject="sh85051369", blanks=[("madsrdf:Topic", "Records")])
+    rec["data"]["@graph"][0]["madsrdf:componentList"]["@list"][1]["@type"] = "madsrdf:Topic"
+    [ref] = mapped(src, rec)["created_by"]["influenced_by"]
+    assert ref["id"] == SH + "sh85051369"
+    # nothing left: no empty created_by
+    assert "created_by" not in mapped(src, heading(blanks=[("madsrdf:Topic", "Thermodynamics")]))
+    # an unknown period still drops them all
+    assert "created_by" not in mapped(src, heading("1800-1899", subject="sh85051369", blanks=blanks))
 
 
 def test_without_the_rule_no_placeholder_leaves_the_mapper(tmp_path):

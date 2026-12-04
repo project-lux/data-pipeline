@@ -782,7 +782,8 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   (`periods_by_name.json`) and `ils_ycba_links` (`ils-objs.csv`,
   `ils-exhs.csv`) are two, members of `rule_tables` after the sheet.
 * **`PeriodComponents`** (`lux_pipeline/rules/periods.py`): the LCSH
-  mapper maps a heading's blank-node components as placeholders,
+  mapper maps a heading's blank-node period components
+  (`madsrdf:Temporal`) as placeholders,
   `{"type": "Period", "_label": ...}` with no `id`, in
   `created_by.influenced_by`; the rule gives each its `id` from table
   `periods_by_name` (key the label stripped and lower-cased, value
@@ -796,6 +797,13 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   the mapper looking up the components after it. In the file two keys
   padded with no-break spaces (`1945-`, `1991-`) are the same key
   stripped, with another period: the later row is kept, a warning.
+  LC writes topic, place, genre and name subdivisions as blank nodes
+  too; since 2026-12-04 the mapper leaves those out (no URI to refer
+  to) and the heading keeps its other components. Before, each became a
+  Period placeholder no table knew, so every heading with one lost all
+  its components: in a 40,000-record sample, 2,551 of the 2,912
+  headings with a blank component, against 386 blank components that
+  were periods.
 * **`IdentifierLookup`** (`lux_pipeline/rules/identifiers.py`): the
   record's first identifier starting with `prefix`, its last
   `:`-separated part the key; a reference of class `referenceType` to

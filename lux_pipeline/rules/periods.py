@@ -2,7 +2,9 @@
 
 `PeriodComponents`: an LCSH heading such as ``France--History--1789-1799``
 lists its components; those with an LC URI the LCSH mapper maps as
-references, and a period, a blank node with only a label, as a placeholder:
+references, and a period, a blank node (``madsrdf:Temporal``) with only a
+label, as a placeholder (other blank nodes, topic, place, genre and name
+subdivisions, it leaves out: nothing to refer to):
 ``{"type": "Period", "_label": "1789-1799"}`` with no ``id`` in the
 heading's ``created_by.influenced_by``. The rule's table, ``periods_by_name``
 (a period's label, lower-cased -> the period's URI), gives each placeholder
