@@ -2,16 +2,19 @@
 
 `PeriodComponents`: an LCSH heading such as ``France--History--1789-1799``
 lists its components; those with an LC URI the LCSH mapper maps as
-references, and a period, a blank node with only a label, as a placeholder:
+references, and a period, a blank node (``madsrdf:Temporal``) with only a
+label, as a placeholder (other blank nodes, topic, place, genre and name
+subdivisions, it leaves out: nothing to refer to):
 ``{"type": "Period", "_label": "1789-1799"}`` with no ``id`` in the
 heading's ``created_by.influenced_by``. The rule's table, ``periods_by_name``
 (a period's label, lower-cased -> the period's URI), gives each placeholder
-its ``id``. A heading keeps its components only when every one has an
-``id``: one the table does not know drops the heading's ``created_by``
-(the LCSH mapper's all-or-nothing, now the rule's). Without the rule, or
-without its table, no placeholder is filled, and the LCSH mapper drops
-``created_by`` itself after `post_mapping` (`drop_unresolved`), so a
-placeholder never leaves the mapper.
+its ``id``. A placeholder the table does not know is left out on its
+own, and the heading keeps its other components; ``created_by`` goes
+only when nothing is left in it (until 2026-12 one unknown period dropped
+them all: the LCSH mapper's all-or-nothing). Without the rule, or without
+its table, no placeholder is filled, and the LCSH mapper removes them
+after `post_mapping` (`drop_unresolved`), so a placeholder never leaves
+the mapper.
 
 The table is hand-made (``periods_by_name.json``), its values
 ``yul:<uuid>``, the library's node, or a URI.
@@ -39,19 +42,23 @@ def placeholders(data):
 
 
 def drop_unresolved(data):
-    """Drop the record's ``created_by`` when a component period has no
-    ``id``: the heading keeps its components only when every one resolves.
-    Returns how many were unresolved (0: nothing changed)."""
-    left = len(placeholders(data))
-    if left:
+    """Remove the record's component periods with no ``id``, each on its
+    own, and ``created_by`` when nothing is left in it. Returns how many
+    were removed (0: nothing changed)."""
+    left = placeholders(data)
+    if not left:
+        return 0
+    cre = data["created_by"]
+    cre["influenced_by"] = [r for r in cre["influenced_by"] if not any(r is p for p in left)]
+    if not cre["influenced_by"]:
         del data["created_by"]
-    return left
+    return len(left)
 
 
 class PeriodComponents(Rule):
     """A heading's component periods get their ``id`` from the table, by
-    label; any it does not know drops the heading's components (module
-    docstring). Its one mode is ``replace``."""
+    label; one it does not know is left out (module docstring). Its one
+    mode is ``replace``."""
 
     value_kind = "uri"
     modes = ("replace",)
@@ -67,9 +74,11 @@ class PeriodComponents(Rule):
             if uri:
                 ref["id"] = uri
                 filled += 1
-        if drop_unresolved(data):
-            return f"created_by dropped: {len(refs) - filled} of {len(refs)} periods unknown"
-        return f"{filled} periods" if filled else None
+        unknown = drop_unresolved(data)
+        said = [f"{filled} periods"] if filled else []
+        if unknown:
+            said.append(f"{unknown} unknown left out")
+        return ", ".join(said) or None
 
     @classmethod
     def table_row(cls, key, value, configs):

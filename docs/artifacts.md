@@ -725,7 +725,7 @@ The first rules:
 | Rule | What | Table |
 |---|---|---|
 | `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: hand-made; to be generated with an AI model (to look into), then its own artifact |
-| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper keeps a heading's components only when every one resolves; that all-or-nothing rule moves into the rule | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
+| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper kept a heading's components only when every one resolved; that all-or-nothing rule moved into the rule, and since 2026-12-04 an unknown period is left out on its own | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
 | `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
 
@@ -782,20 +782,29 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   (`periods_by_name.json`) and `ils_ycba_links` (`ils-objs.csv`,
   `ils-exhs.csv`) are two, members of `rule_tables` after the sheet.
 * **`PeriodComponents`** (`lux_pipeline/rules/periods.py`): the LCSH
-  mapper maps a heading's blank-node components as placeholders,
+  mapper maps a heading's blank-node period components
+  (`madsrdf:Temporal`) as placeholders,
   `{"type": "Period", "_label": ...}` with no `id`, in
   `created_by.influenced_by`; the rule gives each its `id` from table
   `periods_by_name` (key the label stripped and lower-cased, value
   `yul:<uuid>`, the library's node, or a URI, made canonical when
-  compiled), and drops `created_by` when any is left: the mapper's
-  all-or-nothing. Without the rule or its table, `LcshMapper.post_mapping`
-  drops it after the rules (`drop_unresolved`), so a placeholder never
-  leaves the mapper and a heading keeps its components only as it did
-  before. The mapper no longer reads `periods_by_name.json` (nor opens
+  compiled), and leaves out each it does not know, on its own; the
+  heading keeps its other components, and `created_by` goes only when
+  nothing is left (since 2026-12-04; before, one unknown period dropped
+  them all: the mapper's all-or-nothing). Without the rule or its table,
+  `LcshMapper.post_mapping` removes the placeholders after the rules
+  (`drop_unresolved`), so a placeholder never leaves the mapper. The mapper no longer reads `periods_by_name.json` (nor opens
   it in `__init__`). Unlike before, an unknown period no longer stops
   the mapper looking up the components after it. In the file two keys
   padded with no-break spaces (`1945-`, `1991-`) are the same key
   stripped, with another period: the later row is kept, a warning.
+  LC writes topic, place, genre and name subdivisions as blank nodes
+  too; since 2026-12-04 the mapper leaves those out (no URI to refer
+  to) and the heading keeps its other components. Before, each became a
+  Period placeholder no table knew, so every heading with one lost all
+  its components: in a 40,000-record sample, 2,551 of the 2,912
+  headings with a blank component, against 386 blank components that
+  were periods.
 * **`IdentifierLookup`** (`lux_pipeline/rules/identifiers.py`): the
   record's first identifier starting with `prefix`, its last
   `:`-separated part the key; a reference of class `referenceType` to
