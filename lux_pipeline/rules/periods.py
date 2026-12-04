@@ -13,8 +13,10 @@ without its table, no placeholder is filled, and the LCSH mapper drops
 ``created_by`` itself after `post_mapping` (`drop_unresolved`), so a
 placeholder never leaves the mapper.
 
-The table is hand-made (``periods_by_name.json``), its values
-``yul:<uuid>``, the library's node, or a URI.
+The table is the ``periods_by_name`` artifact, generated from the
+library's and LCSH's datacaches (`lux_pipeline.artifacts.periods`); its
+values are URIs (``yul:<uuid>``, the library's node, in the hand-made
+file it replaced, is still read).
 """
 
 from .base import Rule
