@@ -383,16 +383,16 @@ class LcshMapper(LcMapper):
         self.lcnaf_mapper = None
 
     def post_mapping(self, record, xformtype=None):
-        """After the rules: a heading whose component periods the
-        ``PeriodComponents`` rule did not all resolve (no rule configured,
-        no table, a label it does not know) keeps no components, so no
-        placeholder leaves the mapper (`rules.periods.drop_unresolved`)."""
+        """After the rules: a component period the ``PeriodComponents``
+        rule did not resolve (no rule configured, no table, a label it does
+        not know) is left out, so no placeholder leaves the mapper; the
+        heading keeps its other components (`rules.periods.drop_unresolved`)."""
         record = LcMapper.post_mapping(self, record, xformtype)
         if record and isinstance(record.get("data"), dict):
             left = drop_unresolved(record["data"])
             if left and self.debug:
-                logger.debug(f"{self.name}: {record['data'].get('id')}: created_by dropped: "
-                             f"{left} component periods unresolved")
+                logger.debug(f"{self.name}: {record['data'].get('id')}: "
+                             f"{left} component periods unresolved, left out")
         return record
 
     def transform(self, record, rectype=None, reference=False):
@@ -475,7 +475,7 @@ class LcshMapper(LcMapper):
                                         lbl = lbl["@value"]
                                     # a placeholder: the PeriodComponents rule
                                     # gives it its id by label in post_mapping,
-                                    # or the heading keeps no components
+                                    # or it is left out
                                     # (lux_pipeline.rules.periods)
                                     cre.influenced_by = model.Period(label=lbl)
                                 else:

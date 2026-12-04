@@ -2,9 +2,11 @@
 (``madsrdf:Temporal``; other blank nodes are left out) get the library's
 period records by label: the `PeriodComponents` rule
 (lux_pipeline/rules/periods.py) and its table ``periods_by_name``, copied
-in from ``periods_by_name.json`` (`artifacts.copied.TableFile`). A heading
-keeps its components only when every one resolves, with the rule or
-without it. On the W00 installation; no database, no network.
+in from ``periods_by_name.json`` (`artifacts.copied.TableFile`). A period
+the table does not know is left out on its own, with the rule or without
+it, and the heading keeps its other components (until 2026-12 one unknown
+period dropped them all). On the W00 installation; no database, no
+network.
 
 From 2025-07-15 to 2026-12 the ``yul:`` prefix in that file was expanded to
 ``https://linkedhttps://linked-art.library.yale.edu/node/<uuid>``, so the
@@ -92,11 +94,16 @@ def test_a_period_component_names_the_library_record(tmp_path):
     assert ref["id"] == AAT
 
 
-def test_every_period_or_no_components(tmp_path):
+def test_an_unknown_period_is_left_out_on_its_own(tmp_path):
     src = lcsh(tmp_path, {"1789-1799": f"yul:{UUID}"})
     data = mapped(src, heading("1789-1799", subject="sh85051369"))
     assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369", NODE]
-    assert "created_by" not in mapped(src, heading("1789-1799", "1800-1899", subject="sh85051369"))
+    data = mapped(src, heading("1789-1799", "1800-1899", subject="sh85051369"))
+    assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369", NODE]
+    data = mapped(src, heading("1800-1899", subject="sh85051369"))
+    assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369"]
+    # nothing left: no created_by
+    assert "created_by" not in mapped(src, heading("1800-1899"))
 
 
 def test_only_temporal_blank_nodes_are_periods(tmp_path):
@@ -116,13 +123,16 @@ def test_only_temporal_blank_nodes_are_periods(tmp_path):
     assert ref["id"] == SH + "sh85051369"
     # nothing left: no empty created_by
     assert "created_by" not in mapped(src, heading(blanks=[("madsrdf:Topic", "Thermodynamics")]))
-    # an unknown period still drops them all
-    assert "created_by" not in mapped(src, heading("1800-1899", subject="sh85051369", blanks=blanks))
+    # an unknown period is left out too
+    data = mapped(src, heading("1800-1899", subject="sh85051369", blanks=blanks))
+    assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh85051369"]
 
 
 def test_without_the_rule_no_placeholder_leaves_the_mapper(tmp_path):
     src = lcsh(tmp_path, {"1789-1799": f"yul:{UUID}"}, records=())
     assert "created_by" not in mapped(src, heading("1789-1799"))
+    [ref] = mapped(src, heading("1789-1799", subject="sh85051369"))["created_by"]["influenced_by"]
+    assert ref["id"] == SH + "sh85051369"
     # and the old file is read by nothing
     assert not hasattr(src["mapper"], "period_names")
     pkg = Path(__file__).parent.parent / "lux_pipeline" / "sources"
@@ -137,9 +147,15 @@ def test_the_rule_fills_and_drops():
     assert rule.apply(data, {"1789-1799": NODE}) == "1 periods"
     assert data["created_by"]["influenced_by"][1]["id"] == NODE and not placeholders(data)
     data["created_by"]["influenced_by"].append({"type": "Period", "_label": "Later"})
-    assert rule.apply(data, {"1789-1799": NODE}) == "created_by dropped: 1 of 1 periods unknown"
-    assert "created_by" not in data
+    assert rule.apply(data, {"1789-1799": NODE}) == "1 unknown left out"
+    assert [r["id"] for r in data["created_by"]["influenced_by"]] == [SH + "sh1", NODE]
     assert drop_unresolved(data) == 0
+    data = {"created_by": {"type": "Creation", "influenced_by": [
+        {"type": "Period", "_label": "1789-1799"}, {"type": "Period", "_label": "Later"}]}}
+    assert rule.apply(data, {"1789-1799": NODE}) == "1 periods, 1 unknown left out"
+    data["created_by"]["influenced_by"] = [{"type": "Period", "_label": "Later"}]
+    assert rule.apply(data, {}) == "1 unknown left out"
+    assert "created_by" not in data
 
 
 def test_table_rows_expand_yul_and_lower_case_the_label():
