@@ -484,7 +484,7 @@ machinery from member artifacts:
 |---|---|---|---|
 | **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
 | **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks, `yul_headings.lmdb`; coming: `part_of` / `broader` links to remove, person names parsed into components |
-| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; coming: `periods_by_name.json`, `ils-exhs.csv` / `ils-objs.csv` |
+| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `periods_by_name`, generated from the library's and LCSH's datacaches; coming: `ils-exhs.csv` / `ils-objs.csv` |
 | **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
 
 ### When: at mapping
@@ -778,9 +778,45 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   `artifacts/copied.py` `TableFile` member: `files` copied from
   `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
   object, `{key: value}`, a `.csv` a key in the first cell and the
-  other cells with text its value, a list. `periods_by_name`
-  (`periods_by_name.json`) and `ils_ycba_links` (`ils-objs.csv`,
-  `ils-exhs.csv`) are two, members of `rule_tables` after the sheet.
+  other cells with text its value, a list. `ils_ycba_links`
+  (`ils-objs.csv`, `ils-exhs.csv`) is one, a member of `rule_tables`
+  after the sheet. (`periods_by_name` was one until 2026-12-04: below.)
+* **Periods: `periods_by_name`, generated** (2026-12-04,
+  `lux_pipeline/artifacts/periods.py` `PeriodsByName`, record `sources`
+  `ils` and `lcsh`). The hand-made `periods_by_name.json` turned out to be
+  the library's Period records, each primary name lower-cased to its
+  `yul:` node, plus eight Wikidata ids added by hand. The generator makes
+  it from the datacaches instead. It reads the library's Period records
+  (`iter_records_type("Period")`, primary name else `_label`), LCSH's
+  period labels (the `madsrdf:Temporal` blank nodes of its headings'
+  component lists, `artifacts.periods.lcsh_periods`) and LCSH's own
+  period records (34 whose type is `madsrdf:Temporal`, "10th century",
+  "Edo period, 1600-1868"). Each name is read into the span it says
+  (`lux_pipeline/process/utils/period_spans.py`: `1800-1900` =
+  `1800 to 1900` = `19th century` = `XIXe siècle` = `18--`; a range
+  between round hundreds or tens is the centuries or decades; BC/AD,
+  open ends, `ca.` kept as a qualifier; a label before or after the
+  dates), else kept as written, cleaned (`name_key`). It writes two files:
+  * the table (`periods_by_name.json`, `{LCSH label: URI}`): only labels
+    LCSH uses, each the first (lowest) URI of the library records with
+    its key, else LCSH's own period record. A library record named
+    "New York" typed Period can never be a key. On LC's full dump and
+    the library's 12,142 Period records: 3,566 labels, 97.9% of the
+    9,784 period components found (the hand-made table: 92.9%); the
+    rest are pattern headings (`[period subdivision]`, `Revolution,
+    1775-1783, [War of 1812, etc.]`) and events no library record has
+    (`Siege, 1880-1881`);
+  * pairs (`sameAs/periods.csv`, `from,to,key`): the records with one key
+    are `equivs`, the first library record with each other one and with
+    LCSH's period record, so they reconcile together. 1,151 on the same
+    data: 677 bare dates, 413 a label with dates, 34 with LCSH's
+    records, 27 the same undated name. A label with dates is a fragment of
+    a heading, so `Siege, 1501` from two towns' headings is one key:
+    those pairs join what may be two sieges.
+
+  A member of both `rule_tables` (`table_rows`) and `pairs` (`pairs`).
+  `optional_keys`: `library` (`ils`), `subjects` (`lcsh`), `table`
+  (`periods_by_name`).
 * **`PeriodComponents`** (`lux_pipeline/rules/periods.py`): the LCSH
   mapper maps a heading's blank-node period components
   (`madsrdf:Temporal`) as placeholders,
@@ -915,6 +951,9 @@ Members:
   targets with no source (IdRef, dbpedia, MusicBrainz, ...). On the
   May 2026 dump: 2,081,980 same-as pairs, 52 left out as bad (BnF's
   typos: `sunjects`, `id.loc.govv`, ...), a 0.7 GB store.
+* `periods_by_name` (2026-12-04): the library's Period records whose names
+  say one span, and LCSH's period record with it, as same-as pairs
+  ("Record rules", "Periods").
 
 Bad equivalent links, when they come, are different-from pairs, not
 edits. A different-from pair removes the equivalent at mapping
@@ -1400,7 +1439,7 @@ names the family each belongs to ("Applied changes").
 | `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03); the file is no longer read. To be generated with an AI model (to look into) |
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
-| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03): copied in as the `periods_by_name` artifact (`TableFile`); no mapper reads it. To be generated with an AI model (to look into) |
+| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03), copied in as the `periods_by_name` artifact (`TableFile`); since 2026-12-04 generated from the library's and LCSH's datacaches (`PeriodsByName`, "Record rules"), with equivalent pairs for periods of one span |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. A downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Its file is what `UriJudgments` reads, so an answer saved while Getty works is published with `lux artifact --from-file` when it does not |
