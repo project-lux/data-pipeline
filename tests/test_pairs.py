@@ -715,7 +715,7 @@ import gzip
 import http.server
 import threading
 
-from lux_pipeline.artifacts.pairs import NtPairs, nt_triples
+from lux_pipeline.artifacts.pairs import NtPairs, nt_triples, tar_triples
 
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 NT_LINES = [
@@ -809,3 +809,74 @@ def test_a_download_with_a_download_generator_is_no_warning(tmp_path):
              "relation": "sameAs"}
     assert any("both a generatorClass and something to download" in p
                for p in config_store.artifact_problems("dnb_mappings", other, cfgs))
+
+
+# --- pairs in a downloaded tar of N-Triples (BnF's external references) ----------------------
+
+import io
+import tarfile
+
+
+def tar_record(base, **extra):
+    f = "bnf/externalrefs_nt.tar.gz"
+    return {"name": "bnf_links", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.pairs.NtPairs", "files": [f],
+            "input_files": {"records": [{"url": f"{base}/refs.tar.gz", "path": f}]},
+            "relations": {SKOS + "closeMatch": "sameAs", SKOS + "exactMatch": "sameAs"},
+            "include": ["dump_a.nt", "dump_c*.nt", "dump_gone.nt"],
+            "rewrites": {r"^http://vocab\.getty\.edu/ulanx/([0-9]+)$": r"http://vocab.getty.edu/ulan/\1"},
+            **extra}
+
+
+def write_tar(path, members):
+    with tarfile.open(path, "w:gz") as tf:
+        for name, lines in members.items():
+            data = ("\n".join(lines) + "\n").encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+
+def test_nt_pairs_reads_the_included_members_of_a_tar(tmp_path, served, caplog):
+    root, base = served
+    write_tar(root / "refs.tar.gz", {
+        "dump_a.nt": [f"<{AAT}1> <{SKOS}closeMatch> <{ULAN}500000001> .",
+                      # mended by the rewrite before it is made canonical
+                      f"<{AAT}2> <{SKOS}exactMatch> <http://vocab.getty.edu/ulanx/500000002> ."],
+        "dump_b.nt": [f"<{AAT}3> <{SKOS}exactMatch> <{ULAN}500000003> ."],
+        "sub/dump_c1.nt": [f"<{AAT}4> <{SKOS}exactMatch> <{ULAN}500000004> ."],
+    })
+    rec = tar_record(base)
+    caplog.set_level(logging.WARNING, logger="lux_pipeline")
+    cfgs = made(tmp_path, rec)
+    assert config_store.artifact_problems("bnf_links", rec, cfgs) == []
+    s = read(cfgs)
+    # dump_b is not included
+    assert s.partners("equivs", [AAT + "1", AAT + "2", AAT + "3", AAT + "4"]) == {
+        AAT + "1": [ULAN + "500000001"], AAT + "2": [ULAN + "500000002"],
+        AAT + "4": [ULAN + "500000004"]}
+    assert s.origins("equivs", AAT + "2", ULAN + "500000002") == [
+        {"artifact": "bnf_links", "member": "dump_a.nt", "line": 2}]
+    assert s.origins("equivs", AAT + "4", ULAN + "500000004") == [
+        {"artifact": "bnf_links", "member": "dump_c1.nt", "line": 1}]
+    assert "no member matches 'dump_gone.nt' (renamed?)" in caplog.text
+    assert not cfgs.artifacts_cache.entry("pairs").get("left_out")
+
+
+def test_a_tar_without_include_reads_every_nt_member(tmp_path):
+    path = tmp_path / "refs.tar"
+    write_tar(path, {"x.nt": [f"<{AAT}1> <{SKOS}closeMatch> <{ULAN}500000001> ."],
+                     "readme.txt": [f"<{AAT}9> <{SKOS}closeMatch> <{ULAN}500000009> ."]})
+    assert [t[0] for t in tar_triples(path)] == ["x.nt"]
+
+
+@pytest.mark.parametrize("extra,problem", [
+    ({"include": "dump_a.nt"}, "include should be a list of file name globs"),
+    ({"include": []}, "include should be a list"),
+    ({"rewrites": ["a"]}, "rewrites should be {regular expression: replacement}"),
+    ({"rewrites": {"(": "x"}}, "rewrites: '(' -> 'x'"),
+    ({"rewrites": {"a": r"\2"}}, "rewrites: 'a' -> '\\\\2'"),
+])
+def test_nt_pairs_include_and_rewrites_problems(extra, problem):
+    got = NtPairs.record_problems({"relations": {SKOS + "closeMatch": "sameAs"}, **extra})
+    assert any(problem in p for p in got), got
