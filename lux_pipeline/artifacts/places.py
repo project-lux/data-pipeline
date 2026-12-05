@@ -24,12 +24,19 @@ rules' own reading, so a key is what they look up), and resolves each piece:
 * any other piece is looked up, as written or as the ``aliases`` list
   (``text,heading,note``; default ``artifacts/data/place_aliases.csv``: LC's
   qualifier abbreviations, ``Calif.`` -> ``California``, and names whose LC
-  heading has a qualifier, ``Quebec`` -> ``Québec (Province)``) gives its LC
-  heading, in the ``authority`` source's (``lcnaf``) label index, the one
-  its reconciler uses (``reconcile_label``: an authoritative label,
-  lower-cased -> ``[identifier, class]``). A Place heading is the parent:
-  the one TGN place its record links to (``-place`` dropped), else, linking
-  to none or to several, the LCNAF record itself.
+  heading has a qualifier, ``Quebec`` -> ``Québec (Province)``, ``Kent`` ->
+  ``Kent (England)``) gives its LC heading, in the label indexes of the
+  ``authorities`` sources (``lcnaf``, then ``lcsh`` for continents, regions
+  and physical features: ``Africa``, ``West Bank``), the ones their
+  reconcilers use (``reconcile_label``: an authoritative label, lower-cased
+  -> ``[identifier, class]``). A Place heading is found exactly, in any
+  authority, else as the one Place heading that starts with it and a
+  qualifier (``Hesse`` -> ``Hesse (Germany)``; several, ``Kent (England)``
+  and ``Kent (Ohio)``, find none: the aliases say which). The parent is the
+  one TGN place the heading's record links to (``-place`` dropped), else
+  the one TGN place (P1667) of the Wikidata items it links to, read from the
+  ``wikidata`` source's datacache when the record's sources list it, else
+  the LC record itself.
 
 Only the entries the rules would use are written: for each parenthetical,
 the parent `rules.places.parent_of` picks from the pieces found, and every
@@ -51,6 +58,11 @@ from lux_pipeline.config import index_path
 from lux_pipeline.rules.places import candidates, parent_of, parenthetical, primary_name
 
 from .base import ArtifactError, ArtifactGenerator
+
+WIKIDATA = "http://www.wikidata.org/entity/"
+# how many headings starting with a piece and a qualifier are read before
+# giving up: more than one already finds none
+PREFIX_LIMIT = 50
 from .copied import PACKAGE, package_path
 
 logger = logging.getLogger("lux_pipeline")
@@ -118,18 +130,19 @@ class PlaceParentheticals(ArtifactGenerator):
     "place_parentheticals/types.json", "place_parentheticals/unresolved.tsv"],
     "sources": ["ils", "lcnaf"]}``: the parents table, the types table and
     the report (module docstring), from the `library` source's datacache
-    and the `authority` source's label index and datacache; `parents_table`
-    and `types_table` name the rule tables, `types` and `aliases` the
-    curated lists."""
+    and the `authorities` sources' label indexes and datacaches (and the
+    `wikidata` source's datacache, when listed); `parents_table` and
+    `types_table` name the rule tables, `types` and `aliases` the curated
+    lists."""
 
     # note: a remark for people reading the record, read by nothing
-    optional_keys = {"library": "ils", "authority": "lcnaf",
+    optional_keys = {"library": "ils", "authorities": ["lcnaf", "lcsh"], "wikidata": "wikidata",
                      "parents_table": "parenthetical_places",
                      "types_table": "parenthetical_place_types",
                      "types": f"{PACKAGE}lux_pipeline.artifacts/data/place_types.csv",
                      "aliases": f"{PACKAGE}lux_pipeline.artifacts/data/place_aliases.csv",
                      "note": None}
-    needs_sources = ("ils", "lcnaf")
+    needs_sources = ("ils", "lcnaf", "lcsh", "wikidata")
 
     @staticmethod
     def roles(files):
@@ -165,6 +178,15 @@ class PlaceParentheticals(ArtifactGenerator):
             raise ArtifactError(f"{self.name}: source {source} is not in the record's sources")
         return source, self.configs.artifacts_cache.datacache(source)
 
+    def _authorities(self):
+        names = self.option("authorities")
+        names = [names] if isinstance(names, str) else list(names or [])
+        mine = [a for a in names if a in self.sources]
+        if not mine:
+            raise ArtifactError(f"{self.name}: none of the authorities {names} is in the "
+                                f"record's sources")
+        return mine
+
     # --- reading ---------------------------------------------------------------------------
 
     def read_library(self):
@@ -198,43 +220,95 @@ class PlaceParentheticals(ArtifactGenerator):
         return TabLmdb.open(path, "r", readahead=False)
 
     def resolver(self):
-        """``resolve(piece) -> (URI, None) | (None, why)``, a parent for a
-        piece, cached; and a close function."""
-        source, cache = self._source("authority")
-        namespace = self.sources[source].get("namespace", "")
-        index = self.open_labels(source)
+        """``resolve(piece) -> (URI, how) | (None, why)``, a parent for a
+        piece, cached (`how`: ``tgn``, ``wikidata`` or ``lc``, where the URI
+        came from); ``counts`` of how; and a close function."""
+        authorities = self._authorities()
+        caches = {a: self.configs.artifacts_cache.datacache(a) for a in authorities}
+        spaces = {a: self.sources[a].get("namespace", "") for a in authorities}
+        indexes = {}
+        wd = self.option("wikidata")
+        wd_cache = self.configs.artifacts_cache.datacache(wd) if wd in self.sources else None
         aliases = read_list(self.option("aliases"), ("text", "heading"))
-        done = {}
+        done, counts = {}, collections.Counter()
+
+        def close():
+            for index in indexes.values():
+                try:
+                    index.close()
+                except Exception as e:
+                    logger.debug(f"{self.name}: closing a label index: {type(e).__name__}: {e}")
+
+        try:
+            for a in authorities:
+                indexes[a] = self.open_labels(a)
+        except Exception:
+            close()
+            raise
+
+        def split(hit):
+            if isinstance(hit, list) and len(hit) > 1:
+                return hit[0], hit[1]
+            return hit, None
+
+        def find(heading):
+            """``((authority, identifier), None)`` or ``(None, why)``."""
+            notes = []
+            for a in authorities:
+                hit = indexes[a].get(heading.lower())
+                if hit is None:
+                    continue
+                ident, cls = split(hit)
+                if cls == "Place":
+                    return (a, ident), None
+                notes.append(f"the {a} heading {heading!r} is a {cls or 'record of no class'}")
+            for a in authorities:
+                places = [(key, split(v)[0]) for key, v in
+                          indexes[a].items_with_prefix(heading.lower() + " (", PREFIX_LIMIT)
+                          if split(v)[1] == "Place"]
+                if len(places) == 1:
+                    return (a, places[0][1]), None
+                if places:
+                    notes.append(f"several {a} headings {heading} (...): "
+                                 + ", ".join(k for k, _ in places[:5]))
+            return None, "; ".join(notes) or f"no {'/'.join(authorities)} heading {heading!r}"
+
+        def wikidata_tgns(links):
+            tgns = set()
+            for link in links:
+                if not link.startswith(WIKIDATA):
+                    continue
+                row = wd_cache.get(link[len(WIKIDATA):])
+                data = (row or {}).get("data") if isinstance(row, dict) else None
+                for v in (data or {}).get("P1667") or []:
+                    if isinstance(v, str) and v.strip().isdigit():
+                        tgns.add(f"{TGN}{v.strip()}")
+            return tgns
 
         def resolve(piece):
             if piece in done:
                 return done[piece]
             heading = (aliases.get(piece) or {}).get("heading") or piece
-            hit = index.get(heading.lower())
-            if hit is None:
-                out = None, f"no {source} heading {heading!r}"
+            where, why = find(heading)
+            if where is None:
+                done[piece] = None, why
+                return done[piece]
+            a, ident = where
+            row = caches[a].get(ident)
+            data = (row or {}).get("data") if isinstance(row, dict) else None
+            links = lc_links(data, f"{spaces[a]}{ident}") if isinstance(data, dict) else []
+            tgns, how = {t for t in map(tgn_place, links) if t}, "tgn"
+            if len(tgns) != 1 and wd_cache is not None:
+                tgns, how = wikidata_tgns(links), "wikidata"
+            if len(tgns) == 1:
+                uri = next(iter(tgns))
             else:
-                ident, cls = (hit[0], hit[1]) if isinstance(hit, list) and len(hit) > 1 else (hit, None)
-                if cls != "Place":
-                    out = None, f"the {source} heading {heading!r} is a {cls or 'record of no class'}"
-                else:
-                    row = cache.get(ident)
-                    data = (row or {}).get("data") if isinstance(row, dict) else None
-                    links = lc_links(data, f"{namespace}{ident}") if isinstance(data, dict) else []
-                    tgns = sorted({t for t in map(tgn_place, links) if t})
-                    uri = tgns[0] if len(tgns) == 1 else f"{namespace}{ident}"
-                    canon = self.configs.canonicalize(uri)
-                    out = (canon, None) if canon else (None, f"{uri} cannot be made canonical")
-            done[piece] = out
-            return out
+                uri, how = f"{spaces[a]}{ident}", "lc"
+            canon = self.configs.canonicalize(uri)
+            done[piece] = (canon, how) if canon else (None, f"{uri} cannot be made canonical")
+            return done[piece]
 
-        def close():
-            try:
-                index.close()
-            except Exception as e:
-                logger.debug(f"{self.name}: closing the label index: {type(e).__name__}: {e}")
-
-        return resolve, close
+        return resolve, counts, close
 
     # --- making it -------------------------------------------------------------------------
 
@@ -243,7 +317,7 @@ class PlaceParentheticals(ArtifactGenerator):
         types = {k: (v.get("uri") or "").strip() for k, v in
                  read_list(self.option("types"), ("text", "uri")).items()}
         uses = self.read_library()
-        resolve, close = self.resolver()
+        resolve, hows, close = self.resolver()
         parents, kinds, unresolved = {}, {}, []
         found = collections.Counter()
         try:
@@ -256,18 +330,20 @@ class PlaceParentheticals(ArtifactGenerator):
                 for piece in pieces:
                     if piece in types:
                         continue
-                    uri, problem = resolve(piece)
+                    uri, note = resolve(piece)
                     if uri:
-                        known[piece] = uri
+                        known[piece] = (uri, note)
                     else:
-                        why.append(f"{piece}: {problem}")
+                        why.append(f"{piece}: {note}")
                 parent = parent_of(par, known)
                 if parent is None:
                     if not all(p in types for p in pieces):
                         unresolved.append((par, n, "; ".join(why)))
                     found["types only" if any(types.get(p) for p in pieces) else "none"] += n
                     continue
-                parents[parent] = known[parent]
+                if parent not in parents:
+                    hows[known[parent][1]] += 1
+                parents[parent] = known[parent][0]
                 found["parent"] += n
         finally:
             close()
@@ -282,7 +358,9 @@ class PlaceParentheticals(ArtifactGenerator):
             out.writerows(unresolved)
 
         total = sum(uses.values()) or 1
-        logger.info(f"{self.name}: {len(parents):,} parents, {len(kinds):,} types; records with a "
+        logger.info(f"{self.name}: {len(parents):,} parents ({hows['tgn']:,} TGN linked from LC, "
+                    f"{hows['wikidata']:,} TGN by Wikidata, {hows['lc']:,} the LC record), "
+                    f"{len(kinds):,} types; records with a "
                     f"parenthetical: {found['parent']:,} ({found['parent'] / total:.1%}) given a "
                     f"parent, {found['types only']:,} only a type, {found['none']:,} nothing "
                     f"({len(unresolved):,} texts in {files['report']})")

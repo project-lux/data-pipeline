@@ -22,9 +22,11 @@ from lux_pipeline.rules.places import ParentheticalPlace, ParentheticalPlaceType
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
 from webui_fixtures import make_configs, make_installation
 
-SOURCES = ("ycba", "aat", "ils", "lcnaf")
+SOURCES = ("ycba", "aat", "ils", "lcsh", "lcnaf")
 NODE = "https://linked-art.library.yale.edu/node/"
 NAF = "http://id.loc.gov/authorities/names/"
+SH = "http://id.loc.gov/authorities/subjects/"
+WD = "http://www.wikidata.org/entity/"
 TGN = "http://vocab.getty.edu/tgn/"
 AAT = "http://vocab.getty.edu/aat/"
 PRIMARY = "http://vocab.getty.edu/aat/300404670"
@@ -38,7 +40,7 @@ def lib(n):
 
 GENERATOR = {"name": "place_parentheticals", "type": "artifact",
              "generatorClass": "lux_pipeline.artifacts.places.PlaceParentheticals",
-             "files": FILES, "sources": ["ils", "lcnaf"], "maxAgeDays": None}
+             "files": FILES, "sources": ["ils", "lcnaf", "lcsh", "wikidata"], "maxAgeDays": None}
 RULE_TABLES = {"name": "rule_tables", "type": "artifact",
                "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
                "files": ["rule_tables.lmdb"], "artifacts": ["place_parentheticals"]}
@@ -54,8 +56,8 @@ LIBRARY = [
     (1, "Place", "Lyon (France)"),
     (2, "Place", "Nice (France)."),                 # punctuation after: read too
     (3, "Place", "San Diego (Calif.)"),             # an LC abbreviation: California
-    (4, "Place", "Austin (Tex.)"),                  # LCNAF links two TGN places: LCNAF's own
-    (5, "Place", "Montréal (Quebec)"),              # LC's heading Québec (Province); no TGN
+    (4, "Place", "Austin (Tex.)"),                  # LCNAF links two TGN places: Wikidata's one
+    (5, "Place", "Montréal (Quebec)"),              # LC's heading Québec (Province); no TGN anywhere
     (6, "Place", "Kent (England : County)"),        # no England heading here; a type
     (7, "Place", "Bologna (Italy : Province)"),     # a parent and a type
     (8, "Place", "Atlantis (Extinct city)"),        # a type only
@@ -65,14 +67,17 @@ LIBRARY = [
     (12, "Place", "Paris (Smith)"),                 # an LCNAF heading, but a Person
     (13, "Type", "Lyon (France)"),                  # not a Place: not read
     (14, "Place", "Plain"),
+    (15, "Place", "Kassel (Hesse)"),                # the one heading Hesse (...): Hesse (Germany)
+    (16, "Place", "Elm (Springfield)"),             # several Springfield (...): none
+    (17, "Place", "Timbuktu (Africa)"),             # an LCSH heading
 ]
 
 
-def mads(ident, label, *links, full=False):
-    """An LCNAF datacache record linking to `links`."""
+def mads(ident, label, *links, full=False, ns=NAF):
+    """An LCNAF (or LCSH) datacache record linking to `links`."""
     rwo = "http://www.loc.gov/mads/rdf/v1#identifiesRWO" if full else "madsrdf:identifiesRWO"
     return {"@context": "http://id.loc.gov/authorities/names/context.json",
-            "@graph": [{"@id": NAF + ident, "@type": ["madsrdf:Authority", "madsrdf:Geographic"],
+            "@graph": [{"@id": ns + ident, "@type": ["madsrdf:Authority", "madsrdf:Geographic"],
                         "madsrdf:authoritativeLabel": label,
                         rwo: [{"@id": link} for link in links]}]}
 
@@ -80,14 +85,24 @@ def mads(ident, label, *links, full=False):
 LCNAF = {
     "n1": mads("n1", "France", TGN + "1000070-place", "http://www.wikidata.org/entity/Q142"),
     "n2": mads("n2", "California", TGN + "7007157"),
-    "n3": mads("n3", "Texas", TGN + "7007826", TGN + "2715892"),
-    "n4": mads("n4", "Québec (Province)", "http://www.wikidata.org/entity/Q176", full=True),
+    "n3": mads("n3", "Texas", TGN + "7007826", TGN + "2715892", WD + "Q1439"),
+    "n4": mads("n4", "Québec (Province)", WD + "Q176", full=True),
     "n5": mads("n5", "Italy", "https://vocab.getty.edu/tgn/1000080-place"),
     "n6": mads("n6", "Smith", ),
+    "n7": mads("n7", "Hesse (Germany)"),
+    "n8": mads("n8", "Springfield (Ill.)"),
+    "n9": mads("n9", "Springfield (Mass.)"),
 }
-# the label index, as LCIndexLoader writes it: label lower-cased -> [identifier, class]
+# the label indexes, as LCIndexLoader writes them: label lower-cased -> [identifier, class]
 LABELS = {"france": ["n1", "Place"], "california": ["n2", "Place"], "texas": ["n3", "Place"],
-          "québec (province)": ["n4", "Place"], "italy": ["n5", "Place"], "smith": ["n6", "Person"]}
+          "québec (province)": ["n4", "Place"], "italy": ["n5", "Place"], "smith": ["n6", "Person"],
+          "hesse (germany)": ["n7", "Place"], "hesse (germany). verfassung": ["n70", "LinguisticObject"],
+          "hessen (germany)": ["n71", "Place"],
+          "springfield (ill.)": ["n8", "Place"], "springfield (mass.)": ["n9", "Place"]}
+LCSH = {"sh1": mads("sh1", "Africa", TGN + "7001242", ns=SH)}
+SH_LABELS = {"africa": ["sh1", "Place"]}
+# Wikidata's datacache, as its loader keeps a record: a property's values as a list
+WIKIDATA = {"Q1439": {"id": "Q1439", "P1667": ["7007826"]}, "Q176": {"id": "Q176", "P31": ["Q11828004"]}}
 
 
 @pytest.fixture(autouse=True)
@@ -115,6 +130,14 @@ def install(tmp_path, records=(GENERATOR, RULE_TABLES, PARENT_RULE, TYPE_RULE), 
                mapperClass="lux_pipeline.sources.getty.mapper.TgnMapper")
     del tgn["indexes"]
     (root / "config_cache" / "tgn.json").write_text(json.dumps(tgn))
+    sh = json.loads((root / "config_cache" / "lcsh.json").read_text())
+    sh["indexes"] = {"reconcile_label": {"indexClass": "lux_pipeline.storage.idmap.lmdb.TabLmdb",
+                                         "path": "label_to_lcsh.lmdb"}}
+    (root / "config_cache" / "lcsh.json").write_text(json.dumps(sh))
+    wd = dict(tgn, name="wikidata", namespace=WD, matches=["www.wikidata.org/entity/"],
+              fetch="https://www.wikidata.org/wiki/Special:EntityData/{identifier}.json",
+              merge_order=13, mapperClass="lux_pipeline.sources.wikidata.mapper.WdMapper")
+    (root / "config_cache" / "wikidata.json").write_text(json.dumps(wd))
     for rec in records:
         (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec))
     cfgs = make_configs(root, sources=SOURCES)
@@ -124,13 +147,18 @@ def install(tmp_path, records=(GENERATOR, RULE_TABLES, PARENT_RULE, TYPE_RULE), 
         ils[lib(n).rsplit("/", 1)[1]] = library_record(n, typ, name)
     for ident, data in LCNAF.items():
         naf_cache[ident] = data
+    for ident, data in LCSH.items():
+        cache.datacache("lcsh")[ident] = data
+    for ident, data in WIKIDATA.items():
+        cache.datacache("wikidata")[ident] = data
     cache.close()
     if index:
-        db = TabLmdb.open(str(root / "data" / "indexes" / "label_to_lcnaf.lmdb"), "c")
-        for k, v in LABELS.items():
-            db[k] = v
-        db.commit()
-        db.close()
+        for name, labels in (("label_to_lcnaf.lmdb", LABELS), ("label_to_lcsh.lmdb", SH_LABELS)):
+            db = TabLmdb.open(str(root / "data" / "indexes" / name), "c")
+            for k, v in labels.items():
+                db[k] = v
+            db.commit()
+            db.close()
     return root
 
 
@@ -170,6 +198,18 @@ def test_lc_links_compact_and_full_keys():
     assert lc_links(LCNAF["n1"], NAF + "nope") == []
 
 
+def test_items_with_prefix(tmp_path):
+    db = TabLmdb.open(str(tmp_path / "x.lmdb"), "c")
+    for k, v in LABELS.items():
+        db[k] = v
+    db.commit()
+    assert [k for k, _ in db.items_with_prefix("hesse (")] == [
+        "hesse (germany)", "hesse (germany). verfassung"]       # not hessen (germany)
+    assert list(db.items_with_prefix("springfield (", 1)) == [("springfield (ill.)", ["n8", "Place"])]
+    assert list(db.items_with_prefix("zzz")) == [] and list(db.items_with_prefix("")) == []
+    db.close()
+
+
 def test_tgn_place():
     assert tgn_place(TGN + "1000070-place") == TGN + "1000070"
     assert tgn_place("https://vocab.getty.edu/tgn/1000080") == TGN + "1000080"
@@ -197,20 +237,24 @@ def test_the_tables_and_the_report(tmp_path):
         "Calif.": TGN + "7007157",
         "France": TGN + "1000070",      # the -place link
         "Italy": TGN + "1000080",       # https and -place: canonical; for Bologna and Trastevere
-        "Quebec": NAF + "n4",           # no TGN link: LCNAF's own
-        "Tex.": NAF + "n3",             # two TGN links: LCNAF's own
+        "Quebec": NAF + "n4",           # no TGN link, nor on its Wikidata item: LCNAF's own
+        "Tex.": TGN + "7007826",        # two TGN links: its Wikidata item's one
+        "Hesse": NAF + "n7",            # the one Place heading Hesse (...)
+        "Africa": TGN + "7001242",      # LCSH's
     }
     assert read_file(cfgs, FILES[1]) == {
         "County": AAT + "300000771", "Extinct city": AAT + "300167671",
         "Province": AAT + "300000774"}
     report = read_file(cfgs, FILES[2])
     assert report[0] == ["text", "records", "why"]
-    assert sorted(r[0] for r in report[1:]) == ["England : County", "Smith", "Utopia"]
+    assert sorted(r[0] for r in report[1:]) == ["England : County", "Smith", "Springfield", "Utopia"]
     why = {r[0]: r[2] for r in report[1:]}
-    assert why["Utopia"] == "Utopia: no lcnaf heading 'Utopia'"
+    assert why["Utopia"] == "Utopia: no lcnaf/lcsh heading 'Utopia'"
     assert why["Smith"] == "Smith: the lcnaf heading 'Smith' is a Person"
+    assert why["Springfield"] == ("Springfield: several lcnaf headings Springfield (...): "
+                                  "springfield (ill.), springfield (mass.)")
     entry = cfgs.artifacts_cache.entry("place_parentheticals")
-    assert {f["path"]: f["rows"] for f in entry["files"]} == {FILES[0]: 5, FILES[1]: 3, FILES[2]: None}
+    assert {f["path"]: f["rows"] for f in entry["files"]} == {FILES[0]: 7, FILES[1]: 3, FILES[2]: None}
 
 
 def test_the_rules_use_them(tmp_path):
