@@ -1,13 +1,18 @@
 """Rules about places (docs/artifacts.md, "Record rules").
 
 `ParentheticalPlace`: a Place named ``Name (Parent)`` is ``part_of``
-Parent, when its table, ``parenthetical_places`` (the sheet's Parenthetical
-Places tab: the text in the parentheses -> a place URI), knows Parent. One
-parser for every source, the library mapper's, which also finds the parent
-in ``(Abbey : Paris, France)``, ``(Norfolk, England : Parish)``,
-``(Potsdam, Germany)`` and ``(X and Y)``; it replaces the LCNAF mapper's,
-which looked up only the whole text, and tries the whole text first, as
-that did.
+Parent, when its table, ``parenthetical_places`` (the text in the
+parentheses -> a place URI: generated, `artifacts.places`, and the sheet's
+Parenthetical Places tab), knows Parent. One parser for every source, the
+library mapper's, which also finds the parent in ``(Abbey : Paris,
+France)``, ``(Norfolk, England : Parish)``, ``(Potsdam, Germany)`` and ``(X
+and Y)``; it replaces the LCNAF mapper's, which looked up only the whole
+text, and tries the whole text first, as that did.
+
+`ParentheticalPlaceType`: a Place named ``Name (Province)`` or ``Name
+(Italy : Province)`` is ``classified_as`` a province, when its table,
+``parenthetical_place_types`` (a piece of the parenthetical -> a concept
+URI, `artifacts.places`), knows a piece.
 """
 
 import re
@@ -15,8 +20,9 @@ import re
 from .base import Rule
 
 PRIMARY_NAME = "http://vocab.getty.edu/aat/300404670"
-# a name ending in one parenthesis: ``Name (Parent)``
-PARENS = re.compile(r"^(.+) \((.+)\)$")
+# a name ending in one parenthesis: ``Name (Parent)``, any full stop, comma,
+# semicolon or colon after it ignored (``Quebec (Province).``)
+PARENS = re.compile(r"^(.+) \((.+)\)[\s.,;:]*$")
 
 
 def primary_name(data):
@@ -33,9 +39,9 @@ def primary_name(data):
 
 
 def parenthetical(name):
-    """The text in `name`'s closing parentheses (``Paris (France)`` ->
-    ``France``), stripped; None when it has none."""
-    m = PARENS.match(name or "")
+    """The text in `name`'s closing parentheses (``Paris (France)`` and
+    ``Paris (France).`` -> ``France``), stripped; None when it has none."""
+    m = PARENS.match((name or "").strip())
     return m.group(2).strip() if m else None
 
 
@@ -107,3 +113,35 @@ class ParentheticalPlace(Rule):
             return None
         data["part_of"] = [{"id": found[parent], "type": "Place", "_label": parent}]
         return f"part_of {found[parent]} ({parent})"
+
+
+class ParentheticalPlaceType(Rule):
+    """A Place whose parenthetical, or a piece of it (`candidates`), names
+    a type, ``Quebec (Province)``, ``Kent (England : County)``, gets that
+    type in ``classified_as``: in ``append`` mode beside those it has (a
+    type it has already is not added again), in ``add_if_none`` only when
+    it has none. Its table maps the piece to a concept URI."""
+
+    classes = ("Place",)
+    value_kind = "uri"
+    modes = ("append", "add_if_none")
+
+    def keys(self, data):
+        par = parenthetical(primary_name(data))
+        return sorted(candidates(par)) if par else ()
+
+    def apply(self, data, found):
+        if self.mode == "add_if_none" and data.get("classified_as"):
+            return None
+        par = parenthetical(primary_name(data)) or ""
+        have = {c.get("id") for c in data.get("classified_as") or [] if isinstance(c, dict)}
+        added = []
+        # in the order the parenthetical names them
+        for piece in sorted(found, key=lambda p: (par.find(p), p)):
+            uri = found[piece]
+            if uri in have:
+                continue
+            have.add(uri)
+            data.setdefault("classified_as", []).append({"id": uri, "type": "Type", "_label": piece})
+            added.append(f"{uri} ({piece})")
+        return f"classified_as {', '.join(added)}" if added else None
