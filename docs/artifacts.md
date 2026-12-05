@@ -484,7 +484,7 @@ machinery from member artifacts:
 |---|---|---|---|
 | **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
 | **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks, `yul_headings.lmdb`; coming: `part_of` / `broader` links to remove, person names parsed into components |
-| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `periods_by_name`, generated from the library's and LCSH's datacaches; coming: `ils-exhs.csv` / `ils-objs.csv` |
+| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `place_parentheticals`, generated from the library's place names and LCNAF; `periods_by_name`, generated from the library's and LCSH's datacaches; coming: `ils-exhs.csv` / `ils-objs.csv` |
 | **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
 
 ### When: at mapping
@@ -724,7 +724,8 @@ The first rules:
 
 | Rule | What | Table |
 |---|---|---|
-| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: hand-made; to be generated with an AI model (to look into), then its own artifact |
+| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: generated (`place_parentheticals`, 2026-12-05), the sheet's tab after it |
+| `ParentheticalPlaceType` | a Place named `Name (Province)` or `Name (Italy : Province)` gets that type in `classified_as` | `parenthetical_place_types`: generated (`place_parentheticals`) |
 | `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper kept a heading's components only when every one resolved; that all-or-nothing rule moved into the rule, and since 2026-12-04 an unknown period is left out on its own | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
 | `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
@@ -773,7 +774,60 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   B: the place URI, C: a note), `parenthetical_places.json`, the fifth
   `google_sheets` file, given as table `parenthetical_places` by
   `SheetArtifact.table_rows`. The rule record lists `lcnaf` and `ils`
-  (lcdgt, which shares the LCNAF mapper, has no places).
+  (lcdgt, which shares the LCNAF mapper, has no places). Since
+  2026-12-05 the generated `place_parentheticals` (below) gives the table
+  too, before the sheet in `rule_tables`, so a sheet row wins; and
+  punctuation after the closing parenthesis is ignored (`Quebec
+  (Province).`: 10,722 of the library's place names were read as having
+  no parenthetical).
+* **`ParentheticalPlaceType`** (`lux_pipeline/rules/places.py`, since
+  2026-12-05): the same parenthetical and pieces (`candidates`) looked up
+  in table `parenthetical_place_types` (a piece -> a concept URI); each
+  found is added to `classified_as` (`append`, the default: a type the
+  record has is not added again; `add_if_none`: only when it has none),
+  in the order the parenthetical names them. `Kent (England : County)`
+  is part of England and a county.
+* **Parenthetical places: `place_parentheticals`, generated** (2026-12-05,
+  `lux_pipeline/artifacts/places.py` `PlaceParentheticals`, record
+  `sources` `ils` and `lcnaf`). The hand-made table (183 entries) turned
+  out to be the most used parentheticals of the library's place names,
+  each given a TGN URI: all 183 are in the library's data, and cover
+  82,378 of the 114,259 Place records with a `Name (Parent)` name; the
+  rule's pieces find 17,584 more; 9,794 had no parent at all. The
+  generator reads the library's Place records (`iter_records_type`, the
+  rule's own `primary_name` and `parenthetical`, so a key is what the
+  rule looks up) and resolves each piece:
+  * a piece in the **types** list (`artifacts/data/place_types.csv`,
+    `text,uri,label,note`: 45 type words with an AAT or LCSH concept, as
+    found in LUX on 2026-12-05, approximations noted; 42 with no URI,
+    words with no concept chosen, or several AAT ids, and `Proposed`)
+    is a type: into the types table, never looked up as a parent;
+  * any other piece is looked up as written, or as the **aliases** list
+    gives its LC heading (`artifacts/data/place_aliases.csv`,
+    `text,heading,note`: LC's qualifier abbreviations, `Calif.` ->
+    `California`, `R.S.F.S.R.` -> `Russia (Federation)`, and names whose
+    heading has a qualifier, `Quebec` -> `Québec (Province)`, `New York`
+    -> `New York (State)`; every heading checked against id.loc.gov), in
+    LCNAF's label index (its reconciler's `reconcile_label`, built by
+    `lux load-index`). A Place heading is the parent: the one TGN place
+    its LCNAF record links to (`identifiesRWO`, `hasExactExternalAuthority`,
+    ...; `-place` dropped), else the LCNAF record itself, when it links to
+    none or to several (LC linking two TGN places to one heading).
+
+  It writes three files: the parents table
+  (`place_parentheticals/parents.json`, only the piece `parent_of` picks
+  for each parenthetical), the types table (`.../types.json`), and a
+  report (`.../unresolved.tsv`, `text, records, why`, most records first:
+  the parentheticals left with no parent, for the sheet's tab; no row
+  count, so it may shrink). A member of `rule_tables` (`table_rows`, both
+  tables). `optional_keys`: `library` (`ils`), `authority` (`lcnaf`),
+  `parents_table` (`parenthetical_places`), `types_table`
+  (`parenthetical_place_types`), `types` and `aliases` (paths, or
+  `package:` files). Not yet: parentheticals of LCNAF's own place
+  headings (the rule runs on LCNAF too, but its datacache cannot be read
+  by type cheaply, and the label index keeps labels lower-cased while the
+  tables are keyed as written); a Wikidata parent where LCNAF has no
+  heading.
 * **Copied tables.** A table made outside the pipeline is a
   `artifacts/copied.py` `TableFile` member: `files` copied from
   `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
@@ -1436,7 +1490,7 @@ names the family each belongs to ("Applied changes").
 
 | File | Looks like | Proposed |
 |---|---|---|
-| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03); the file is no longer read. To be generated with an AI model (to look into) |
+| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03), and generated since 2026-12-05 (`place_parentheticals`, with the `ParentheticalPlaceType` rule's types table); the file is no longer read |
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03), copied in as the `periods_by_name` artifact (`TableFile`); since 2026-12-04 generated from the library's and LCSH's datacaches (`PeriodsByName`, "Record rules"), with equivalent pairs for periods of one span |
