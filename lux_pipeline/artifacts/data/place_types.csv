@@ -1,23 +1,33 @@
 text,uri,label,note
 Abbey,,,"several AAT ids, none chosen: 300000635, 300000642, 300000645, 300000650, 300443474"
+Amphoe,,,a district: as District
 Amt,,,no concept chosen: no concept found
 Ancient city,http://vocab.getty.edu/aat/300008389,cities,approximate: cities
 Ancient kingdom,,,no concept chosen: no concept found
 Archdiocese,http://vocab.getty.edu/aat/300000799,dioceses,approximate: dioceses
+Arrondissement,,,no concept chosen
 Asteroid,http://vocab.getty.edu/aat/300266161,asteroids,
+Bailliage,,,no concept chosen
+Barony,,,no concept chosen
+Bay,http://vocab.getty.edu/aat/300132316,bays,
 Benedictine abbey,,,"several AAT ids, none chosen: 300000635, 300000642, 300000645, 300000650, 300443474"
 Bezirk,http://vocab.getty.edu/aat/300387333,bezirke,
 Bishopric,http://vocab.getty.edu/aat/300000799,dioceses,dioceses
 Borough,http://vocab.getty.edu/aat/300000778,boroughs,
 Canton,,,"several AAT ids, none chosen: 300000769, 300002611"
+Cape,,,AAT capes is outerwear
 Cathedral,http://vocab.getty.edu/aat/300007501,cathedrals,
 Cistercian abbey,,,"several AAT ids, none chosen: 300000635, 300000642, 300000645, 300000650, 300443474"
 City,http://vocab.getty.edu/aat/300008389,cities,
 Colony,,,"several AAT ids, none chosen: 300008347, 300055401, 300235115"
+Comarca,http://vocab.getty.edu/aat/300457691,comarcas,
+Commune,,,"AAT communes are collective settlements, not this"
 Community,,,"several AAT ids, none chosen: 300387203, 300435377"
 Comté,http://vocab.getty.edu/aat/300000771,counties,
 Concentration camp,,,no concept chosen: no aat/lcsh/wikidata id
 Constellation,http://vocab.getty.edu/aat/300435322,constellations,
+Contrada,,,no concept chosen
+Corregimiento,,,no concept chosen
 Country,http://vocab.getty.edu/aat/300128207,nations,nations
 County,http://vocab.getty.edu/aat/300000771,counties,
 County Palatine,http://vocab.getty.edu/aat/300237245,palatines,
@@ -26,17 +36,23 @@ Department,,,"several AAT ids, none chosen: 300000772, 300263534"
 Dept.,,,"several AAT ids, none chosen: 300000772, 300263534"
 Diocese,http://vocab.getty.edu/aat/300000799,dioceses,
 District,,,"several AAT ids, none chosen: 300000742, 300000745"
+Division,,,AAT divisions are organizational units
 Duchy,http://vocab.getty.edu/aat/300235088,duchies,
+East,,,a direction: never a parent
 Ecclesiastical principality,,,no concept chosen: no concept found
 Ecclesiastical province,,,no concept chosen: no concept found
 Electorate,,,no concept chosen: no concept found
 Emirate,,,no concept chosen: no concept found
 Empire,http://vocab.getty.edu/aat/300128214,empires,
+Estate,,,AAT estates is an organization
 Extinct city,http://vocab.getty.edu/aat/300167671,deserted settlements,approximate
 Federation,http://vocab.getty.edu/aat/300232424,federations,
 Fief,,,"several AAT ids, none chosen: 300055526, 300310709"
 First Nation,http://vocab.getty.edu/aat/300343402,first nations,
+Forest,http://vocab.getty.edu/aat/300387598,forests,
 Fort,http://vocab.getty.edu/aat/300006909,forts,
+Gemeente,,,no concept chosen: municipalities not found
+Gmina,,,no concept chosen: municipalities not found
 Government,,,no concept chosen: no concept found
 Grafschaft,http://vocab.getty.edu/aat/300000771,counties,
 Grand Duchy,http://vocab.getty.edu/aat/300235088,duchies,approximate: duchies
@@ -44,19 +60,35 @@ Herrschaft,http://vocab.getty.edu/aat/300000790,seigneuries,
 Hundred,,,no concept chosen: no concept found
 Island,http://vocab.getty.edu/aat/300008791,islands,
 Islands,http://vocab.getty.edu/aat/300008791,islands,
+Județ,http://vocab.getty.edu/aat/300000771,counties,Romanian county
 Kabupaten,,,no concept chosen: matched the Regency style (aat:300021231)
+Kecamatan,,,a subdistrict: no concept chosen
 Kingdom,,,"no concept chosen: only concepts with no AAT, likely the biological rank"
+Kommun,,,no concept chosen: municipalities not found
+Kommune,,,no concept chosen: municipalities not found
 Kreis,,,"several AAT ids, none chosen: 300000742, 300000745"
 Lake,,,no concept chosen: no concept found
 Landkreis,,,"several AAT ids, none chosen: 300000742, 300000745"
 Margraviate,,,"several AAT ids, none chosen: 300003312, 300237189"
 Monastery,http://vocab.getty.edu/aat/300000641,monasteries,
 Mountain,http://vocab.getty.edu/aat/300008795,mountains,
+Mountains,http://vocab.getty.edu/aat/300386831,mountain ranges,
+Municipal district,,,no concept chosen
+Municipality,,,no concept chosen: municipalities not found
+Municipio,,,no concept chosen: municipalities not found
+Nome,,,a Greek prefecture: no concept chosen
+North,,,a direction: never a parent
 Oberamt,,,no concept chosen: no concept found
+Oblast,,,no concept chosen
+Občina,,,no concept chosen: municipalities not found
 Okres,,,"several AAT ids, none chosen: 300000742, 300000745"
+Općina,,,no concept chosen: municipalities not found
 Opština,,,no concept chosen: no concept found
 Parish,http://vocab.getty.edu/aat/300000773,parishes,
+Partido,,,no concept chosen
+Peninsula,http://vocab.getty.edu/aat/300008804,peninsulas,
 Planet,,,"several AAT ids, none chosen: 300263109, 300386949"
+Plantation,http://vocab.getty.edu/aat/300000240,plantations,
 Politischer Bezirk,,,"several AAT ids, none chosen: 300000742, 300000745"
 Powiat,http://vocab.getty.edu/aat/300000771,counties,
 Pref.,,,no concept chosen: no concept found
@@ -66,23 +98,32 @@ Principality,,,no concept chosen: no concept found
 Projected,,,not a type: never a parent
 Proposed,,,not a type: never a parent
 Province,http://vocab.getty.edu/aat/300000774,provinces,
+Raion,,,a district: as District
 Refugee camp,http://vocab.getty.edu/aat/300120676,refugee camps,
 Regency,,,no concept chosen: matched the Regency style (aat:300021231)
 Regierungsbezirk,,,"several AAT ids, none chosen: 300000742, 300000745"
 Region,http://vocab.getty.edu/aat/300182722,regions,
+Regional municipality,,,no concept chosen
 Republic,http://vocab.getty.edu/aat/300179493,republics,
 Residency,,,no concept chosen: no concept found
 River,,,"several AAT ids, none chosen: 300008699, 300008703, 300008707, 300387056, 300387091"
 Roman province,http://id.loc.gov/authorities/subjects/sh85115186,roman provinces,
+Rural municipality,,,no concept chosen
 Satellite,,,"several AAT ids, none chosen: 300386951, 300387386"
 Seigniory,http://vocab.getty.edu/aat/300000790,seigneuries,
+Shire,,,no concept chosen
 Site archeologique,http://vocab.getty.edu/aat/300000810,archaeological sites,
+South,,,a direction: never a parent
+Stadtkreis,,,no concept chosen
 State,http://vocab.getty.edu/aat/300000776,states,
 Sultanate,http://id.loc.gov/authorities/subjects/sh85130397,sultanate,
 Ter.,http://vocab.getty.edu/aat/300135982,territories,
 Territory,http://vocab.getty.edu/aat/300135982,territories,
 Town,http://vocab.getty.edu/aat/300008375,towns,
 Township,http://vocab.getty.edu/aat/300000792,townships,
+Union Territory,http://vocab.getty.edu/aat/300387122,union territories,
+Valley,,,"several AAT ids, none chosen: 300002370, 300008761"
 Village,http://vocab.getty.edu/aat/300008372,villages,
 Voivodeship,http://vocab.getty.edu/aat/300000774,provinces,approximate: provinces
 Volcano,,,no concept chosen: no aat/lcsh/wikidata id
+West,,,a direction: never a parent

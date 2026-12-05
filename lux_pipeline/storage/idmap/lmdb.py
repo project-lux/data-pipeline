@@ -310,6 +310,24 @@ class Lmdb(object):
             for key in txn.cursor().iternext(keys=True, values=False):
                 yield self._post_key(key)
 
+    def items_with_prefix(self, prefix, limit=None):
+        """``(key, value)`` for every key starting `prefix`, in key order;
+        at most `limit` of them. One range read in its own transaction, as
+        `keys` is."""
+        start = self._lookup_key(prefix)
+        if start is None:
+            return
+        n = 0
+        with self.env.begin() as txn:
+            cursor = txn.cursor()
+            if not cursor.set_range(start):
+                return
+            for key, value in cursor.iternext(keys=True, values=True):
+                if not key.startswith(start) or (limit is not None and n >= limit):
+                    return
+                n += 1
+                yield (self._post_key(key), self._post_value(value))
+
     def values(self):
         with self.env.begin() as txn:
             for value in txn.cursor().iternext(keys=False, values=True):

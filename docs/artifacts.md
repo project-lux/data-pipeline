@@ -789,7 +789,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   is part of England and a county.
 * **Parenthetical places: `place_parentheticals`, generated** (2026-12-05,
   `lux_pipeline/artifacts/places.py` `PlaceParentheticals`, record
-  `sources` `ils` and `lcnaf`). The hand-made table (183 entries) turned
+  `sources` `ils`, `lcnaf`, `lcsh`, `wikidata`). The hand-made table (183 entries) turned
   out to be the most used parentheticals of the library's place names,
   each given a TGN URI: all 183 are in the library's data, and cover
   82,378 of the 114,259 Place records with a `Name (Parent)` name; the
@@ -805,14 +805,25 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   * any other piece is looked up as written, or as the **aliases** list
     gives its LC heading (`artifacts/data/place_aliases.csv`,
     `text,heading,note`: LC's qualifier abbreviations, `Calif.` ->
-    `California`, `R.S.F.S.R.` -> `Russia (Federation)`, and names whose
+    `California`, `R.S.F.S.R.` -> `Russia (Federation)`; names whose
     heading has a qualifier, `Quebec` -> `Québec (Province)`, `New York`
-    -> `New York (State)`; every heading checked against id.loc.gov), in
-    LCNAF's label index (its reconciler's `reconcile_label`, built by
-    `lux load-index`). A Place heading is the parent: the one TGN place
-    its LCNAF record links to (`identifiesRWO`, `hasExactExternalAuthority`,
-    ...; `-place` dropped), else the LCNAF record itself, when it links to
-    none or to several (LC linking two TGN places to one heading).
+    -> `New York (State)`, `Georgia` -> `Georgia (Republic)`; and pieces
+    several headings start with, `Kent` -> `Kent (England)`; every heading
+    checked against the authoritative label of its id.loc.gov record), in
+    the label indexes (their reconcilers' `reconcile_label`, built by
+    `lux load-index`) of the `authorities`: LCNAF, then LCSH, which has the
+    continents, regions and physical features (`Africa`, `West Bank`). A
+    Place heading found exactly, in either, is used; else the one Place
+    heading starting with the piece and a qualifier (`Hesse` -> `Hesse
+    (Germany)`, `Henan Sheng` -> `Henan Sheng (China)`: one range read,
+    `Lmdb.items_with_prefix`; another class's label, a title or a corporate
+    body, `Hesse (Germany). Verfassung`, is passed over); several find
+    none, and the report names them. The parent is the one TGN place the
+    heading's record links to (`identifiesRWO`, `hasExactExternalAuthority`,
+    ...; `-place` dropped), else the one TGN id (P1667) of the Wikidata
+    items it links to (the `wikidata` datacache; LC links no TGN place for
+    England, Russia, Iran or New York (State), but their Wikidata items
+    have one), else the LC record itself.
 
   It writes three files: the parents table
   (`place_parentheticals/parents.json`, only the piece `parent_of` picks
@@ -820,14 +831,20 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   report (`.../unresolved.tsv`, `text, records, why`, most records first:
   the parentheticals left with no parent, for the sheet's tab; no row
   count, so it may shrink). A member of `rule_tables` (`table_rows`, both
-  tables). `optional_keys`: `library` (`ils`), `authority` (`lcnaf`),
+  tables). `optional_keys`: `library` (`ils`), `authorities` (`["lcnaf", "lcsh"]`,
+  those in the record's `sources`), `wikidata` (`wikidata`, used when in
+  `sources`),
   `parents_table` (`parenthetical_places`), `types_table`
   (`parenthetical_place_types`), `types` and `aliases` (paths, or
   `package:` files). Not yet: parentheticals of LCNAF's own place
   headings (the rule runs on LCNAF too, but its datacache cannot be read
   by type cheaply, and the label index keeps labels lower-cased while the
-  tables are keyed as written); a Wikidata parent where LCNAF has no
-  heading.
+  tables are keyed as written); a Wikidata parent where LC has no
+  heading. On the build server, first run (2026-12-05, LCNAF only, no
+  fallbacks): 125,033 of 287,119 library Places with a parenthetical,
+  106,433 (85.1%) given a parent by 449 entries, 5,649 only a type, 12,951
+  nothing; 173 of the 449 were LCNAF records (no TGN link), which the
+  Wikidata step is for.
 * **Copied tables.** A table made outside the pipeline is a
   `artifacts/copied.py` `TableFile` member: `files` copied from
   `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
