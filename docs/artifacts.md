@@ -484,7 +484,7 @@ machinery from member artifacts:
 |---|---|---|---|
 | **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
 | **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks, `yul_headings.lmdb`; coming: `part_of` / `broader` links to remove, person names parsed into components |
-| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `place_parentheticals`, generated from the library's place names and LCNAF; `periods_by_name`, generated from the library's and LCSH's datacaches; coming: `ils-exhs.csv` / `ils-objs.csv` |
+| **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `place_parentheticals`, generated from the library's place names and LCNAF; `periods_by_name`, generated from the library's and LCSH's datacaches; `ils_ycba_links`, downloaded from YCBA's S3 bucket |
 | **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
 
 ### When: at mapping
@@ -727,7 +727,7 @@ The first rules:
 | `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: generated (`place_parentheticals`, 2026-12-05), the sheet's tab after it |
 | `ParentheticalPlaceType` | a Place named `Name (Province)` or `Name (Italy : Province)` gets that type in `classified_as` | `parenthetical_place_types`: generated (`place_parentheticals`) |
 | `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper kept a heading's components only when every one resolved; that all-or-nothing rule moved into the rule, and since 2026-12-04 an unknown period is left out on its own | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
-| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils-exhs.csv`, `ils-objs.csv`: from YCBA, out of date; a downloaded artifact once YCBA gives them a stable home in S3 (asked for) |
+| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils_ycba_links`: `ils-exhs.csv`, `ils-objs.csv`, downloaded from YCBA's S3 bucket (`TableDownload`, 2026-12-07) |
 | person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
 
 As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
@@ -849,9 +849,19 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   `artifacts/copied.py` `TableFile` member: `files` copied from
   `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
   object, `{key: value}`, a `.csv` a key in the first cell and the
-  other cells with text its value, a list. `ils_ycba_links`
-  (`ils-objs.csv`, `ils-exhs.csv`) is one, a member of `rule_tables`
-  after the sheet. (`periods_by_name` was one until 2026-12-04: below.)
+  other cells with text its value, a list. (`periods_by_name` was one
+  until 2026-12-04: below; `ils_ycba_links` until 2026-12-07.)
+* **Downloaded tables.** `TableDownload` (`artifacts/copied.py`) is the
+  same tables over `Download`'s keys (`input_files`), for a table with a
+  stable home: `ils_ycba_links`, YCBA's `ils-objs-updated.csv` and
+  `ils-exhs-updated.csv` from its S3 bucket (`alma2entities/`), saved as
+  `ils-objs.csv` / `ils-exhs.csv` under `artifacts_dir`, a member of
+  `rule_tables` after the sheet; the manifest counts table rows.
+  YCBA's update of 2026-12-07 keys them by Alma MMS id
+  (`995830003408651`), the number the library records' `ils:yul:`
+  identifiers carry since the move to Alma, where the old copies had
+  the Voyager bib number (`583000`) and so matched almost nothing; the
+  objects and exhibitions are the same (2,795 and 47 rows).
 * **Periods: `periods_by_name`, generated** (2026-12-04,
   `lux_pipeline/artifacts/periods.py` `PeriodsByName`, record `sources`
   `ils` and `lcsh`). The hand-made `periods_by_name.json` turned out to be
@@ -1465,7 +1475,8 @@ companion PR.
     `ParentheticalPlace` as built: "Record rules" above (2026-12-03);
     `PeriodComponents` and `IdentifierLookup` too (2026-12-03), their
     tables copied in (`TableFile`) until they are generated or
-    downloaded.
+    downloaded: both are now (`periods_by_name` generated 2026-12-04,
+    `ils_ycba_links` downloaded 2026-12-07).
 11. **Each existing or coming file as a member, as it arrives.** Each is
     a member of the store its family names:
     * class judgements, `stupid_table`, `unidentified_people_ulan`:
@@ -1511,7 +1522,7 @@ names the family each belongs to ("Applied changes").
 | `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
 | `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03), copied in as the `periods_by_name` artifact (`TableFile`); since 2026-12-04 generated from the library's and LCSH's datacaches (`PeriodsByName`, "Record rules"), with equivalent pairs for periods of one span |
-| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. A downloaded artifact once YCBA gives them a stable home in S3 (asked for), synced from there |
+| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. Downloaded since 2026-12-07 (`TableDownload`) from YCBA's S3 bucket, keyed by Alma MMS id |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
 | `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Its file is what `UriJudgments` reads, so an answer saved while Getty works is published with `lux artifact --from-file` when it does not |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
