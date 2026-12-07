@@ -46,7 +46,7 @@ def build_parser():
     ap.add_argument("--env", metavar="NAME|FILE|DIR",
                     help="Use this .env instead of ./.env and ~/.lux/.env: a bare NAME is "
                          "~/.lux/<NAME>.env, a path (./x, ~/x, /x) a file or a directory's .env")
-    ap.add_argument("--source", help="Sources to process: all, internal, external, results, or names separated by commas")
+    ap.add_argument("--source", "--sources", help="Sources to process: all, internal, external, results, or names separated by commas")
     ap.add_argument("--max-records", "--max_records", type=int, default=-1,
                     help="Stop each worker after this many records")
     ap.add_argument("--max-workers", "--max_workers", type=int, default=0,

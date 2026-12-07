@@ -215,6 +215,13 @@ def test_both_spellings_of_the_worker_options(monkeypatch, fake_command):
     assert (args.max_workers, args.max_records, args.no_ui) == (6, 10, True)
 
 
+@pytest.mark.parametrize("flag", ["--source", "--sources"])
+def test_sources_is_another_spelling_of_source(monkeypatch, fake_command, flag):
+    monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: None)
+    run(["fake-cmd", flag, "ycba,aat"], monkeypatch)
+    assert Recorder.calls[0][1].source == "ycba,aat"
+
+
 def test_unknown_log_level_exits_2(monkeypatch, capsys):
     assert run(["help", "--log", "LOUD"], monkeypatch) == 2
     assert "unknown log level" in capsys.readouterr().err
