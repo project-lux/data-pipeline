@@ -155,6 +155,43 @@ def test_global_options_go_to_the_phases(tmp_path, monkeypatch):
 # --- housekeeping, failure, status -------------------------------------------
 
 
+def test_skip_missing_indexes_goes_to_reconcile_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--skip-missing-indexes"])
+    by = {name_of(a): a for a in hdlr.ran}
+    assert "--skip-missing-indexes" in by["reconcile"]
+    assert all("--skip-missing-indexes" not in a for n, a in by.items() if n != "reconcile")
+    # and not without it
+    (tmp_path / "again").mkdir()
+    hdlr = make(tmp_path / "again")
+    run(hdlr, [])
+    assert all("--skip-missing-indexes" not in a for a in hdlr.ran)
+
+
+@pytest.mark.parametrize("flag, step", [("--no-vacuum", "identify"), ("--resume", "merge")])
+def test_a_step_flag_goes_to_its_step_only(tmp_path, monkeypatch, flag, step):
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--clear", flag])
+    for a in hdlr.ran:
+        assert (flag in a) == (name_of(a) == step), a
+
+
+def test_force_goes_only_where_it_means_a_running_build(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--clear", "--force"])
+    forced = {name_of(a) for a in hdlr.ran if "--force" in a}
+    # clear always has it; sheets', metatypes' and write-refs' --force also
+    # override checks on their own output, so they never get it
+    assert forced == {"clear", "new-token", "identify", "portal"}
+    (tmp_path / "again").mkdir()
+    hdlr = make(tmp_path / "again")
+    run(hdlr, ["--clear"])
+    assert {name_of(a) for a in hdlr.ran if "--force" in a} == {"clear"}
+
+
 def test_failure_stops_and_is_recorded(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path, {"merge": 3})
