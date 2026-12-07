@@ -1,11 +1,14 @@
 """A library record's ``ils:yul:`` number adds ``about`` links to YCBA's
 objects and exhibitions: the `IdentifierLookup` rule
 (lux_pipeline/rules/identifiers.py) and its tables, copied in from YCBA's
-``ils-objs.csv`` and ``ils-exhs.csv`` (`artifacts.copied.TableFile`). On
-the W00 installation; no database, no network."""
+``ils-objs.csv`` and ``ils-exhs.csv`` (`artifacts.copied.TableFile`), or
+downloaded from YCBA's bucket (`artifacts.copied.TableDownload`). On the
+W00 installation; no database; a download from a server on 127.0.0.1."""
 
+import http.server
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -14,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
-from lux_pipeline.artifacts.copied import TableFile, table_file_rows
+from lux_pipeline.artifacts.copied import TableDownload, TableFile, table_file_rows
 from lux_pipeline.artifacts.stores import TableStore
 from lux_pipeline.process.utils import rules as rule_utils
 from lux_pipeline.rules.identifiers import IdentifierLookup
@@ -172,3 +175,84 @@ def test_table_file_record_problems(tmp_path):
         {**FILES, "tables": ["x"]})
     _, cfgs = install(tmp_path, FILES)
     assert config_store.artifact_problems("ils_ycba_links", FILES, cfgs) == []
+
+
+# --- the tables downloaded (YCBA's S3 bucket) -------------------------------------------------
+
+
+@pytest.fixture
+def served(tmp_path):
+    """``(directory, base URL)``: files put in the directory are served."""
+    root = tmp_path / "served"
+    root.mkdir()
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(root), **kw)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield root, f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def download(base):
+    return {**FILES, "generatorClass": "lux_pipeline.artifacts.copied.TableDownload",
+            "input_files": {"records": [
+                {"url": f"{base}/ils-objs-updated.csv", "path": "ils-objs.csv"},
+                {"url": f"{base}/ils-exhs-updated.csv", "path": "ils-exhs.csv"}]},
+            "note": "from YCBA", "maxAgeDays": 30}
+
+
+def test_downloaded_tables_are_the_same_tables(tmp_path, served):
+    root, base = served
+    (root / "ils-objs-updated.csv").write_text(OBJS.replace("583000", "995830003408651"))
+    (root / "ils-exhs-updated.csv").write_text(EXHS.replace("583000", "995830003408651"))
+    rec = download(base)
+    root, cfgs = install(tmp_path, rule("ils_ycba_objects", "HumanMadeObject"),
+                         rule("ils_ycba_exhibitions", "Activity"), rec, STORE)
+    assert config_store.artifact_problems("ils_ycba_links", rec, cfgs) == []
+    cache = cfgs.artifacts_cache
+    for name in cache.make_order(["ils_ycba_links"]):
+        cache.make(name)
+    entry = cache.entry("ils_ycba_links")
+    assert entry["generator"] == "lux_pipeline.artifacts.copied.TableDownload"
+    assert [(f["path"], f["rows"]) for f in entry["files"]] == [
+        ("ils-objs.csv", 3), ("ils-exhs.csv", 1)]
+    assert entry["from"] == {"note": "from YCBA"}
+    # nothing read from data_dir
+    assert Path(cfgs.data_dir, "ils-objs.csv").read_text() == OBJS
+    s = TableStore(cache.path("rule_tables"))
+    assert s.get("ils_ycba_objects:995830003408651")["value"] == [OBJ1, OBJ2]
+    assert s.get("ils_ycba_exhibitions:995830003408651")["origin"] == {
+        "artifact": "ils_ycba_links", "file": "ils-exhs.csv", "line": 1}
+    assert s.get("ils_ycba_objects:583000") is None
+    s.close()
+    src = make_configs(root, instantiate=True, sources=SOURCES).internal["ils"]
+    assert [r["id"] for r in mapped(src, work("995830003408651"))["about"]] == [EXH, OBJ1, OBJ2]
+
+
+def test_a_downloaded_table_that_is_not_one_is_refused(tmp_path, served):
+    root, base = served
+    (root / "ils-objs-updated.csv").write_text(OBJS)
+    (root / "ils-exhs-updated.csv").write_text("[1, 2]")
+    rec = {**download(base), "files": ["ils-objs.csv", "ils-exhs.json"],
+           "tables": {"ils-objs.csv": "ils_ycba_objects", "ils-exhs.json": "ils_ycba_exhibitions"}}
+    rec["input_files"]["records"][1]["path"] = "ils-exhs.json"
+    _, cfgs = install(tmp_path, rec)
+    with pytest.raises(Exception, match="a JSON table is one object"):
+        cfgs.artifacts_cache.make("ils_ycba_links")
+    assert cfgs.artifacts_cache.entry("ils_ycba_links") is None
+
+
+def test_table_download_record_problems():
+    rec = download("http://127.0.0.1:1")
+    assert TableDownload.record_problems(rec) == []
+    assert "tables names no table for ils-exhs.csv" in TableDownload.record_problems(
+        {**rec, "tables": {"ils-objs.csv": "x"}})
+    assert any(p.startswith("files: ils-objs.txt is not a .json or .csv")
+               for p in TableDownload.record_problems({**rec, "files": ["ils-objs.txt"]}))

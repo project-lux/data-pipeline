@@ -39,6 +39,18 @@ A ``.json`` file is one object, each key a row and its value the row's
 value; a ``.csv`` file's first cell is a row's key and its other cells,
 those with text, its value, a list (no header). The rule reading the
 table checks each row when the store is compiled (`Rule.table_row`).
+
+`TableDownload`: the same tables, downloaded (`artifacts.download.Download`'s
+keys) instead of copied, once a table has a stable home: YCBA's
+``ils_ycba_links`` from its S3 bucket::
+
+    {"name": "ils_ycba_links", "type": "artifact",
+     "generatorClass": "lux_pipeline.artifacts.copied.TableDownload",
+     "files": ["ils-objs.csv", "ils-exhs.csv"],
+     "input_files": {"records": [
+         {"url": "https://ycba-lux.s3.us-east-1.amazonaws.com/alma2entities/ils-objs-updated.csv",
+          "path": "ils-objs.csv"}, …]},
+     "tables": {"ils-objs.csv": "ils_ycba_objects", "ils-exhs.csv": "ils_ycba_exhibitions"}}
 """
 
 import csv
@@ -50,6 +62,7 @@ import shutil
 
 from .base import ArtifactError, ArtifactGenerator, file_rows
 from .cache import md5_file
+from .download import Download
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -244,49 +257,111 @@ def uri_judgments(name, judgment, files):
                            f"(lines {', '.join(map(str, bad[:10]))})")
 
 
+TABLE_SUFFIXES = (".json", ".csv")
+
+
+def table_record_problems(record):
+    """A tables record's own problems: ``tables`` {file: table name}, a
+    table for each of its ``files`` and none for another, each file a
+    ``.json`` or ``.csv``."""
+    problems = []
+    files = [f for f in record.get("files") or [] if isinstance(f, str)]
+    bad = [f for f in files if not f.endswith(TABLE_SUFFIXES)]
+    if bad:
+        problems.append(f"files: {', '.join(bad)} is not a {' or '.join(TABLE_SUFFIXES)}; "
+                        f"a table is a JSON object, or a CSV of key and values")
+    tables = record.get("tables")
+    if tables is None:
+        return problems
+    if not isinstance(tables, dict) or not all(isinstance(v, str) and v.strip()
+                                               for v in tables.values()):
+        return problems + ["tables should be {file: table name}"]
+    missing = [f for f in files if f not in tables]
+    extra = sorted(set(tables) - set(files))
+    if missing:
+        problems.append(f"tables names no table for {', '.join(missing)}")
+    if extra:
+        problems.append(f"tables names {', '.join(extra)}, not one of its files")
+    return problems
+
+
+def check_tables(generator):
+    if not isinstance(generator.config.get("tables"), dict):
+        raise ArtifactError(f"{generator.name}: no tables to say which table each file is")
+
+
+def tables_rows(generator, files):
+    """``(table, key, value, origin)`` for every row of every file, its
+    origin its line (a CSV) or entry (JSON), and its file when there are
+    several."""
+    several = len(files) > 1
+    for rel, path in files.items():
+        table = generator.config["tables"][rel]
+        for where, key, value in table_file_rows(path):
+            yield table, key, value, ({"file": rel, **where} if several else where)
+
+
+def count_table_rows(path):
+    return sum(1 for _ in table_file_rows(path))
+
+
 class TableFile(CopiedFile):
     """Tables for the record rules copied in: each of ``files`` the table
     ``tables`` names, a member of the ``rule_tables`` store (module
     docstring)."""
 
     required_keys = ("tables",)
-    suffixes = (".json", ".csv")
+    suffixes = TABLE_SUFFIXES
     kind = "tables (a JSON object, or a CSV of key and values)"
 
     @classmethod
     def record_problems(cls, record):
+        # the suffixes are CopiedFile's check
         problems = super().record_problems(record)
-        tables = record.get("tables")
-        files = [f for f in record.get("files") or [] if isinstance(f, str)]
-        if tables is None:
-            return problems
-        if not isinstance(tables, dict) or not all(isinstance(v, str) and v.strip()
-                                                   for v in tables.values()):
-            return problems + ["tables should be {file: table name}"]
-        missing = [f for f in files if f not in tables]
-        extra = sorted(set(tables) - set(files))
-        if missing:
-            problems.append(f"tables names no table for {', '.join(missing)}")
-        if extra:
-            problems.append(f"tables names {', '.join(extra)}, not one of its files")
-        return problems
+        return problems + [p for p in table_record_problems(record)
+                           if not p.startswith("files:")]
 
     def check(self):
-        if not isinstance(self.config.get("tables"), dict):
-            raise ArtifactError(f"{self.name}: no tables to say which table each file is")
+        check_tables(self)
 
     def rows(self, path):
-        return sum(1 for _ in table_file_rows(path))
+        return count_table_rows(path)
 
     def table_rows(self, files):
-        """``(table, key, value, origin)`` for every row of every file, its
-        origin its line (a CSV) or entry (JSON), and its file when there
-        are several."""
-        several = len(files) > 1
-        for rel, path in files.items():
-            table = self.config["tables"][rel]
-            for where, key, value in table_file_rows(path):
-                yield table, key, value, ({"file": rel, **where} if several else where)
+        return tables_rows(self, files)
+
+
+class TableDownload(Download):
+    """Tables for the record rules, downloaded: `TableFile`'s ``tables``
+    over `Download`'s files (module docstring). The manifest counts each
+    file's table rows, as `TableFile`'s does."""
+
+    required_keys = ("tables",)
+    optional_keys = {**Download.optional_keys, "note": None}
+
+    @classmethod
+    def record_problems(cls, record):
+        return table_record_problems(record)
+
+    def generate(self, out_dir):
+        problems = self.record_problems(self.config)
+        if problems:
+            raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
+        check_tables(self)
+        downloaded = super().generate(out_dir)
+        rows = {}
+        for rel in downloaded:
+            path = os.path.join(out_dir, rel)
+            try:
+                rows[rel] = count_table_rows(path)
+            except (ValueError, UnicodeDecodeError) as e:
+                raise ArtifactError(f"{self.name}: {rel} is not a table: {e}")
+        if self.option("note"):
+            self.made_from = {"note": self.option("note")}
+        return rows
+
+    def table_rows(self, files):
+        return tables_rows(self, files)
 
 
 def table_file_rows(path):
