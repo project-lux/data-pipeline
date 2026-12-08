@@ -402,7 +402,7 @@ def ray_env_names():
     machine settings (`config.ENV_SETTINGS`, `config.ENV_POSTGRES`) and the
     switches a worker reads."""
     from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
-    return ("LUX_PROFILE", "LUX_BASEPATH", "LUX_ARTIFACT_WARNINGS", *ENV_SETTINGS, *ENV_POSTGRES)
+    return ("LUX_PROFILE", "LUX_BASEPATH", *ENV_SETTINGS, *ENV_POSTGRES)
 
 
 class RayEngine(Engine):

@@ -108,7 +108,6 @@ WIKIDATA = {"Q1439": {"id": "Q1439", "P1667": ["7007826"]}, "Q176": {"id": "Q176
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.delenv(artifact_cache.WARNINGS_ENV, raising=False)
     monkeypatch.setattr(rule_utils, "_stores", {})
 
 

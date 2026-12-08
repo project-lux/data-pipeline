@@ -372,9 +372,7 @@ Where the levels count:
 
 A worker never stops for an artifact: by the time it reads one the build is
 under way, and the place to refuse is before it starts. Reading one not
-made yet but still found in `data_dir` stays the catch-up warning it is now
-(`LUX_ARTIFACT_WARNINGS=0` quiets it, and the age and record warnings, but
-never an error).
+made yet but still found in `data_dir` stays the catch-up warning it is now.
 
 ## Reading an artifact
 
@@ -391,11 +389,10 @@ that), so a reader needs no knowledge of the record. With:
 * `None` when the file exists in neither place; readers keep their current
   behaviour for a missing file (skip, or warn).
 
-While artifacts are still being brought in, `LUX_ARTIFACT_WARNINGS=0` (or
-`false` / `no` / `off`, in the environment or `.env`) logs the warnings above
-(stale, not made, read from `data_dir`, no entity judgments store) at debug
-level instead. A record that names no such file, an unreadable
-manifest, and a file found in neither place still warn.
+While artifacts were being brought in, `LUX_ARTIFACT_WARNINGS=0` logged
+these warnings at debug level instead. With every planned artifact in
+place it was removed (2026-12-07): they are warnings again, and a
+leftover setting in a `.env` does nothing.
 
 The readers changed:
 
@@ -1448,8 +1445,7 @@ companion PR.
      keeps `##quaType` (Language's parent class).
    * The store is opened once per process and file (`judgment_store`), on
      first use, never in a mapper's `__init__`. No `entity_judgments`
-     record: a warning once per process, nothing applied (a catch-up
-     warning, which `LUX_ARTIFACT_WARNINGS=0` quiets).
+     record: a warning once per process, nothing applied.
    * Removed: `reference_manager.load_redirects` (and
      `REDIRECTS_ARTIFACT`, `REDIRECTS_FILE`, `OLD_REDIRECTS_FILES`, the
      data_dir fallbacks to `replacements.json` / `getty_replacements.json`),

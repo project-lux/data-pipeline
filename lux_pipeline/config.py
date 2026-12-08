@@ -812,12 +812,12 @@ class Config(object):
                 if state:
                     level, why = state
                     warn_once(f"artifact {name} is stale ({level}: {why}): lux artifact --type "
-                              f"{name} makes it again", catch_up=True, level=level)
+                              f"{name} makes it again", level=level)
                 return path
             legacy = os.path.join(self.data_dir, file or rel)
             if os.path.isfile(legacy):
                 warn_once(f"artifact {name} has not been made: reading {legacy} instead "
-                          f"(lux artifact --type {name} makes it)", catch_up=True)
+                          f"(lux artifact --type {name} makes it)")
                 return legacy
             return None
         if not file:
@@ -825,7 +825,7 @@ class Config(object):
         legacy = os.path.join(self.data_dir, file)
         if os.path.isfile(legacy):
             warn_once(f"reading {legacy}: the configuration has no artifact record {name} "
-                      f"to make it (docs/artifacts.md)", catch_up=True)
+                      f"to make it (docs/artifacts.md)")
             return legacy
         return None
 

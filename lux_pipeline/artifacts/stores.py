@@ -965,7 +965,7 @@ def opened_store(configs, name, rel, reader, opened, missing):
         return None
     if name not in (getattr(configs, "artifacts", None) or {}):
         from .cache import warn_once
-        warn_once(missing, catch_up=True)
+        warn_once(missing)
         return None
     path = store_path(configs, name, rel)
     if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
