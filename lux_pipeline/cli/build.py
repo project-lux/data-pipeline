@@ -7,19 +7,22 @@
     lux build --from identify                  # after a reconcile whose identify failed
     lux build --skip sheets,portal             # leave phases out
     lux build --dry-run                        # print the steps, run nothing
+    lux build --skip-missing-indexes           # reconcile without indexes not built yet
+    lux build --from merge --resume            # carry on after a merge that stopped
+    lux build --no-vacuum                      # identify without vacuuming the idmap
 
 `run-all.sh` (and `run-all2.sh` with ``ENGINE=mp``) as one command. The
 phases, in order:
 
     clear      only with --clear: lux clear --source all --force,
-               lux clear --refs --force, lux new-token
+               lux clear --refs --force, lux new-token [--force]
     sheets     lux sheets: read the curators' spreadsheet, load its same/different pairs
-    reconcile  lux reconcile --source <S> --no-finish
-    identify   lux identify, lux metatypes, lux write-refs: resolve the
-               identity map from reconcile's assertions (and vacuum it),
+    reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
+    identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:
+               resolve the identity map from reconcile's assertions (and vacuum it),
                merge the metatypes, write the referenced URIs for merge
-    merge      lux merge --source <S>
-    portal     lux portal: tag the records the YPM portal needs
+    merge      lux merge --source <S> [--resume]
+    portal     lux portal [--force]: tag the records the portals need
     export     lux export
 
 Each step is a separate ``lux`` process, so each phase loads a fresh
@@ -143,6 +146,15 @@ class CommandHandler(BaseHandler):
                         help=f"Phases to leave out, separated by commas: {', '.join(PHASES)}")
         ap.add_argument("--profile", action="store_true",
                         help="Pass --profile to reconcile, merge and export")
+        ap.add_argument("--skip-missing-indexes", dest="skip_missing_indexes",
+                        action="store_true",
+                        help="Pass --skip-missing-indexes to reconcile: reconcile without "
+                             "the indexes not built yet")
+        ap.add_argument("--no-vacuum", "--no_vacuum", dest="no_vacuum", action="store_true",
+                        help="Pass --no-vacuum to identify: do not vacuum the identity map")
+        ap.add_argument("--resume", action="store_true",
+                        help="Pass --resume to merge: skip what the merged cache already holds "
+                             "(after a merge that stopped: --from merge --resume)")
         ap.add_argument("--status-file", dest="status_file",
                         help="Append the outcome here "
                              "(default <log_dir>/pipeline_process_status.txt)")
@@ -150,7 +162,8 @@ class CommandHandler(BaseHandler):
                         help="Print the steps and run nothing")
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build looks to be running, or an artifact "
-                             "is not usable")
+                             "is not usable; passed to the steps whose --force only means "
+                             "the first (new-token, identify, portal)")
 
     # --- planning ----------------------------------------------------------
 
@@ -211,6 +224,10 @@ class CommandHandler(BaseHandler):
         """``[(phase, argv)]`` for the whole run; `prefix` is the build's
         status/log prefix (default ``--prefix``)."""
         source = args.source or "all"
+        # --force goes only where it means nothing but "even though a build
+        # looks to be running": sheets', metatypes' and write-refs' also
+        # override checks of their own output
+        force = ["--force"] if getattr(args, "force", False) else []
         out = []
         for phase in self.phases(args):
             if phase == "clear":
@@ -219,20 +236,30 @@ class CommandHandler(BaseHandler):
                                      prefix=prefix)),
                     (phase, self.lux(args, "clear", "--refs", "--force", workers=False,
                                      prefix=prefix, name="clear-refs")),
-                    (phase, self.lux(args, "new-token", workers=False, prefix=prefix)),
+                    (phase, self.lux(args, "new-token", *force, workers=False, prefix=prefix)),
                 ]
             elif phase == "sheets":
                 out.append((phase, self.lux(args, "sheets", workers=False, prefix=prefix)))
             elif phase == "reconcile":
-                out.append((phase, self.lux(args, "reconcile", "--source", source, "--no-finish",
-                                            prefix=prefix)))
+                opts = ["--source", source, "--no-finish"]
+                if getattr(args, "skip_missing_indexes", False):
+                    opts.append("--skip-missing-indexes")
+                out.append((phase, self.lux(args, "reconcile", *opts, prefix=prefix)))
             elif phase == "identify":
+                opts = [*force]
+                if getattr(args, "no_vacuum", False):
+                    opts.append("--no-vacuum")
+                out += [(phase, self.lux(args, "identify", *opts, workers=False, prefix=prefix))]
                 out += [(phase, self.lux(args, command, workers=False, prefix=prefix))
-                        for command in ("identify", "metatypes", "write-refs")]
+                        for command in ("metatypes", "write-refs")]
             elif phase == "merge":
-                out.append((phase, self.lux(args, "merge", "--source", source, prefix=prefix)))
+                opts = ["--source", source]
+                if getattr(args, "resume", False):
+                    opts.append("--resume")
+                out.append((phase, self.lux(args, "merge", *opts, prefix=prefix)))
             elif phase == "portal":
-                out.append((phase, self.lux(args, "portal", workers="count", prefix=prefix)))
+                out.append((phase, self.lux(args, "portal", *force, workers="count",
+                                            prefix=prefix)))
             elif phase == "export":
                 out.append((phase, self.lux(args, "export", prefix=prefix)))
         return out
