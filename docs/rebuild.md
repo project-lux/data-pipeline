@@ -80,7 +80,8 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   (`<data_dir>/<file>`), then `lux artifact --type <its name>`: it is copied
   in and the `pairs` store made again from every member, so a pair taken out
   of a file is gone from the store too
-* `lux artifact --stale` lists a member changed since the store was made
+* `lux artifact` lists a member changed since the store was made as
+  stale; `lux artifact --stale` makes it and its stores again
 
 ### 1.8. Ready to build!
 
@@ -95,41 +96,44 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
    hard ... make a backup (`lux backup`, step 1.5).
    * Especially the identifier map, as everything else isn't a System of Record
 
-### 2.2. Start a new build
+### 2.2. The whole build: `lux build`
 
- * Clear the computed caches and the reference queues, and mint a new
-   update token:
+```
+lux build --clear --max-workers 24 --background
+```
 
-   ```
-   lux clear --source all --force
-   lux clear --refs --force
-   lux new-token
-   ```
+runs every phase in order, each a `lux` command of its own, and stops at
+the first that fails:
 
- * A new identity map also needs the global terms: `lux reconcile --baseline`.
+* `clear` (only with `--clear`): empties the computed caches of the
+  build's sources (`--source`, every source by default) and the reference
+  queues, and mints a new update token: `lux clear --source all --force`,
+  `lux clear --refs --force`, `lux new-token`
+* `sheets`: `lux sheets`, the curators' spreadsheet (1.6)
+* `artifacts`: `lux artifact --stale`, every stale artifact made again
+* `reconcile`, then `identify` (with metatypes and write-refs), `merge`,
+  `portal` and `export`: the steps 2.3 to 2.6 describe
 
-### 2.3. The whole build: `run-all2.sh`
+`--background` (`-b`) starts it as a process of its own, which survives
+the terminal closing, and returns at once with the `lux watch` command
+that follows it. `lux build --dry-run` prints the steps without running
+any; `--from merge` picks up again at a phase, `--to` stops after one and
+`--skip sheets,portal` leaves phases out. On an error it exits non-zero
+and appends a line to `<log_dir>/pipeline_process_status.txt`
+(`--status-file`). `lux build --help` lists the step options it passes
+on (`--skip-missing-indexes`, `--no-vacuum`, `--resume`, `--force`).
 
-`./run-all2.sh --all` (or `--<source>`) runs everything below: it reloads
-the Google sames/diffs, then reconcile, identify, metatypes, write-refs,
-merge, `post-build-portal.py` and export. Start it with `nohup`. On an
-error it stops with exit status 1 and appends a line to
-`/data/logs/pipeline_process_status.txt` (`STATUS_FILE`); each phase
-prints the `lux watch <prefix>` command that shows it.
+A new identity map also needs the global terms before its first build:
+`lux new-token`, then `lux reconcile --baseline`.
 
-(`run-all2.sh` is the `lux` version of `run-all.sh`; the two sit side by
-side until builds with both have been compared, after which the old one
-goes and the new one takes its name.)
+The web UI starts the same build: `lux serve`, then *Commands* → *the
+build page*, which shows the steps (`lux build --dry-run`) before
+starting, and the build's run page with its phases as they go
+([web.md](web.md)). Every run, from a shell or the web, is on the *Runs*
+page as `lux watch <prefix>` shows it in a terminal: the two read the
+same files under `log_dir`.
 
-Or `lux build` (the same phases, one `lux` process each), from a shell
-(`lux build --background` to leave it running, rather than `nohup`) or
-from the web UI: `lux serve`, then *Commands* → *the build page*, which
-shows the steps (`lux build --dry-run`) before starting, and the build's
-run page with its phases as they go ([web.md](web.md)). Every run, from
-a shell or the web, is on the *Runs* page as `lux watch <prefix>` shows
-it in a terminal: the two read the same files under `log_dir`.
-
-### 2.4. Or step by step: transform and reconcile
+### 2.3. Or step by step: transform and reconcile
 
 ```
 lux reconcile --source all --max-workers 24
@@ -150,21 +154,25 @@ have been missing long enough with `lux pg-maintain --expire-yuids 180`
 default (`LUX_SORT_BUFFER=40G` to say otherwise) and merge the slices'
 files, which each slice sorts as it finishes.
 
-### 2.5. Reidentify and merge
+### 2.4. Reidentify and merge
 
 ```
 lux merge --source all --max-workers 24
-python ./post-build-portal.py --no-tqdm     # tags the YPM records
+lux portal                                  # tags the records the portals need
 ```
 
-### 2.6. Move the previous dataset
+### 2.5. Move the previous dataset
+
+`lux build`'s last phase, `export`, first removes the previous
+`export_full_*` files from `exports_dir`, so do this before starting the
+build (or build `--to portal`, move it, then `lux build --from export`).
 
  * Copy the current latest dataset (likely in production) to a dated directory
     * YALE: This is /data-export/output/lux/latest (`exports_dir`)
  * Compress the previous dated dataset
     * e.g. `nohup gzip -1 latest-2023-05-02/* &`
 
-### 2.7. Export the data
+### 2.6. Export the data
 
 ```
 lux export --max-workers 24                 # MarkLogic JSONL in exports_dir
@@ -197,10 +205,9 @@ Every parallel command runs its workers on an engine, chosen with
 * `mp` (the default): one process per worker, started and watched by the
   command itself. One command per phase.
 * `null`: the worker runs in the command's own process. With
-  `--my-worker i --max-workers N` that is one slice of N, so a shell loop
-  can start the slices separately under `nohup`, as the `*_parallel2.sh`
-  scripts and `run-all2.sh` do (their default, `ENGINE=null`).
-  `ENGINE=mp ./run-all2.sh --all` runs each phase as one `mp` command instead.
+  `--my-worker i --max-workers N` that is one slice of N, so the slices
+  can be started separately (each with `--background`), on one machine
+  or several.
 * `ray`: workers as Ray tasks, on the cluster `RAY_ADDRESS` names or,
   without it, a Ray of the command's own: always a new one (never the one
   `/tmp/ray` names, which any user on the machine can change), its files in
@@ -238,6 +245,6 @@ workers' own cpu it shows what postgres used and how busy the machine was
 old/ new/` sets two runs side by side; `lux --no-ui timing-report` prints
 plain text for a log or a diff). To see which functions inside a
 stage are slow, run the phase with `--profile` (or `LUX_PROFILE=1` in the
-environment, which the legacy scripts honour too), then
+environment), then
 `lux timing-report --profile`. Profiling slows the phase down, so
 don't compare a profiled run's timings with an unprofiled one.

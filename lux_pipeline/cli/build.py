@@ -1,6 +1,6 @@
 """Run a whole build: sheets, artifacts, reconcile, identify, merge, portal, export.
 
-    lux build                                  # run-all.sh --all, phase by phase
+    lux build                                  # every phase, in order
     lux build --clear                          # clear the caches and refs, new token, then build
     lux build --clear --source ycba            # clear only ycba's caches (refs, token as above)
     lux build --max-workers 24 --no-ui         # global options go to every phase
@@ -13,8 +13,7 @@
     lux build --from merge --resume            # carry on after a merge that stopped
     lux build --no-vacuum                      # identify without vacuuming the idmap
 
-`run-all.sh` (and `run-all2.sh` with ``ENGINE=mp``) as one command. The
-phases, in order:
+What `run-all.sh` did, as one command. The phases, in order:
 
     clear      only with --clear: lux clear --source <S> --force (the build's
                --source, default all), lux clear --refs --force, lux new-token [--force]
@@ -44,7 +43,7 @@ command removes what an earlier build left behind (metatypes slice
 files, done flags, old export slices) before its workers start. The first step to fail stops the
 build. The files the phases hand to each other (``metatypes-*.json``,
 ``reference_uris.txt``) live under ``temp_dir``, so it may be run from any
-directory. Success and failure are appended, as by run-all.sh, to
+directory. Success and failure are appended to
 ``--status-file`` (default ``<log_dir>/pipeline_process_status.txt``).
 
 Before the first phase the build checks the artifacts (docs/artifacts.md):

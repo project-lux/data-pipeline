@@ -118,7 +118,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 
 * `_task_manager.py`: `TaskManager`, the base of every manager, and the engines. A manager's `_distributed(n, cfgs, progress)` is what worker `n` of `max_workers` does; the engine decides where it runs:
   * `mp`: spawned processes (the default)
-  * `null`: this process; with `--my-worker i` it is slice `i` of `--max-workers`, for shell loops that start every slice under `nohup` (`run-all2.sh`, `*_parallel2.sh`)
+  * `null`: this process; with `--my-worker i` it is slice `i` of `--max-workers`, so the slices can be started separately (each with `--background`)
   * `ray`: Ray tasks
 * One manager per parallel command: `download_task`, `load_task`, `index_load_task`, `harvest_task`, `reconcile_task`, `merge_task`, `export_task`. Every record is processed by exactly one worker: sources are split by worker, or records by `seen % max_workers == n`.
 * A manager may do work in the driver before or after its workers: `ReconcileManager` runs identify, metatypes and write-refs once every worker has finished; `MergeManager` checks the update token and `reference_uris.txt` before any worker starts.
@@ -126,7 +126,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 
 ### process/phases/
 
-The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged so that `lux` and the legacy scripts run the same code: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_nt_slice`, `export_sources_slice`, `export_external`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
+The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_nt_slice`, `export_sources_slice`, `export_external`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
 
 
 ### The loader's input_files grammar
