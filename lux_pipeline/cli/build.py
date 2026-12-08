@@ -1,4 +1,4 @@
-"""Run a whole build: sheets, reconcile, identify, merge, portal, export.
+"""Run a whole build: sheets, artifacts, reconcile, identify, merge, portal, export.
 
     lux build                                  # run-all.sh --all, phase by phase
     lux build --clear                          # clear the caches and refs, new token, then build
@@ -6,6 +6,7 @@
     lux build --from merge                     # pick up again at a phase
     lux build --from identify                  # after a reconcile whose identify failed
     lux build --skip sheets,portal             # leave phases out
+    lux build --skip artifacts                 # build with the artifacts as they are
     lux build --dry-run                        # print the steps, run nothing
     lux build --skip-missing-indexes           # reconcile without indexes not built yet
     lux build --from merge --resume            # carry on after a merge that stopped
@@ -17,6 +18,7 @@ phases, in order:
     clear      only with --clear: lux clear --source all --force,
                lux clear --refs --force, lux new-token [--force]
     sheets     lux sheets: read the curators' spreadsheet, load its same/different pairs
+    artifacts  lux artifact --stale: make every stale artifact again
     reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
     identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:
                resolve the identity map from reconcile's assertions (and vacuum it),
@@ -47,8 +49,15 @@ directory. Success and failure are appended, as by run-all.sh, to
 Before the first phase the build checks the artifacts (docs/artifacts.md):
 one stale enough to be an error (never made, older than its
 ``errorAgeDays``, a source it is made from not loaded) stops the build from
-starting, unless ``--force``; a warning is logged. ``lux artifact --stale``
-makes them again.
+starting, unless ``--force``; a warning is logged. With the artifacts phase
+in the build, only an error making it again cannot mend stops it there (a
+source it is made from not configured or not loaded: `ArtifactCache.cannot_make`);
+the rest are left to that phase. It comes after sheets, which makes the
+sheet and the stores compiled from it, so those are not compiled twice. An
+artifact the phase could not make (a service down, a file shrinking by
+more than its ``maxShrink``, another build looking to be running) does not
+stop the build while what is there is usable: the build checks again, and
+stops only on an error (``--force`` carries on even then).
 """
 
 import logging
@@ -72,18 +81,30 @@ logger = logging.getLogger("lux_pipeline")
 # and `lux watch` and the run page should say identify while it does. Run
 # alone, `lux build --from identify` is also how a build carries on after
 # an identify that failed: the assertions are kept for exactly that.
-PHASES = ("clear", "sheets", "reconcile", "identify", "merge", "portal", "export")
+PHASES = ("clear", "sheets", "artifacts", "reconcile", "identify", "merge", "portal", "export")
 
 
-# the artifacts a phase makes before anything in the build reads them
+# the artifacts a phase makes before anything in the build reads them; the
+# artifacts phase (`lux artifact --stale`) makes every stale one
 PHASE_ARTIFACTS = {"sheets": ("google_sheets",)}
+ALL_ARTIFACTS = "artifacts"
 
 
 def made_by_phases(cfgs, phases):
     """The configured artifacts the build's `phases` make (`PHASE_ARTIFACTS`),
-    with the compiled stores made again after them."""
+    with the compiled stores made again after them. With the artifacts
+    phase, every configured artifact but those making cannot mend
+    (`ArtifactCache.cannot_make`)."""
     names = [a for p in phases for a in PHASE_ARTIFACTS.get(p, ()) if a in cfgs.artifacts]
-    return cfgs.artifacts_cache.make_order(names) if names else []
+    if ALL_ARTIFACTS in phases:
+        names += list(cfgs.artifacts)
+    if not names:
+        return []
+    cache = cfgs.artifacts_cache
+    order = cache.make_order(names)
+    if ALL_ARTIFACTS in phases:
+        order = [a for a in order if not cache.cannot_make(a)]
+    return order
 
 
 def check_artifacts(cfgs, force=False, made_here=()):
@@ -162,8 +183,9 @@ class CommandHandler(BaseHandler):
                         help="Print the steps and run nothing")
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build looks to be running, or an artifact "
-                             "is not usable; passed to the steps whose --force only means "
-                             "the first (new-token, identify, portal)")
+                             "is not usable (and carry on when the artifacts phase leaves "
+                             "one so); passed to the steps whose --force only means the "
+                             "first (new-token, identify, portal)")
 
     # --- planning ----------------------------------------------------------
 
@@ -240,6 +262,12 @@ class CommandHandler(BaseHandler):
                 ]
             elif phase == "sheets":
                 out.append((phase, self.lux(args, "sheets", workers=False, prefix=prefix)))
+            elif phase == "artifacts":
+                # not --force: lux artifact's also replaces a file that shrank
+                # by more than its maxShrink. A refusal is judged by the build
+                # (artifacts_usable), which --force carries past
+                out.append((phase, self.lux(args, "artifact", "--stale", workers=False,
+                                            prefix=prefix, name="artifacts")))
             elif phase == "reconcile":
                 opts = ["--source", source, "--no-finish"]
                 if getattr(args, "skip_missing_indexes", False):
@@ -302,6 +330,22 @@ class CommandHandler(BaseHandler):
         if self.run_record is not None:
             self.run_record.update()
 
+    def artifacts_usable(self, cfgs, force, step):
+        """After an artifacts phase that failed: True when every artifact
+        is usable (stale only at the warning level) or `force`, so the
+        build carries on with what there is; False to stop it."""
+        where = self.step_prefix(step)
+        where = f" ({os.path.join(where, 'driver.log')} says why)" if where else ""
+        try:
+            rows = check_artifacts(cfgs, force)
+        except ValueError as e:
+            logger.error(f"{e}{where}")
+            return False
+        why = "--force" if any(r["level"] == "error" for r in rows) else "none is unusable"
+        logger.warning(f"not every stale artifact was made again{where}; {why}, so the "
+                       f"build carries on with the versions there are")
+        return True
+
     def record(self, path, line):
         if not path:
             return
@@ -353,10 +397,14 @@ class CommandHandler(BaseHandler):
                 logger.info(f"running: {shlex.join(step)}")
                 entry = self.record_step(phase, step)
                 code = self.run_step(step)
-                if code == 0 and phase in PHASE_ARTIFACTS and self.run_record is not None:
+                if self.run_record is not None and (
+                        phase == ALL_ARTIFACTS or (code == 0 and phase in PHASE_ARTIFACTS)):
                     # the versions this phase made are the ones the build reads
                     self.run_record.data["artifacts"] = artifact_versions(cfgs)
                 self.end_step(entry, code)
+                if code != 0 and phase == ALL_ARTIFACTS and self.artifacts_usable(cfgs, args.force,
+                                                                                  step):
+                    continue
                 if code != 0:
                     self.record(status_file, f"[Error] Error in {phase}")
                     raise RuntimeError(f"build stopped in {phase}: {shlex.join(step)} "
