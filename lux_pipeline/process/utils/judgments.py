@@ -57,6 +57,33 @@ def judgment_store(configs):
                         f"types and other entity judgments are not applied (docs/artifacts.md)")
 
 
+def describe(entry):
+    """A judgment `journey` found (``{"uri", "applies", "judgment"}``) as
+    one line: what it does to the record and where it came from."""
+    from lux_pipeline.artifacts.stores import where
+    j = entry["judgment"]
+    said = []
+    if "id" in j:
+        if entry["applies"] == "record":
+            said.append(f"record dropped: replaced by {j['id']}" if j["id"]
+                        else "record dropped: judged to be nothing")
+        elif j["id"]:
+            said.append(f"{entry['applies']} {entry['uri']} renamed {j['id']}")
+        else:
+            said.append(f"{entry['applies']} {entry['uri']} "
+                        + ("removed" if entry["applies"] == "equivalent" else "unlinked"))
+    else:
+        said.append(f"{entry['applies']} {entry['uri']}")
+    if j.get("type"):
+        said.append(f"class {j['type']}" + (f" where it is {j['replaces']}" if j.get("replaces")
+                                             else ""))
+    if j.get("via"):
+        via = j["via"] if isinstance(j["via"], list) else [j["via"]]
+        said.append(f"via {', '.join(str(v) for v in via)}")
+    origins = ", ".join(where(o) for o in j.get("origin") or []) or "origin not recorded"
+    return f"{'; '.join(said)} ({origins})"
+
+
 def class_properties(cls):
     """Every property a record of class `cls` may have, per cromulent's
     model (with what it inherits); None for a class it does not know."""
