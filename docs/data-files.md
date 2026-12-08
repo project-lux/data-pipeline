@@ -49,7 +49,7 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
 | `id_to_viaf.lmdb` | same | **Generated** the same way: `temp_dir/viaf_equivs_<n>.csv` (`sources/oclc/loader.py:29`), then `ViafIndexLoader` |
 | `global_equivs.lmdb` (merged, `reconcile_id`) | `GlobalReconciler` only with no `pairs` record (a catch-up warning) | **Replaced** (2026-12-03, docs/artifacts.md item 9) by the `pairs` artifact, `<indexes_dir>/artifacts/pairs.lmdb`, compiled from its members: the sheet's Same As tab and a `PairFile` per CSV made outside (`yul_wiki_recon`: `yul-wiki-recon.csv`, YUL nodes matched to Wikidata by hand, kept in the codebase at `lux_pipeline/sources/yale/library/data/`; `llm_matches`: `matches-llm.csv`). Nothing writes this file any more (`GlobalIndexLoader` and `load-csv-map2.py` are gone); delete it once the `pairs` record is configured. |
 | `global_diffs.lmdb` (merged, `differents`) | `GlobalReconciler` and identify only with no `pairs` record | **Replaced** by the `pairs` artifact (its `diffs`): the sheet's Different From tab, `wikidata_differents` (asked of Wikidata's SPARQL endpoint: `artifacts/pairs.SparqlPairs`; `lux build-differents`, which wrote `differentFrom/wikidata.csv`, is removed), `getty_differents` (`aat_`, `tgn_`, `ulan_different_from.csv`, generated from Getty's SPARQL endpoint: `artifacts/getty.DistinguishedFrom`, the `gvp:*_distinguished_from` predicates; the copies in `data_dir` are no longer read). `quick_differents.csv` is in the sheet's Different From tab. Nothing writes this file any more. |
-| `yul_headings.lmdb` (ils `headingsPath`) | `sources/yale/library/mapper.py:155`, via `YulIndexLoader.load_index` | **Pre-built outside**. `experiments/create_precoordinated_headings.py` writes `precoordinated_headings.json` from the ils datacache, then `YulIndexLoader.update(file)` loads it. No command or build step runs either part. |
+| `yul_headings.lmdb` (ils `headingsPath`) | nothing | **Gone** (2026-12-07): the precoordinated subject headings the ils mapper dropped records for are no longer in the library's Type records, so the LMDB, `YulIndexLoader`, `headingsPath` and `experiments/create_precoordinated_headings.py` were removed. A stale copy in `indexes_dir` can be deleted. |
 
 ## 3. Other files
 
@@ -65,10 +65,8 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
 
 ## Problems found
 
-1. **`YulIndexLoader.update` only stores one heading.** In
-   `sources/yale/library/index_loader.py:59` the `all_dicts = ...` and store
-   lines sit outside the `for key ...` loop, so loading a headings file
-   writes only the last key.
+1. ~~**`YulIndexLoader.update` only stores one heading.**~~ Gone
+   (2026-12-07) with the headings LMDB and its loader.
 2. **`yuid_personname.lmdb` is keyed by YUID but built from a one-off LLM
    run.** If YUIDs change (an idmap rebuild, expiry), the parsed names
    silently stop matching. Its builder is connected to nothing, and it
