@@ -372,9 +372,7 @@ Where the levels count:
 
 A worker never stops for an artifact: by the time it reads one the build is
 under way, and the place to refuse is before it starts. Reading one not
-made yet but still found in `data_dir` stays the catch-up warning it is now
-(`LUX_ARTIFACT_WARNINGS=0` quiets it, and the age and record warnings, but
-never an error).
+made yet but still found in `data_dir` stays the catch-up warning it is now.
 
 ## Reading an artifact
 
@@ -391,11 +389,10 @@ that), so a reader needs no knowledge of the record. With:
 * `None` when the file exists in neither place; readers keep their current
   behaviour for a missing file (skip, or warn).
 
-While artifacts are still being brought in, `LUX_ARTIFACT_WARNINGS=0` (or
-`false` / `no` / `off`, in the environment or `.env`) logs the warnings above
-(stale, not made, read from `data_dir`, no entity judgments store) at debug
-level instead. A record that names no such file, an unreadable
-manifest, and a file found in neither place still warn.
+While artifacts were being brought in, `LUX_ARTIFACT_WARNINGS=0` logged
+these warnings at debug level instead. With every planned artifact in
+place it was removed (2026-12-07): they are warnings again, and a
+leftover setting in a `.env` does nothing.
 
 The readers changed:
 
@@ -483,7 +480,7 @@ machinery from member artifacts:
 | Family | Keyed by | Applied | Members |
 |---|---|---|---|
 | **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
-| **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks, `yul_headings.lmdb`; coming: `part_of` / `broader` links to remove, person names parsed into components |
+| **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks; coming: `part_of` / `broader` links to remove, person names parsed into components |
 | **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `place_parentheticals`, generated from the library's place names and LCNAF; `periods_by_name`, generated from the library's and LCSH's datacaches; `ils_ycba_links`, downloaded from YCBA's S3 bucket |
 | **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
 
@@ -627,8 +624,7 @@ them:
   the merged record (`sources/lux/final/mapper.py`), or `*` for every
   mapper.
 * **`operation`** is one of:
-  * `DELETE`, as today; with the path `/`, the record is dropped
-    (`yul_headings.lmdb`, whose one live use drops records).
+  * `DELETE`, as today; with the path `/`, the record is dropped.
   * `UPDATE`, as today.
   * `APPEND`, new in `process/utils/xpath_ops.py`, which today logs "not
     yet implemented". Its path ends in a property name, and the rest of
@@ -1465,8 +1461,7 @@ companion PR.
      keeps `##quaType` (Language's parent class).
    * The store is opened once per process and file (`judgment_store`), on
      first use, never in a mapper's `__init__`. No `entity_judgments`
-     record: a warning once per process, nothing applied (a catch-up
-     warning, which `LUX_ARTIFACT_WARNINGS=0` quiets).
+     record: a warning once per process, nothing applied.
    * Removed: `reference_manager.load_redirects` (and
      `REDIRECTS_ARTIFACT`, `REDIRECTS_FILE`, `OLD_REDIRECTS_FILES`, the
      data_dir fallbacks to `replacements.json` / `getty_replacements.json`),
@@ -1548,7 +1543,7 @@ names the family each belongs to ("Applied changes").
 | `lcsh/external_links.nt` | downloaded by lcsh's `input_files` (2026-12-03) | not an artifact: a download of the LC sources (LC's own supplement, which the LC mapper chooses from); the loader reads the zip in place and loads without it, with a warning |
 | `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): in the sheet's Different From tab (2026-12-03); the file is no longer read |
 | `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | the key dropped (2026-12-03): `cycleBreakPath` and `Mapper.break_cycles` are gone. A cycle that needs breaking is a `record_fixes` row |
-| `indexes_dir/yul_headings.lmdb` | library headings | its one live use drops records whose id is in it: `record_fixes` (`DELETE /`). Its loader stores only the last heading (data-files.md, problem 1) |
+| `indexes_dir/yul_headings.lmdb` | library headings | gone (2026-12-07): the library's Type records no longer include the precoordinated headings it dropped, so the LMDB, `YulIndexLoader` and `headingsPath` were removed; nothing replaces it |
 | `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |
 | `all_aats.csv`, `all_ulans.csv`, `works-wiki-recon-old.csv`, `place-cycle-fixes.jsonl`, `results.jsonl.copy`, `populate-timestamps.txt` | | read by no pipeline code (`place-cycle-fixes.jsonl` by the untracked `merge_place_equivs.py`, `populate-timestamps.txt` by the root `populate-timestamps.py`): delete, or archive outside `data_dir` |
 

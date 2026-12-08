@@ -32,7 +32,6 @@ NOW = datetime.datetime.now(datetime.timezone.utc)
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.delenv(artifact_cache.WARNINGS_ENV, raising=False)
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved
@@ -261,7 +260,6 @@ def test_the_build_command_stops_before_its_first_step(tmp_path, monkeypatch):
 
 
 def test_artifact_path_logs_an_error_level_one_as_an_error(tmp_path, caplog, monkeypatch):
-    monkeypatch.setenv(artifact_cache.WARNINGS_ENV, "0")      # quiets warnings, never errors
     install(tmp_path, record(errorAgeDays=0))
     cfgs = make_configs(tmp_path)
     cfgs.artifacts_cache.make("lines")
