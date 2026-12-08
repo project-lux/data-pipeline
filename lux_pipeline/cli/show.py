@@ -28,7 +28,7 @@ filter, so it scans the cache.
 import json
 
 from lux_pipeline import records, runtime
-from lux_pipeline.process.utils import pairs, record_fixes
+from lux_pipeline.process.utils import judgments, pairs, record_fixes
 
 from ._handler import BaseHandler
 
@@ -41,6 +41,11 @@ SAMPLE_CACHES = {"datacache": "datacache", "recordcache": "recordcache",
 def _time(row, field):
     value = (row or {}).get(field)
     return value.isoformat(sep=" ", timespec="seconds") if hasattr(value, "isoformat") else value
+
+
+def _short(value, width=100):
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= width else text[:width - 3] + "..."
 
 
 def summary_lines(j):
@@ -87,6 +92,16 @@ def summary_lines(j):
         for uri, ps in by_uri.items():
             lines.append(f"  {'pairs':<12} {len(ps)} for {uri}")
             lines += [f"  {'':<12}   {pairs.describe(p)}" for p in ps]
+    found = j.get("judgments")
+    if found is not None:
+        lines.append(f"  {'judgments':<12} " + (f"{len(found)}" if found else "-"))
+        lines += [f"  {'':<12}   {judgments.describe(e)}" for e in found]
+    found = j.get("rules")
+    if found is not None:
+        lines.append(f"  {'rules':<12} " + (f"{len(found)}" if found else "-"))
+        for r in found:
+            lines.append(f"  {'':<12}   {r['rule']} ({r['table']}): "
+                         + ", ".join(f"{k} -> {_short(v)}" for k, v in r["rows"].items()))
     lines += [f"  note: {n}" for n in j["notes"]]
     return lines
 

@@ -296,6 +296,8 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "rewritten", "merged", "marklogic": {"key", "row"} | None,         # by the YUID's UUID
          "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
          "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
+         "judgments": [{"uri", "applies", "judgment"}] | None,              # entity judgments
+         "rules": [{"rule", "table", "rows": {key: value}}] | None,          # record rules' rows
          "notes": [...]}
 
     A store that cannot answer becomes a note and a None, so this never
@@ -308,10 +310,18 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     (`record_fixes_for`) the source's record and the merged record get,
     None with no store; ``pairs`` the same-as and different-from pairs of
     the record's URI and its equivalents (`pairs_for`), with where each
-    came from, None with no store."""
+    came from, None with no store; ``judgments`` and ``rules`` the entity
+    judgments and the record rules' table rows the source's record gets
+    (`judgments_for`, `rules_for`), None with no store or for a YUID.
+    Those two are applied as the record is mapped, so the stored record
+    has lost what they looked up (a renamed reference, a filled period):
+    with `mapped` they are looked up as the mapper does, on the record
+    just before each step (`_stages`), else on the stored record, with a
+    note."""
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
            "reconciled": None, "identity": None, "rewritten": None, "merged": None,
-           "marklogic": None, "fixes": None, "pairs": None, "notes": []}
+           "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
+           "notes": []}
     notes = out["notes"]
     if idmap is None:
         try:
@@ -319,6 +329,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
         except Exception as e:
             notes.append(f"identity: no idmap: {type(e).__name__}: {e}")
     cfg = None
+    stages = None
     uuid = ref.uuid
     if ref.kind != "yuid":
         cfg = getattr(cfgs, ref.group)[ref.source]
@@ -349,6 +360,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
                         notes.append("mapped: the mapper made no record of it")
                 except Exception as e:
                     notes.append(f"mapped: {type(e).__name__}: {e}")
+                stages = _stages(cfgs, cfg, dc[1], rectype, notes)
         if idmap is not None:
             types = [rectype] if rectype in _types(cfgs) else _types(cfgs)
             found = _identity(cfgs, idmap, ref.uri, types, notes)
@@ -380,7 +392,131 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
         notes.append("identity: not in the identity map")
     out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
     out["pairs"] = pairs_for(cfgs, ref, out, notes)
+    if ref.kind != "yuid":
+        out["judgments"] = judgments_for(cfgs, ref, out, stages, notes)
+        out["rules"] = rules_for(cfgs, ref, out, stages, notes)
+        if stages is None and (out["judgments"] is not None or out["rules"] is not None):
+            notes.append("judgments, rules: looked up on the stored record, after they were "
+                         "applied; mapping it (--map) shows what they found as it was mapped")
     return out
+
+
+def _stages(cfgs, cfg, row, rectype, notes):
+    """``[(before_judgments, before_rules)]``, the record's data as
+    `Mapper.post_mapping` has it just before the entity judgments and just
+    before the record rules, for each record the mapper makes of the stored
+    raw `row` (``before_rules`` None when a judgment drops it); None when it
+    cannot be mapped (a note). Nothing is fetched or stored."""
+    mapper = cfg["mapper"]
+    try:
+        row = copy.deepcopy(row)
+        if cfg["acquirer"].returns_multiple(row):
+            recs = mapper.transform_all(row)
+        else:
+            rectype = rectype if rectype in cfgs.ok_record_types else _record_type(row)
+            rectype = rectype if rectype in cfgs.ok_record_types else None
+            recs = [mapper.transform(row, rectype)]
+        out = []
+        for rec in recs:
+            rec = mapper.fix_links(rec) if rec else None
+            rec = mapper.trash_different_from(rec) if rec else None
+            if not rec or not isinstance(rec.get("data"), dict):
+                continue
+            before = copy.deepcopy(rec["data"])
+            rec = mapper.apply_judgments(rec)
+            out.append((before, copy.deepcopy(rec["data"]) if rec else None))
+        return out
+    except Exception as e:
+        notes.append(f"judgments, rules: could not map the record: {type(e).__name__}: {e}")
+        return None
+
+
+def _stored_data(out):
+    """The source's record data as stored (the recordcache's), or None."""
+    row = out["recordcache"]["row"] if out.get("recordcache") else None
+    data = row.get("data") if isinstance(row, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def judgments_for(cfgs, ref, out, stages, notes):
+    """``[{"uri", "applies", "judgment"}]``: the entity judgments of the ids
+    in the source's record, each saying what it applies to (``record``,
+    ``equivalent`` or ``reference``), the record's own URI first; None when
+    there is no store. Looked up on the record as the mapper has it before
+    the judgments (`stages`), else on the stored record and the record's
+    own URI."""
+    from lux_pipeline.process.utils import judgments
+    if judgments.STORE not in (getattr(cfgs, "artifacts", None) or {}):
+        return None
+    try:
+        store = judgments.judgment_store(cfgs)
+    except Exception as e:
+        notes.append(f"judgments: {type(e).__name__}: {e}")
+        return None
+    if store is None:
+        return None
+    if stages is not None:
+        records = [before for before, _ in stages]
+    else:
+        records = [d for d in [_stored_data(out)] if d is not None]
+    canon = getattr(cfgs, "canonicalize", None)
+    own = {d.get("id") for d in records}
+    if ref.uri:
+        own.add((canon(ref.uri) if callable(canon) else None) or ref.uri)
+    own.discard(None)
+    ids, equivs = set(own), set()
+    for d in records:
+        ids |= judgments.record_ids(d)
+        for eq in d.get("equivalent") or []:
+            if isinstance(eq, dict) and isinstance(eq.get("id"), str):
+                equivs.add(eq["id"])
+    try:
+        found = store.get_many(sorted(ids))
+    except Exception as e:
+        notes.append(f"judgments: {type(e).__name__}: {e}")
+        return None
+    rows = []
+    for uri, j in found.items():
+        applies = "record" if uri in own else "equivalent" if uri in equivs else "reference"
+        rows.append({"uri": uri, "applies": applies, "judgment": j})
+    order = {"record": 0, "equivalent": 1, "reference": 2}
+    return sorted(rows, key=lambda r: (order[r["applies"]], r["uri"]))
+
+
+def rules_for(cfgs, ref, out, stages, notes):
+    """``[{"rule", "table", "rows": {key: value}}]``: for each record rule
+    of the source and the record's class, the rows of its table the record
+    finds, rules finding none left out; None when there is no
+    ``rule_tables`` store. Looked up on the record as the mapper has it
+    before the rules (`stages`), else on the stored record. What a rule
+    does with its rows is its own (`Rule.apply`)."""
+    from lux_pipeline.process.utils import rules
+    if rules.STORE not in (getattr(cfgs, "artifacts", None) or {}):
+        return None
+    try:
+        store = rules.tables_store(cfgs)
+        rule_set = rules.RuleSet(cfgs, ref.source)
+    except Exception as e:
+        notes.append(f"rules: {type(e).__name__}: {e}")
+        return None
+    if store is None:
+        return None
+    if stages is not None:
+        records = [after for _, after in stages if after is not None]
+    else:
+        records = [d for d in [_stored_data(out)] if d is not None]
+    found = []
+    try:
+        for d in records:
+            for rule in rule_set.for_class(d.get("type")):
+                keys = rule.keys(copy.deepcopy(d))
+                rows = store.lookup([(rule.table, k) for k in keys]) if keys else {}
+                if rows:
+                    found.append({"rule": rule.name, "table": rule.table,
+                                  "rows": {k: v for (_, k), v in sorted(rows.items())}})
+    except Exception as e:
+        notes.append(f"rules: {type(e).__name__}: {e}")
+    return found
 
 
 def pairs_for(cfgs, ref, out, notes):
