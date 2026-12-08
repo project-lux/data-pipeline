@@ -60,8 +60,8 @@ CONFIRM = {
     "metatypes": "replaces <data_dir>/metatypes.json with the reconcile slices' metatypes",
     "write-refs": "replaces reference_uris.txt and empties the done-refs queue",
     "pg-maintain": "rewrites, re-indexes or vacuums Postgres tables, locking them while it runs",
-    "build": "first clears every source's computed caches and the reference queues, and "
-             "mints a new update token",
+    "build": "first clears the computed caches of its sources (every source unless --source "
+             "names some) and the reference queues, and mints a new update token",
     "refetch": "fetches records again over the network and replaces the cached copies",
     "load": "writes records from the dump files over the datacache's copies",
     "load-index": "rebuilds the reconcile indexes",

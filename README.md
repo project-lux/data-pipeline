@@ -26,6 +26,7 @@ each as its own `lux` process, stopping at the first failure:
 
 ```
 lux build --clear --max-workers 24     # clear caches and refs, new token, then build
+lux build --clear --source ycba        # clear only ycba's caches, then build it
 lux build --from merge                 # pick up again at a phase
 lux build --skip sheets,portal         # leave phases out
 lux build --skip artifacts             # build with the artifacts as they are

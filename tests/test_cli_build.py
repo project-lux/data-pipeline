@@ -100,6 +100,20 @@ def test_clear_runs_first(tmp_path, monkeypatch):
     assert [name_of(a) for a in hdlr.ran[3:]] == ["reconcile"]
 
 
+@pytest.mark.parametrize("given,cleared", [
+    ([], "all"), (["--source", "ycba"], "ycba"), (["--sources", "ycba,ypm"], "ycba,ypm"),
+    (["--source", "internal"], "internal"),
+])
+def test_clear_clears_only_the_builds_sources(tmp_path, monkeypatch, given, cleared):
+    """The build's --source narrows what its clear phase clears; the
+    reference queues and the update token are the whole build's."""
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--clear", "--to", "clear", *given])
+    assert [a[4:-2] for a in hdlr.ran] == [["clear", "--source", cleared, "--force"],
+                                           ["clear", "--refs", "--force"], ["new-token"]]
+
+
 @pytest.mark.parametrize("argv,phases", [
     (["--from", "merge"], ["merge", "portal", "export"]),
     (["--to", "reconcile"], ["sheets", "artifacts", "reconcile"]),
