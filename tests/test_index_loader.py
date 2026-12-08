@@ -286,7 +286,6 @@ def test_base_class_has_no_storage():
     ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader"),
     ("lux_pipeline.sources.oclc.index_loader", "ViafIndexLoader"),
     ("lux_pipeline.sources.wikidata.index_loader", "WdFileIndexLoader"),
-    ("lux_pipeline.sources.yale.library.index_loader", "YulIndexLoader"),
 ])
 def test_subclasses_import_and_build_from_a_config(module, cls):
     klass = getattr(importlib.import_module(module), cls)

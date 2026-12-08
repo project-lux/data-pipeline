@@ -1,5 +1,3 @@
-import ujson as json
-
 from lux_pipeline.process.base.mapper import Mapper
 import logging
 
@@ -38,10 +36,6 @@ class YulMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
         self.config = config
-        # the headings index is opened on first use (see headings_index): a
-        # Config is built by every command on every machine, and the ils
-        # record may name no index loader at all
-        self._headings_index = None
         # library nodes that are another unit's objects (once
         # stupid_table.json) are entity judgments now: the sheet's
         # Replacements tab, applied to every source in post_mapping
@@ -66,87 +60,8 @@ class YulMapper(Mapper):
             elif type(v) == dict:
                 self.walk_multi(v)
 
-    # def old_edit_block(self, block, classification=False):
-    #     new_block = []
-    #     headings_index = self.headings_index
-
-    #     for a in block:
-    #         a_id = a.get("id", "")
-    #         if not a_id:
-    #             continue
-    #         if a_id in headings_index:
-    #             csh = {"type": "Type", "created_by": {"type": "Creation", "influenced_by": []}}
-    #             for h_json in headings_index[a_id]:
-    #                 try:
-    #                     h = json.loads(h_json)
-    #                     csh["created_by"]["influenced_by"].append(h)
-    #                     if classification:
-    #                         # only process the first result for classified_as
-    #                         break
-    #                 except json.JSONDecodeError:
-    #                     print(f"Failed to decode JSON for {a_id}")
-    #             new_block.append(csh)
-    #         else:
-    #             new_block.append(a)
-    #     return new_block
-
-    @property
-    def headings_index(self):
-        """The ils headings index, opened through the ils index loader on
-        first use; an empty mapping, with one warning, when the source
-        names no index loader or it has no headings path configured."""
-        if self._headings_index is None:
-            index = None
-            ldr = self.config["all_configs"].internal.get("ils", {}).get("indexLoader")
-            if ldr is not None:
-                index = ldr.load_index()
-            if index is None:
-                logger.warning("ils: no headings index (no indexLoaderClass or headingsPath configured); "
-                               "nothing will be skipped as a heading")
-                index = {}
-            self._headings_index = index
-        return self._headings_index
-
-    @headings_index.setter
-    def headings_index(self, value):
-        self._headings_index = value
-
     def transform(self, rec, rectype, reference=False):
         data = rec["data"]
-        headings_index = self.headings_index
-        if data["id"] in headings_index:
-            return None
-
-        # if data["type"] == "VisualItem":
-        #    if "classified_as" in data:
-        #        data["classified_as"] = self.edit_block(data["classified_as"], classification=True)
-
-        # replace compound subject headings with their components in about and represents on Sets and Works
-        if data["type"] in ["LinguisticObject", "VisualItem", "Set"]:
-            new_about = data.get("about", [])
-            # new_about = self.edit_block(current_about)
-
-            # represents = data.get("represents", [])
-            # remaining_represents = []
-            # for r in represents:
-            #     r_id = r.get("id", "")
-            #     if r_id in headings_index:
-            #         transformed = self.edit_block([r])
-            #         new_about.extend(transformed)
-            #     else:
-            #         remaining_represents.append(r)
-
-            # if remaining_represents:
-            #     data["represents"] = remaining_represents
-            # elif represents:
-            #     del data["represents"]
-
-            # YCBA objects/exhibitions about it: the ils_ycba_* rules, in
-            # post_mapping
-
-            if new_about:
-                data["about"] = new_about
-
         # modify in place
         ### 2021-12-01
         self.walk_multi(data, top=True)
