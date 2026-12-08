@@ -28,6 +28,7 @@ each as its own `lux` process, stopping at the first failure:
 lux build --clear --max-workers 24     # clear caches and refs, new token, then build
 lux build --from merge                 # pick up again at a phase
 lux build --skip sheets,portal         # leave phases out
+lux build --skip artifacts             # build with the artifacts as they are
 lux build --dry-run                    # print the steps, run nothing
 lux build --clear --background         # start it, return, and leave it running
 ```
@@ -39,8 +40,9 @@ lux build --clear --background         # start it, return, and leave it running
 `kill -- -<pid>` that stops it with its workers. A mistake on the command
 line is still reported at once, with its exit status.
 
-The phases are `clear` (only with `--clear`), `sheets`, `reconcile` (with
-identify, metatypes, write-refs), `merge`, `portal` and `export`, and each
+The phases are `clear` (only with `--clear`), `sheets`, `artifacts` (`lux
+artifact --stale`: every stale artifact made again), `reconcile`, `identify` (with
+metatypes, write-refs), `merge`, `portal` and `export`, and each
 is a command of its own: `lux sheets` reads the curators' spreadsheet and
 makes its same-as / different-from pairs and fixes into the stores the
 pipeline reads (`pairs`, `record_fixes`). By default that is the Google Sheet (`pip install -e

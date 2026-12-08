@@ -367,7 +367,8 @@ Where the levels count:
 | `lux artifact` (`--list`), `lux list --artifacts` | `warning: why` | `error: why` |
 | `lux artifact --stale` | made again | made again |
 | `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
-| `lux build`, before its first phase | logged | the build refuses to start (`--force` starts it); once `lux build` runs `lux artifact --stale` first (see "Not in these PRs"), only an artifact that could not be made again stops it |
+| `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `ArtifactCache.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
+| `lux build`'s artifacts phase (`lux artifact --stale`, after sheets) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
 | `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
 
 A worker never stops for an artifact: by the time it reads one the build is
@@ -1573,7 +1574,12 @@ Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
   already typed by their own mappers, and merge prefers Language over Type
   when a cluster mixes them.
 * The web UI artifacts page.
-* `lux build` running `lux artifact --stale` as a first step.
+* ~~`lux build` running `lux artifact --stale` as a first step.~~ Done: the
+  build's `artifacts` phase, after `sheets` (which makes the sheet and its
+  stores, so they are not compiled twice) and before `reconcile`. The step
+  is not given `--force` (`lux artifact`'s would also replace a file that
+  shrank past its `maxShrink`); when it fails, the build checks the
+  artifacts again and stops only on one still an error.
 * **To come back to:** one record both generated and downloaded, so an
   artifact is generated on the build machine, published, and downloaded by
   every other installation ("Later: generated in one place, downloaded

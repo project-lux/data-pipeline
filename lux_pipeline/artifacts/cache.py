@@ -454,6 +454,25 @@ class ArtifactCache:
         return [(level, why) for _, level, why in map(self.source_state, self.sources(name))
                 if why]
 
+    def cannot_make(self, name, _seen=None):
+        """``[why]`` making artifact `name` again would fail whatever its
+        generator does: a source it is made from not configured or not
+        loaded, a member not configured, or the same of a member's (a
+        store is not made when a member is not). ``lux build`` refuses on
+        these before its first phase, as its artifacts phase cannot mend
+        them."""
+        seen = set() if _seen is None else _seen
+        if name in seen:
+            return []
+        seen.add(name)
+        problems = [why for level, why in self.source_problems(name) if level == ERROR]
+        for member in self.members(name):
+            if member not in self.records:
+                problems.append(f"member {member} is not configured")
+            else:
+                problems += [f"member {member}: {why}" for why in self.cannot_make(member, seen)]
+        return problems
+
     # --- reading -------------------------------------------------------------------
 
     def file_name(self, name, file=None):
