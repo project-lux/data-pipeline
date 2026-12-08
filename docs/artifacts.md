@@ -1573,7 +1573,7 @@ Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
   or the Wikidata item LC links them to; AAT and Wikidata records were
   already typed by their own mappers, and merge prefers Language over Type
   when a cluster mixes them.
-* The web UI artifacts page.
+* ~~The web UI artifacts page.~~ Done: `/artifacts` (docs/web.md).
 * ~~`lux build` running `lux artifact --stale` as a first step.~~ Done: the
   build's `artifacts` phase, after `sheets` (which makes the sheet and its
   stores, so they are not compiled twice) and before `reconcile`. The step

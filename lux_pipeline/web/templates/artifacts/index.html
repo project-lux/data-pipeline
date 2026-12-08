@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge %}
+{% block title %}Artifacts{% endblock %}
+{% block content %}
+<h1>Artifacts</h1>
+<p class="lead">The files a build reads that a generator makes or a download fetches, as <code>lux artifact</code> lists
+them. A warning (too old, its record or a source changed, rows left out) is made again by <code>lux artifact --stale</code>
+and by a build's artifacts phase; an error (never made, a file missing, a source not loaded) stops a build that cannot
+make it.</p>
+
+<p class="muted">
+  {{ data.counts.current }} current, {{ data.counts.warning }} with a warning, {{ data.counts.error }} with an error.
+  Files in <code>{{ data.directory }}</code>, LMDB stores in <code>{{ data.lmdb_directory }}</code>,
+  manifest <code>{{ data.manifest }}</code>.
+</p>
+
+{% if data.counts.warning or data.counts.error %}
+<form class="form inline" method="post" action="/artifacts/stale">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <button type="submit">Make every stale artifact again</button>
+  <label class="force"><input type="checkbox" name="force" value="1"> --force (even while a build runs, or a file shrinks past its maxShrink)</label>
+</form>
+{% endif %}
+
+<table class="table">
+  <thead><tr><th>Artifact</th><th class="num">Rows</th><th>Made</th><th class="num">Age</th><th class="num">Max age</th><th>State</th><th>Why</th><th>Compiled into</th></tr></thead>
+  <tbody>
+  {% for r in data.rows %}
+    <tr>
+      <td><a href="/artifacts/{{ r.name|urlencode }}">{{ r.name }}</a>{% if r.artifacts %} <span class="muted small">(a store)</span>{% endif %}</td>
+      <td class="num">{{ fmt_n(r.rows) if r.rows is not none else "-" }}</td>
+      <td>{{ (r.generated_at or "never")[:19]|replace("T", " ") }}</td>
+      <td class="num">{{ "%.0fd"|format(r.age_days) if r.age_days is not none else "-" }}</td>
+      <td class="num">{{ "%sd"|format(r.max_age_days) if r.max_age_days is not none else "-" }}</td>
+      <td>{{ badge(r.state) }}</td>
+      <td class="detail">{{ r.stale or "" }}{% if r.cannot_make %}<br><span class="state-fail">cannot be made: {{ r.cannot_make|join("; ") }}</span>{% endif %}</td>
+      <td>{% for s in r.stores %}<a href="/artifacts/{{ s|urlencode }}">{{ s }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="muted">No artifacts configured.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

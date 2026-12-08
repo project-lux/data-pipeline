@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kv, json_block %}
+{% block title %}{{ a.name }} · Artifacts{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/artifacts">Artifacts</a></p>
+<h1>{{ a.name }} {{ badge(a.state) }}</h1>
+{% if a.why %}<div class="banner {{ 'fail' if a.level == 'error' else 'warn' }}" role="status">{{ a.why }}</div>{% endif %}
+{% if a.cannot_make %}
+<div class="banner fail" role="alert">Making it again cannot mend this:
+  <ul class="problems">{% for p in a.cannot_make %}<li class="error">{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if a.configured %}
+<form class="form inline" method="post" action="/artifacts/{{ a.name|urlencode }}/make">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <button type="submit">Make it again</button>
+  <label class="force"><input type="checkbox" name="force" value="1"> --force (even while a build runs, or a file shrinks past its maxShrink)</label>
+</form>
+{% endif %}
+{% if a.made %}
+<form class="form inline" method="post" action="/artifacts/{{ a.name|urlencode }}/check">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <button type="submit" class="secondary">Check the files against the manifest</button>
+  <span class="muted small">reads every file for its md5</span>
+</form>
+{% endif %}
+{% if problems is not none %}
+  {% if problems %}
+  <div class="banner fail" role="alert">The files do not match the manifest:
+    <ul class="problems">{% for p in problems %}<li class="error">{{ p.path or a.name }}: {{ p.problem }}</li>{% endfor %}</ul>
+  </div>
+  {% else %}<div class="banner ok" role="status">Every file matches the manifest.</div>{% endif %}
+{% endif %}
+
+<section class="card wide">
+  <h2>Made</h2>
+  {{ kv([
+    ("generator", a.generator),
+    ("made", (a.generated_at or "never")|replace("T", " ")),
+    ("took", fmt_duration(a.seconds) if a.seconds is not none else ""),
+    ("stand-in", "yes: published from existing files, not made by its generator" if a.stand_in else ""),
+    ("max age", "%s days (a warning)"|format(a.max_age_days) if a.max_age_days is not none else ""),
+    ("error age", "%s days (an error)"|format(a.error_age_days) if a.error_age_days is not none else ""),
+    ("max shrink", a.max_shrink if a.max_shrink is not none else "0.5 (the default)"),
+    ("code", (a.code.commit ~ (" (uncommitted changes)" if a.code.dirty else "")) if a.code and a.code.commit else ""),
+    ("configuration", (a.config.commit ~ (" (uncommitted changes)" if a.config.dirty else "")) if a.config and a.config.commit else ""),
+  ]) }}
+  {% if a.record_path %}<p class="muted small">Record: <a href="/config/{{ a.name|urlencode }}">{{ a.record_path }}</a></p>{% endif %}
+</section>
+
+<section class="card wide">
+  <h2>Files</h2>
+  <table class="table">
+    <thead><tr><th>File</th><th class="num">Rows</th><th class="num">Size</th><th>md5</th><th>On disk</th></tr></thead>
+    <tbody>
+    {% for f in a.files %}
+      <tr>
+        <td class="path" title="{{ f.full_path }}">{{ f.path }}</td>
+        <td class="num">{{ fmt_n(f.rows) if f.rows is not none else "-" }}</td>
+        <td class="num">{{ fmt_n(f.size) if f.size is not none else "-" }}</td>
+        <td class="detail">{{ f.md5 or "-" }}</td>
+        <td>{% if f.exists is none %}-{% elif f.exists %}{{ badge("ok") }}{% else %}{{ badge("missing") }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if a.members %}
+<section class="card wide">
+  <h2>Compiled from</h2>
+  <table class="table">
+    <thead><tr><th>Member</th><th>State</th><th>Why</th><th>Version compiled</th></tr></thead>
+    <tbody>
+    {% for m in a.members %}
+      <tr>
+        <td>{% if m.configured %}<a href="/artifacts/{{ m.name|urlencode }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %}</td>
+        <td>{{ badge(m.state) }}</td>
+        <td class="detail">{{ m.why or "" }}</td>
+        <td>{{ (m.compiled_from or "-")|replace("T", " ") }}{% if m.changed %} <span class="state-warn">changed since</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if a.stores %}
+<section class="card wide">
+  <h2>Compiled into</h2>
+  <p>{% for s in a.stores %}<a href="/artifacts/{{ s|urlencode }}">{{ s }}</a>{% if not loop.last %}, {% endif %}{% endfor %}:
+  making this artifact makes {{ "it" if a.stores|length == 1 else "them" }} again.</p>
+</section>
+{% endif %}
+
+{% if a.sources %}
+<section class="card wide">
+  <h2>Made from these sources</h2>
+  <table class="table">
+    <thead><tr><th>Source</th><th>Datacache last written</th><th>Problem</th></tr></thead>
+    <tbody>
+    {% for s in a.sources %}
+      <tr><td>{{ s.name }}</td><td>{{ (s.latest or "-")|replace("T", " ") }}</td>
+          <td class="detail{% if s.level == 'error' %} state-fail{% elif s.level %} state-warn{% endif %}">{{ s.why or "" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if a.left_out %}
+<section class="card wide">
+  <h2>Left out ({{ fmt_n(a.left_out_count) }})</h2>
+  <p class="muted">What the generator read and did not use, and why{% if a.left_out_count > a.left_out|length %}: the first {{ a.left_out|length }}{% endif %}.</p>
+  <table class="table">
+    <thead><tr><th>Where</th><th>Why</th></tr></thead>
+    <tbody>{% for l in a.left_out %}<tr><td class="detail">{{ l.origin }}</td><td class="detail">{{ l.problem }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if a.from %}
+<section class="card wide">
+  <h2>Made from</h2>
+  {{ json_block(a.from) }}
+</section>
+{% endif %}
+
+{% if a.record %}
+<details class="card wide"><summary>The configuration record</summary>{{ json_block(a.record) }}</details>
+{% endif %}
+{% if a.entry %}
+<details class="card wide"><summary>The manifest entry</summary>{{ json_block(a.entry) }}</details>
+{% endif %}
+{% endblock %}
