@@ -188,6 +188,20 @@ HTTP: on a network you do not trust, use the tunnel.
   record is deleted by typing its key. *Reload from the files* re-reads
   the configuration after editing it elsewhere. Committing the
   configuration checkout stays in the shell.
+* **Artifacts** (`/artifacts`): what `lux artifact` lists: every
+  artifact's rows, when it was made, its age and whether it is current, a
+  warning or an error, and why; for one not current that making it again
+  cannot mend (a source not configured or not loaded), that too; and the
+  stores each is compiled into. An artifact's page has its files (rows,
+  size, md5, on disk or not), the members a store is compiled from with
+  the version it compiled, the stores compiled from it, its sources' last
+  load, what its generator left out, what it was made from, the code and
+  configuration commits, and its record and manifest entry. *Make it
+  again* and *Make every stale artifact again* start `lux artifact --type
+  NAME` / `--stale` runs (refused while a build runs, as the command is,
+  unless `--force` is ticked) and go to the run's page; *Check the files*
+  compares them with the manifest (`lux artifact --check`: reads every
+  file, one check at a time).
 * **Actions** (`/actions`): everything this UI changed or started, newest
   first: configuration writes, new and deleted records, reloads, commands
   started (with their command lines) and cancelled, health checks, counts
@@ -202,7 +216,8 @@ HTTP: on a network you do not trust, use the tunnel.
 Everything a page shows is also JSON under `/api/` (`/api/dashboard`,
 `/api/dashboard/running`, `/api/runs`, `/api/runs/<run>` (and its `log`,
 `events`, `stdout`, `timing?worker=<n>|driver`), `/api/records/journey?q=`, `/api/records/sample?source=`, `/api/graph?a=&b=`,
-`/api/counts`, `/api/timing`, `/api/maintenance/tune`,
+`/api/counts`, `/api/timing`, `/api/artifacts`, `/api/artifacts/<name>`
+(`POST .../check`), `/api/maintenance/tune`,
 `/api/maintenance/bloat`,
 `/api/config`, `/api/config/<key>`, `/api/commands`, `/api/commands/<name>`
 (a command's options), `POST /api/commands/<name>/preview` (a form, or

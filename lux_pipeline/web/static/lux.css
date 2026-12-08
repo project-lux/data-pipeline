@@ -80,9 +80,9 @@ footer { padding: 0.75rem 1.25rem; color: var(--muted); border-top: 1px solid va
 /* --- badges -------------------------------------------------------------- */
 .badge { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.8em;
          font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
-.state-ok, .state-finished { color: var(--ok); }
-.state-warn, .state-interrupted, .state-unknown { color: var(--warn); }
-.state-fail, .state-failed, .state-killed { color: var(--fail); }
+.state-ok, .state-finished, .state-current { color: var(--ok); }
+.state-warn, .state-interrupted, .state-unknown, .state-warning { color: var(--warn); }
+.state-fail, .state-failed, .state-killed, .state-error { color: var(--fail); }
 .state-running { color: var(--running); }
 .badge[hidden] { display: none; }
 
