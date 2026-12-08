@@ -2,6 +2,7 @@
 
     lux build                                  # run-all.sh --all, phase by phase
     lux build --clear                          # clear the caches and refs, new token, then build
+    lux build --clear --source ycba            # clear only ycba's caches (refs, token as above)
     lux build --max-workers 24 --no-ui         # global options go to every phase
     lux build --from merge                     # pick up again at a phase
     lux build --from identify                  # after a reconcile whose identify failed
@@ -15,8 +16,8 @@
 `run-all.sh` (and `run-all2.sh` with ``ENGINE=mp``) as one command. The
 phases, in order:
 
-    clear      only with --clear: lux clear --source all --force,
-               lux clear --refs --force, lux new-token [--force]
+    clear      only with --clear: lux clear --source <S> --force (the build's
+               --source, default all), lux clear --refs --force, lux new-token [--force]
     sheets     lux sheets: read the curators' spreadsheet, load its same/different pairs
     artifacts  lux artifact --stale: make every stale artifact again
     reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
@@ -157,8 +158,9 @@ class CommandHandler(BaseHandler):
 
     def add_args(self, ap):
         ap.add_argument("--clear", action="store_true",
-                        help="First clear every source's computed caches and the reference "
-                             "queues, and mint a new update token")
+                        help="First clear the computed caches of the --source sources "
+                             "(every source by default), clear the reference queues and mint "
+                             "a new update token")
         ap.add_argument("--from", dest="start", choices=PHASES,
                         help="Start at this phase")
         ap.add_argument("--to", dest="stop", choices=PHASES,
@@ -254,7 +256,7 @@ class CommandHandler(BaseHandler):
         for phase in self.phases(args):
             if phase == "clear":
                 out += [
-                    (phase, self.lux(args, "clear", "--source", "all", "--force", workers=False,
+                    (phase, self.lux(args, "clear", "--source", source, "--force", workers=False,
                                      prefix=prefix)),
                     (phase, self.lux(args, "clear", "--refs", "--force", workers=False,
                                      prefix=prefix, name="clear-refs")),
