@@ -43,7 +43,6 @@ TABS = {
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.delenv(artifact_cache.WARNINGS_ENV, raising=False)
 
 
 def install(tmp_path, record=RECORD):

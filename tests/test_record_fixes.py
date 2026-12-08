@@ -40,7 +40,6 @@ NAME = "/identified_by[classified_as/id='http://vocab.getty.edu/aat/300404670']/
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.delenv(artifact_cache.WARNINGS_ENV, raising=False)
     monkeypatch.setattr(record_fixes, "_stores", {})
 
 
