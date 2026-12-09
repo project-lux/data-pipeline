@@ -42,7 +42,7 @@ valid_date_re = re.compile(r"([0-2][0-9]{3})(-[0-1][0-9]-[0-3][0-9]([ T][0-2][0-
 
 time_rectype = {
     "Person": ["born", "died", "carried_out", "participated_in"],
-    "Group": ["formed_by", "dissoved_by", "carried_out", "participated_in"],
+    "Group": ["formed_by", "dissolved_by", "carried_out", "participated_in"],
     "HumanMadeObject": ["produced_by", "encountered_by", "destroyed_by"],
     "DigitalObject": ["created_by", "used_for"],
     "Set": ["created_by", "used_for", "members_exemplified_by"],

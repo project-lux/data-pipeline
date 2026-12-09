@@ -76,13 +76,16 @@ class FastLoader(Loader):
                                 control_001 = record.find('.//mx:controlfield[@tag="001"]', namespaces=nss)
                                 df682 = record.findall(".//mx:datafield[@tag='682']", namespaces=nss)
 
-                                # Skip deleted records
-                                if df682:
-                                    for df in df682:
-                                        subfield_i = df.find(".//mx:subfield[@code='i']", namespaces=nss)
-                                        delete_text = subfield_i.text if subfield_i is not None else ""
-                                        if "deleted" in delete_text.lower():
-                                            continue
+                                # Skip deleted records (a 682 $i saying so)
+                                deleted = False
+                                for df in df682:
+                                    subfield_i = df.find(".//mx:subfield[@code='i']", namespaces=nss)
+                                    delete_text = (subfield_i.text or "") if subfield_i is not None else ""
+                                    if "deleted" in delete_text.lower():
+                                        deleted = True
+                                        break
+                                if deleted:
+                                    continue
 
                                 if control_001 is not None and control_001.text:
                                     ident = control_001.text

@@ -12,11 +12,13 @@ class GBIFFetcher(Fetcher):
 	def fetch(self, identifier):
 		#need to provide more error handling?
 		core = super().fetch(identifier)
+		if core is None:
+			return None
 		drec = super().fetch(f"{identifier}/descriptions")
 		srec = super().fetch(f"{identifier}/speciesProfiles")
 
 		if drec:
-			if rec['data']['results']:
+			if drec['data'].get('results'):
 				desc = {"description":[]}
 				for d in drec['data']['results']:
 					if d['description'].startswith("Figs"):
@@ -26,7 +28,7 @@ class GBIFFetcher(Fetcher):
 				core['data'].update(desc)
 
 		if srec:
-			if srec['data']['results']:
+			if srec['data'].get('results'):
 				altids = {"altids":[]}
 				for a in srec['data']['results']:
 					altids['altids'].append(a)
