@@ -1,23 +1,26 @@
-"""The export phase: run-export.py's body, and the two exporters that only
-existed as scripts, as three functions.
+"""The export phase: what each ``lux export`` worker writes.
 
-`export_slice` writes this worker's slice of the merged records as JSONL:
-the MarkLogic documents, re-transforming only the records whose merged
-record is newer than the cached document, or with ``no_ml`` the merged
-records themselves. `export_sources_slice` is run-source-build.py: the
-aat / ulan / lcsh / tgn datacaches mapped into their recordcaches and
-written out as JSONL and N-Triples. `export_nt_slice` is manage-data.py's
-``--nt``: the merged records as N-Triples for the QLever index. The legacy
-scripts parse argv and call these; the manager (`ExportManager`, ``lux
-export``) calls them from each worker. `export_lmdb_runs` is the worker's
-half of ``--format lmdb`` (see `lux_pipeline.storage.distribution`): the
-records of `merged_records`, `cache_records` or `external_records`,
-compressed into sorted runs that the driver merges into a store.
-`export_external` has no script: it
-writes the external records a build used in the form ``lux load --type
-export`` reads. `export_cache_slice` (``lux export --cache``) writes this
-worker's slice of whole caches -- export-source.py and exportExternal.py's
-``--all-data`` -- in the same form.
+Every export reads the records of some caches of some sources -- by
+default the merged records, ``("results", "merged", "recordcache")`` --
+and writes them out, optionally through a mapper, as one of three
+formats. Every file has one name, `export_path`::
+
+    export_<source>_<cache>[_used][_<mapper>][_<slice>].<jsonl|tabjson|nt>[.gz]
+
+``_<slice>`` only when the work is split between several workers.
+
+`export_cache_slice` writes the records as they are, as ``jsonl`` (the
+record per line) or ``tabjson`` (``<key><TAB>{"data": <record>}``, what
+``lux load``'s ``tabjson`` format reads back). `export_slice` is
+run-export.py's body: the merged records through the MarkLogic mapper,
+re-transforming only the records whose merged record is newer than the
+document in the marklogic cache. `export_nt_slice` (manage-data.py's
+``--nt``) maps Linked Art records to N-Triples with `QleverMapper`.
+`export_used` writes the datacache records a source's recordcache was
+built from (``--used``). `export_lmdb_runs` is the worker's half of
+``--format lmdb`` (see `lux_pipeline.storage.distribution`): the records of
+`cache_records` or `used_records`, compressed into sorted runs that the
+driver merges into a store.
 
 The chunked loop in `export_slice` is run-export.py's, moved and not
 changed: nothing inside a ``with timer.stage(...)`` block may be edited
@@ -53,41 +56,81 @@ logger = logging.getLogger("lux_pipeline")
 # memory against a round trip per record.
 CHUNK = 1000
 
-# Compression level for --gz. These documents are repetitive JSON and
-# compress roughly an order of magnitude; the level is what the script read
-# from LUX_EXPORT_GZIP.
-GZIP_LEVEL = 9
+# Compression level for the files (LUX_EXPORT_GZIP, --gzip-level). These
+# records are repetitive JSON and compress roughly an order of magnitude;
+# past 5 the files hardly shrink and the workers spend far longer.
+GZIP_LEVEL = 5
 
-# The sources run-source-build.py exports, in its order.
-SOURCES = ("aat", "ulan", "lcsh", "tgn")
+# The merged records: what an export reads when told nothing else.
+MERGED = ("results", "merged", "recordcache")
+
+# A format's file extension, before any .gz.
+EXTENSIONS = {"jsonl": ".jsonl", "tabjson": ".tabjson", "nt": ".nt"}
 
 
 def dumps(obj):
     return ujson.dumps(obj, escape_forward_slashes=False)
 
 
-def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=False, chunk_size=CHUNK,
-                 gzip_level=GZIP_LEVEL, out_dir=None, progress=null_progress, write_flag=True):
-    """Export slice `my_slice` of `max_slice` of the merged records to one
-    JSONL file, ``export_full_<n>.jsonl`` in `out_dir` (``cfgs.exports_dir``).
+def export_stem(source, cache, mapper=None, used=False):
+    """``export_<source>_<cache>[_used][_<mapper>]``: a file's name before
+    its slice and extension, and an LMDB store's name before ``.lmdb``."""
+    return "_".join(["export", source, cache, *(["used"] if used else []),
+                     *([mapper] if mapper else [])])
+
+
+def export_path(out_dir, stem, fmt, gz=True, my_slice=-1, max_slice=-1):
+    """The one name every export file has: `stem`, ``_<my_slice>`` when the
+    work is split between workers (``max_slice > 1``), the format's
+    extension, and ``.gz`` when compressed."""
+    tag = f"_{my_slice}" if my_slice is not None and my_slice > -1 and max_slice > 1 else ""
+    return os.path.join(out_dir, f"{stem}{tag}{EXTENSIONS[fmt]}{'.gz' if gz else ''}")
+
+
+def stale_patterns(out_dir, stem, fmt):
+    """Globs for every file of `stem` in `fmt` an earlier run may have left
+    in `out_dir`: unsliced or any slice, compressed or not. ``_[0-9]*``
+    keeps another stem that starts with this one (``..._used``,
+    ``..._marklogic``) out."""
+    ext = EXTENSIONS[fmt]
+    return [os.path.join(out_dir, f"{stem}{tag}{ext}{gz}")
+            for tag in ("", "_[0-9]*") for gz in ("", ".gz")]
+
+
+def _open(fn, gz, gzip_level):
+    if gz:
+        return gzip.open(fn, "wt", compresslevel=gzip_level, encoding="utf-8")
+    return open(fn, "w", encoding="utf-8")
+
+
+def _line(fmt, key, text):
+    """One record's line: the JSON text alone (``jsonl``), or its key, a tab
+    and ``{"data": ...}`` (``tabjson``)."""
+    if fmt == "tabjson":
+        return f'{key}\t{{"data":{text}}}\n'
+    return f"{text}\n"
+
+
+def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=CHUNK,
+                 gzip_level=GZIP_LEVEL, out_dir=None, progress=null_progress):
+    """Export slice `my_slice` of `max_slice` of the merged records through
+    the MarkLogic mapper to one JSONL file in `out_dir`
+    (``cfgs.exports_dir``),
+    ``export_merged_recordcache_marklogic[_<n>].jsonl[.gz]``.
 
     Each record is the MarkLogic document from the marklogic cache when the
     cached one is at least as new as the merged record, else freshly
     transformed and stored back; `chunk_size` records are checked against
     the cache per query. ``no_ml`` writes the merged records straight out,
-    ``export_merged_<n>.jsonl``: no transform, no marklogic cache lookups,
-    and no marklogic cache *writes* -- which is the difference between an
-    export that grows the database and one that does not. The line is then
-    the merged document itself, not the ``{"json": ...}`` envelope the
-    marklogic export writes, so downstream readers need to know which they
-    are being handed. ``gz`` compresses on the way out at `gzip_level` and
-    adds ``.gz``; off by default so the output stays greppable and seekable,
-    worth it when the volume is the constraint, which on this data is most
-    of the time.
+    ``export_merged_recordcache[_<n>].jsonl[.gz]``, as `export_cache_slice`
+    does: no transform, no marklogic cache lookups and no marklogic cache
+    writes (``lux export`` itself uses `export_cache_slice` for that). The
+    line is then the merged document itself, not the ``{"json": ...}``
+    envelope the marklogic export writes. ``gz`` compresses on the way out
+    at `gzip_level` and adds ``.gz``.
 
-    `progress` is a ``lux_pipeline.progress`` callable. `write_flag` writes
-    the ``export_is_done-<n>.txt`` flag the shell orchestration waits for.
-    Returns ``{"records": <PhaseTimer summary>, "written": n, "path": fn}``;
+    `progress` is a ``lux_pipeline.progress`` callable. Returns
+    ``{"records": <PhaseTimer summary>, "written": n, "path": fn}``;
     `written` leaves out the records the mapper could not transform.
     """
     idmap = cfgs.get_idmap()
@@ -102,9 +145,8 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=False, chunk_size
         out_dir = cfgs.exports_dir
     os.makedirs(out_dir, exist_ok=True)
 
-    stem = "export_merged" if no_ml else "export_full"
-    suffix = ".jsonl.gz" if gz else ".jsonl"
-    fn = os.path.join(out_dir, f"{stem}_{my_slice}{suffix}")
+    stem = export_stem("merged", "recordcache", None if no_ml else "marklogic")
+    fn = export_path(out_dir, stem, "jsonl", gz, my_slice, max_slice)
 
     timer = PhaseTimer("export", slice_n=my_slice, max_slice=max_slice,
                        out_dir=timing_out_dir(cfgs),
@@ -118,10 +160,7 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=False, chunk_size
     logger.info(f"writing {fn}" + (" (merged records, no marklogic mapping)" if no_ml else ""))
     written = 0
 
-    if gz:
-        outh = gzip.open(fn, "wt", compresslevel=gzip_level, encoding="utf-8")
-    else:
-        outh = open(fn, "w")
+    outh = _open(fn, gz, gzip_level)
 
     with outh:
         # raw: the merged data column arrives as JSON text and is only parsed on
@@ -183,169 +222,77 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=False, chunk_size
     logger.info(f"{written:,} records -> {fn} ({os.path.getsize(fn) / 1e9:.1f} GB"
                 + (f" at gzip -{gzip_level})" if gz else ")"))
 
-    if write_flag:
-        flagdir = os.path.join(cfgs.log_dir, "flags")
-        os.makedirs(flagdir, exist_ok=True)
-        with open(os.path.join(flagdir, f"export_is_done-{my_slice}.txt"), "w") as fh:
-            fh.write("1\n")
-
     return {"records": summary, "written": written, "path": fn}
 
 
-def export_sources_slice(cfgs, my_slice, max_slice, sources=SOURCES, out_dir=None, nt_dir=None,
-                         gzip_level=1, progress=null_progress):
-    """run-source-build.py: map slice `my_slice` of `max_slice` of each of
-    `sources`' datacaches into its recordcache, writing every mapped record
-    to ``sources_<n>.jsonl.gz`` in `out_dir` (``cfgs.exports_dir``) and its
-    triples, from `QleverMapper`, to ``sources_<n>.nt.gz`` in `nt_dir`
-    (`out_dir`). ``my_slice == -1`` is unsliced: the whole datacache, and
-    the idmap's memory cache on (parallel workers must not use it).
+def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=True,
+                    gzip_level=GZIP_LEVEL, progress=null_progress):
+    """manage-data.py ``--nt``, for any Linked Art records: slice `my_slice`
+    of `max_slice` of each ``(group, source, cache)`` in `targets` (default
+    the merged records) as N-Triples from `QleverMapper`, one file per
+    target in `out_dir` (``cfgs.exports_dir``),
+    ``export_<source>_<cache>_nt[_<n>].nt[.gz]``. The merged records are
+    mapped with the marklogic results' configuration, as they always were,
+    any other source's with its own. ``my_slice == -1`` is unsliced. A
+    record the mapper cannot express is logged and skipped rather than
+    ending the slice.
 
-    The recordcache write is the point as much as the files: these are the
-    records the merge reads for the external authorities. A record the
-    mapper rejects (``None``) is skipped; one the QLever mapper cannot
-    express is written as JSON but not as triples, and logged.
-
-    Returns ``{"records": <summary>, "written": n, "paths": [jsonl, nt]}``.
+    Returns ``{"records": <summary>, "written": n, "paths": [fn, ...]}``.
     """
-    idmap = cfgs.get_idmap()
-    if my_slice > -1:
-        # Running in parallel, will cause cross-process errors
-        idmap.disable_memory_cache()
-    else:
-        # Running single, memory cache will remain accurate
-        idmap.enable_memory_cache()
-
-    if out_dir is None:
-        out_dir = cfgs.exports_dir
-    if nt_dir is None:
-        nt_dir = out_dir
-    os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(nt_dir, exist_ok=True)
-    nt_fn = os.path.join(nt_dir, f"sources_{my_slice}.nt.gz")
-    jsonl_fn = os.path.join(out_dir, f"sources_{my_slice}.jsonl.gz")
-
-    logger.info("Starting...")
-    logger.info(f"Update token is: {idmap.update_token}")
-
-    timer = PhaseTimer("export-sources", slice_n=my_slice, max_slice=max_slice,
-                       out_dir=timing_out_dir(cfgs),
-                       progress=progress)
-    running_total = 0
-    written = 0
-
-    with gzip.open(nt_fn, "wt", gzip_level) as fh, \
-         gzip.open(jsonl_fn, "wt", gzip_level) as fh2:
-        for source in sources:
-            src = cfgs.external[source]
-            logger.info(f" *** {source} ***")
-            timer.mark(source)
-            in_db = src["datacache"]
-            out_db = src['recordcache']
-            mapper = src["mapper"]
-
-            ql_mpr = QleverMapper(src)
-
-            running_total += _estimate(in_db) // max(max_slice, 1)
-            progress(total=running_total)
-
-            out_db.defer_commits(every=1000)
-            if my_slice == -1:
-                itr = in_db.iter_records()
-            else:
-                itr = in_db.iter_records_slice(my_slice, max_slice)
-            for rec in itr:
-                rec2 = mapper.transform(rec, None)
-                if rec2 is not None:
-                    idq = cfgs.make_qua(rec2['identifier'], rec2['data']['type'])
-                    rec2['identifier'] = idq
-                    out_db[idq] = rec2
-                    out_db.checkpoint()
-
-                    # Export JSON to JSONL files
-                    jstr = ujson.dumps(rec2['data'])
-                    fh2.write(jstr + "\n")
-
-                    # Export NTriples
-                    try:
-                        res = ql_mpr.transform(rec2)
-                        if res:
-                            fh.write("\n".join(res))
-                            fh.write("\n")
-                    except Exception as e:
-                        logger.warning(f"*** {rec2.get('yuid', '?')} failed in the qlever mapper: {e}")
-                    written += 1
-                    timer.step()
-                else:
-                    timer.skip()
-            out_db.flush()
-            # stop deferring and land anything still outstanding
-            out_db.resume_commits()
-
-    summary = timer.finish()
-
-    # force all postgres connections to close
-    poolman = PoolManager.get_instance()
-    poolman.put_all("localsocket")
-
-    logger.info(f"{written:,} records -> {jsonl_fn}, {nt_fn}")
-    return {"records": summary, "written": written, "paths": [jsonl_fn, nt_fn]}
-
-
-def export_nt_slice(cfgs, my_slice, max_slice, out_dir=None, gzip_level=1, progress=null_progress):
-    """manage-data.py ``--nt``: slice `my_slice` of `max_slice` of the merged
-    records as N-Triples, from `QleverMapper` over the marklogic results
-    configuration, to ``lux_<n>.nt.gz`` in `out_dir` (``cfgs.exports_dir``).
-    ``my_slice == -1`` is unsliced. A record the mapper cannot express is
-    logged and skipped rather than ending the slice.
-
-    Returns ``{"records": <summary>, "written": n, "path": fn}``.
-    """
+    if targets is None:
+        targets = [MERGED]
     if out_dir is None:
         out_dir = cfgs.exports_dir
     os.makedirs(out_dir, exist_ok=True)
-    fn = os.path.join(out_dir, f"lux_{my_slice}.nt.gz")
-
-    mpr = QleverMapper(cfgs.results["marklogic"])
-    rc = cfgs.results["merged"]["recordcache"]
+    caches = [getattr(cfgs, group)[name][ctype] for group, name, ctype in targets]
 
     timer = PhaseTimer("export-nt", slice_n=my_slice, max_slice=max_slice,
                        out_dir=timing_out_dir(cfgs),
                        progress=progress)
-    progress(total=_estimate(rc) // max(max_slice, 1))
+    progress(total=sum(_estimate(rc) for rc in caches) // max(max_slice, 1))
     written = 0
+    paths = []
 
-    with gzip.open(fn, "wt", gzip_level) as fh:
-        # Iterate whole records rather than keys-then-fetch-each-key: the rows
-        # arrive in the server-side cursor that found them, so this drops a
-        # round trip per record -- tens of millions of them. Nothing here
-        # writes back, so there is no reason to go and re-read each row.
-        #
-        # The jsonb -> dict parse already runs through ujson: postgres.py
-        # registers it as the global jsonb loads, so raw=True plus an explicit
-        # ujson.loads would be the same work in a different place. It only
-        # pays where the JSON is passed straight through unparsed, as in
-        # export_slice, and the mapper needs the dict.
-        if my_slice == -1:
-            itr = rc.iter_records()
-        else:
-            itr = rc.iter_records_slice(my_slice, max_slice)
+    for (group, name, ctype), rc in zip(targets, caches):
+        fn = export_path(out_dir, export_stem(name, ctype, "nt"), "nt", gz, my_slice, max_slice)
+        cfg = (cfgs.results["marklogic"] if (group, name) == ("results", "merged")
+               else getattr(cfgs, group)[name])
+        mpr = QleverMapper(cfg)
+        if len(targets) > 1:
+            timer.mark(f"{name} {ctype}")
+        with _open(fn, gz, gzip_level) as fh:
+            # Iterate whole records rather than keys-then-fetch-each-key: the rows
+            # arrive in the server-side cursor that found them, so this drops a
+            # round trip per record -- tens of millions of them. Nothing here
+            # writes back, so there is no reason to go and re-read each row.
+            #
+            # The jsonb -> dict parse already runs through ujson: postgres.py
+            # registers it as the global jsonb loads, so raw=True plus an explicit
+            # ujson.loads would be the same work in a different place. It only
+            # pays where the JSON is passed straight through unparsed, as in
+            # export_slice, and the mapper needs the dict.
+            if my_slice == -1:
+                itr = rc.iter_records()
+            else:
+                itr = rc.iter_records_slice(my_slice, max_slice)
 
-        for rec in itr:
-            try:
-                res = mpr.transform(rec)
-            except Exception as e:
-                # One unmappable record used to end the whole slice's export
-                logger.warning(f"*** {rec.get('yuid', '?')} failed in the qlever mapper: {e}")
-                timer.skip()
-                continue
-            # One write per record rather than one per triple: there are tens
-            # of triples each, and every write goes through gzip
-            if res:
-                fh.write("\n".join(res))
-                fh.write("\n")
-            written += 1
-            timer.step()
+            for rec in itr:
+                try:
+                    res = mpr.transform(rec)
+                except Exception as e:
+                    # One unmappable record used to end the whole slice's export
+                    logger.warning(f"*** {row_key(rec) or '?'} failed in the qlever mapper: {e}")
+                    timer.skip()
+                    continue
+                # One write per record rather than one per triple: there are tens
+                # of triples each, and every write goes through gzip
+                if res:
+                    fh.write("\n".join(res))
+                    fh.write("\n")
+                written += 1
+                timer.step()
+        logger.info(f"{name} {ctype} -> {fn}")
+        paths.append(fn)
 
     summary = timer.finish()
 
@@ -353,61 +300,62 @@ def export_nt_slice(cfgs, my_slice, max_slice, out_dir=None, gzip_level=1, progr
     poolman = PoolManager.get_instance()
     poolman.put_all("localsocket")
 
-    logger.info(f"{written:,} records -> {fn}")
-    return {"records": summary, "written": written, "path": fn}
+    logger.info(f"{written:,} records -> {', '.join(paths)}")
+    return {"records": summary, "written": written, "paths": paths}
 
 
-def export_external(cfgs, name, out_dir=None, chunk_size=CHUNK, gzip_level=1,
-                    progress=null_progress):
-    """The datacache records of external source `name` that its recordcache
-    was built from, to ``export_<name>.jsonl.gz`` in `out_dir`
-    (``cfgs.exports_dir``): one ``<identifier>\t{"data": ...}`` line per
-    record, the file `Loader.load_export2` -- ``lux load --type export`` --
-    reads from ``<dumps_dir>/harvested/``. Another instance can then load
-    just the external records a build used instead of whole dumps.
+def used_identifiers(cfgs, rc, progress=null_progress):
+    """Each identifier `rc` holds a record for, once: a recordcache has one
+    record per identifier and type (``<identifier>##qua<type>``).
+    `progress` advances once per key read."""
+    seen = set()
+    for key in rc.iter_keys():
+        progress(advance=1)
+        ident = cfgs.split_qua(key)[0]
+        if ident not in seen:
+            seen.add(ident)
+            yield ident
 
-    The recordcache holds one record per identifier and type
-    (``<identifier>##qua<type>``); each identifier is written once. A key
-    whose datacache record has gone is counted as `missing` and skipped.
-    The datacache is read `chunk_size` identifiers per query, and the JSON
-    text is passed through unparsed. An empty recordcache leaves no file.
+
+def export_used(cfgs, name, group="external", fmt="tabjson", out_dir=None, chunk_size=CHUNK,
+                gz=True, gzip_level=GZIP_LEVEL, progress=null_progress):
+    """The datacache records source `name`'s recordcache was built from, to
+    ``export_<name>_datacache_used.<tabjson|jsonl>[.gz]`` in `out_dir`
+    (``cfgs.exports_dir``). As ``tabjson`` (the default), one
+    ``<identifier>\t{"data": ...}`` line per record, which ``lux load``'s
+    ``tabjson`` format reads back: another instance can then load just the
+    records a build used instead of whole dumps.
+
+    Each identifier is written once (`used_identifiers`). A key whose
+    datacache record has gone is counted as `missing` and skipped. The
+    datacache is read `chunk_size` identifiers per query, and the JSON text
+    is passed through unparsed. An empty recordcache leaves no file. The
+    work is not sliced: a source is one worker's.
 
     Returns ``{"source": name, "written": n, "missing": n, "path": fn}``,
     with ``path`` None when nothing was written.
     """
-    src = cfgs.external[name]
+    src = getattr(cfgs, group)[name]
     rc = src["recordcache"]
     dc = src["datacache"]
 
     if out_dir is None:
         out_dir = cfgs.exports_dir
     os.makedirs(out_dir, exist_ok=True)
-    fn = os.path.join(out_dir, f"export_{name}.jsonl.gz")
+    fn = export_path(out_dir, export_stem(name, "datacache", used=True), fmt, gz)
 
     progress(description=name, total=_estimate(rc))
-    seen = set()
-
-    def identifiers():
-        for key in rc.iter_keys():
-            progress(advance=1)
-            ident = cfgs.split_qua(key)[0]
-            if ident not in seen:
-                seen.add(ident)
-                yield ident
 
     written = missing = 0
-    with gzip.open(fn, "wt", gzip_level, encoding="utf-8") as fh:
-        for chunk in in_batches(identifiers(), chunk_size):
+    with _open(fn, gz, gzip_level) as fh:
+        for chunk in in_batches(used_identifiers(cfgs, rc, progress), chunk_size):
             got = _fetch_multi(dc, chunk)
             for ident in chunk:
                 rec = got.get(ident)
                 if rec is None:
                     missing += 1
                     continue
-                data = rec["data"]
-                if not isinstance(data, str):
-                    data = dumps(data)
-                fh.write(f'{ident}\t{{"data":{data}}}\n')
+                fh.write(_line(fmt, ident, _text(rec["data"])))
                 written += 1
 
     # force all postgres connections to close
@@ -435,18 +383,9 @@ def _text(data):
     return data if isinstance(data, str) else dumps(data)
 
 
-def merged_records(cfgs, my_slice=-1, max_slice=-1):
-    """``("merged", yuid, JSON text)`` for the merged records, or one slice."""
-    rc = cfgs.results["merged"]["recordcache"]
-    rows = (rc.iter_records_slice(my_slice, max_slice, raw=True) if my_slice > -1
-            else rc.iter_records(raw=True))
-    for rec in rows:
-        yield "merged", row_key(rec), _text(rec["data"])
-
-
 def cache_records(cfgs, targets, my_slice=-1, max_slice=-1):
-    """``(source, identifier, JSON text)`` for every record of each
-    ``(group, source, cache type)`` in `targets`, or one slice of each."""
+    """``(source, key, JSON text)`` for every record of each ``(group,
+    source, cache type)`` in `targets`, or one slice of each."""
     for group, name, ctype in targets:
         cache = getattr(cfgs, group)[name][ctype]
         rows = (cache.iter_records_slice(my_slice, max_slice, raw=True) if my_slice > -1
@@ -455,23 +394,15 @@ def cache_records(cfgs, targets, my_slice=-1, max_slice=-1):
             yield name, row_key(rec), _text(rec["data"])
 
 
-def external_records(cfgs, names, chunk_size=CHUNK):
+def used_records(cfgs, sources, chunk_size=CHUNK):
     """``(source, identifier, JSON text)`` for the datacache records each
-    external source's recordcache used, as `export_external` writes them:
-    each identifier once, a missing datacache record skipped."""
-    for name in names:
-        src = cfgs.external[name]
+    ``(group, source)`` in `sources` had its recordcache built from, as
+    `export_used` writes them: each identifier once, a missing datacache
+    record skipped."""
+    for group, name in sources:
+        src = getattr(cfgs, group)[name]
         rc, dc = src["recordcache"], src["datacache"]
-        seen = set()
-
-        def identifiers():
-            for key in rc.iter_keys():
-                ident = cfgs.split_qua(key)[0]
-                if ident not in seen:
-                    seen.add(ident)
-                    yield ident
-
-        for chunk in in_batches(identifiers(), chunk_size):
+        for chunk in in_batches(used_identifiers(cfgs, rc), chunk_size):
             got = _fetch_multi(dc, chunk)
             for ident in chunk:
                 rec = got.get(ident)
@@ -500,24 +431,18 @@ def export_lmdb_runs(cfgs, records, runs_dir, worker, key_format, total=0,
     return stats
 
 
-def cache_export_path(out_dir, name, cache, my_slice=-1):
-    """``export_<name>_<cache>.jsonl.gz``, or ``..._<slice>.jsonl.gz`` for
-    one slice of several."""
-    tag = f"_{my_slice}" if my_slice is not None and my_slice > -1 else ""
-    return os.path.join(out_dir, f"export_{name}_{cache}{tag}.jsonl.gz")
-
-
-def export_cache_slice(cfgs, targets, my_slice=-1, max_slice=-1, out_dir=None, gzip_level=1,
-                       progress=null_progress):
+def export_cache_slice(cfgs, targets, my_slice=-1, max_slice=-1, fmt="jsonl", out_dir=None,
+                       gz=True, gzip_level=GZIP_LEVEL, progress=null_progress):
     """Every record of each ``(group, source name, cache type)`` in
     `targets` -- or, with ``my_slice > -1``, slice `my_slice` of
-    `max_slice` of each -- to `cache_export_path` in `out_dir`
-    (``cfgs.exports_dir``): one ``<identifier>\t{"data": ...}`` line per
-    record, as `export_external` writes, which ``lux load --file ...
-    --file-type dir/lines.gz/tabjson`` reads back (and ``--type export``
-    for an unsliced datacache). The records come out of the cache as JSON
-    text and are written without being parsed. An empty slice leaves no
-    file.
+    `max_slice` of each -- as it is, to
+    ``export_<source>_<cache>[_<n>].<jsonl|tabjson>[.gz]`` in `out_dir`
+    (``cfgs.exports_dir``): one line per record, the record (``jsonl``) or
+    ``<key>\t{"data": ...}`` (``tabjson``, which ``lux load --file ...
+    --file-type dir/lines.gz/tabjson`` reads back); the key is the
+    identifier, or the YUID for the merged records. The records come out of
+    the cache as JSON text and are written without being parsed. An empty
+    slice leaves no file.
 
     Returns ``[{"source", "cache", "written", "path"}, ...]``, ``path``
     None where nothing was written.
@@ -529,19 +454,17 @@ def export_cache_slice(cfgs, targets, my_slice=-1, max_slice=-1, out_dir=None, g
     results = []
     for group, name, ctype in targets:
         cache = getattr(cfgs, group)[name][ctype]
-        fn = cache_export_path(out_dir, name, ctype, my_slice if sliced else -1)
+        fn = export_path(out_dir, export_stem(name, ctype), fmt, gz,
+                         my_slice if sliced else -1, max_slice)
         total = _estimate(cache)
         progress(description=f"{name} {ctype}",
                  total=total // max_slice if sliced and max_slice > 0 else total, completed=0)
         records = (cache.iter_records_slice(my_slice, max_slice, raw=True) if sliced
                    else cache.iter_records(raw=True))
         written = 0
-        with gzip.open(fn, "wt", gzip_level, encoding="utf-8") as fh:
+        with _open(fn, gz, gzip_level) as fh:
             for rec in records:
-                data = rec["data"]
-                if not isinstance(data, str):
-                    data = dumps(data)
-                fh.write(f'{row_key(rec)}\t{{"data":{data}}}\n')
+                fh.write(_line(fmt, row_key(rec), _text(rec["data"])))
                 written += 1
                 progress(advance=1)
         if not written:

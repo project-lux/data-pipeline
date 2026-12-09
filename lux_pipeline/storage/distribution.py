@@ -29,7 +29,7 @@ Keys come in two forms (`KEY_FORMATS`):
 ``text``
     ``<source>:<identifier>`` in UTF-8, the identifier as the cache has
     it (a record cache's with its ``##qua<type>``). The default for
-    ``--cache`` and ``--type external``, and the layout ``lux load --type
+    every store but the merged records', and the layout ``lux load --type
     lmdb`` (the loader's ``lmdb/json.z``) reads, one source's prefix at a
     time. An index block is keys joined by NUL bytes, at most
     `TEXT_BLOCK_BYTES` long; NUL sorts below every other byte, so blocks

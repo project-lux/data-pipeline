@@ -126,7 +126,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 
 ### process/phases/
 
-The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_nt_slice`, `export_sources_slice`, `export_external`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
+The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_nt_slice`, `export_cache_slice`, `export_used`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
 
 
 ### The loader's input_files grammar
@@ -152,7 +152,7 @@ A source config describes its dump files as `input_files`: a dict of load type (
     xmls        an XML file; each child of the root is a member
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
-    tabjson     <identifier><TAB><JSON record>, as lux export --type external writes
+    tabjson     <identifier><TAB><JSON record>, as lux export --format tabjson writes
     raw         an already parsed JSON item (from dict / array)
     other       anything else, kept as text under {"data": ...}
 ```

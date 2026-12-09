@@ -18,7 +18,7 @@ lux download --source all --type records --max-workers 10   # fetch the sources'
 lux load --source wikidata --max-workers 24                 # load a dump into its datacache
 lux reconcile --source all --max-workers 24                 # reconcile, then identify, metatypes, write-refs
 lux merge --source all --max-workers 24                     # one merged record per entity
-lux export --max-workers 24                                 # JSONL for MarkLogic
+lux export --type marklogic --max-workers 24                # JSONL for MarkLogic
 ```
 
 `lux build` runs a whole build, each phase as its own `lux` process,
