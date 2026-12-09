@@ -288,8 +288,10 @@ def test_counts_data_has_a_section_per_kind_asked_for(indexed):
         {"group": "external", "source": "aat", "cache": "datacache", "count": 250_000, "exact": False},
         {"group": "external", "source": "aat", "cache": "recordcache", "count": 5, "exact": True},
     ], "total": 250_005}
-    assert data["maps"] == {"rows": [{"map": "idmap", "count": 1_000_000, "exact": False},
-                                     {"map": "done_refs", "count": 9, "exact": False}],
+    assert data["maps"] == {"rows": [{"map": "idmap", "count": 1_000_000, "exact": False,
+                                      "master": None},
+                                     {"map": "done_refs", "count": 9, "exact": False,
+                                      "master": None}],
                             "total": 1_000_009}
     rows = data["indexes"]["rows"]
     assert [(r["source"], r["index"], r["count"]) for r in rows] == [

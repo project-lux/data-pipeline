@@ -39,7 +39,7 @@ GROUPS = {
                "portal", "sheets", "build"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
-    "stores": ("counts", "clear", "backup", "restore", "pg-maintain"),
+    "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report"),
     "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",
              "watch", "interactive", "initialize", "serve", "config", "show"),
 }

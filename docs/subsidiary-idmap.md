@@ -136,11 +136,23 @@ the audit trail, and it collapses a key that moved five times into the one
 fact that matters — where it started and where it is now.
 
 ```
-python idmap-subsidiary.py                          # summary
-python idmap-subsidiary.py --diff                   # every divergence, TSV
-python idmap-subsidiary.py --diff --kind swapped
-python idmap-subsidiary.py --diff -o diverged.tsv
+lux idmap-report --map idmap_sub                    # summary
+lux idmap-report --map idmap_sub --diff             # every divergence, TSV
+lux idmap-report --map idmap_sub --diff --kind swapped
+lux idmap-report --map idmap_sub --diff --out diverged.tsv
 ```
+
+`--map` defaults to the configured idmap (`idmap_name`); a map that is not a
+subsidiary is refused. The summary and `--diff` both read the whole map, so
+on a large one they take a while: that is why `lux counts` only marks a map
+as `(subsidiary of <master>)` and leaves the summary to this command.
+
+One URI's standing is part of `lux show <ref>` (and the web UI's record
+page): what the master said about it, what this map says now, whether the
+YUID was minted here, and the key's own audit trail. It reads the map's
+tables and never asks the master — though the identity lookup above it in
+the journey is `get_cluster`, which on a key this map has never seen copies
+the class in from the master, as any lookup through the map would.
 
 ```python
 for d in sub.iter_divergence():
@@ -157,8 +169,8 @@ than hidden because it is the one case where the baseline is unknown).
 timestamps, intermediate states.
 
 ```
-python idmap-subsidiary.py --changes --since 2026-09-01
-python idmap-subsidiary.py --changes --op merge --op remint
+lux idmap-report --map idmap_sub --changes --since 2026-09-01
+lux idmap-report --map idmap_sub --changes --op merge --op remint
 ```
 
 Operations are `mint`, `remint`, `merge` (and `moved`, one per other member
@@ -173,8 +185,8 @@ There is deliberately no way to push a divergence back into the master. Read
 ## Maintenance
 
 `optimize()` vacuums all four tables: `lux pg-maintain --vacuum --map
-idmap_sub` (or `idmap-subsidiary.py --vacuum`) calls it; a plain `lux
-pg-maintain --vacuum` walks the caches only. The same argument as the parent's applies: `assign_bulk()` leaves a
+idmap_sub` calls it; a plain `lux pg-maintain --vacuum` walks the caches
+only. The same argument as the parent's applies: `assign_bulk()` leaves a
 dead tuple per member it moves, and autovacuum's 20% scale factor will not
 fire on a large map.
 

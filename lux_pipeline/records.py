@@ -230,6 +230,27 @@ def _identity(cfgs, idmap, uri, types, notes):
     return None
 
 
+def _subsidiary(cfgs, idmap, uri, identity, types, notes):
+    """A subsidiary idmap's `standing` of the record's typed URI, with the
+    ``key`` looked at: the identity's key, else the first typed key the
+    master was asked about or the map has (a removed mapping has no
+    identity), else the first tried. None when the idmap is not a
+    subsidiary."""
+    if not hasattr(idmap, "standing"):
+        return None
+    keys = [identity["key"]] if identity else [cfgs.make_qua(uri, t) for t in types]
+    first = None
+    try:
+        for k in keys:
+            found = dict(idmap.standing(k), key=k)
+            if found["asked"] or found["local_yuid"]:
+                return found
+            first = first or found
+    except Exception as e:
+        notes.append(f"subsidiary: {type(e).__name__}: {e}")
+    return first
+
+
 def _members(members):
     """A cluster's members, sorted, without the update token."""
     return sorted(m for m in (members or ()) if not (m.startswith("__") and m.endswith("__")))
@@ -279,6 +300,8 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "datacache", "recordcache", "reconciled": {"key", "row"} | None,   # the source's caches
          "mapped": {"records": [...]} | None,                                # with mapped=True
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
+         "subsidiary": {"key", "master", "asked", "master_yuid", "local_yuid",
+                        "minted_here", "state", "changes": [...]} | None,
          "rewritten", "merged", "marklogic": {"key", "row"} | None,         # by the YUID's UUID
          "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
          "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
@@ -299,6 +322,10 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     came from, None with no store; ``judgments`` and ``rules`` the entity
     judgments and the record rules' table rows the source's record gets
     (`judgments_for`, `rules_for`), None with no store or for a YUID.
+    ``subsidiary``, when the idmap is a subsidiary of another
+    (`storage.idmap.subsidiary`), is what it and its master say about the
+    record's typed URI and the URI's changes there (`IdMap.standing`); None
+    otherwise and for a YUID.
     Those two are applied as the record is mapped, so the stored record
     has lost what they looked up (a renamed reference, a filled period):
     with `mapped` they are looked up as the mapper does, on the record
@@ -307,7 +334,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
            "reconciled": None, "identity": None, "rewritten": None, "merged": None,
            "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
-           "notes": []}
+           "subsidiary": None, "notes": []}
     notes = out["notes"]
     if idmap is None:
         try:
@@ -355,6 +382,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
                 uuid = yuid.rstrip("/").rsplit("/", 1)[-1]
                 out["identity"] = {"yuid": yuid, "uuid": uuid, "key": key,
                                    "members": _members(members)}
+            out["subsidiary"] = _subsidiary(cfgs, idmap, ref.uri, out["identity"], types, notes)
     results = getattr(cfgs, "results", {})
     merged_cache = (results.get("merged") or {}).get("recordcache")
     if uuid:
