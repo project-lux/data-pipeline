@@ -33,11 +33,9 @@ PREF_MAP = {
     "P269": "idref",
     "P227": "gnd",
     "P213": "isni",
-    "P11858": "nsf",
     "P6782": "ror",  # https://ror.org/00qb4ds53
     "P3430": "snac",  # https://snaccooperative.org/ark:/99166/{ident}
     "P496": "orcid",  # https://orcid.org/<ident>
-    "P8516": "lcpm",  # https://id.loc.gov/authorities/performanceMediums/{ident}
     "P3763": "mimo",  # http://www.mimo-db.eu/InstrumentsKeywords/{ident}
     "P402": "osm",  # Open Street Map relation id
     "P349": "ndl",  # Japan
@@ -74,19 +72,21 @@ NAMESPACE_PREFIXES = {
     "https://ror.org/": "ror",
     "https://snaccooperative.org/ark:/99166/": "snac",
     "https://orcid.org/": "orcid",
-    "https://id.loc.gov/authorities/performanceMediums/": "lcmp",
     "http://www.mimo-db.eu/InstrumentsKeywords/": "mimo",
     "http://id.ndl.go.jp/auth/ndlna/": "ndl",
     "http://id.ndl.go.jp/auth/ndlsh/": "ndl",
     "http://data.whosonfirst.org/": "wof",
     "https://libris.kb.se/": "snl",
     "https://bionomia.net/": "bionomia",
-    "https://nsf.gov/data/awards/": "nsf",
-    "https://ringgold.com/": "ringgold",  # ringgold:5755 == Yale/Q49112
     "https://data.bnf.fr/ark:/12148/cb": "bnf",  # Wikidata's value is the id after cb
     "https://datos.bne.es/resource/": "bne",
     "https://pleiades.stoa.org/places/": "pleiades",
 }
+# Left out (2026-12-09): LC performance mediums (P8516), NSF awards (P11858)
+# and Ringgold (P3500). None is a configured source or in
+# other_external_matches, so `canonicalize` drops their URIs from every
+# record's equivalents and no lookup could hit; the three tables also
+# disagreed about them (lcpm / lcmp, two NSF paths, no P3500 here).
 # 'P305': 'lang', # this is the IETF/BCP47 language tag, not an actual URI
 # 'P1149': 'lcc', # https://id.loc.gov/authorities/classification/ Not useful?
 # 'P402': 'osm', # Open Street Map relation -- osm:2964696
@@ -104,11 +104,8 @@ EQUIVALENT_URIS = {
     "P227": "https://d-nb.info/gnd/{ident}",
     "P4801": "http://id.loc.gov/vocabulary/{ident}",
     "P268": "http://data.bnf.fr/ark:/12148/cb{ident}",
-    "P8516": "https://id.loc.gov/authorities/performanceMediums/{ident}",
     "P3763": "http://www.mimo-db.eu/InstrumentsKeywords/{ident}",
     "P846": "https://www.gbif.org/species/{ident}",
-    "P11858": "https://nsf.gov/awards/{ident}",
-    "P3500": "https://ringgold.com/{ident}",
     "P6782": "https://ror.org/{ident}",
     "P496": "https://orcid.org/{ident}",
     "P3430": "https://snaccooperative.org/ark:/99166/{ident}",
