@@ -141,7 +141,7 @@ class DnbMapper(Mapper):
         if "professionOrOccupation" in rec:
             occ = rec["professionOrOccupation"]
             if type(occ) != list:
-                occ = occ
+                occ = [occ]
             for o in occ:
                 oid = o.get("@id", "")
                 lbl = o.get("preferredName", "")

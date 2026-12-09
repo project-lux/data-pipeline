@@ -39,11 +39,25 @@ def test_a_records_uri_is_looked_up_by_the_key_its_wikidata_value_is_indexed_und
     assert reconciler_key(canonical) == f"{PREF_MAP[prop]}:{value}"
 
 
+def test_the_three_tables_agree():
+    """Every prefix the reconciler looks up is one the index is keyed by,
+    and every property the mapper makes a URI of is indexed: a key on one
+    side only never hits (lcpm / lcmp, NSF's two paths, ringgold with no
+    P3500 were, until they were dropped)."""
+    assert set(NAMESPACE_PREFIXES.values()) <= set(PREF_MAP.values())
+    assert set(EQUIVALENT_URIS) <= set(PREF_MAP)
+    for prop, template in EQUIVALENT_URIS.items():
+        uri = template.format(ident="X1")
+        # canonicalize may change the scheme first (BnF's http -> https)
+        forms = {uri, uri.replace("http://", "https://", 1), uri.replace("https://", "http://", 1)}
+        assert f"{PREF_MAP[prop]}:X1" in {reconciler_key(u) for u in forms}, prop
+
+
 def test_every_prefix_has_a_namespace_and_every_uri_form_a_property():
     # (lang, lcc and osm values are no URIs; the rest the reconciler can find)
     unreachable = {p for p, pre in PREF_MAP.items() if pre not in NAMESPACE_PREFIXES.values()}
     assert {PREF_MAP[p] for p in unreachable} <= {"lang", "lcc", "osm", "gadm", "iiif",
-                                                    "openalex", "lcpm"}
+                                                    "openalex"}
     assert {"P268", "P950", "P1584"} <= set(PREF_MAP) & set(EQUIVALENT_URIS)
 
 

@@ -33,7 +33,13 @@ class WdReconciler(LmdbReconciler, WdConfigManager):
             truth = None
             eqids = [x['id'] for x in rec['equivalent']]
             for eq in eqids:
-                # print(f" wikidata Checking {eq}")
+                if "wikidata.org/" in eq:
+                    # the record has a Wikidata id already: what the
+                    # reconciler finds is checked against it below. (This
+                    # sat as an `elif` of the index lookup, under a namespace
+                    # test no Wikidata URI passes, so it never ran.)
+                    truth = eq.rsplit("/", 1)[1]
+                    continue
                 for (ns, prefix) in self.ext_hash.items():
                     # Should have been normalized by the time we get it here
                     if eq.startswith(ns):
@@ -47,9 +53,6 @@ class WdReconciler(LmdbReconciler, WdConfigManager):
                                     self.debug_graph[eq].append((f"{self.namespace}{found}", 'uri'))
                                 except:
                                     self.debug_graph[eq] = [(f"{self.namespace}{found}", 'uri')]
-                        elif "wikidata.org/" in eq:
-                            # record assigned one already
-                            truth = eq.rsplit('/',1)[1]
                         break # found the match, so break inner, and go to next eq
             idss = set(ids.values())
             if len(idss) == 1:

@@ -13,6 +13,9 @@ class GettyMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
         self.name = config["name"]
+        # a date after today is an estimate (ULAN's future death dates), not
+        # a fact: fix_getty_timestamp drops it. Read once per process.
+        self.today = datetime.date.today().isoformat()
         # None = drop / no mapping
         self.name_classifications = {
             "http://vocab.getty.edu/term/type/Descriptor": vocab.PrimaryName,
@@ -149,7 +152,8 @@ class GettyMapper(Mapper):
             value = value.replace("00:00:00", "23:59:59")
         if value.startswith("1200-01-01T"):
             return ""
-        if value[0] != "-" and value[:4].isnumeric() and int(value[:4]) > 2025:
+        if value[0] != "-" and value[:4].isnumeric() and value[4:5] == "-" and value[:10] > self.today:
+            # in the future: an estimate, not a date
             return ""
         return value
 
@@ -347,7 +351,6 @@ class AatMapper(GettyMapper):
 class UlanMapper(GettyMapper):
     def __init__(self, config):
         GettyMapper.__init__(self, config)
-        self.now_year = str(datetime.datetime.now().year)
         self.accept_values = ["http://vocab.getty.edu/aat/300386154"]
 
     def fix_identifier(self, identifier):

@@ -35,9 +35,20 @@ class SNACMapper(Mapper):
     def __init__(self, config):
         super().__init__(config)        
         self.lang = self.process_langs.get("en","")
+        # the Linked Art property each SNAC event goes on (setattr with
+        # the lower-cased event name made `birth`, `death`, ...)
+        self.event_properties = {
+            "Birth": "born",
+            "Death": "died",
+            "Formation": "formed_by",
+            "Dissolution": "dissolved_by",
+            "Activity": "carried_out",
+        }
     
     def do_setup(self, rec, rectype=""):
-        if rectype == "":
+        if rectype:
+            topcls = getattr(model, rectype)
+        else:
             rectyp = rec['data']['entityType']['term']
             if rectyp in ['corporateBody','family']:
                 topcls = model.Group
@@ -47,7 +58,7 @@ class SNACMapper(Mapper):
         top = topcls(ident=rec['data']['ark'])
         return(top, topcls)
 
-    def transform(self, record, rectype=""):
+    def transform(self, record, rectype="", reference=False):
         (top, topcls) = self.do_setup(record, rectype)    
         self.handle_common(record['data'], top)
         
@@ -73,12 +84,13 @@ class SNACMapper(Mapper):
 
         if event in event_dict:
             event_obj = event_dict[event]
+            prop = self.event_properties[event]
             ts = model.TimeSpan()
             ts.begin_of_the_begin = b
             ts.end_of_the_end = e
             ts.identified_by = vocab.DisplayName(content=date)
             event_obj.timespan = ts
-            setattr(top, event.lower(), event_obj)
+            setattr(top, prop, event_obj)
 
     def handle_common(self, rec, top):
         lang = self.lang

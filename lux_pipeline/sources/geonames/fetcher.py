@@ -6,6 +6,8 @@ class GnFetcher(Fetcher):
     
     def post_process(self, data, identifier):
         if 'Please throttle your requests' in str(data):
-            self.allow_network = False
+            # stop fetching for the rest of this process: the base Fetcher
+            # reads `enabled` (setting `allow_network` here did nothing)
+            self.enabled = False
             return None
         return data

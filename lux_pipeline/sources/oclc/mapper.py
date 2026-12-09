@@ -98,6 +98,24 @@ class ViafMapper(Mapper):
         else:
             return identifier
 
+    def nsid_equivalents(self, top):
+        """The DNB and BnF URIs of a cluster, read from each source's
+        ``@nsid``: VIAF's ``DNB|...`` / ``BNF|...`` text values are broken.
+        The mapper's equivalents and the loader's ``viaf_equivs`` rows (the
+        reconcile index) both come from here."""
+        out = []
+        for eq in top.xpath("./viaf:sources/viaf:source/@nsid", namespaces=self.nss):
+            eq = self.to_plain_string(eq)
+            if eq.startswith("http://d-nb.info/gnd/"):
+                pass
+            elif eq.startswith("http://catalogue.bnf.fr/"):
+                eq = eq.replace("http://catalogue", "https://data")
+            else:
+                continue
+            if eq not in out:
+                out.append(eq)
+        return out
+
     def parse_xml(self, xml):
         nss = self.nss
         if "<?xml" in xml:
@@ -160,19 +178,7 @@ class ViafMapper(Mapper):
             primary.classified_as = vocab.instances["primary"]
             rec._label = primary.content
 
-        # DNB in VIAF is broken, need to use @nsid
-
-        nsequivs = top.xpath("./viaf:sources/viaf:source/@nsid", namespaces=nss)
-        done = {}
-        for eq in nsequivs:
-            if eq.startswith("http://d-nb.info/gnd/") and not eq in done:
-                done[eq] = True
-            elif eq.startswith("http://catalogue.bnf.fr/") and not eq in done:
-                done[eq] = True
-                eq = eq.replace("http://catalogue", "https://data")
-                done[eq] = True
-            else:
-                continue
+        for eq in self.nsid_equivalents(top):
             rec.equivalent = topCls(ident=eq, label=rec._label)
 
         equivs = [self.to_plain_string(eq) for eq in top.xpath("./viaf:sources/viaf:source/text()", namespaces=nss)]

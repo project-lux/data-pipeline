@@ -45,8 +45,8 @@ class ViafLoader(Loader):
                     x += 1
                     continue
 
-                l = l.decode("utf-8")
-                what, xml = l.split("\t")
+                # "rt": already text
+                what, xml = l.split("\t", 1)
                 x += 1
                 done_x += 1
                 self.progress(advance=1)
@@ -55,13 +55,22 @@ class ViafLoader(Loader):
 
                 # Need to extract links to index
                 top = mapper.parse_xml(xml)
+                if top is None:
+                    # a redirect: no cluster, no links
+                    continue
+                # DNB and BnF from @nsid, as the mapper reads them
+                for uri in mapper.nsid_equivalents(top):
+                    if uri.startswith("http://d-nb.info/gnd/"):
+                        efh.write(f"DNB:{uri.rsplit('/', 1)[1]}\t{what}\n")
+                    elif "/ark:/12148/" in uri:
+                        efh.write(f"BNF:{uri.split('/ark:/12148/', 1)[1]}\t{what}\n")
                 equivs = top.xpath("./viaf:sources/viaf:source/text()", namespaces=nss)
                 for eq in equivs:
                     (which, val) = eq.split("|")
                     if which == "LC" and val[0] == "s":
                         which = "LCSH"
                     elif which in ["DNB", "BNF"]:
-                        # processed via @nsid above for now
+                        # processed via @nsid above
                         continue
                     elif which == "FAST":
                         val = val.replace("fst", "")
@@ -73,7 +82,7 @@ class ViafLoader(Loader):
                             nameType = top.xpath("./viaf:nameType/text()", namespaces=nss)[0]
                             topCls = mapper.nameTypeMap.get(nameType, None)
 
-                            if wdeq is not None and wdeq.type == topCls.__name__:
+                            if wdeq is not None and topCls is not None and wdeq.type == topCls.__name__:
                                 efh.write(f"{which}:{val}\t{what}\n")
                         else:
                             efh.write(f"{which}:{val}\t{what}\n")

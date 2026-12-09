@@ -9,6 +9,8 @@ from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from lux_pipeline.rules.periods import drop_unresolved
 
+from .equivalents import external_equivalents
+
 
 def is_temporal(component):
     """Whether a heading's component is a period: ``madsrdf:Temporal``
@@ -296,56 +298,9 @@ class LcMapper(Mapper):
                         earlier_ids.append(reid)
                 ex.extend(earlier_ids)
 
-        # skos:closeMatch -- Only as a last resort
+        # exact matches, and a Wikidata close match at most: lc/equivalents.py
         close = new.get("madsrdf:hasCloseExternalAuthority", [])
-        if type(close) != list:
-            close = [close]
-
-        eqs = []
-        sawviaf = False
-        sawwd = False
-        for i in idby:
-            if type(i) == str:
-                i = {"@id": i}
-            # drop dbpedia, bbc, musicbrainz
-            uri = i["@id"]
-            if "dbpedia.org" in uri or "bbc.co.uk" in uri or "musicbrainz.org" in uri:
-                continue
-            elif "/tgn/" in uri and "-place" in uri:
-                uri = uri.replace("-place", "")
-            elif "viaf.org/viaf" in uri:
-                sawviaf = True
-            elif "loc.gov/rwo" in uri:
-                # handled separately
-                continue
-            eqs.append(uri)
-        for e in ex:
-            if type(e) == str:
-                e = {"@id": e}
-            uri = e["@id"]
-            if uri in eqs:
-                continue
-            elif "viaf.org/viaf/" in uri and sawviaf == True:
-                continue
-            eqs.append(uri)
-        # Only add wd, or if few than 4
-        if sawwd == False or len(eqs) < 4:
-            for c in close:
-                if type(c) == str:
-                    c = {"@id": c}
-                uri = c["@id"]
-                if "bnf.fr/" in uri:
-                    continue
-                elif uri in eqs:
-                    continue
-                elif sawwd == False:
-                    if "wikidata" in uri:
-                        eqs.append(uri)
-                        if len(eqs) >= 4:
-                            break
-                        else:
-                            continue
-                eqs.append(uri)
+        eqs = external_equivalents(idby, ex, close)
 
         doneids = []
         topcls = top.__class__
