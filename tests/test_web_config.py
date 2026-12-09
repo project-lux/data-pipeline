@@ -56,6 +56,38 @@ def test_the_index_lists_every_record_by_type_with_its_file(web):
     assert '<a href="/config/aat">aat</a>' in html and str(aat(root)) in html
 
 
+ARTIFACT = {"name": "getty_replacement_uris", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.getty.ReplacementUris",
+            "files": ["getty_replacement_uris.json"],
+            "endpoint": "https://vocab.getty.edu/sparql.json",
+            "query": "SELECT ?from ?to WHERE { ?from <http://purl.org/dc/terms/isReplacedBy> ?to }"}
+RULE = {"name": "ycba_links", "type": "rule",
+        "ruleClass": "lux_pipeline.rules.identifiers.IdentifierLookup",
+        "table": "ycba_links", "sources": ["ycba"], "classes": ["LinguisticObject"],
+        "prefix": "ils:yul:", "referenceType": "Activity", "property": "about"}
+
+
+def test_every_record_type_has_a_group(web):
+    """Artifact and rule records are valid records, not "Unreadable or
+    unknown"; every type the configuration accepts has a group."""
+    client, state, root = web
+    for rec in (ARTIFACT, RULE):
+        (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec, indent=2) + "\n")
+    state.reset()
+    d = client.get("/api/config").json()
+    rows = {r["key"]: (g["type"], r) for g in d["groups"] for r in g["records"]}
+    assert rows["getty_replacement_uris"][0] == "artifact"
+    assert rows["getty_replacement_uris"][1]["summary"] == "ReplacementUris"
+    assert rows["ycba_links"][0] == "rule"
+    assert rows["ycba_links"][1]["summary"] == "IdentifierLookup"
+    assert "other" not in {g["type"] for g in d["groups"]}
+
+    from lux_pipeline import config_schema
+    from lux_pipeline.web.api.config import GROUPS
+    grouped = {t for _, _, types in GROUPS for t in types}
+    assert set(config_schema.RECORD_TYPES) <= grouped
+
+
 def test_a_records_data(web):
     client, _, root = web
     d = client.get("/api/config/aat").json()
