@@ -1023,11 +1023,16 @@ class Config(object):
         self._canon_cache.put(uri, result)
         return result
 
-    def _canonicalize(self, uri):
-        for bad, good in self.external_uri_rewrites.items():
+    def rewrite_uri(self, uri):
+        """`uri` with the first `external_uri_rewrites` entry it contains
+        applied: what `canonicalize` does before `split_uri`."""
+        for bad, good in getattr(self, "external_uri_rewrites", {}).items():
             if bad in uri:
-                uri = uri.replace(bad, good)
-                break
+                return uri.replace(bad, good)
+        return uri
+
+    def _canonicalize(self, uri):
+        uri = self.rewrite_uri(uri)
         try:
             source, identifier = self.split_uri(uri)
         except TypeError:

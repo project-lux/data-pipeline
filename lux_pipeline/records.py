@@ -92,25 +92,6 @@ def _clean_identifier(cfgs, cfg, ident):
     return cfgs.fix_identifier(cfg, ident)
 
 
-def _split(cfgs, uri, depth=0):
-    """``(source cfg, identifier)`` for a URI, as `Config.split_uri`
-    finds it (the rewrites and match order are its), or None."""
-    for bad, good in getattr(cfgs, "external_uri_rewrites", {}).items():
-        if bad in uri:
-            uri = uri.replace(bad, good)
-            break
-    uri = cfgs.pre_split_fix_uri(uri)
-    pairs = cfgs._match_pairs if cfgs._match_pairs is not None else cfgs.build_match_index()
-    for m, cfg in pairs:
-        if m in uri:
-            ident = uri.rsplit(m, 1)[1]
-            if ident.startswith(("http://", "https://")) and depth < 3:
-                return _split(cfgs, ident, depth + 1)
-            ident = _clean_identifier(cfgs, cfg, ident)
-            return (cfg, ident) if ident else None
-    return None
-
-
 def _yuid_ref(text, tail):
     uuid = tail.rstrip("/").rsplit("/", 1)[-1]
     if not UUID_RE.match(uuid):
@@ -142,7 +123,12 @@ def resolve(cfgs, text, source=None):
         ref.text, ref.rectype = text, rectype
         return ref
     if text.startswith(("http://", "https://")):
-        found = _split(cfgs, text)
+        # the pipeline's own split, never a copy: its refusals (a match only
+        # where a namespace starts; another source's URI wrapped in a
+        # namespace names nothing) are what keeps outside data from naming
+        # records it should not, and a lookup that resolved what the
+        # pipeline refuses would misreport what it does
+        found = cfgs.split_uri(cfgs.rewrite_uri(text))
         if found is None:
             raise ValueError(f"{text!r}: no configured source matches this URI")
         cfg, ident = found
