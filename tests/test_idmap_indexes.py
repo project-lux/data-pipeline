@@ -118,7 +118,8 @@ def sizes(*names):
 def test_it_builds_concurrently_and_drops_the_old_one_after():
     conn = Conn(rows=sizes(
         [("idmap_pkey", 5_900_000_000), ("idmap_yuid_idx", 3_200_000_000)],
-        [("idmap_yuid_idx", 3_200_000_000)],      # the drop_old existence check
+        [("idmap_yuid_idx", 3_200_000_000),       # the drop_old existence check
+         ("idmap_yuid_uri_idx", 7_000_000_000)],
         [("idmap_pkey", 5_900_000_000), ("idmap_yuid_uri_idx", 7_000_000_000)],
     ))
     m = idmap(conn)
@@ -131,6 +132,39 @@ def test_it_builds_concurrently_and_drops_the_old_one_after():
     # order matters: dropping first would leave yuid lookups on a seq scan
     # if the build failed
     assert conn.executed.index(built[0]) < conn.executed.index(dropped[0])
+
+
+def test_the_index_is_named_for_the_table():
+    """Index names are per schema: idmap_sam's covering index is its own,
+    never the master's idmap_yuid_uri_idx (which IF NOT EXISTS would take
+    for this table's and skip the build)."""
+    conn = Conn(rows=sizes(
+        [("idmap_sam_yuid_idx", 1)],
+        [("idmap_sam_yuid_idx", 1), ("idmap_sam_yuid_uri_idx", 1)],
+        [("idmap_sam_yuid_uri_idx", 1)],
+    ))
+    m = idmap(conn)
+    m.table, m.yuid_table = "idmap_sam", "idmap_sam_yuid"
+    m.ensure_covering_indexes()
+    assert [q for q in conn.executed if q.startswith(("CREATE INDEX", "DROP INDEX"))] == [
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS idmap_sam_yuid_uri_idx ON idmap_sam (yuid, uri)",
+        "DROP INDEX CONCURRENTLY IF EXISTS idmap_sam_yuid_idx"]
+    assert pgmap.INDEXES.format(idmap="idmap_sam", yuids="y").split("\n")[1].startswith(
+        f"CREATE INDEX IF NOT EXISTS {m.covering_yuid_index} ")
+
+
+def test_the_old_index_stays_when_the_new_one_is_not_on_the_table(caplog):
+    """CREATE ... IF NOT EXISTS skips when another table has the name: the
+    old index is then the only one on yuid, so it is kept."""
+    conn = Conn(rows=sizes(
+        [("idmap_yuid_idx", 1)],
+        [("idmap_yuid_idx", 1)],                  # still no covering index
+        [("idmap_yuid_idx", 1)],
+    ))
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        idmap(conn).ensure_covering_indexes()
+    assert not any(q.startswith("DROP INDEX") for q in conn.executed)
+    assert "idmap_yuid_uri_idx is not on idmap; keeping idmap_yuid_idx" in caplog.text
 
 
 def test_it_can_keep_the_old_index():
