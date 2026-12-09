@@ -375,5 +375,5 @@ def test_iter_done_refs_rejects_the_pre_dedupe_format(tmp_path, monkeypatch):
     rm = object.__new__(ReferenceManager)
     rm.configs = type("Cfgs", (), {"temp_dir": str(tmp_path)})()
     (tmp_path / "reference_uris.txt").write_text("1|http://a##quaType\n")
-    with pytest.raises(ValueError, match="--write-refs"):
+    with pytest.raises(ValueError, match="lux write-refs"):
         list(rm.iter_done_refs(-1, -1))
