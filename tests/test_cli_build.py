@@ -86,6 +86,8 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     assert "--no-finish" in reconcile
     export = next(a for a in hdlr.ran if name_of(a) == "export")
     assert "--source" not in export
+    # plain lux export is the merged records as they are: the build wants MarkLogic's
+    assert export[5:7] == ["--type", "marklogic"]
 
 
 def test_clear_runs_first(tmp_path, monkeypatch):

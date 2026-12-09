@@ -81,7 +81,7 @@ def test_what_the_specs_say_about_some_options():
     assert o["baseline"]["help"]
     assert o["max_workers"]["global"] and o["max_workers"]["kind"] == "int"
     assert o["engine"]["choices"] == ["mp", "ray", "null"]
-    assert by_dest(command_spec("export"))["format"]["choices"] == ["jsonl", "lmdb"]
+    assert by_dest(command_spec("export"))["format"]["choices"] == ["jsonl", "tabjson", "lmdb"]
     tr = by_dest(command_spec("timing-report"))
     assert tr["compare"]["nargs"] == 2 and tr["profile"]["nargs"] == "?" and tr["profile"]["const"] == 20
     assert by_dest(command_spec("harvest"))["overwrite"]["flag_value"] is False
@@ -198,7 +198,8 @@ def test_defaults_and_empty_values_are_left_out():
     spec = command_spec("export")
     assert argv_from_values(spec, {}) == ["export"]
     assert argv_from_values(spec, {"format": "jsonl", "out_dir": None, "source": "",
-                                   "gz": False, "max_workers": 0}) == ["export"]
+                                   "no_gz": False, "cache": "recordcache",
+                                   "max_workers": 0}) == ["export"]
     assert argv_from_values(command_spec("harvest"), {"overwrite": True}) == ["harvest"]
     assert argv_from_values(command_spec("harvest"), {"overwrite": False}) == ["harvest",
                                                                              "--no-overwrite"]

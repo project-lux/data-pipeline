@@ -163,8 +163,9 @@ lux portal                                  # tags the records the portals need
 
 ### 2.5. Move the previous dataset
 
-`lux build`'s last phase, `export`, first removes the previous
-`export_full_*` files from `exports_dir`, so do this before starting the
+`lux build`'s last phase, `export` (`lux export --type marklogic`), first
+removes the previous `export_merged_recordcache_marklogic*` files (and the
+older `export_full_*`) from `exports_dir`, so do this before starting the
 build (or build `--to portal`, move it, then `lux build --from export`).
 
  * Copy the current latest dataset (likely in production) to a dated directory
@@ -175,20 +176,27 @@ build (or build `--to portal`, move it, then `lux build --from export`).
 ### 2.6. Export the data
 
 ```
-lux export --max-workers 24                 # MarkLogic JSONL in exports_dir
-lux export --type nt --max-workers 24       # N-Triples in nt_dir, for QLever
+lux export --type marklogic --max-workers 24   # MarkLogic JSONL in exports_dir
+lux export --type nt --max-workers 24          # N-Triples in nt_dir, for QLever
 ```
 
-`lux export --help` lists the other types (`merged`, `sources`, `external`).
-`lux export --source ycba --cache datacache` dumps a whole cache instead
-(`--max-workers N` splits it), for `lux load --file <dir> --file-type
-dir/lines.gz/tabjson` on another instance.
+An export is the `--cache` caches (default `recordcache`) of each
+`--source` (default `merged`), so `lux export` alone writes the merged
+records as they are. Every file is
+`export_<source>_<cache>[_used][_<type>][_<n>].<jsonl|tabjson|nt>.gz`
+(`_<n>` with several workers; `--no-gz` for plain files, `--gzip-level`,
+default 5). `lux export --source ycba --cache datacache --format tabjson`
+dumps a whole cache (`--max-workers N` splits it), for `lux load --file
+<dir> --file-type dir/lines.gz/tabjson` on another instance; `lux export
+--source external --cache datacache --used --format tabjson` only the
+external records the build used.
 
-`lux export --type merged --format lmdb --max-workers 24` builds the LMDB
-distribution store (`merged.lmdb` in `distribution_dir`: every record
-under its UUID, and an index by class); `--type external` or `--cache`
-with `--format lmdb` build `<source>:<id>`-keyed stores. Run as
-`--my-worker` slices, finish with the same command and `--merge-only`.
+`lux export --format lmdb --max-workers 24` builds the LMDB distribution
+store (`export_merged_recordcache.lmdb` in `distribution_dir`: every
+record under its UUID, and an index by class); any other `--source` /
+`--cache` (and `--used`) with `--format lmdb` builds `<source>:<id>`-keyed
+stores, one per cache. Run as `--my-worker` slices, finish with the same
+command and `--merge-only`.
 The workers write sorted runs (`LUX_LMDB_RUN_MB`, default 256, of records
 each); the command then merges them into the store, reading every run
 through its share of a `LUX_LMDB_READ_MB` budget (default 1024, between 1

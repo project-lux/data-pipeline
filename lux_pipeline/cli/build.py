@@ -25,7 +25,7 @@ What `run-all.sh` did, as one command. The phases, in order:
                merge the metatypes, write the referenced URIs for merge
     merge      lux merge --source <S> [--resume]
     portal     lux portal [--force]: tag the records the portals need
-    export     lux export
+    export     lux export --type marklogic: the MarkLogic documents
 
 Each step is a separate ``lux`` process, so each phase loads a fresh
 configuration and is a run of its own for ``lux watch``, a directory in
@@ -290,7 +290,8 @@ class CommandHandler(BaseHandler):
                 out.append((phase, self.lux(args, "portal", *force, workers="count",
                                             prefix=prefix)))
             elif phase == "export":
-                out.append((phase, self.lux(args, "export", prefix=prefix)))
+                out.append((phase, self.lux(args, "export", "--type", "marklogic",
+                                            prefix=prefix)))
         return out
 
     @staticmethod

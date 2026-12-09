@@ -375,7 +375,7 @@ def test_entry_without_type_loads_through_the_sniffer(tmp_path):
     assert sorted(ldr.out_cache) == ["1", "2"]
 
 
-# --- identifier<TAB>JSON lines (lux export --type external) -----------------
+# --- identifier<TAB>JSON lines (lux export --format tabjson) -----------------
 
 
 @pytest.mark.parametrize("gz,spec", [(False, "lines/tabjson"), (True, "lines.gz/tabjson")])

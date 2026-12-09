@@ -1,12 +1,13 @@
-"""The three export functions pinned against what the scripts did, with the
-caches, the mappers and the pool stubbed. `export_slice`: every branch of
-the freshness check, the fresh document written as the exact text the cache
-holds, the stale one transformed and stored back, the chunked cache lookups
-and checkpoints, --no-ml never touching the marklogic cache, --gz, the
-mapper error, the file names, the flag, progress and the return value.
-`export_sources_slice` and `export_nt_slice`: each record's path to the
-files, sliced and unsliced iteration, the record the mapper rejects, the
-one the qlever mapper cannot express, the commit calls and the tidy-up."""
+"""The mapping export functions pinned against what the scripts did, with
+the caches, the mappers and the pool stubbed. `export_slice`: every branch
+of the freshness check, the fresh document written as the exact text the
+cache holds, the stale one transformed and stored back, the chunked cache
+lookups and checkpoints, --no-ml never touching the marklogic cache, gzip
+on and off, the mapper error, the file names, no done flag, progress and
+the return value. `export_nt_slice`: each record's path to the file,
+sliced and unsliced iteration, a source's records through its own
+configuration, one file per target, the record the qlever mapper cannot
+express and the tidy-up."""
 
 import datetime
 import gzip
@@ -21,11 +22,10 @@ import ujson
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.phases import export as phase
-from lux_pipeline.process.phases.export import export_nt_slice, export_slice, export_sources_slice
+from lux_pipeline.process.phases.export import export_nt_slice, export_slice
 
 LUX = "https://lux.collections.yale.edu/data/"
 AAT = "http://vocab.getty.edu/aat/"
-ULAN = "http://vocab.getty.edu/ulan/"
 T0 = datetime.datetime(2026, 10, 1, 12, 0, 0)
 T1 = datetime.datetime(2026, 10, 2, 12, 0, 0)
 
@@ -50,7 +50,7 @@ def nt_row(yuid, rectype="Person"):
 
 
 def src_row(ns, ident, rectype="Type"):
-    """A datacache row of an external source."""
+    """A row of an external source's recordcache: a Linked Art record."""
     return {"identifier": ident, "data": {"id": f"{ns}{ident}", "type": rectype}}
 
 
@@ -73,9 +73,6 @@ class Idmap:
 
     def enable_memory_cache(self):
         self.log.append(("memory_cache", True))
-
-    def disable_memory_cache(self):
-        self.log.append(("memory_cache", False))
 
 
 class Cache:
@@ -116,9 +113,6 @@ class Cache:
     def checkpoint(self):
         self.log.append(("checkpoint", self.name))
 
-    def flush(self):
-        self.log.append(("flush", self.name))
-
     def resume_commits(self):
         self.log.append(("resume_commits", self.name))
 
@@ -147,23 +141,6 @@ class MlMapper:
             raise ValueError(f"cannot map {record['yuid']}")
         return {"data": {"id": record["data"]["id"], "type": rectype, "mapped": True},
                 "yuid": record["yuid"]}
-
-
-class SourceMapper:
-    """An external source's mapper: transform(record, None) -> the record
-    the recordcache gets, or None for the identifiers in `reject`."""
-
-    def __init__(self, log, name, reject=()):
-        self.log = log
-        self.name = name
-        self.reject = set(reject)
-
-    def transform(self, record, rectype=None, reference=False):
-        self.log.append(("transform", self.name, record["identifier"]))
-        if record["identifier"] in self.reject:
-            return None
-        return {"identifier": record["identifier"], "yuid": f"yuid-{record['identifier']}",
-                "data": dict(record["data"])}
 
 
 def make_qlever(log, fail=(), empty=()):
@@ -200,12 +177,11 @@ def make_pool(log):
 
 
 class StubConfigs:
-    """The configuration the phase reads: the directories, the idmap, the
-    merged and marklogic results, and the external sources given as
-    name -> datacache rows (every one with an empty recordcache)."""
+    """The configuration the phase reads: the directories, the idmap and
+    the merged and marklogic results. A test adds a source to
+    ``external`` itself."""
 
-    def __init__(self, tmp_path, log, merged=(), ml=(), fail=(), estimate=None,
-                 sources=None, reject=()):
+    def __init__(self, tmp_path, log, merged=(), ml=(), fail=(), estimate=None):
         self.log = log
         self.data_dir = str(tmp_path / "data")
         self.log_dir = str(tmp_path / "logs")
@@ -222,17 +198,9 @@ class StubConfigs:
                           "mapper": MlMapper(log, fail)},
         }
         self.external = {}
-        for name, rows in (sources or {}).items():
-            self.external[name] = {"name": name,
-                                   "datacache": Cache(log, f"{name}-data", rows),
-                                   "recordcache": Cache(log, f"{name}-rec"),
-                                   "mapper": SourceMapper(log, name, reject)}
 
     def get_idmap(self):
         return self.idmap
-
-    def make_qua(self, uri, typ):
-        return f"{uri}##qua{typ}"
 
 
 @pytest.fixture
@@ -258,11 +226,6 @@ def harness(tmp_path, monkeypatch):
                 self.configure()
             return export_slice(self.cfgs, my_slice, max_slice, **kw)
 
-        def sources(self, my_slice=-1, max_slice=-1, **kw):
-            if self.cfgs is None:
-                self.configure()
-            return export_sources_slice(self.cfgs, my_slice, max_slice, **kw)
-
         def nt(self, my_slice=-1, max_slice=-1, **kw):
             if self.cfgs is None:
                 self.configure()
@@ -278,9 +241,6 @@ def harness(tmp_path, monkeypatch):
             opener = gzip.open if path.endswith(".gz") else open
             with opener(path, "rt") as fh:
                 return fh.read().splitlines()
-
-        def flag(self, n):
-            return Path(self.cfgs.log_dir) / "flags" / f"export_is_done-{n}.txt"
 
         def ml(self):
             return self.cfgs.results["marklogic"]["recordcache"]
@@ -312,7 +272,8 @@ def test_fresh_row_is_written_as_is_and_stale_row_is_transformed_and_stored(harn
     assert list(h.ml().stored) == ["Y2"]
     assert h.ml().stored["Y2"]["data"]["mapped"] is True
     assert result["written"] == 2
-    assert result["path"] == os.path.join(h.cfgs.exports_dir, "export_full_0.jsonl")
+    assert result["path"] == os.path.join(h.cfgs.exports_dir,
+                                          "export_merged_recordcache_marklogic.jsonl.gz")
 
 
 @pytest.mark.parametrize("since, cached, fresh", [
@@ -384,45 +345,40 @@ def test_no_ml_writes_the_stored_text_and_never_touches_the_marklogic_cache(harn
     assert h.lines(result["path"]) == [r["data"] for r in h.merged().rows]
     assert not h.only("get_multi", "transform", "store", "defer_commits", "checkpoint",
                       "resume_commits")
-    assert result["path"].endswith("export_merged_0.jsonl")
+    assert result["path"].endswith("export_merged_recordcache.jsonl.gz")
     assert result["written"] == 2
 
 
 def test_gz_writes_the_same_lines_compressed(harness):
     h = harness
     h.configure(merged=[merged_row("Y1", T0), merged_row("Y2")], ml=[ml_row("Y1")])
-    plain = h.export()
-    packed = h.export(gz=True, gzip_level=1)
-    assert packed["path"].endswith("export_full_0.jsonl.gz")
+    plain = h.export(gz=False)
+    assert plain["path"].endswith("export_merged_recordcache_marklogic.jsonl")
+    with open(plain["path"], "rb") as fh:
+        assert fh.read(1) == b"{"
+    packed = h.export(gzip_level=1)
+    assert packed["path"].endswith("export_merged_recordcache_marklogic.jsonl.gz")
     with gzip.open(packed["path"], "rb") as fh:
         fh.read(1)   # really gzip
     assert h.lines(packed["path"]) == h.lines(plain["path"])
 
 
-def test_a_sliced_run_reads_its_slice_and_names_its_file_and_flag_after_it(harness):
+def test_a_sliced_run_reads_its_slice_and_names_its_file_after_it(harness):
     h = harness
     h.configure(merged=[merged_row(f"Y{i}") for i in range(4)], ml=[])
     result = h.export(my_slice=1, max_slice=2)
     assert h.only("iter_records_slice") == [("iter_records_slice", "merged", 1, 2, True)]
     assert [ujson.loads(l)["yuid"] for l in h.lines(result["path"])] == ["Y1", "Y3"]
-    assert result["path"].endswith("export_full_1.jsonl")
-    assert h.flag(1).read_text() == "1\n"
-    assert not h.flag(0).exists()
+    assert result["path"].endswith("export_merged_recordcache_marklogic_1.jsonl.gz")
     assert (result["records"]["slice"], result["records"]["max_slice"]) == (1, 2)
 
 
-def test_an_unsliced_run_still_writes_flag_zero(harness):
+def test_no_done_flag_is_written(harness):
+    """The flags were for run-all.sh's polling; lux build waits for the process."""
     h = harness
     h.configure(merged=[merged_row("Y1")], ml=[])
     h.export()
-    assert h.flag(0).read_text() == "1\n"
-
-
-def test_write_flag_false_writes_no_flag(harness):
-    h = harness
-    h.configure(merged=[merged_row("Y1")], ml=[])
-    h.export(write_flag=False)
-    assert not h.flag(0).exists()
+    assert not (Path(h.cfgs.log_dir) / "flags").exists()
 
 
 def test_out_dir_defaults_to_the_exports_dir_and_is_created(harness):
@@ -470,130 +426,6 @@ def test_a_cache_without_an_estimate_gives_no_total(harness):
     assert [c["total"] for c in p.calls if "total" in c] == [0]
 
 
-# --- export_sources_slice: run-source-build.py --------------------------------
-
-
-def test_each_mapped_record_is_stored_qua_and_written_as_json_and_triples(harness):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1"), src_row(AAT, "2")]})
-    result = h.sources(sources=("aat",))
-
-    jsonl, nt = result["paths"]
-    rec_cache = h.cfgs.external["aat"]["recordcache"]
-    # stored under the qua'd identifier, which the record now carries
-    assert list(rec_cache.stored) == ["1##quaType", "2##quaType"]
-    assert rec_cache.stored["1##quaType"]["identifier"] == "1##quaType"
-    # the JSON line is the data as ujson writes it by default: slashes escaped
-    assert h.lines(jsonl) == [ujson.dumps(src_row(AAT, "1")["data"]),
-                              ujson.dumps(src_row(AAT, "2")["data"])]
-    assert "\\/" in h.lines(jsonl)[0]
-    assert h.lines(nt) == [f"<{AAT}1> <urn:type> <urn:Type> .", f'<{AAT}1> <urn:label> "{AAT}1" .',
-                           f"<{AAT}2> <urn:type> <urn:Type> .", f'<{AAT}2> <urn:label> "{AAT}2" .']
-    # per record: transform, store, checkpoint, then the triples
-    per_record = [c[0] for c in h.only("transform", "store", "checkpoint", "qlever")]
-    assert per_record == ["transform", "store", "checkpoint", "qlever"] * 2
-    assert result["written"] == 2
-    assert jsonl == os.path.join(h.cfgs.exports_dir, "sources_-1.jsonl.gz")
-    assert nt == os.path.join(h.cfgs.exports_dir, "sources_-1.nt.gz")
-
-
-def test_a_record_the_mapper_rejects_is_skipped(harness):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1"), src_row(AAT, "2")]}, reject=["1"])
-    result = h.sources(sources=("aat",))
-    assert list(h.cfgs.external["aat"]["recordcache"].stored) == ["2##quaType"]
-    assert len(h.lines(result["paths"][0])) == 1
-    assert [c[1] for c in h.only("qlever")] == [f"{AAT}2"]
-    assert result["written"] == 1
-    assert result["records"]["skipped"] == 1
-
-
-def test_a_record_the_qlever_mapper_cannot_express_is_json_only_and_logged(harness, caplog):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1"), src_row(AAT, "2")]}, qlever_fail=[f"{AAT}1"])
-    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        result = h.sources(sources=("aat",))
-    assert f"*** yuid-1 failed in the qlever mapper: not an IRI: {AAT}1" in caplog.text
-    jsonl, nt = result["paths"]
-    assert len(h.lines(jsonl)) == 2
-    assert all(f"{AAT}2" in line for line in h.lines(nt)) and len(h.lines(nt)) == 2
-    assert result["written"] == 2
-
-
-def test_empty_triples_write_nothing(harness):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1")]}, qlever_empty=[f"{AAT}1"])
-    result = h.sources(sources=("aat",))
-    assert h.lines(result["paths"][1]) == []
-    assert len(h.lines(result["paths"][0])) == 1
-    assert result["written"] == 1
-
-
-def test_a_sliced_run_reads_its_slice_without_the_memory_cache(harness):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1"), src_row(AAT, "2"), src_row(AAT, "3")]})
-    result = h.sources(my_slice=0, max_slice=2, sources=("aat",))
-    assert h.only("memory_cache") == [("memory_cache", False)]
-    assert h.only("iter_records_slice") == [("iter_records_slice", "aat-data", 0, 2, False)]
-    assert list(h.cfgs.external["aat"]["recordcache"].stored) == ["1##quaType", "3##quaType"]
-    assert [os.path.basename(p) for p in result["paths"]] == ["sources_0.jsonl.gz", "sources_0.nt.gz"]
-    assert result["records"]["slice"] == 0
-
-
-def test_an_unsliced_run_reads_everything_with_the_memory_cache(harness):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1"), src_row(AAT, "2")]})
-    result = h.sources(sources=("aat",))
-    assert h.only("memory_cache") == [("memory_cache", True)]
-    assert h.only("iter_records") == [("iter_records", "aat-data", False)]
-    assert result["written"] == 2
-
-
-def test_the_default_sources_in_order_each_with_their_own_mapper_and_commits(harness):
-    h = harness
-    p = Recorder()
-    h.configure(sources={"aat": [src_row(AAT, "1")], "ulan": [src_row(ULAN, "5"), src_row(ULAN, "6")],
-                         "lcsh": [], "tgn": []})
-    result = h.sources(progress=p)
-
-    assert h.only("QleverMapper") == [("QleverMapper", "aat"), ("QleverMapper", "ulan"),
-                                      ("QleverMapper", "lcsh"), ("QleverMapper", "tgn")]
-    commits = h.only("defer_commits", "flush", "resume_commits")
-    assert commits == [c for name in ("aat", "ulan", "lcsh", "tgn")
-                       for c in (("defer_commits", f"{name}-rec", 1000, 0),
-                                 ("flush", f"{name}-rec"), ("resume_commits", f"{name}-rec"))]
-    assert [c["description"] for c in p.calls if "description" in c] == ["aat", "ulan", "lcsh", "tgn"]
-    # running total across sources, each estimate over max(max_slice, 1)
-    assert [c["total"] for c in p.calls if "total" in c] == [1, 3, 3, 3]
-    assert [c["phase"] for c in p.calls if "phase" in c] == ["export-sources"]
-    assert p.calls[-1] == {"completed": 3, "done": True}
-    assert result["records"]["marks"][0][0] == "aat"
-    assert h.log[-1] == ("put_all", "localsocket")
-    assert result["written"] == 3
-    assert (Path(h.cfgs.log_dir) / "timing-export-sources-all.json").exists()
-
-
-def test_the_directories_default_to_the_exports_dir_and_nt_to_out(harness, tmp_path):
-    h = harness
-    h.configure(sources={"aat": [src_row(AAT, "1")]})
-    out = tmp_path / "out"
-    nt = tmp_path / "nt"
-    result = h.sources(sources=("aat",), out_dir=str(out), nt_dir=str(nt))
-    assert result["paths"] == [str(out / "sources_-1.jsonl.gz"), str(nt / "sources_-1.nt.gz")]
-
-    h.configure(sources={"aat": [src_row(AAT, "1")]})
-    result = h.sources(sources=("aat",), out_dir=str(out))
-    assert result["paths"] == [str(out / "sources_-1.jsonl.gz"), str(out / "sources_-1.nt.gz")]
-
-
-def test_the_update_token_is_logged(harness, caplog):
-    h = harness
-    h.configure(sources={"aat": []})
-    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
-        h.sources(sources=("aat",))
-    assert "Update token is: __20261027__" in caplog.text
-
-
 # --- export_nt_slice: manage-data.py --nt -------------------------------------
 
 
@@ -603,10 +435,11 @@ def test_each_merged_record_becomes_its_triples(harness):
     result = h.nt()
     assert h.only("QleverMapper") == [("QleverMapper", "marklogic")]
     assert h.only("iter_records") == [("iter_records", "merged", False)]
-    assert h.lines(result["path"]) == [
+    assert h.lines(result["paths"][0]) == [
         f"<{LUX}Y1> <urn:type> <urn:Person> .", f'<{LUX}Y1> <urn:label> "{LUX}Y1" .',
         f"<{LUX}Y2> <urn:type> <urn:Place> .", f'<{LUX}Y2> <urn:label> "{LUX}Y2" .']
-    assert result["path"] == os.path.join(h.cfgs.exports_dir, "lux_-1.nt.gz")
+    assert result["paths"] == [os.path.join(h.cfgs.exports_dir,
+                                            "export_merged_recordcache_nt.nt.gz")]
     assert result["written"] == 2
 
 
@@ -616,7 +449,7 @@ def test_a_sliced_nt_run_reads_its_slice(harness):
     result = h.nt(my_slice=1, max_slice=2)
     assert h.only("iter_records_slice") == [("iter_records_slice", "merged", 1, 2, False)]
     assert [c[1] for c in h.only("qlever")] == [f"{LUX}Y1", f"{LUX}Y3"]
-    assert result["path"].endswith("lux_1.nt.gz")
+    assert result["paths"][0].endswith("export_merged_recordcache_nt_1.nt.gz")
     assert result["records"]["slice"] == 1
 
 
@@ -626,8 +459,8 @@ def test_a_record_the_qlever_mapper_cannot_express_is_logged_and_skipped(harness
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         result = h.nt()
     assert f"*** Y1 failed in the qlever mapper: not an IRI: {LUX}Y1" in caplog.text
-    assert all(f"{LUX}Y2" in line for line in h.lines(result["path"]))
-    assert len(h.lines(result["path"])) == 2
+    assert all(f"{LUX}Y2" in line for line in h.lines(result["paths"][0]))
+    assert len(h.lines(result["paths"][0])) == 2
     assert result["written"] == 1
     assert result["records"]["skipped"] == 1
 
@@ -636,7 +469,7 @@ def test_empty_triples_are_counted_but_write_nothing(harness):
     h = harness
     h.configure(merged=[nt_row("Y1")], qlever_empty=[f"{LUX}Y1"])
     result = h.nt()
-    assert h.lines(result["path"]) == []
+    assert h.lines(result["paths"][0]) == []
     assert result["written"] == 1
 
 
@@ -646,11 +479,35 @@ def test_nt_out_dir_progress_and_tidy_up(harness, tmp_path):
     h.configure(merged=[nt_row(f"Y{i}") for i in range(4)], estimate=40)
     out = tmp_path / "nt"
     result = h.nt(my_slice=0, max_slice=2, out_dir=str(out), progress=p)
-    assert Path(result["path"]).parent == out
+    assert Path(result["paths"][0]).parent == out
     assert [c["phase"] for c in p.calls if "phase" in c] == ["export-nt"]
     assert [c["total"] for c in p.calls if "total" in c] == [20]
     assert [c["advance"] for c in p.calls if "advance" in c] == [1, 1]
     assert p.calls[-1] == {"completed": 2, "done": True}
     assert h.log[-1] == ("put_all", "localsocket")
-    assert set(result) == {"records", "written", "path"}
+    assert set(result) == {"records", "written", "paths"}
     assert (Path(h.cfgs.log_dir) / "timing-export-nt-0.json").exists()
+
+
+def test_a_sources_records_go_through_its_own_configuration_one_file_per_target(harness):
+    h = harness
+    cfgs = h.configure(merged=[nt_row("Y1")])
+    cfgs.external["aat"] = {"name": "aat",
+                            "recordcache": Cache(h.log, "aat-rec", [src_row(AAT, "300001")])}
+    result = h.nt(targets=[("results", "merged", "recordcache"),
+                           ("external", "aat", "recordcache")])
+    assert h.only("QleverMapper") == [("QleverMapper", "marklogic"), ("QleverMapper", "aat")]
+    assert [os.path.basename(p) for p in result["paths"]] == [
+        "export_merged_recordcache_nt.nt.gz", "export_aat_recordcache_nt.nt.gz"]
+    assert h.lines(result["paths"][1]) == [f"<{AAT}300001> <urn:type> <urn:Type> .",
+                                          f'<{AAT}300001> <urn:label> "{AAT}300001" .']
+    assert result["written"] == 2
+
+
+def test_nt_without_gzip_is_plain(harness):
+    h = harness
+    h.configure(merged=[nt_row("Y1")])
+    result = h.nt(gz=False)
+    assert result["paths"][0].endswith("export_merged_recordcache_nt.nt")
+    with open(result["paths"][0]) as fh:
+        assert fh.readline().startswith(f"<{LUX}Y1>")

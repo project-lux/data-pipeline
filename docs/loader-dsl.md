@@ -91,7 +91,7 @@ picks which ones to download (`all` by default).
 | Key | Loaded by | What it is |
 |---|---|---|
 | `records` | `lux load` (the default) | The source's own dump, as the publisher releases it |
-| `export` | `lux load --type export` | A LUX export of the datacache: `lux export --type external` output (`lines.gz/tabjson`), or an older datacache export (`zip.bz2/json`) |
+| `export` | `lux load --type export` | A LUX export of the datacache: `lux export --source S --cache datacache --used --format tabjson` output (`lines.gz/tabjson`), or an older datacache export (`zip.bz2/json`) |
 | `lmdb` | `lux load --type lmdb` | An LMDB distribution store from `lux export --format lmdb` (`lmdb/json.z`) |
 | anything else | not loaded | Downloaded with `lux download --type <key>` for a source's own code to read (DNB's `mappings`) |
 
@@ -163,7 +163,7 @@ archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
 |---|---|---|
 | `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.jsonc`, `.jsonld` or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
 | `raw` | An item already parsed by `array`, `dict` or `graph` | The item as it is |
-| `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --type external` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
+| `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --format tabjson` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
 | `other` | Anything else (XML, text) | `{"data": "<the text>"}`, for a loader whose `post_process_other` or mapper reads it |
 
 ### Compression
@@ -194,7 +194,7 @@ compressed LMDB values.
 | `zip/array/raw` | A zip of one big JSON array | ROR, BNE materia |
 | `graph.gz/raw` | A gzipped JSON-LD `@graph` | Pleiades places |
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
-| `lines.gz/tabjson` | `lux export --type external` output | Re-loading an external export |
+| `lines.gz/tabjson` | `lux export --format tabjson` output | Re-loading an export of a cache |
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
 | `xmls.gz/other` | A gzipped XML file of sibling record elements | |
@@ -455,7 +455,7 @@ When the source has exactly one entry for the load type, that entry's
 `identifier` rule still applies, so a replacement file is keyed the same way
 as the configured one, and so does `"slice": "files"` if the replacement is
 read through a directory step. This is how to load a
-one-off delivery, or a `lux export --type external` file, into a source whose
+one-off delivery, or a `lux export --format tabjson` file, into a source whose
 configured dump has another shape.
 
 `--type export` with no `export` entry falls back to the older export loader:

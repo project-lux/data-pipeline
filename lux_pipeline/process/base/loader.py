@@ -21,15 +21,15 @@ entries, where ``type`` is a small path language::
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
     tabjson     ``<identifier><TAB><JSON record>``, as a line of
-                ``lux export --type external``; a record of only ``{"data": ...}``
+                ``lux export --format tabjson``; a record of only ``{"data": ...}``
                 is unwrapped
     raw         an already parsed JSON item (from dict / array)
     other       anything else, kept as text under ``{"data": ...}``
 
 For example ``tar.gz/lines.bz2/json`` is a gzipped tar whose members are
 bzip2'd JSON Lines files; a datacache export is ``zip.bz2/json``; an LMDB
-store of zlib-compressed records is ``lmdb/json.z``; an external export
-(``lux export --type external``) is ``lines.gz/tabjson``.
+store of zlib-compressed records is ``lmdb/json.z``; an export of a cache
+(``lux export --format tabjson``) is ``lines.gz/tabjson``.
 
 Loading walks the spec: each container step yields children (paths,
 archive members, lines, JSON items) to the next step; the format step

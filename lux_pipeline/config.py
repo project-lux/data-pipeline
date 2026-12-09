@@ -610,7 +610,7 @@ class Config(object):
             self.data_dir = os.path.join(self.base_dir, self.data_dir)
         if not self.exports_dir.startswith("/"):
             self.exports_dir = os.path.join(self.base_dir, self.exports_dir)
-        # Where the N-Triples go (`lux export --type nt|sources`). Optional:
+        # Where the N-Triples go (`lux export --type nt`). Optional:
         # on the build machine they have always gone to a sibling of
         # exports_dir, elsewhere exports_dir itself will do.
         if not getattr(self, "nt_dir", None):
