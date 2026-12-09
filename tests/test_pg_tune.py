@@ -264,6 +264,23 @@ def test_command_sizes_from_the_configuration(monkeypatch, capsys, no_server):
     assert "REINDEX (VERBOSE) TABLE CONCURRENTLY idmap2;" in out
 
 
+def test_command_sizes_the_configured_idmap(monkeypatch, capsys, no_server):
+    """The idmap is `idmap_name`'s map, not the one called ``idmap``."""
+    stores = {"idmap": {"name": "idmap"},
+              "idmap_sam": {"name": "idmap_sam", "tableName": "idmap_sam_t"},
+              "idmap_bare": {"name": "idmap_bare"}}
+    cfgs = Namespace(caches={}, max_workers=15, map_stores=stores, idmap_name="idmap_sam")
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_sam_t"
+    cfgs.idmap_name = "idmap_bare"
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_bare"
+    cfgs.idmap_name = "idmap_unconfigured"
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_unconfigured"
+    capsys.readouterr()
+
+
 def test_command_options_override(monkeypatch, capsys, no_server):
     cfgs = Namespace(caches={}, max_workers=15, map_stores={})
     assert run_cmd(monkeypatch, cfgs, "--workers", "40", "--no-db", "--idmap-table", "t") == 0
@@ -329,6 +346,20 @@ def test_the_files_hold_only_comments_and_statements():
     db = statements(scripts[pg.DATABASE_SQL])
     assert all(s.split()[0] in ("ALTER", "REINDEX", "CREATE", "SELECT") for s in db)
     assert "REINDEX (VERBOSE) TABLE CONCURRENTLY idmap" in db
+
+
+def test_without_the_database_the_assumed_index_names_are_the_schemas():
+    """--no-db cannot read pg_index: the names prewarmed are the ones a
+    postgres idmap is created with, the covering index included."""
+    args = sql_args()
+    args.idmap_table = "idmap_sam"
+    scripts, _ = pg.sql_scripts(machine(), None, args)
+    db = scripts[pg.DATABASE_SQL]
+    for name in ("idmap_sam_pkey", "idmap_sam_yuid_pkey", "idmap_sam_yuid_uri_idx",
+                 "idmap_sam_yuid_token_idx"):
+        assert f"pg_prewarm('{name}')" in db
+    assert "idmap_sam_yuid_idx" not in db
+    assert "index names assumed" in db
 
 
 def test_nothing_to_change_writes_no_settings_and_removes_an_old_one(tmp_path, monkeypatch):

@@ -54,6 +54,22 @@ def maps(cfgs, which, allow_all=True):
     return names
 
 
+def idmap_names(cfgs):
+    """The map names only ``--force`` clears or replaces: the configured
+    idmap (``idmap_name``, which a machine's ``LUX_IDMAP_NAME`` may set:
+    ``idmap_sam`` on the build server), the master a subsidiary idmap reads
+    from, and ``idmap``, the name a configuration gives it by default."""
+    names = {"idmap"}
+    configured = getattr(cfgs, "idmap_name", None)
+    if configured:
+        names.add(configured)
+        cfg = (getattr(cfgs, "map_stores", None) or {}).get(configured) or {}
+        master = cfg.get("masterMap") or cfg.get("master")
+        if master:
+            names.add(master)
+    return names
+
+
 def indexes(cfgs, which):
     """``[(group, source name, index name, path)]`` for every configured
     index of the sources `which` names (as for `sources`)."""

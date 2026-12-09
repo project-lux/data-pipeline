@@ -1139,8 +1139,13 @@ class IdMap(object):
                                          ("FREEZE", freeze)) if on)
         return f"({opts}) " if opts else ""
 
-    # (yuid, uri) rather than (yuid): see ensure_covering_indexes().
-    COVERING_YUID_INDEX = "idmap_yuid_uri_idx"
+    # (yuid, uri) rather than (yuid): see ensure_covering_indexes(). Named
+    # for the table as INDEXES names it: index names are per schema, so a
+    # fixed name would be another map's index (the master's, beside a
+    # subsidiary or idmap_sam) and IF NOT EXISTS would skip the build.
+    @property
+    def covering_yuid_index(self):
+        return f"{self.table}_yuid_uri_idx"
 
     def index_sizes(self):
         """{index name: bytes} for the map's two tables."""
@@ -1193,7 +1198,7 @@ class IdMap(object):
                                "CREATE INDEX CONCURRENTLY cannot run")
         before = self.index_sizes() if report else {}
         old = f"{self.table}_yuid_idx"
-        new = self.COVERING_YUID_INDEX
+        new = self.covering_yuid_index
         if report:
             for name, size in sorted(before.items()):
                 logger.info(f"{name}: {_fmt_bytes(size)}")
@@ -1206,7 +1211,13 @@ class IdMap(object):
                 cur.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {new} "
                             f"ON {self.table} (yuid, uri)")
             logger.info(f"built {new} in {time.time() - start:.0f}s")
-        if drop_old and old in self.index_sizes():
+        now = self.index_sizes() if drop_old else {}
+        if drop_old and old in now and new not in now:
+            # the new index is not on this table (CREATE ... IF NOT EXISTS
+            # skips when the name is taken anywhere in the schema): keep the
+            # only yuid index it has
+            logger.warning(f"{new} is not on {self.table}; keeping {old}")
+        elif drop_old and old in now:
             # After the new one is valid, never before: dropping first would
             # leave the yuid lookup on a sequential scan if the build failed.
             with self._cursor() as cur:

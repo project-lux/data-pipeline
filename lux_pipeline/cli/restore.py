@@ -11,7 +11,8 @@
 is *replaced*: a Postgres one in a single transaction (a failure leaves
 what was there), the others emptied and loaded. Everything is resolved and
 checked before anything is touched: a store that is not empty, and the
-idmap whether it is or not, needs ``--force``; an entry copied natively
+idmap whether it is or not, needs ``--force`` (the idmap: a map
+`_targets.idmap_names` names, or any portable idmap entry); an entry copied natively
 restores only into the class that wrote it (back up with ``--portable`` to
 move a store between backends); a subsidiary idmap is refused. Refuses
 while a ``lux`` build is running (``--force``). Restoring the idmap does
@@ -140,6 +141,7 @@ class CommandHandler(BaseHandler):
 
         # everything resolved and checked before anything is touched
         plan, problems = [], []
+        idmaps = targets.idmap_names(self.configs)
         for entry in chosen:
             try:
                 store = self.open_target(entry)
@@ -147,8 +149,10 @@ class CommandHandler(BaseHandler):
             except (ValueError, bk.BackupRefused) as e:
                 problems.append(f"{describe(entry)}: {e}")
                 continue
-            if entry["kind"] == "map" and entry["name"] == "idmap" and not args.force:
-                problems.append("idmap: refusing to replace the idmap without --force")
+            is_idmap = entry["kind"] == "map" and (
+                entry["name"] in idmaps or entry.get("format") == bk.IDMAP_JSONL)
+            if is_idmap and not args.force:
+                problems.append(f"{entry['name']}: refusing to replace the idmap without --force")
             elif not args.force and not is_empty(store):
                 problems.append(f"{describe(entry)}: not empty; --force replaces it")
             plan.append((entry, store))
