@@ -447,10 +447,13 @@ def make_datetime(value, precision=""):
                 end = time.strftime("%Y-%m-%dT%H:%M:%SZ", end)
             if is_bce_date and start[1:].find("-") == 3:
                 start = "-0" + start[1:]
-            # need to -1 sec from end
+            # EDTF's upper bound is the last DAY of the range at 00:00:00
+            # (1899 -> 1899-12-31T00:00:00), not the first instant after it;
+            # the end is that day's last second. Taking 1s off it alone gave
+            # the day before (1899-12-30T23:59:59).
             try:
                 enddt = np.datetime64(end)
-                enddt = enddt - np.timedelta64(1, "s")
+                enddt = enddt + np.timedelta64(1, "D") - np.timedelta64(1, "s")
                 end = enddt.astype("<M8[s]").astype(str)
             except:
                 # out of range date, e.g. feb 29 on a non leap year

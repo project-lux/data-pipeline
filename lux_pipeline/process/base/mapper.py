@@ -159,12 +159,16 @@ class Mapper(object):
                     if cxn.get("id") == "http://vocab.getty.edu/aat/300404670":
                         content = identifier.get("content", "").strip()
 
+                        # Each test below overrides the one before; with
+                        # none, try the string itself
+                        dates = content
+
                         # Dates are at end of string separated by a comma e.g.
                         # "Five Hu and the Sixteen kingdoms, 304-439"
                         if "," in content:
                             dates = content.rsplit(",", 1)[-1].strip()
 
-                            # String is a single century e.g. "19th century"
+                        # String is a single century e.g. "19th century"
                         match = self.single_century_regex.match(content)
                         if match:
                             try:
@@ -187,10 +191,6 @@ class Mapper(object):
                                 raise
                             start_year, end_year = (start_century - 1) * 100, (end_century - 1) * 100 + 99
                             dates = f"{start_year} - {end_year}"
-
-                        else:
-                            # just try the string itself
-                            dates = content
 
                         try:
                             begin, end = make_datetime(dates)
