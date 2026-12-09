@@ -348,6 +348,20 @@ def test_the_files_hold_only_comments_and_statements():
     assert "REINDEX (VERBOSE) TABLE CONCURRENTLY idmap" in db
 
 
+def test_without_the_database_the_assumed_index_names_are_the_schemas():
+    """--no-db cannot read pg_index: the names prewarmed are the ones a
+    postgres idmap is created with, the covering index included."""
+    args = sql_args()
+    args.idmap_table = "idmap_sam"
+    scripts, _ = pg.sql_scripts(machine(), None, args)
+    db = scripts[pg.DATABASE_SQL]
+    for name in ("idmap_sam_pkey", "idmap_sam_yuid_pkey", "idmap_sam_yuid_uri_idx",
+                 "idmap_sam_yuid_token_idx"):
+        assert f"pg_prewarm('{name}')" in db
+    assert "idmap_sam_yuid_idx" not in db
+    assert "index names assumed" in db
+
+
 def test_nothing_to_change_writes_no_settings_and_removes_an_old_one(tmp_path, monkeypatch):
     scripts, _ = pg.sql_scripts(machine(), server(), sql_args())
     paths = pg.write_sql(tmp_path / "sql", scripts)

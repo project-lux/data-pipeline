@@ -1022,6 +1022,18 @@ def _wrap(text, width):
     return out
 
 
+def assumed_idmap_indexes(table):
+    """The indexes a postgres idmap whose table is `table` is created with,
+    for when pg_index could not be read (``--no-db``): the two primary keys
+    and the names in `storage.idmap.postgres.INDEXES`, read from it so the
+    two cannot drift apart (``{table}_yuid_uri_idx``, not the yuid-only
+    ``{table}_yuid_idx`` the schema stopped creating)."""
+    from lux_pipeline.storage.idmap.postgres import INDEXES
+    made = re.findall(r"INDEX IF NOT EXISTS (\S+)",
+                      INDEXES.format(idmap=table, yuids=f"{table}_yuid"))
+    return [f"{table}_pkey", f"{table}_yuid_pkey", *made]
+
+
 def _database_sql(out, srv, idmap_table):
     """The statements for the pipeline's own database (comments and
     SQL only, so the lines run as a script): the reference queues'
@@ -1052,8 +1064,7 @@ def _database_sql(out, srv, idmap_table):
     # connected and pg_class had nothing for it -- as opposed to --no-db, where
     # we simply could not look
     missing = bool(srv) and not (srv or {}).get("idmap_rels")
-    idx = live_idx or [f"{tbl}_pkey", f"{tbl}_yuid_idx", f"{tbl}_yuid_pkey",
-                       f"{tbl}_yuid_token_idx"]
+    idx = live_idx or assumed_idmap_indexes(tbl)
     out("\n-- Merge is read-bound on the identity map, and these are cheaper")
     out("-- than the shared_buffers increase above (performance-backlog.md")
     out("-- §2.2 gives them in this order because that is the order of cost).")
