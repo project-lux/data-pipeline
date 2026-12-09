@@ -47,6 +47,11 @@ def test_each_form_of_name_gives_its_dates(mapper, content, expected):
     assert rec["timespan"]["identified_by"][0]["content"] == content
 
 
+def test_the_timespan_ends_on_the_last_day(mapper):
+    rec = mapper.process_period_record(period("19th century"))
+    assert rec["timespan"]["end_of_the_end"] == "1899-12-31T23:59:59"
+
+
 def test_a_name_with_no_dates_gets_no_timespan(mapper):
     assert years(mapper.process_period_record(period("Bronze Age"))) is None
 
