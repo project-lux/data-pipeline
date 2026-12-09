@@ -24,6 +24,7 @@ class ViafReconciler(LmdbReconciler):
             "http://id.worldcat.org/fast/": "fast",
             "http://vocab.getty.edu/ulan/": "ulan",
             "https://d-nb.info/gnd/": "dnb",
+            "https://data.bnf.fr/ark:/12148/": "bnf",
             "http://id.loc.gov/authorities/subjects/": "lcsh",
             "http://id.loc.gov/authorities/names/": "lcnaf",
             "http://isni.org/isni/": "isni",
