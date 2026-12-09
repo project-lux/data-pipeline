@@ -408,7 +408,7 @@ class RecordMerger(object):
 
         if "died" in merge and not "died" in skip:
             self.merge_common(rec["died"], merge["died"], msource)
-        self.merge_actor(rec, merge, skip, msource)
+        self.merge_actor(rec, merge, msource, skip)
 
     def merge_group(self, rec, merge, msource, skip):
         # formed_by, dissolved_by, carried_out, contact_point, residence
