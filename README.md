@@ -21,8 +21,8 @@ lux merge --source all --max-workers 24                     # one merged record 
 lux export --max-workers 24                                 # JSONL for MarkLogic
 ```
 
-`lux build` runs a whole build, the phases of `run-all.sh` in its order,
-each as its own `lux` process, stopping at the first failure:
+`lux build` runs a whole build, each phase as its own `lux` process,
+stopping at the first failure:
 
 ```
 lux build --clear --max-workers 24     # clear caches and refs, new token, then build
@@ -56,10 +56,7 @@ or `export` first removes what an earlier run left (metatypes slice files,
 done flags, old export slices); one `--my-worker` slice never does. The
 files the phases hand to each other (`metatypes-*.json`,
 `reference_uris.txt`) live under the configuration's `temp_dir`, so the
-phases may be run from any directory. `./run-all2.sh --all` is the same build as shell
-(`ENGINE=mp` for one `lux` per phase instead of one per slice); the legacy
-`run-all.sh` beside it is kept until the two have been compared on the
-build machine.
+phases may be run from any directory.
 
 Every run is a directory, `<log_dir>/<command>-<timestamp>/` (its
 "prefix"; `--prefix` names another). Each worker writes `w<n>.status` and
@@ -82,7 +79,7 @@ lux backup --all                             # every cache, map and index (not M
 lux restore <backup-dir> --map idmap --force # put it back
 lux clear --map idmap --force                # empty a cache, map or index
 lux viz --recid <from>,<to>                  # draw how reconcile joined two records
-lux merge --source all --profile             # cProfile each slice; `python timing-report.py --profile`
+lux merge --source all --profile             # cProfile each slice; `lux timing-report --profile`
 ```
 
 `lux serve` does all of this in a browser (see [The web UI](#the-web-ui)).
@@ -95,11 +92,11 @@ reconcile and merge (`identify`, `metatypes`, `write-refs`, `new-token`)
 are commands of their own too, and refuse to run while a build is running
 unless given `--force`.
 
-The legacy `run-*.py`, `manage-data.py`, `run-all.sh` and `*_parallel.sh`
-scripts still work; retiring them is the last item (33) of the port of the
-`rob_refactor` branch, which is planned and tracked in `refactor_docs/`
-(start with its `README.md` and `00-INDEX.md`). `CLAUDE.md` describes the
-working conventions.
+The scripts `lux` replaced (`run-*.py`, `run-all.sh`, the
+`*_parallel.sh` loops, ...) are in `scripts/` and are no longer used;
+`manage-data.py` is still in the root, though `lux` commands replace
+most of what it does.
+`CLAUDE.md` describes the working conventions.
 
 ## The web UI
 
@@ -128,8 +125,8 @@ maintenance and the installation checks. See [docs/web.md](docs/web.md).
 * cli/: the `lux` command: one module per command (`lux help` lists them), the console view and `lux watch`.
 * progress, runtime, log: the worker status protocol (`.status` files, `null_progress`), configuration loading and logging setup. Library code logs to the `lux_pipeline` logger and never prints.
 * process/tasks/: the managers that run a phase's workers on an engine (`mp`, `null`, `ray`), one per parallel command.
-* process/phases/: the body of each build phase (reconcile, identify, merge, export), shared by `lux` and the legacy scripts.
-* process/utils/timing: `PhaseTimer`, the per-stage timings (and, with `--profile`, cProfile output) that `timing-report.py` reads.
+* process/phases/: the body of each build phase (reconcile, identify, merge, export), run by the `lux` commands.
+* process/utils/timing: `PhaseTimer`, the per-stage timings (and, with `--profile`, cProfile output) that `lux timing-report` reads.
 * process/Collector: Recursively collects identifiers for a given record.
 * process/Reconciler: Reconcile records
 * process/Merger: Merges two Linked Art records representing the same entity together.

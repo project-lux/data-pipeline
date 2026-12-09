@@ -148,29 +148,38 @@ the configuration, Postgres (and Redis where configured), the idmap, the
 sources' components, the data directories, the schemas, and that worker
 processes can be started.
 
-`<data_dir>` also holds data files no command makes (lookup tables,
-corrections, LLM-derived place data). The pipeline runs without them, with
-less clean-up; copy them from a backup of an existing installation.
-
-Files a generator can make are artifacts (docs/artifacts.md), configured
-as `"type": "artifact"` records (pipeline-configs has them in
-`subs/artifacts_cache/`). Make them all, then list them to see
-their age and whether any is stale:
+Files a build reads that a generator makes or a download fetches are
+artifacts ([artifacts.md](artifacts.md)), configured as `"type":
+"artifact"` records (pipeline-configs has them in
+`subs/artifacts_cache/`). `lux build` makes the stale ones in its
+`artifacts` phase; to make them before a first build, or to see their
+age and whether any is stale:
 
 ```
-lux artifact --all
-lux artifact
+lux artifact --stale            # make every stale one (a store after its members)
+lux artifact                    # list them: made when, how many rows, stale or not
 ```
 
-So far that is the Getty vocabularies' replaced ids (AAT, ULAN and TGN,
-`getty_replacement_uris`), the identifiers of languages (`type_overrides`),
-and the entity judgments store compiled from both (`entity_judgments`),
-which every mapper applies as it maps a record. `lux artifact --stale`
-makes the stale ones again (a store after its members); the last step of
-`lux testinstall` lists them.
+`lux testinstall` lists them too, and `lux serve` has an *Artifacts*
+page. pipeline-configs has eighteen:
 
-Its last step compares the server's settings with what `lux pg-tune`
-recommends for this machine. To apply them:
+| Kind | Artifacts | Needs |
+|---|---|---|
+| Asked of a public service (SPARQL) | `getty_replacement_uris`, `getty_differents`, `unidentified_people_ulan`, `type_overrides`, `wikidata_differents`, `wikidata_source_differents` | the network |
+| Downloaded | `bnf_links`, `dnb_mappings`, `ils_ycba_links` | the network |
+| Made from the datacaches | `periods_by_name` (ils, lcsh), `place_parentheticals` (ils, lcnaf, lcsh, wikidata) | those sources loaded (section 4) |
+| The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux sheets --file` |
+| Copied files made outside the pipeline | `yul_wiki_recon` (in the package), `llm_matches` | `llm_matches`: `<data_dir>/sameAs/matches-llm.csv`, copied from an existing installation |
+| Stores compiled from the others | `entity_judgments`, `record_fixes`, `rule_tables`, `pairs` | their members made |
+
+A store cannot be made while one of its members cannot, so an
+installation with no copy of the spreadsheet, or without
+`matches-llm.csv`, cannot make `pairs` (nor, without the sheet,
+`entity_judgments`, `record_fixes` and `rule_tables`), and a build stops
+on them.
+
+`lux testinstall` also compares the server's settings with what `lux
+pg-tune` recommends for this machine. To apply them:
 
 ```
 lux pg-tune --sql ~/pg-tune
@@ -272,14 +281,19 @@ readable only by you (`chmod 600`) when it holds `LUX_PG_PASSWORD`.
 
 ## 4. Data
 
-Download the published LUX export (the records the last build used) and
-the sources' own dump files, then load the export into the datacaches:
+Download the sources' own dump files, and the published exports of the
+sources that have one, then load the exports into the datacaches:
 
 ```
-lux download --source all --type export --max-workers 10
 lux download --source all --type records --max-workers 10
+lux download --source all --type export --max-workers 10
 lux load --source all --type export --max-workers 10
 ```
+
+Only the Getty vocabularies (`aat`, `tgn`, `ulan`) have a published
+export (their datacaches, from the `yale-lux-data` bucket); every other
+source is loaded from its own dump (below) or harvested (`lux harvest`,
+[rebuild.md](rebuild.md) 1.4).
 
 Use at least 10 workers for the downloads, more if the CPU and network
 can take it. A file that fails is logged and the rest carry on; the
@@ -312,18 +326,23 @@ lux new-token
 lux reconcile --baseline
 ```
 
-and then a build, as described in [rebuild.md](rebuild.md), from the
-repository directory:
+and then a build, as described in [rebuild.md](rebuild.md):
 
 ```
-cd ~/lux/data-pipeline
-./run-all2.sh --all
+lux build --max-workers 24 --background
 ```
 
-The script writes its per-slice output to `../data/logs`, which is the
-configured `log_dir` with the layout above (`~/lux/data` next to
-`~/lux/data-pipeline`, and a pipeline-configs installation, whose
-`log_dir` is `logs`); set `LOGS=<log_dir>` when yours is elsewhere.
+`--background` starts it as a process of its own and returns at once,
+printing where its output goes and the `lux watch` command that follows
+it; without it the build runs in the terminal. It runs the phases in
+order, each a `lux` command of its own: `sheets`, `artifacts`,
+`reconcile`, `identify`, `merge`, `portal` and `export`. `lux build
+--dry-run` prints the steps without running any, and
+`--skip-missing-indexes` reconciles without the indexes not built yet.
+With no access to the Google Sheet, read an export of it once with `lux
+sheets --file <workbook.xlsx or directory>` and build with `--skip
+sheets`. A first build needs no `--clear`: there is
+nothing to clear yet.
 
 `lux watch --latest` shows a running build from any terminal, and `lux
 serve` the same in a browser ([web.md](web.md)), where a build can also be

@@ -6,8 +6,8 @@
 {% block content %}
 <p class="crumbs"><a href="/commands">Commands</a> /</p>
 <h1>Build</h1>
-<p class="lead"><code>lux build</code>: the phases in order, each a <code>lux</code> command of its own, as
-<code>run-all.sh</code> runs them. Its run page shows the phases as they go, each linking to its own run.</p>
+<p class="lead"><code>lux build</code>: the phases in order, each a <code>lux</code> command of its own.
+Its run page shows the phases as they go, each linking to its own run.</p>
 {{ running_banner(running) }}
 {% if error %}<div class="banner fail" role="alert">{{ error }}</div>{% endif %}
 <form method="post" action="/commands/build" class="form command" data-preview="/api/commands/build/preview" data-dry-run="/api/commands/build/dry-run">
