@@ -92,10 +92,10 @@ reconcile and merge (`identify`, `metatypes`, `write-refs`, `new-token`)
 are commands of their own too, and refuse to run while a build is running
 unless given `--force`.
 
-The scripts `lux` replaced (`run-*.py`, `run-all.sh`, the
-`*_parallel.sh` loops, ...) are in `scripts/` and are no longer used;
-`manage-data.py` is still in the root, though `lux` commands replace
-most of what it does.
+The scripts `lux` replaced (`manage-data.py`, `run-*.py`, `run-all.sh`,
+the `*_parallel.sh` loops, ...) have been deleted; `scripts/` keeps only
+`watch-mlcp.py`, which follows an MLCP load into MarkLogic after
+`lux export`.
 `CLAUDE.md` describes the working conventions.
 
 ## The web UI

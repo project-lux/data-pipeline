@@ -225,7 +225,7 @@ class ReferenceManager(object):
             raise ValueError(
                 f"reference_uris.txt is in the old dist|uri format ({line!r}). "
                 f"It is stale: regenerate it with "
-                f"`python ./manage-data.py --write-refs` before merging, or "
+                f"`lux write-refs` before merging, or "
                 f"parallel merge workers will contend for the same rows.")
         return parts
 
