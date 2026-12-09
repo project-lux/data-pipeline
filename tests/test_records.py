@@ -84,6 +84,33 @@ def test_resolve_refuses_what_it_cannot_place(plain):
         resolve(plain, "  ")
 
 
+@pytest.mark.parametrize("text", [
+    # a namespace inside another URI's query, not where a URI starts
+    "https://example.org/redirect?to=" + AAT + "300033618",
+    # one source's namespace around another's URI (a Wikidata "ULAN ID"
+    # naming a Yale object): names nothing
+    AAT + YCBA + "object/1",
+])
+def test_resolve_refuses_what_the_pipeline_refuses(plain, text):
+    """resolve is Config.split_uri, not a copy that accepts more."""
+    assert plain.split_uri(text) is None
+    with pytest.raises(ValueError, match="no configured source matches this URI"):
+        resolve(plain, text)
+
+
+def test_resolve_unwraps_a_source_around_its_own_uri(plain):
+    ref = resolve(plain, AAT + AAT + "300033618")
+    assert (ref.source, ref.identifier) == ("aat", "300033618")
+
+
+def test_resolve_applies_the_external_uri_rewrites_first(plain, monkeypatch):
+    monkeypatch.setattr(plain, "external_uri_rewrites",
+                        {"http://old.getty.example/aat/": AAT}, raising=False)
+    ref = resolve(plain, "http://old.getty.example/aat/300033618")
+    assert (ref.source, ref.identifier) == ("aat", "300033618")
+    assert plain.canonicalize("http://old.getty.example/aat/300033618") == AAT + "300033618"
+
+
 def test_resolve_on_an_unbuilt_configuration_logs_nothing(plain, caplog):
     with caplog.at_level(logging.DEBUG, logger="lux_pipeline"):
         resolve(plain, YCBA + "object/1.html")
