@@ -212,6 +212,20 @@ def test_the_idmap_needs_force_even_when_empty(cfgs, tmp_path):
     assert idmap.data == before
 
 
+def test_the_configured_idmap_needs_force_whatever_its_name(cfgs, tmp_path):
+    """Guarded by `idmap_name`, not the literal ``idmap``: here a map
+    backed up natively (``jsonl``, not ``idmap-jsonl``) under another name."""
+    cfgs.idmap_name = "redirects"
+    run_backup(cfgs, ["--map", "redirects", "--label", "r"])
+    store = cfgs.map_stores["redirects"]["store"]
+    store.clear()
+    with pytest.raises(ValueError, match="redirects: refusing to replace the idmap without --force"):
+        run_restore(cfgs, [str(tmp_path / "backups" / "r")])
+    assert len(store) == 0
+    run_restore(cfgs, [str(tmp_path / "backups" / "r"), "--force"])
+    assert store["http://a"] == "http://b"
+
+
 def test_a_store_that_is_not_empty_needs_force(cfgs, tmp_path):
     run_backup(cfgs, ["--cache", "datacache", "--label", "c"], source="aat")
     dc = cfgs.external["aat"]["datacache"]

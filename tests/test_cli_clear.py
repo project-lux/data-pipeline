@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
+from lux_pipeline.cli import _targets as targets
 from lux_pipeline.cli import clear
 from lux_pipeline.cli.clear import CommandHandler
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
@@ -247,6 +248,31 @@ def test_idmap_with_force():
     cfgs = StubConfigs()
     run(cfgs, ["--map", "idmap", "--force"])
     assert cfgs.cleared() == ["idmap"]
+
+
+def test_the_configured_idmap_needs_force_whatever_its_name():
+    """The idmap is `idmap_name` (``idmap_sam`` on the build server), not
+    the literal ``idmap``; a subsidiary's master is guarded too."""
+    cfgs = StubConfigs()
+    cfgs.idmap_name = "idmap_sam"
+    cfgs.map_stores["idmap_sam"] = {"name": "idmap_sam", "masterMap": "idmap_master",
+                                    "store": StubStore("idmap_sam")}
+    cfgs.map_stores["idmap_master"] = {"name": "idmap_master",
+                                       "store": StubStore("idmap_master")}
+    for name in ("idmap_sam", "idmap_master", "idmap", "networkmap,idmap_sam"):
+        with pytest.raises(ValueError, match="idmap without --force"):
+            run(cfgs, ["--map", name])
+    assert cfgs.cleared() == []
+    run(cfgs, ["--map", "idmap_sam", "--force"])
+    assert cfgs.cleared() == ["idmap_sam"]
+
+
+def test_idmap_names():
+    cfgs = StubConfigs()
+    assert targets.idmap_names(cfgs) == {"idmap"}
+    cfgs.idmap_name = "idmap_sam"
+    cfgs.map_stores["idmap_sam"] = {"name": "idmap_sam", "master": "idmap"}
+    assert targets.idmap_names(cfgs) == {"idmap", "idmap_sam"}
 
 
 def test_map_comma_list_instantiates_missing_stores():

@@ -19,7 +19,10 @@ Equivalents of the `manage-data.py` flags:
     --clear-idmap           lux clear --map idmap --force
 
 Clearing more than one source asks for confirmation when stdin is a
-terminal; ``--force`` skips the question (shell scripts pass it). Clearing
+terminal; ``--force`` skips the question (shell scripts pass it). The
+idmap is whichever map the configuration's ``idmap_name`` names (and a
+subsidiary's master, and any map called ``idmap``:
+`_targets.idmap_names`); clearing it always needs ``--force``. Clearing
 the idmap never touches ``idmap_update_token.txt``: the token marks the
 current update run, and a cleared map is still part of that run.
 """
@@ -75,8 +78,9 @@ class CommandHandler(BaseHandler):
         if getattr(args, "refs", False):
             names.extend(m for m in targets.maps(self.configs, ",".join(REFS_MAPS))
                          if m not in names)
-        if "idmap" in names and not getattr(args, "force", False):
-            raise ValueError("Refusing to clear idmap without --force")
+        guarded = sorted(n for n in names if n in targets.idmap_names(self.configs))
+        if guarded and not getattr(args, "force", False):
+            raise ValueError(f"Refusing to clear idmap without --force: {', '.join(guarded)}")
         return names
 
     def resolve_indexes(self, args):
