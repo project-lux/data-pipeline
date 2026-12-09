@@ -23,7 +23,8 @@ otherwise find missing only on its own: the update token, and
 write-refs`` writes it). A missing ``<data_dir>/metatypes.json`` is only
 warned about: the final mapper carries on without metatypes.
 
-There is no driver tail: `post-build-portal.py` is a separate step.
+There is no driver tail: tagging the portals is ``lux portal`` (``lux
+build``'s portal phase).
 """
 
 import logging

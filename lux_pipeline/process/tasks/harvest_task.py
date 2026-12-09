@@ -15,7 +15,7 @@ Three ways of running, chosen from the options:
   mode applies them) and fetching its share of the listed records.
 * **pages** (``--pages``): every worker runs ``harvest_pages(n,
   max_workers)`` for every source, fetching every ``max_workers``-th feed
-  page into the page cache. Today's ``harvest_parallel.sh --pages``.
+  page into the page cache.
 
 ``--endpoint URL`` replaces the one selected source's configured feed for
 the run (its ActivityStreams collection, or its OAI-PMH endpoint), in

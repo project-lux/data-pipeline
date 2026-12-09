@@ -6,7 +6,7 @@ entries, where ``type`` is a small path language::
 
     (container[.compression]/)*format[.compression]
 
-    containers:  dir dirs pair zip tar lines dict array arraylines xmls lmdb
+    containers:  dir dirs pair zip tar lines dict array arraylines graph xmls lmdb
     formats:     json raw other tabjson
     compression: gz bz2 z
 
@@ -17,13 +17,14 @@ entries, where ``type`` is a small path language::
     dict        a JSON file whose top level is an object; each value is a member
     array       a JSON file whose top level is an array; each item is a member
     arraylines  a JSON array written one record per line
+    graph       a JSON-LD document; each item of its top-level ``@graph`` array is a member
     xmls        an XML file; each child of the root is a member
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
     tabjson     ``<identifier><TAB><JSON record>``, as a line of
                 ``lux export --format tabjson``; a record of only ``{"data": ...}``
                 is unwrapped
-    raw         an already parsed JSON item (from dict / array)
+    raw         an already parsed JSON item (from dict / array / graph)
     other       anything else, kept as text under ``{"data": ...}``
 
 For example ``tar.gz/lines.bz2/json`` is a gzipped tar whose members are
@@ -89,12 +90,13 @@ itself; the rule then only chooses record over name.
 ``prepare(path=..., path_type=...)`` (``lux load --file`` / ``--file-type``)
 replaces the configured file for one run: see `Loader.override_file`.
 
-The legacy entry points (``load()``, ``load_export()``, ``load_export2()``
-and the ``get_identifier_*`` / ``filter_line`` hooks) are kept at the
-bottom for the sources that still override them; ``uses_dsl`` tells the
-load manager which path a source takes. A legacy loader whose ``load()``
-finds its own files sets ``reads_own_files``: its ``input_files`` are then
-only downloads. Such a loader may still be read by the DSL: a class
+The legacy entry points are kept at the bottom for the sources that still
+override them: ``load()`` with its ``get_identifier_*`` hooks, and
+``load_export2()`` for ``lux load --type export``; ``load_export()`` is
+unused, and only wikidata's own ``load()`` calls ``filter_line``.
+``uses_dsl`` tells the load manager which path a source takes. A legacy
+loader whose ``load()`` finds its own files sets ``reads_own_files``: its
+``input_files`` are then only downloads. Such a loader may still be read by the DSL: a class
 ``dump_type`` stands in for ``dumpFileType`` (sources/lc/loader.py).
 """
 
@@ -627,7 +629,7 @@ class Loader(Sliced):
     # --- formats -------------------------------------------------------------
 
     def make_raw(self, item, comp, parent):
-        """An already parsed JSON item from dict / array."""
+        """An already parsed JSON item from dict / array / graph."""
         data = self._post_process_json(item, None)
         if data is None:
             return None
@@ -906,7 +908,7 @@ class Loader(Sliced):
 
     def _post_process_json(self, data, identifier):
         """Call post_process_json with one or two arguments, whichever the
-        (sub)class defines: main's sources take ``(js)``, wikidata takes
+        (sub)class defines: most sources take ``(js)``, wikidata takes
         ``(js, identifier)``. Decided once per instance."""
         if self._ppj_takes_identifier is None:
             params = inspect.signature(self.post_process_json).parameters.values()
@@ -977,7 +979,8 @@ class Loader(Sliced):
 
     def open_temp_files(self):
         """One TSV per index kind this source is configured for, named for
-        the slice, under the temp_dir; the index loader (item 18) reads them."""
+        the slice, under the temp_dir. Nothing reads these files yet; the
+        wikidata and viaf loaders still write their own equivs CSVs."""
         temp_dir = getattr(self.configs, "temp_dir", None)
         if not temp_dir or self.mapper is None or not hasattr(self.mapper, "extract_index_data"):
             return
@@ -1094,7 +1097,7 @@ class Loader(Sliced):
         file's type: the replacement need not be the shape the config
         describes (an ``identifier<TAB>json`` export for a source whose
         configured export is a zip, say). For ``export`` with none of
-        those (main's export format) and for a legacy ``load()`` loader
+        those (load_export2's format) and for a legacy ``load()`` loader
         the path replaces ``export_path`` / ``in_path``, which those read.
         A legacy loader decides for itself how to read a file, so
         `path_type` is refused for one."""
@@ -1272,8 +1275,7 @@ class Loader(Sliced):
                                f"{', '.join(str(f) for f in self.failed_files)}")
         return self.stored
 
-    # --- legacy ----------------------------------------------------------------
-    # main's loader, kept verbatim for the sources that still override load()
+    # --- legacy: loaders with their own load() --------------------------------
 
     def get_identifier_raw(self, line):
         # Find identifier from raw line

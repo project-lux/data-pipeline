@@ -17,8 +17,8 @@ It never knows whether anything is listening. The default listener is
 module provides is `StatusWriter`, which keeps running totals and rewrites
 one small JSON file describing the worker; the console UI (``lux watch``)
 reads those files exactly as it tails the workers' log files. Any process,
-however it was started -- a ``lux`` engine, a ``*_parallel.sh`` loop, a
-developer at a prompt -- can therefore be watched.
+however it was started -- a ``lux`` engine, one ``lux --my-worker`` slice
+per process, a developer at a prompt -- can therefore be watched.
 
 Design rules:
 
@@ -28,7 +28,7 @@ Design rules:
 * No imports from ``rich``, ``multiprocessing``, ``ray`` or anything under
   ``lux_pipeline/cli``. This module sits at the bottom of the import stack
   alongside ``timing.py``.
-* Paths are chosen by the caller (the engine or the shell wrapper). A run
+* Paths are chosen by the caller (the engine or a ``--my-worker`` slice). A run
   is a directory, ``<log_dir>/<command>-<timestamp>/`` (its "prefix"), and
   the names inside it are defined here (`status_path`, `log_path`,
   `run_path`, ...) so every reader finds the files: ``run.json``,
@@ -397,7 +397,8 @@ def count_workers(prefix):
 
 
 def latest_prefix(log_dir):
-    """The prefix of the most recently updated build under `log_dir`, or None."""
+    """The prefix of the run whose worker status file was updated last under
+    `log_dir`, or None."""
     newest, best = None, -1.0
     for fn in _status_files(log_dir):
         got = status_file_run(fn)
@@ -589,8 +590,8 @@ def run_state(record, build, now=None, window=RUNNING_WINDOW):
     With a record from this machine: its exit status once finished; while
     not, ``running`` if the driver's process is alive and ``killed`` if not
     (SIGKILL, the OOM killer, a closed terminal: no ``finally`` ran).
-    Without one -- one ``--my-worker`` slice per process, as the shell
-    scripts run them -- or from another machine: ``finished`` when every
+    Without one -- one ``lux --my-worker`` slice per process -- or from
+    another machine: ``finished`` when every
     worker says done, ``running`` when some status was updated within
     `window` seconds, otherwise ``unknown``."""
     now = time.time() if now is None else now

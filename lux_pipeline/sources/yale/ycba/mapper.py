@@ -17,15 +17,13 @@ class YcbaMapper(Mapper):
         # Prevent merging Wikidata records into YCBA object/work records
         if base["data"]["type"] in ["HumanMadeObject", "LinguisticObject", "Set", "VisualItem"]:
             if to_merge["source"] == "wikidata":
-                # print(f"returning false for wikidata to ycba")
                 return False
         return True
 
     def should_merge_from(self, base, to_merge):
-        # Prevent merging Wikidata records into YCBA object/work records
+        # Prevent merging YCBA object/work records into Wikidata records
         if to_merge["data"]["type"] in ["HumanMadeObject", "LinguisticObject", "Set", "VisualItem"]:
             if base["source"] == "wikidata":
-                # print(f"returning false for ycba into wikidata?")
                 return False
         return True
 
@@ -41,11 +39,11 @@ class YcbaMapper(Mapper):
                     if type(rtb["content"]) is list and rtb["content"]:
                         rtb["content"] = rtb["content"][0]
                 else:
-                    # uhoh
                     logger.debug(f"Statement in YCBA {data['id']} is missing content")
 
         # 2022-08-19
-        # straight up delete all ycba_term entries before they make a mess
+        # drop YCBA's own term URIs (collection.britishart.yale.edu) and
+        # Wikipedia pages from represents, about and classified_as
 
         for p in ["represents", "about", "classified_as"]:
             if p in data:

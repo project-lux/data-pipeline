@@ -1,3 +1,4 @@
+"""Homosaurus terms as Linked Art Types. Not configured."""
 
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab

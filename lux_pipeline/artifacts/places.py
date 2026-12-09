@@ -128,12 +128,12 @@ def read_list(spec, columns):
 class PlaceParentheticals(ArtifactGenerator):
     """``{"files": ["place_parentheticals/parents.json",
     "place_parentheticals/types.json", "place_parentheticals/unresolved.tsv"],
-    "sources": ["ils", "lcnaf"]}``: the parents table, the types table and
-    the report (module docstring), from the `library` source's datacache
-    and the `authorities` sources' label indexes and datacaches (and the
-    `wikidata` source's datacache, when listed); `parents_table` and
-    `types_table` name the rule tables, `types` and `aliases` the curated
-    lists."""
+    "sources": ["ils", "lcnaf", "lcsh", "wikidata"]}``: the parents table,
+    the types table and the report (module docstring), from the `library`
+    source's datacache and the `authorities` sources' label indexes and
+    datacaches (and the `wikidata` source's datacache, when listed);
+    `parents_table` and `types_table` name the rule tables, `types` and
+    `aliases` the curated lists."""
 
     # note: a remark for people reading the record, read by nothing
     optional_keys = {"library": "ils", "authorities": ["lcnaf", "lcsh"], "wikidata": "wikidata",

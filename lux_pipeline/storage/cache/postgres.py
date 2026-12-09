@@ -155,8 +155,8 @@ class PoolManager(object):
         reconcile a single-row indexed SELECT costs 227us, which puts those
         two at ~450us of a ~1100us acquire, over 43.8M records.
 
-        It does not weaken the reasoning in run-reconcile.py about keeping row
-        locks brief -- the opposite. In autocommit a lock lives from the
+        It does not weaken the reasoning in process/phases/reconcile.py
+        (reconcile_slice) about keeping row locks brief -- the opposite. In autocommit a lock lives from the
         statement to its implicit commit, which is shorter than holding it
         until an explicitly-issued COMMIT arrives a round trip later.
 
@@ -346,8 +346,8 @@ class PooledCache(AbstractCache):
 
         Expects parallel workers to write disjoint keys. Merge and export
         qualify: each worker owns a slice of YUIDs, and every write a merged
-        record makes is keyed by that record's YUID (run-merge's
-        claim_member() is what keeps it true). Reconcile does not --
+        record makes is keyed by that record's YUID
+        (process/phases/merge.make_claim_member is what keeps it true). Reconcile does not --
         collect() stores shared external authority records, so every worker
         upserts the same rows, and holding those locks across a batch made
         two workers wait on each other until postgres killed one with
@@ -571,7 +571,6 @@ class PooledCache(AbstractCache):
                 cursor.execute(qry)
                 res = cursor.fetchone()
             except:
-                # print(f"Called len_estimate, didn't get any hits, rolling back")
                 self.conn.rollback()
                 res = {"count": 0}
         self.end_read()
@@ -653,7 +652,6 @@ class PooledCache(AbstractCache):
             rows = cursor.fetchone()
         if rows:
             rows["source"] = self.config["name"]
-        # sys.stdout.write('G');sys.stdout.flush()
         return rows
 
     def get_multi(self, keys, _key_type=None, raw=False):
@@ -772,9 +770,9 @@ class PooledCache(AbstractCache):
 
     # NOTE: none of the iter_records* methods set the "source" key that
     # get() adds, so rows from an iterator and rows from a per-key fetch are
-    # not quite the same shape. Callers that need it (run-merge) set it
-    # themselves; changing it here would add a key to every existing
-    # iterator caller's rows.
+    # not quite the same shape. Callers that need it (process/merge_batch.py,
+    # reconcile_slice) set it themselves; changing it here would add a key
+    # to every existing iterator caller's rows.
     def iter_records_slice(self, mySlice=0, maxSlice=10, raw=False):
         self._read_barrier()
         qry = (f"SELECT {self._select_list(raw)} FROM {self.name} "
@@ -1113,7 +1111,6 @@ class PooledCache(AbstractCache):
                 logger.error(f"Failed to insert {identifier}/{yuid} in {self.name}: {e}")
                 self.conn.rollback()
                 raise
-        # sys.stdout.write('S');sys.stdout.flush()
 
     def delete(self, key, _key_type=None):
         if _key_type is None:
@@ -1151,7 +1148,6 @@ class PooledCache(AbstractCache):
         with self._cursor(internal=False) as cursor:
             cursor.execute(qry, params)
             rows = cursor.fetchone()
-        # sys.stdout.write('?');sys.stdout.flush()
         return bool(rows)
 
     def has_multi(self, keys, _key_type=None):
@@ -1475,7 +1471,7 @@ class PooledCache(AbstractCache):
         the same job without the lock where that extension is available.
 
         Key order is the useful order: it is how get() looks rows up and what
-        iter_records_type() sorts on. iter_records_slice() hashes the key
+        iter_keys_type_slice() / iter_keys_slice_mem() sort on. iter_records_slice() hashes the key
         instead so it gains nothing from the ordering -- but it scans the whole
         table, so it gets the full benefit of a smaller one."""
         idx = self._pk_index()

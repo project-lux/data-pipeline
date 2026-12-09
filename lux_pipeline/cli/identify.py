@@ -3,12 +3,13 @@
     lux identify               # after every reconcile slice has finished
     lux identify --no-vacuum
 
-`python run-identify.py` as a command, and the first of the three steps
-between reconcile and merge that `lux reconcile` runs itself unless told
-not to (``--no-finish``, ``--my-worker``): ``lux identify``, then ``lux
-metatypes``, then ``lux write-refs``. ``lux build`` runs them as its
-``identify`` phase. Run it from the directory reconcile
-ran in; refused conflicts go to ``identity_conflicts.jsonl`` there.
+The first of the three steps between reconcile and merge that `lux
+reconcile` runs itself unless told not to (``--no-finish``,
+``--my-worker``): ``lux identify``, then ``lux metatypes``, then ``lux
+write-refs``. ``lux build`` runs them as its ``identify`` phase. The
+assertions are read from ``temp_dir``, so it may be run from any directory;
+refused conflicts go to ``identity_conflicts.jsonl`` in the working
+directory.
 
 Runs in this process, never sliced: it is a streaming unix ``sort``
 pipeline over every slice's assertions. It refuses while a ``lux`` build is

@@ -2,7 +2,7 @@
 
 The numbers come from `lux_pipeline.process.utils.timing_report` (`directory_data`,
 `compare_data`, `slice_rates`, `nested_overrun`), which also renders them as
-plain text for ``--no-ui`` and the root ``timing-report.py``; this only
+plain text for ``--no-ui``; this only
 lays them out: a panel per phase with its summary, a stage table with a bar
 for each stage's share of worker time, the nested stages, the slices, and
 the profile tables and stage trees.

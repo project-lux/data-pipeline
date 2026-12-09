@@ -104,9 +104,9 @@ class FsCache(AbstractCache):
     of hand-maintained JSON files (configuration, say) needs, all built on
     the cache's ``json_format`` and ``json_schema``: `text` and `read`
     (strictly: a file that is not JSON is an error, not a string),
-    `validate` and `check`, `diff`, and `write` / `write_text` / `create`
-    / `delete`, which refuse a record with errors (`RecordError`, or the
-    subclass's `error_class`). `set` stays the plain cache write: it logs
+    `validate` and `check`, `diff`, `write` / `write_text` / `create`,
+    which refuse a record with errors (`RecordError`, or the subclass's
+    `error_class`), and `delete`. `set` stays the plain cache write: it logs
     schema problems and writes anyway. A subclass adds its own checks by
     extending `validate` and `check`, and its own wording of schema errors
     with `describe_error`."""
@@ -405,7 +405,6 @@ class FsCache(AbstractCache):
 
     def delete(self, key, _key_type=None):
         """Remove record `key` (and its .meta). Returns its path."""
-        # was missing entirely: __delitem__ raised AttributeError
         fn = self._path(key)
         for path in (fn, fn + ".meta"):
             if os.path.exists(path):

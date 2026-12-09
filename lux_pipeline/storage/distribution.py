@@ -52,10 +52,11 @@ slices are hash partitions), so a store is built in two steps:
    one write transaction per `COMMIT_EVERY` records, building the index
    blocks as it goes. Every run is open at once and the merge takes a few
    records from each in turn, so each is read through a large buffer
-   (`read_buffer`): with the default 8 kB, a merge of a few hundred runs
-   is a stream of small scattered reads, and a disk limited in operations
-   per second, not bytes, caps it at half the speed it manages from
-   memory. It is written to ``<path>.tmp`` and moved into place
+   (`read_buffer`): with Python's default buffer (8 kB before 3.14,
+   128 kB from it), a merge of a few hundred runs is a stream of small
+   scattered reads, and a disk limited in operations per second, not
+   bytes, caps it at half the speed it manages from memory (measured
+   with 8 kB). It is written to ``<path>.tmp`` and moved into place
    when complete, so a failed build never replaces a good store.
 
 `DistributionStore` reads one.

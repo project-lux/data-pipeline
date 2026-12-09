@@ -38,6 +38,9 @@ URL's directory names it: ``data-person`` -> ``isni-person.jsonl.gz``)::
 
 The namespace is the ``http`` form the other sources' equivalents and
 ``external_uri_rewrites`` use.
+
+Not configured: isni.org answers automated clients with a Cloudflare
+challenge, so these downloads fail until it is reached another way.
 """
 
 import codecs

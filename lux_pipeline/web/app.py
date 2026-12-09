@@ -4,8 +4,8 @@ Each area of the UI is two modules with the same name: ``web.api.<area>``
 (the data functions and their JSON routes under ``/api/<area>``) and
 ``web.routers.<area>`` (the pages, rendered from the same functions).
 `AREAS` lists them, in navigation order; an area module that defines
-``NAV = (label, href)`` gets a navigation entry. Later items add their
-area here, one line each.
+``NAV = (label, href)`` gets a navigation entry. A new area adds one
+line here.
 """
 
 import importlib

@@ -87,7 +87,6 @@ class Collector(object):
             okay = False
 
         elif rec["type"] == "Place" and xrec["type"] != "Place":
-            # print("Not adding non-Place to Place")
             okay = False
 
         if okay:
@@ -105,7 +104,7 @@ class Collector(object):
                 if "member_of" in qrec and xrec["id"] in [x.get("id", "") for x in qrec["member_of"]]:
                     okay = False
                 if not okay:
-                    # print("Found cycle in part/broader/member, not adding")
+                    # a cycle in part_of/broader/member_of: not adding
                     pass
         return okay
 
@@ -233,7 +232,7 @@ class Collector(object):
                         if diffs is None:
                             diffs = set([])
                         if diffs.intersection(set(currids)):
-                            # print(f"Found distinct, not merging {eqid} to {rec['id']}")
+                            # different from one we have: not merging
                             pass
                         elif not eqid in done and not eqid in base and not eqid in currids:
                             okay = False
@@ -256,7 +255,7 @@ class Collector(object):
                                 # Check if we should drop it out as already have an entry from this source
                                 # Should this be before we start processing? e.g. does having one bad equivalent
                                 # mean all the equivalents should be thrown out?
-                                ### FIXME: Do we ever do this? If not, throw it out
+                                # uniquePerRecord: set by no live config (only the old japan samples)
                                 if known[0].get("uniquePerRecord", False):
                                     for xid in currids:
                                         if xid.startswith(known[0]["namespace"]):

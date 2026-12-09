@@ -14,7 +14,6 @@ Records fetched over the network for this are not stored in the caches
 (a failed fetch is still noted in the networkmap, as in a build).
 
 Needs `netext` and `networkx` (``pip install -e .[ui-extras]``).
-`debug-reconcile.py` draws the same graph with matplotlib.
 """
 
 import logging

@@ -1,5 +1,5 @@
-
-# Base fetcher does the right thing so far
+"""NDL (Japan) name and subject fetchers. Not configured (only the out of
+date docs/sample_config has japan and japansh)."""
 
 import logging
 from lux_pipeline.process.base.fetcher import Fetcher

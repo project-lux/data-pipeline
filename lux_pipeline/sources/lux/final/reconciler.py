@@ -20,10 +20,8 @@ class GlobalReconciler(LmdbReconciler):
         if not self._has_store and not index_path(config, "reconcile_id"):
             logger.warning(f"No pairs artifact and no global equivalents index: no same-as pairs")
 
-        # the differents index opens on first use too: opened here, it was
-        # open in every process that built the merged source, and LMDB
-        # refuses a second open of one environment in a process -- so
-        # GlobalIndexLoader (since removed) could not open it to write
+        # the differents index opens on first use too, so processes that build
+        # the merged source but never reconcile do not hold the LMDB open
         self._diff_path = index_path(config, "differents", "")
         self._diff_index = _UNOPENED
         if not self._has_store and not self._diff_path:

@@ -5,7 +5,7 @@
     lux clear --source all --force             # every computed cache of every source
     lux clear --map all_refs,done_refs         # the reference queues ...
     lux clear --refs                           # ... which is what this means
-    lux clear --map idmap --force              # the identity map; refuses without --force
+    lux clear --map idmap --force              # the identity map (the map idmap_name names); refuses without --force
     lux clear --index lcnaf                    # delete the lmdb index files; the next load recreates them
 
 Equivalents of the `manage-data.py` flags:
@@ -38,8 +38,6 @@ logger = logging.getLogger("lux_pipeline")
 # the computed caches; datacache holds harvested data and must be named
 DEFAULT_CACHES = ("recordcache", "reconciledRecordcache", "recordcache2")
 REFS_MAPS = ("all_refs", "done_refs")
-# a source's indexes come from its named `indexes` block or the legacy path
-# keys (lux_pipeline.config.source_indexes)
 
 
 class CommandHandler(BaseHandler):
@@ -55,7 +53,7 @@ class CommandHandler(BaseHandler):
                         help="Sources whose reconcile indexes to delete, "
                              "separated by commas, or 'all'")
         ap.add_argument("--force", action="store_true",
-                        help="Do not ask for confirmation; required for --map idmap")
+                        help="Do not ask for confirmation; required to clear the idmap")
 
     # --- targets (lux_pipeline.cli._targets) --------------------------------
 

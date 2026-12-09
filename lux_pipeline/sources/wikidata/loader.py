@@ -41,9 +41,6 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
         return self.post_process(js, identifier)
 
     def load(self, slicen=None, maxSlice=None):
-        # ensure we have the dump file
-        # self.fetch_dump()
-
         # Committing inside every set() costs an fsync per record. Batch them
         # instead: checkpoint() below marks the boundary a commit is allowed to
         # land on -- one dump record, fully processed -- and the cache does the

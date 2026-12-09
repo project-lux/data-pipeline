@@ -3,8 +3,8 @@ server (what to change for the build, and the SQL), and `lux pg-maintain
 --bloat`'s report of what each cache table holds. Both read only.
 
 The actions that change tables (vacuum, rewrite, index changes) are `lux
-pg-maintain` runs, so the page shows the command for each (W10's launcher
-will run them); nothing here writes. The bloat report runs on request,
+pg-maintain` runs, started from its command form (the page links each);
+nothing here writes. The bloat report runs on request,
 streamed table by table, since it reads every table's statistics.
 """
 

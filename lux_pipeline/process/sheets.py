@@ -1,4 +1,5 @@
-"""The curators' spreadsheet: same-as / different-from pairs and record fixes.
+"""The curators' spreadsheet: same-as / different-from pairs, record fixes,
+replacements and parenthetical places.
 
 The spreadsheet has five tabs, each with a header row:
 
@@ -35,13 +36,13 @@ which every reader reads. A subclass only says how to read a tab's rows
     XlsxSheetImport     an Excel workbook (.xlsx)
     CsvSheetImport      a directory with one <tab name>.csv per tab
 
-`sheet_import` picks one. The three files are the artifact `ARTIFACT`
+`sheet_import` picks one. The five files are the artifact `ARTIFACT`
 (docs/artifacts.md): `lux_pipeline.artifacts.sheets.SheetArtifact` runs
 `fetch` into the artifact's temporary directory, and `ArtifactCache` puts
 them in ``artifacts_dir`` with a manifest entry saying which spreadsheet
 they came from; the stores read them as members. A configuration with
 no ``google_sheets`` record has no sheet: nothing is fetched and none of
-the three files is read, so a new installation without the curators'
+the five files is read, so a new installation without the curators'
 sheet, or access to it, never tries to read one. The file names keep ``google.csv`` whatever the format: a file import
 replaces the sheet's pairs rather than adding a second set.
 """
@@ -66,7 +67,7 @@ NO_RECORD = "none"  # Replacements column B: no record at all
 FIX_FIELDS = ("source", "identifier", "class", "equivalent", "path", "operation", "argument")
 FIRST_ROW = 2  # row 1 is the header
 
-# the artifact the three files are, and its files (relative to
+# the artifact the five files are, and its files (relative to
 # artifacts_dir, as they were to data_dir)
 ARTIFACT = "google_sheets"
 SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv",
@@ -119,7 +120,8 @@ def tidy_row(cells, last_col):
 
 
 class SheetImport:
-    """Read the curators' spreadsheet and load it. Subclasses implement
+    """Read the curators' spreadsheet and write its tabs as files.
+    Subclasses implement
     `read_rows`, and `describe` for the log; `open` and `close` bracket
     the reads."""
 
@@ -282,8 +284,8 @@ class SheetImport:
         return f"no previous {SHEET_FILES[which]}: written empty"
 
     def fetch(self, out_dir=None, keep=None):
-        """Read every tab, then write the two CSVs and ``xpath_fixes.json``
-        (`SHEET_FILES`) under `out_dir` (default ``data_dir``). Returns
+        """Read every tab, then write the five files (`SHEET_FILES`) under
+        `out_dir` (default ``data_dir``). Returns
         ``{"equivs", "diffs", "fixes", "judgments", "places"}`` counts, ``None`` for a tab the
         spreadsheet does not have. An empty or missing tab keeps the
         previous file (`keep`; an empty Fixes tab still writes an empty
@@ -395,8 +397,8 @@ class GoogleSheetImport(SheetImport):
     def client(self):
         """The Sheets API ``spreadsheets()`` resource, authorised as the
         service account `service_account_path` names, else from the token,
-        refreshing it or running the browser flow on ``credentials.json``
-        when it is missing or expired."""
+        refreshing it or running the browser flow on the OAuth client
+        (`oauth_paths`) when it is missing or expired."""
         try:
             from google.auth.transport.requests import Request
             from google.oauth2.credentials import Credentials
@@ -524,7 +526,7 @@ def service_account_path(cfgs):
 
 
 class XlsxSheetImport(SheetImport):
-    """An Excel workbook with the three tabs. Needs openpyxl (``pip install
+    """An Excel workbook with the five tabs. Needs openpyxl (``pip install
     -e '.[xlsx]'``), imported only when the workbook is opened."""
 
     def __init__(self, cfgs, path):
@@ -560,7 +562,8 @@ class XlsxSheetImport(SheetImport):
 
 class CsvSheetImport(SheetImport):
     """A directory with one CSV per tab, named after it (``Same As.csv``,
-    ``Different From.csv``, ``Fixes.csv``), each with its header row: what
+    ``Different From.csv``, ``Fixes.csv``, ``Replacements.csv``,
+    ``Parenthetical Places.csv``), each with its header row: what
     a spreadsheet program's export of each tab gives."""
 
     def __init__(self, cfgs, path):

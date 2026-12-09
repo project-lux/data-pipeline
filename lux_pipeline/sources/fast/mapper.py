@@ -1,3 +1,10 @@
+"""FAST: MARCXML authority records to Linked Art.
+
+Dormant and unfinished: no live configuration names a fast source, and
+transform builds the record but returns None. Not configured; not
+runnable as is.
+"""
+
 import logging
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
@@ -8,13 +15,8 @@ import re
 logger = logging.getLogger("lux_pipeline")
 
 class FastMapper(Mapper):
-    """
-    
-    this mapper may not need the to_plain_string function,
-    as the loader decodes everything to string before storage. 
-    however, if data is retrieved another way, it will need the conversion.
-
-    """
+    """FAST's MARCXML (``{"xml": ...}``, as FastLoader stores it) to Linked
+    Art. Unfinished: transform returns None."""
     def __init__(self, config):
         super().__init__(config)
 

@@ -1,9 +1,9 @@
 """Base downloader: turn a source's configuration into the files it needs
 and fetch them.
 
-A downloader answers two questions for the download manager (item 15):
-*which* files does this source need (`get_urls`), and *how* is one of them
-fetched (`process`). Sources whose dump lives behind a "splash page" (a
+A downloader answers two questions for the download manager
+(process/tasks/download_task.py): *which* files does this source need
+(`get_urls`), and *how* is one of them fetched (`process`). Sources whose dump lives behind a "splash page" (a
 Zenodo record, a GitHub release, a page with a "latest" link) subclass this
 and override `get_urls`, using `get_value_from_json` and friends to discover
 the real URL.
@@ -16,7 +16,7 @@ Configuration keys, all per source and all optional:
     config) so the `Config` has usually already made it absolute.
 
 ``input_files``
-    The same structure the loader (item 12) reads::
+    The same structure the loader (process/base/loader.py) reads::
 
         "input_files": {
             "records": [{"url": "https://…/data.zip", "path": "data.zip",

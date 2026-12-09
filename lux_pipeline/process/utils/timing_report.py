@@ -4,8 +4,7 @@ Every `PhaseTimer` writes ``timing-<phase>-<slice>.json`` to its run's
 directory (``log_dir`` outside a run), and with profiling on
 ``profile-<phase>-<slice>.prof`` beside it. Given a run, a build or
 ``log_dir``, this finds each phase's latest run below it and adds its
-slices up, stage by stage; `lux timing-report` (and the
-root ``timing-report.py``) print what it returns.
+slices up, stage by stage; `lux timing-report` prints what it returns.
 
 Works on a running build as well as a finished one: PhaseTimer rewrites its
 snapshot on every progress report, so a phase still in flight shows up with
@@ -23,10 +22,10 @@ import pstats
 import time
 from collections import defaultdict
 
+from lux_pipeline.process.utils import host_cpu
 # One definition of "a dotted name is nested inside its prefix", shared with
 # the timer that writes the JSON -- see split_stages' docstring for what
 # counting them twice did to the unattributed figure.
-from lux_pipeline.process.utils import host_cpu
 from lux_pipeline.process.utils.timing import split_stages
 from lux_pipeline.progress import RUN_DEPTH
 
@@ -34,7 +33,7 @@ logger = logging.getLogger("lux_pipeline")
 
 DEFAULT_TOP = 20
 
-# The order a build runs its phases in (lux build, run-all.sh): the start-up
+# The order a build runs its phases in (lux build): the start-up
 # steps, reconcile and its references, identify, merge and its references,
 # the portal pass, then the exports. Reports list phases in this order; a
 # phase not named here comes after them, alphabetically.

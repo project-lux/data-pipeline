@@ -10,7 +10,8 @@ objects, for callers that only write it out again.
 The methods that raise `NotImplementedError` here are what a backend has to
 provide. The rest have working defaults built on those, which a backend
 overrides when it can do better (Postgres answers `get_multi` in one
-query). Callers may rely on every method below, on any backend.
+query). Callers may rely on every method below, on any backend built on
+AbstractCache (PooledCache, FsCache; the unused RedisDataCache is not).
 
 Not part of the interface, and so not defined here: capabilities only some
 backends have, which callers find with ``getattr``. Defining a stub for one
@@ -20,7 +21,7 @@ would make every backend appear to have it:
   progress)``, ``backup_size()``: native backup (`storage/backup.py` falls
   back to a portable JSONL copy without them);
 * Postgres maintenance: ``optimize``, ``bloat``, ``bloat_line``,
-  ``rewrite``, ``drop_time_index``;
+  ``rewrite``, ``drop_time_index``, ``identifier_to_text``;
 * ``get_like(prefix)``;
 * `FsCache`'s operations on records as files (``text``, ``read``,
   ``validate``, ``check``, ``diff``, ``write``, ``write_text``,

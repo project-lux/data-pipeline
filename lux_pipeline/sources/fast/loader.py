@@ -1,3 +1,9 @@
+"""FAST: MARCXML records from a ZIP archive.
+
+Dormant and unfinished: no live configuration names a fast source, and
+FastMapper.transform returns nothing. Not configured; not runnable as is.
+"""
+
 import logging
 from lux_pipeline.process.base.loader import Loader
 import zipfile
@@ -7,18 +13,14 @@ from lux_pipeline.process.utils import safe_xml
 logger = logging.getLogger("lux_pipeline")
 
 class FastLoader(Loader):
-    """
-    A specialized loader for processing MARCXML files contained within a ZIP archive.
-
-    This loader extracts MARC21 records, filters out deleted records, and stores valid records 
-    in the specified cache. It reads XML data from compressed files, ensuring efficient processing.
+    """Loads the MARC21 records of the ``.marcxml`` files in a ZIP archive,
+    leaving out deleted ones, into the datacache.
 
     Attributes:
-        in_url (str): URL of the remote dump file (if applicable).
-        in_path (str): Path to the local ZIP file containing MARCXML data.
-        out_cache (dict-like): A cache for storing processed records.
-        config (dict): The full configuration dictionary.
-        configs (dict): Additional configuration settings.
+        in_path (str): the ZIP archive (``dumpFilePath``, used as given).
+        out_cache: the source's datacache.
+
+    It does not call ``Loader.__init__``, so nothing else a Loader has is set.
     """
 
     def __init__(self, config):
@@ -42,7 +44,7 @@ class FastLoader(Loader):
 
         The method iterates through XML files in the ZIP, extracts relevant MARC21 records,
         and filters out records marked as "deleted" in field 682. It then stores the processed
-        records in `out_cache`, using the control field 001 as the identifier.
+        records in `out_cache`, keyed by control field 001 less its ``fst`` and leading zeros.
 
         Processing steps:
         - Open and read ZIP file.
@@ -52,9 +54,8 @@ class FastLoader(Loader):
         - Store valid records in the cache.
         - Commit the cache changes.
 
-        Raises:
-            FileNotFoundError: If the ZIP file is not found.
-            zipfile.BadZipFile: If the ZIP file is corrupted.
+        A missing or corrupt ZIP file, or a file that is not XML, is logged
+        as an error, not raised.
         """
 
         nss = {"mx": "http://www.loc.gov/MARC21/slim"}

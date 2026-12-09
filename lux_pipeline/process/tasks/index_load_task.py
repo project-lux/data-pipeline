@@ -6,7 +6,7 @@ An index build has a single writer per LMDB file, so a source is never
 split across workers: worker `n` takes every ``max_workers``-th source,
 and ``max_workers`` is capped at the number of sources. For each source
 the worker calls ``prepare(0, 1, progress=...)`` then ``process(overwrite)``
-on the index loader (item 18); a loader that overrides the legacy
+on the index loader; a loader that overrides the legacy
 ``load()`` with no arguments (viaf, wikidata) is run through that
 instead. A source that fails is logged and counted, the worker carries
 on, and ``{"sources", "names", "uris", "failed"}`` is its result.

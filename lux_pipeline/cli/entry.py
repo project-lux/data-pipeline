@@ -50,7 +50,8 @@ def build_parser():
     ap.add_argument("--max-records", "--max_records", type=int, default=-1,
                     help="Stop each worker after this many records")
     ap.add_argument("--max-workers", "--max_workers", type=int, default=0,
-                    help="Number of workers (default: max_workers in the base config)")
+                    help="Number of workers (default: LUX_MAX_WORKERS or the system "
+                         "record's max_workers, else cpus - 3)")
     ap.add_argument("--my-worker", "--my_worker", type=int, default=-1,
                     help="Run as this worker of --max-workers in this process (engine null)")
     ap.add_argument("--engine", choices=ENGINES, help=f"Task engine (default {DEFAULT_ENGINE})")

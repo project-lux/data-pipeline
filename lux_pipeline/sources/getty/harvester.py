@@ -38,6 +38,9 @@ class GettyHarvester(ASHarvester):
 
 
 class GettyHarvester2(ASHarvester):
+    """Not configured; not runnable (``Harvester`` and ``os`` are not
+    imported). Kept for reference: wrote this vocabulary's harvested ids
+    to ``<data_dir>/getty_<prefix>_uris.json``."""
 
     def __init__(self, config):
         ASHarvester.__init__(self, config)

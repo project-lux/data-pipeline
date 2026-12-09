@@ -1,3 +1,6 @@
+"""University of Virginia library images
+(``search.lib.virginia.edu/sources/images/``) from one JSON array file.
+Not configured."""
 
 from lux_pipeline.process.base.loader import Loader
 import ujson as json
@@ -11,7 +14,7 @@ class EthanLoader(Loader):
         Loader.__init__(self, config)
 
     def get_identifier_json(self, js):
-        # Should never actually get called, but for completeness...
+        # the identifier: the id with the Virginia images namespace removed
         return js['id'].replace('https://search.lib.virginia.edu/sources/images/', '')
 
     def load(self, slicen=None, maxSlice=None):

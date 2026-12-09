@@ -14,12 +14,7 @@ class Reidentifier(object):
     # process_entity: still correct, but a round trip per miss.
     batch_misses = 0
 
-    # How many *internal* equivalents a record may advertise. External ones
-    # are never capped: a hundred wikidata or aat equivalents would be a
-    # different problem, and they are the valuable ones. Internal members
-    # of an oversized cluster are not: `yuid:person/bcd070a7-...` had
-    # 88,447 of them, so every member record was being handed an
-    # `equivalent` array of 88,447 entries.
+    # How many *internal* equivalents a record may advertise; see _cap_equivs.
     MAX_CLUSTER_EQUIVS = 100
 
     def __init__(self, configs, idmap):
@@ -73,9 +68,10 @@ class Reidentifier(object):
     # in one pipelined request, and have process_entity read the answers
     # from that batch. Two round trips per record instead of ~100.
     #
-    # This is only sound because the idmap is read-only outside
-    # run-identify.py -- see the note in process_entity. Do not reuse the
-    # batch in a phase that mints.
+    # Only sound because nothing writes the idmap during merge (identify
+    # writes it; harvest deletes in UpdateManager.process_change remove
+    # members) -- see the note in process_entity. Do not reuse the batch in
+    # a phase that mints.
 
     def _node_keys(self, node, qcls, top=False):
         """The idmap keys process_entity will look up for THIS node alone.
@@ -131,7 +127,7 @@ class Reidentifier(object):
         every lookup falls back to the live idmap."""
         mget = getattr(self.idmap, "get_multi", None)
         if mget is None:
-            # memory IdMap, test stubs
+            # filesystem IdMap, test stubs
             return {}
         try:
             keys = self._collect_keys(record, rectype, set(), top=True)
@@ -239,8 +235,6 @@ class Reidentifier(object):
                 uu = self._lookup(qrecid)
                 if uu is not None:
                     # We know about this entity/record already
-                    # 2026-07-30 -- RS: WHY was this called twice??
-                    # uu = self.idmap[qrecid]
                     equiv_map[recid] = uu
 
             if not equiv_map:
@@ -265,9 +259,10 @@ class Reidentifier(object):
                 # partitioning by YUID upstream can prevent it, because the
                 # write has left the cluster it belongs to.
                 #
-                # The disagreement is not exotic: run-identify refuses
-                # assertions that violate a differentFrom (it logs them to
-                # identity_conflicts.jsonl), so a record's equivalents
+                # The disagreement is not exotic: identify
+                # (IdentityResolver._build_clusters) refuses assertions that
+                # violate a differentFrom (resolve_identity logs them to
+                # identity_conflicts.jsonl in the working directory), so a record's equivalents
                 # spanning two clusters is a designed-for outcome.
                 uus = set(equiv_map.values())
                 uu = equiv_map.get(recid)
@@ -281,10 +276,11 @@ class Reidentifier(object):
                         logger.debug(f"Found more than one YUID for {recid} / {equivs}")
                 elif not recid in equiv_map:
                     # recid not in idmap but its equivalents are: a gap in
-                    # the identify phase. The idmap is read-only outside
-                    # run-identify.py -- writing here from 24 racing merge
-                    # workers would reintroduce nondeterministic identity
-                    # mutations. Use the resolved YUID for output and log
+                    # the identify phase. Nothing writes the idmap during
+                    # merge (identify writes it; harvest deletes in
+                    # UpdateManager.process_change remove members) --
+                    # writing here from 24 racing merge workers would
+                    # reintroduce nondeterministic identity mutations. Use the resolved YUID for output and log
                     # the gap durably so identify can be fixed instead.
                     logger.warning(f"IDMAP-GAP: {qrecid} resolved to {uu} only via "
                           f"equivalents; identify phase did not register it")
@@ -327,7 +323,8 @@ class Reidentifier(object):
                     result["equivalent"] = record.get("equivalent", [])
             elif recid and ("/aat/" in recid or uu in self.preserve_equivalents):
                 # we're embedded reference, if external, put into equivalent
-                # for now only process aat
+                # AAT ids and the configured globals (preserve_equivalents)
+                # keep their external URI
                 if uu in self.preserve_equivalents:
                     recid = self.preserve_equivalents[uu]
 

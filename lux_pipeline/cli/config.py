@@ -31,8 +31,9 @@ keys it needs, the types of the keys the catalogue knows), then that every
 ``*Class`` imports, a source's name is its key, and map names are unique;
 a class path from before the package rename is a warning, as is a record
 that replaces one of the same key in an earlier store. ``set``,
-``unset``, ``edit``, ``new`` and ``delete`` refuse while a build runs (its
-workers read the configuration as they start); ``--force`` writes anyway.
+``unset``, ``edit``, ``new``, ``delete`` and ``revert`` refuse while a
+build runs (its workers read the configuration as they start); ``--force``
+writes anyway.
 The configuration is read, never instantiated: nothing connects to a
 database.
 

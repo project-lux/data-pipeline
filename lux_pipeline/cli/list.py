@@ -32,10 +32,6 @@ _CLASS_KEYS = [
     ("indexLoaderClass", "IndexLoader"),
 ]
 
-# a source's indexes come from its named `indexes` block or the legacy path
-# keys (lux_pipeline.config.source_indexes); INDEX_LABELS gives the words
-# `lux counts` uses
-
 GROUP_TITLES = {
     "internal": "Internal sources  [dim](Yale units)[/dim]",
     "external": "External sources  [dim](authorities & linked-data)[/dim]",

@@ -1,6 +1,6 @@
-# python -i ./run-full.py 
-# >>> tester = cfgs.external['artic']['tester']
-# >>> tester.test_person()
+"""Not configured; not runnable: hand checks of the artic mapper against
+two live Art Institute of Chicago records, once run from the deleted
+run-full.py."""
 
 class ArticTester():
     def __init__(self, config):

@@ -17,7 +17,6 @@ class Acquirer(object):
         self.fetcher = config["fetcher"]
         self.debug = config.get("debug", 0)
         self.name = config["name"]
-        # self.force_rebuild = config.get("force_rebuild", False)
         self.validate = config.get("validate_on_acquire", False)
         self.raise_on_error = config.get("raise_on_validation_error", False)
         self.validator = config["all_configs"].validator
@@ -36,7 +35,8 @@ class Acquirer(object):
         rec = None
         if not refetch:
             # A caller streaming the datacache already holds the row -- see
-            # run-reconcile, which iterates records rather than keys -- so
+            # reconcile_slice (process/phases/reconcile.py), which iterates
+            # records rather than keys -- so
             # take it instead of SELECTing the same row back a second time.
             # Only the cached path can be supplied this way: refetch means
             # "go to the network", which no caller can hand us.
@@ -171,7 +171,6 @@ class Acquirer(object):
             with timing.stage("acquire.map"):
                 rec2 = self.mapper.transform(rec, rectype, reference=reference)
         except Exception as e:
-            # raise
             # The message alone doesn't say where it came from -- "'xml'" or
             # "not enough values to unpack" could be anywhere in a mapper and
             # its whole dependency tree, so working one out meant reading the

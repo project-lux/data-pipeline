@@ -5,9 +5,8 @@
 `merge_slice` is everything after that: build the reidentifier, the
 reference manager and the merger, walk this slice of each source's
 recordcache building one merged record per cluster this worker owns, then
-rebuild the clusters the references pass owns, and tidy up. The legacy
-script parses argv and calls the three; the manager (item 24) calls them
-from each worker.
+rebuild the clusters the references pass owns, and tidy up. `MergeManager`
+(`process/tasks/merge_task.py`) calls them from each worker.
 
 The per-record loops are run-merge.py's, moved and not changed: nothing
 inside a ``with timer.stage(...)`` block may be edited here. This is the
@@ -51,11 +50,12 @@ def read_update_token(cfgs):
 def select_sources(cfgs, names=(), all_internal=False, only_refs=False, recids=()):
     """``[(name, cfg), ...]`` in the order the phase processes them.
 
-    ``all_internal`` is every internal source (the script's ``--all``) and
-    wins over everything else; ``only_refs`` (``--onlyrefs``) is no source
-    at all, so only the references pass runs. Otherwise `names` are internal
-    or external sources (``--<src>``), returned in configuration order with
-    the internal ones first, as the script did; an unknown name, or none at
+    ``all_internal`` is every internal source (no command passes it:
+    ``lux merge --source all`` names them) and wins over everything else;
+    ``only_refs`` (``--only-refs``) is no source at all, so only the
+    references pass runs. Otherwise `names` are internal or external sources
+    (``--source``), returned in configuration order with the internal ones
+    first, as the old script did; an unknown name, or none at
     all, raises ``ValueError``. `recids` restricts the run to those records,
     which needs exactly one selected source.
     """
@@ -206,10 +206,11 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     ``my_slice`` / ``max_slice`` are this worker's share of each recordcache
     and of the done-references file (``-1``: everything, unsliced, in this
     process). `recids` is an explicit record list for the (single) source.
-    ``do_references=False`` is the script's ``--norefs``; `resume` its
-    ``--resume``, skipping clusters the merged cache already holds.
-    `progress` is a ``lux_pipeline.progress`` callable. `write_flag` writes
-    the ``merge_is_done-<n>.txt`` flag the shell orchestration waits for.
+    ``do_references=False`` is ``--no-refs``; `resume` is ``--resume``,
+    skipping clusters the merged cache already holds. `progress` is a
+    ``lux_pipeline.progress`` callable. `write_flag` writes the
+    ``merge_is_done-<n>.txt`` flag that the retired shell orchestration
+    waited for; nothing in lux reads it.
 
     Reads the update token itself and sets it on `idmap`, so a caller need
     not. Returns ``{"records": <PhaseTimer summary>, "references": <summary,
@@ -234,7 +235,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     # reference loop below, which used to compare insert_time against this.
     start_time = datetime.datetime.now()
 
-    # merge only reads, so enable AAT memory cache
+    # merge only reads the idmap, so its memory cache stays accurate
     idmap.enable_memory_cache()
 
     # Committing inside every set() cost an fsync per write -- roughly five per

@@ -56,7 +56,8 @@ logger = logging.getLogger("lux_pipeline")
 # memory against a round trip per record.
 CHUNK = 1000
 
-# Compression level for the files (LUX_EXPORT_GZIP, --gzip-level). These
+# The default compression level for the files; ExportManager reads
+# --gzip-level or LUX_EXPORT_GZIP over it. These
 # records are repetitive JSON and compress roughly an order of magnitude;
 # past 5 the files hardly shrink and the workers spend far longer.
 GZIP_LEVEL = 5

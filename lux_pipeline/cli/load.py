@@ -11,9 +11,8 @@ Replaces `manage-data.py --load` and `import_parallel.sh`. See
 `lux_pipeline.process.tasks.load_task` for how each loader is dispatched.
 
 `--file` loads the given file (or directory) instead of the one selected
-source's configured one; `--file-type` gives its loader-DSL type when it
-differs from the configured file's (otherwise the configured type, or one
-guessed from the content). A loader with its own `load()` reads the file
+source's configured one; `--file-type` gives its loader-DSL type
+(otherwise one guessed from the content, else the configured file's). A loader with its own `load()` reads the file
 its own way and takes no `--file-type`.
 """
 
@@ -45,8 +44,8 @@ class CommandHandler(CH):
                         help="Load this file or directory instead of the configured one; "
                              "one --source only")
         ap.add_argument("--file-type", "--file_type", dest="file_type",
-                        help="The --file's loader-DSL type, e.g. lines.gz/json (default: the "
-                             "configured file's type, else guessed from the content)")
+                        help="The --file's loader-DSL type, e.g. lines.gz/json (default: one "
+                             "guessed from the content, else the configured file's)")
         self.extra_args = {"load_type": "type", "overwrite": "overwrite",
                            "clear": "clear", "file": "file", "file_type": "file_type"}
 

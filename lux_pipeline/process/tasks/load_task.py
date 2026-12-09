@@ -5,7 +5,7 @@ one slice per worker. The manager behind `lux load`; replaces
 Which loader entry point a worker calls depends on the loader (decided
 per source in `_distributed`):
 
-* ``--type export``: ``load_export2()`` on worker 0 (main's export loader
+* ``--type export``: ``load_export2()`` on worker 0 (the export loader
   is not sliced) unless the config's ``input_files`` describes the export
   file, in which case the DSL loads it like anything else;
 * a loader whose config describes its files (``uses_dsl``): ``process()``,

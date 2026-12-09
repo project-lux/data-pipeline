@@ -1,7 +1,7 @@
 """Back up caches, maps and reconcile indexes, whatever backend they are on.
 
     lux backup --map idmap                        # before `lux clear --map idmap --force`
-    lux backup --source aat --cache datacache     # what backup_tables.sh does
+    lux backup --source aat --cache datacache     # one source's datacache
     lux backup --index all                        # the lmdb reconcile indexes
     lux backup --all                              # every cache, map and index (not MarkLogic)
     lux backup --all --portable                   # backend-independent, for moving stores

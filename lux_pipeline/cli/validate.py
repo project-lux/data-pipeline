@@ -20,8 +20,8 @@ error -- grouped by class, rule and path with list positions as ``*`` --
 with a count and an example message, so one fault shared by every record
 is one line. A record whose class has no schema is counted as
 unvalidatable. ``--ignore TEXT`` (repeatable) drops errors whose message
-contains it. The exit status is 0 whatever is found; ``--strict`` makes an
-invalid record exit 1.
+contains it. The exit status is 0 whatever is found; with ``--strict`` it
+is 1 when any record is invalid or has no schema.
 """
 
 import logging
@@ -46,7 +46,7 @@ class CommandHandler(CH):
         ap.add_argument("--out-dir", dest="out_dir", default=None,
                         help="Where to write the error reports (default: <prefix>/errors)")
         ap.add_argument("--strict", action="store_true",
-                        help="Exit 1 if any record is invalid")
+                        help="Exit 1 if any record is invalid or has no schema")
         self.extra_args = {"caches": "cache", "ignore": "ignore", "report_dir": "out_dir"}
 
     def make_manager(self, wks, args):

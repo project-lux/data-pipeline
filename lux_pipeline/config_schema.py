@@ -6,16 +6,15 @@ forbids. A key not listed here is legal (a source's mapper may read keys
 only it knows), and `lux_pipeline.config_store.ConfigCache.validate` only
 checks the type of a key that is listed.
 
-Written from the configurations in use (the build machine's copies and
-the pipeline-configs repository) and the code that reads them. A key no
+Written from the live configuration (the pipeline-configs repository)
+and the code that reads them. A key no
 code reads is marked ``unused``; one the code will read once a planned
 item lands is marked ``planned``.
 """
 
 from dataclasses import dataclass, field
 
-# What Config.handle_config_record accepts. ("build", refactor_docs/42, is
-# not accepted until that item lands.)
+# What Config.handle_config_record accepts.
 RECORD_TYPES = ("base", "system", "caches", "default", "globals", "internal", "external",
                 "results", "map", "marklogic", "config", "artifact", "rule")
 SOURCE_TYPES = ("internal", "external", "results")
@@ -59,8 +58,9 @@ _JSON_FORMAT = _k("any", "How a filesystem cache writes JSON: \"compact\", \"nor
                          "Configuration stores default to normalized, other caches to "
                          "ujson's defaults.")
 _JSON_SCHEMA = _k("any", "A JSON Schema (an object, or the path of a file, relative to "
-                         "base_dir) every record written is checked against; problems are "
-                         "logged as warnings. Configuration stores default to the schema "
+                         "base_dir) every record written is checked against: the pipeline's "
+                         "own writes log problems, lux config and the web UI refuse "
+                         "errors. Configuration stores default to the schema "
                          "generated from this catalogue.", nullable=True)
 
 # A machine's directories, workers and identity map name: its .env's LUX_*
@@ -101,7 +101,7 @@ BASE = {
                                  "a public configuration."),
     "google_service_account": _k("path", "The key file (JSON) of a Google service account the "
                                          "sheet is read as, instead of the OAuth token in "
-                                         "data_dir; the sheet must be shared with it. "
+                                         "~/.lux; the sheet must be shared with it. "
                                          "LUX_GOOGLE_SERVICE_ACCOUNT: keep it in the .env, not "
                                          "a public configuration."),
     "internal_uri": _k("url", "The namespace of LUX's own records; YUIDs are minted under it."),
@@ -124,7 +124,7 @@ BASE = {
     "activitystreams_cache_source": _k("str", "The source whose datacache holds harvested "
                                               "activity stream pages."),
     "subconfigs": _k("list", "Not read: sub-config stores are 'config' records.", unused=True),
-    "web": _k("dict", "lux serve settings (host, port): web UI item W06.", planned=True),
+    "web": _k("dict", "lux serve settings (host, port); --host/--port win."),
 }
 
 CACHES = {
@@ -135,12 +135,12 @@ CACHES = {
     "user": _k("str", "Postgres user; empty for the operating-system user."),
     "password": _k("str", "Postgres password."),
     "dbname": _k("str", "Postgres database; empty for the operating-system user's."),
-    "connect": _k("bool", "Whether the caches connect when built."),
+    "connect": _k("bool", "Not read.", unused=True),
     "overwrite": _k("bool", "Whether a write replaces a record already there."),
-    "change_types": _k("bool", "Read by the harvester."),
+    "change_types": _k("bool", "Not read.", unused=True),
     "refresh_delta": _k("any", "Not read.", nullable=True, unused=True),
     "cursor_size": _k("int", "Rows a server-side cursor fetches at a time."),
-    "export_path": _k("path", "Where a loader writes an export dump."),
+    "export_path": _k("path", "Not read.", unused=True),
     "base_dir": _k("path", "For filesystem caches: the directory they live under."),
     "json_format": _JSON_FORMAT,
     "json_schema": _JSON_SCHEMA,
@@ -183,7 +183,7 @@ CONFIG = {
                            "relative to the configuration directory.", required=True),
     "tabletype": _k("str", "The directory suffix (default cache: <name>_cache)."),
     "datacacheClass": _k("class", "The store's class.",
-                         default="storage.cache.filesystem.FsCache"),
+                         default="lux_pipeline.config_store.ConfigCache"),
     "json_format": _JSON_FORMAT,
     "json_schema": _JSON_SCHEMA,
 }
@@ -205,8 +205,9 @@ ARTIFACT = {
                             "artifact makes the store."),
     "maxAgeDays": _k("int", "Older than this, the artifact is stale (a warning); absent or null: "
                             "never by age.", nullable=True),
-    "errorAgeDays": _k("int", "Older than this, the artifact is an error: lux build refuses to "
-                              "start; absent or null: never by age.", nullable=True),
+    "errorAgeDays": _k("int", "Older than this, the artifact is an error: lux build makes it "
+                              "again in its artifacts phase and stops if that fails; absent "
+                              "or null: never by age.", nullable=True),
     "maxShrink": _k("any", "lux artifact refuses to replace a file whose row count drops by more "
                            "than this fraction (default 0.5) unless --force."),
     "input_files": _k("dict", "A downloaded artifact's files: {type: [{url, path, checksum}]}, "

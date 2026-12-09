@@ -1,3 +1,6 @@
+"""Loaders for a directory of JSONL files: `IdTabJsonLoader` reads
+``<uri><TAB><json>`` lines, `MdsLoader` one JSON record a line, keyed by
+its id less the namespace. Not configured."""
 
 import logging
 import os
@@ -139,8 +142,6 @@ class MdsLoader(Loader):
                         logger.error(l)
                         raise NotImplementedError(f"is get_identifier_raw or _json implemented for {self.__class__.__name__}?")
                     elif what in self.out_cache:
-                        # print(f"{what} from {f} already in cache??")
-                        # raise ValueError(what)
                         pass
                     self.out_cache[what] = new
                     if not x % 50000:

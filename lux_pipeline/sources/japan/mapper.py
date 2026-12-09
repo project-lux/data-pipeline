@@ -1,3 +1,6 @@
+"""NDL (Japan) names and subjects as Linked Art. Not configured (only the
+out of date docs/sample_config has japan and japansh)."""
+
 import logging
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
@@ -11,8 +14,7 @@ class GenericJapanMapper(Mapper):
         Mapper.__init__(self, config)
 
     def guess_type(self, data):
-        topic = data.get('primaryTopic', {}) # will return {}
-        # topic = data['primaryTopic'] # will raise exception
+        topic = data.get('primaryTopic', {})
         typ = topic.get('type', {})
         typ_uri = typ.get('uri', "")
         if typ_uri == "http://xmlns.com/foaf/0.1/Person":
@@ -227,7 +229,7 @@ class JapanMapper(GenericJapanMapper):
             uri = orec.get('uri', "")
             lbl = orec.get('label', preflbl)
             if uri:
-                # We don't have a property for previous name
+                # We don't have a property for later name
                 # Best we can do is an AttributeAssignment
                 aa = model.AttributeAssignment()
                 ref = model.Group(ident=uri, label=lbl)                

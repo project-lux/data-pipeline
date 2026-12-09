@@ -14,7 +14,4 @@ class IpchMapper(Mapper):
 
     def transform(self, rec, rectype, reference=False):
         data = rec['data']
-
-        # Do any messing around here
-
         return rec

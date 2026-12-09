@@ -67,7 +67,8 @@ def remove_stale(*patterns):
 
 def flags_pattern(cfgs, phase):
     """The ``<log_dir>/flags/<phase>_is_done-<n>.txt`` files the workers
-    write for the legacy shell orchestration; ``None`` without a log_dir."""
+    write (the retired shell orchestration waited for them; nothing in lux
+    reads them), cleared as stale; ``None`` without a log_dir."""
     log_dir = getattr(cfgs, "log_dir", None)
     return os.path.join(log_dir, "flags", f"{phase}_is_done-*.txt") if log_dir else None
 
@@ -110,10 +111,11 @@ def attach_worker_log_handler(prefix, n, log_level="INFO"):
 
 class LogStream(io.TextIOBase):
     """A stdout/stderr for a worker process: every complete line becomes a
-    log record at `level`. Legacy code still ``print``s its progress
-    (the source loaders, `PhaseTimer`); a spawned worker inherits the
-    driver's terminal, so those lines would land in the middle of the
-    console view and shift it. Through here they reach the worker's log
+    log record at `level`. Library code logs rather than prints, but a
+    stray ``print``, a third-party library's output or a traceback still
+    reaches stdout or stderr; a spawned worker inherits the driver's
+    terminal, so those lines would land in the middle of the console view
+    and shift it. Through here they reach the worker's log
     file with a time and level like everything else, and the view tails
     them from there."""
 
@@ -332,8 +334,8 @@ class Engine:
 
 
 class NullEngine(Engine):
-    """One worker, this process: ``--my-worker i --max-workers N`` is
-    today's one-interpreter-per-slice model run by a shell loop."""
+    """One worker, this process: ``--my-worker i --max-workers N``,
+    tests, debugging."""
 
     def run(self, prefix, view):
         n = self.manager.my_slice if self.manager.my_slice > -1 else 0

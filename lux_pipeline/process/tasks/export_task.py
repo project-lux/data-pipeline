@@ -323,7 +323,8 @@ class ExportManager(TaskManager):
         not (an earlier run with more workers leaves its higher slices
         behind, and a load of the directory would read them), and, for the
         MarkLogic export, the files it wrote under its old name. For an
-        LMDB build, an earlier attempt's runs. A single slice leaves them."""
+        LMDB build, instead, an earlier attempt's runs: each store's
+        ``<store>.runs/`` directory. A single slice leaves them."""
         if self.my_slice > -1:
             return 0
         if self.lmdb:

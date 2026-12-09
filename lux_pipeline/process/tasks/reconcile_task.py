@@ -24,7 +24,7 @@ reconcile and merge, in its order:
    (`manage-data.py --write-refs`).
 
 The same three steps are the commands `lux identify`, `lux metatypes` and
-`lux write-refs` (item 22), for a run that skipped them.
+`lux write-refs`, for a run that skipped them.
 
 It runs only when every worker succeeded, and not at all after a run that
 cannot have reconciled everything: ``--no-finish``, ``--my-worker`` (one

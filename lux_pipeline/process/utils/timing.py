@@ -1,4 +1,4 @@
-"""Phase timing for the long-running build scripts.
+"""Phase timing for the long-running pipeline phases.
 
 Answers three questions a wall-clock stopwatch cannot:
 
@@ -113,7 +113,7 @@ def split_stages(stages):
 def stage(name):
     """Time a stage on this process's current PhaseTimer, if there is one.
 
-    Lets code well below the scripts -- acquirers, mappers -- be instrumented
+    Lets code well below the phases -- acquirers, mappers -- be instrumented
     without threading a timer through every signature. Costs one global lookup
     when timing is off."""
     t = _active
@@ -149,7 +149,7 @@ class _Stage:
 def timing_out_dir(cfgs):
     """Where a phase's ``timing-<phase>-<slice>.json`` and profiles go: the
     run's directory, beside its ``w<n>.timing`` (`log.timing_run_dir`), so
-    each run keeps its own; outside a run (no ``--prefix``, a root script)
+    each run keeps its own; outside a run (no ``--prefix``)
     ``log_dir``, or ``data_dir`` without one."""
     return timing_run_dir() or getattr(cfgs, "log_dir", None) or getattr(cfgs, "data_dir", None)
 

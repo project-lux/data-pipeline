@@ -6,11 +6,9 @@ commands that run before an installation exists) and calls
 ``process(args, rest)``.
 
 `BaseHandler` is for commands that do one thing in this process (`help`,
-`counts`, `clear`, ...). `CommandHandler` is for the build phases: it
-resolves the sources, builds a manager, and runs it under an engine with
-the console UI watching. Items 06 and 07 supply the view and the engines;
-until a command overrides `make_manager`, `process` only resolves the
-sources and reports them.
+`counts`, `clear`, ...). `CommandHandler` is for the phase commands: it
+resolves the sources, builds the command's manager (`make_manager`) and
+runs it under an engine with the console view watching.
 """
 
 import logging
@@ -145,9 +143,8 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     For the steps that must not overlap a phase: identify rewrites the map
     from whatever assertions exist, write-refs clears the queue the workers
     fill, and a new token mid-build splits one build across two. Only
-    ``lux`` runs write status files: a legacy ``run-*.py`` /
-    ``*_parallel.sh`` run cannot be seen, nor one given a ``--prefix``
-    outside the log directory.
+    ``lux`` runs write status files, and only those under the log directory
+    are seen: a run given a ``--prefix`` outside it is not.
     """
     now = time.time() if now is None else now
     running, stale = {}, {}
@@ -337,7 +334,7 @@ class CommandHandler(BaseHandler):
 
     def make_manager(self, workers, args):
         """Build the manager that runs this command's phase over `workers`
-        workers. Commands override this; item 07 supplies the base."""
+        workers. Every worker command overrides this."""
         raise NotImplementedError(f"{type(self).__name__} has no manager yet")
 
     def start_record(self, prefix, args, manager, workers):
@@ -384,7 +381,8 @@ class CommandHandler(BaseHandler):
         try:
             manager = self.make_manager(wks, args)
         except NotImplementedError:
-            # a command whose manager has not been ported yet: report what would run
+            # a command with no manager (every worker command has one):
+            # report what would run
             print(f"{args.command}: {len(sources)} source(s) over {wks} worker(s), "
                   f"engine {args.engine}: {', '.join(sources)}")
             return None

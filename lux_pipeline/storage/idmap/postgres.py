@@ -1,7 +1,8 @@
-"""Identity map on postgres.
+"""Identity map on postgres: the live identity map.
 
-Same interface as storage.idmap.redis.IdMap, so it drops in via storeClass in
-map_idmap.json and nothing else has to change.
+It began as a drop-in for storage.idmap.redis.IdMap (legacy, unused) with
+the same interface, and has grown get_cluster, dump_members,
+dump_registry / record_presence, expire_yuids and backup.
 
 The difference of substance: the reverse direction is not stored. A YUID's
 members are the rows that carry it -- `SELECT uri FROM idmap WHERE yuid = $1`
@@ -85,9 +86,9 @@ _SHARE_NOTED = set()
 def _connect_kwargs(config, configs):
     """Where to find postgres.
 
-    Deliberately not from the map's own config: instantiate_map() passes
-    map_*.json, whose host/port are redis's, so reading them here would point
-    at redis' port. The cache defaults are the postgres the pipeline already
+    Deliberately not from the map record's ``host``/``port``: those were
+    for maps kept in Redis (legacy), and an old record that still has them
+    would point here at Redis' port. The cache defaults are the postgres the pipeline already
     talks to: the "default"/"cache" record, which Config fills from the
     single "caches" record when an instance has only that. Reading `caches`
     alone sent the maps to $USER's database whenever the defaults were in
@@ -670,12 +671,9 @@ class IdMap(object):
     def __len__(self):
         """Estimated, not exact -- and deliberately so.
 
-        Redis answers this with DBSIZE in O(1), so callers assume it costs
-        nothing. base Mapper.__init__ calls it once per source purely to ask
-        whether the map has anything in it at all, and instantiate_all() builds
-        a mapper per source: taken literally that is ~30 full counts of a 97M
-        row map per process, 7.5s each, 3.7 minutes of startup before any work
-        begins. The catalog estimate costs 3ms.
+        Callers want a truthiness test or a rough size (testinstall,
+        initialize, lux counts, restore's emptiness check); an exact count of a ~97M row
+        map is a 7.5s scan, the catalog estimate 3ms.
 
         reltuples is maintained by ANALYZE and autovacuum and drifts between
         them, which is fine for every caller here (a truthiness test and a
@@ -1065,9 +1063,10 @@ class IdMap(object):
         ivalue = self._manage_value_in(value)
         if ivalue.startswith("__"):
             # Tokens are a column here, not members, so there is nothing to
-            # remove -- but the caller removing one is cleaning up a YUID whose
-            # last real member has gone (manage-data.py --delete). Redis
-            # dropped the set when it emptied; do the same to the registry row.
+            # remove -- but a caller removing one is cleaning up a YUID whose
+            # last real member has gone. Redis dropped the set when it
+            # emptied; do the same to the registry row. (Nothing in the
+            # pipeline calls _remove on this map now.)
             with self._cursor() as cur:
                 cur.execute(f"DELETE FROM {self.yuid_table} WHERE yuid = %s AND NOT EXISTS "
                             f"(SELECT 1 FROM {self.table} WHERE yuid = %s)", (ikey, ikey))
@@ -1241,13 +1240,15 @@ class IdMap(object):
         Every build adds a fresh crop, because assign_bulk() is
         INSERT ... ON CONFLICT DO UPDATE and leaves a dead tuple for every
         member whose row it moves. Identify does not notice; it is the phase
-        doing the writing. Merge notices, because it probes idmap_pkey
-        (5.9GB) and idmap_yuid_idx (3.2GB) tens of millions of times, and a
+        doing the writing. Merge notices, because it probes {table}_pkey
+        (5.9GB on the live map) and its yuid index (3.2GB) tens of millions
+        of times, and a
         9% bloated index is 9% more pages to walk and 9% less of the working
         set fitting in shared_buffers.
 
-        So this runs at the end of run-identify.py -- the one writer -- and
-        the map reaches merge clean.
+        So this runs at the end of lux identify
+        (process/phases/identify.vacuum_idmap) -- the one writer -- and from
+        lux pg-maintain --vacuum, and the map reaches merge clean.
 
         FREEZE is the other half, and it is about when the work happens
         rather than how much of it there is. Without it a vacuum can only
@@ -1271,7 +1272,7 @@ class IdMap(object):
         What it cannot do is give space back: VACUUM marks dead tuples
         reusable and leaves the files the size they grew to, and it does not
         shrink an index at all. A map that has been accumulating across many
-        builds wants one `REINDEX TABLE CONCURRENTLY idmap;` before this
+        builds wants one `REINDEX TABLE CONCURRENTLY <table>;` before this
         starts holding the line.
         """
         before = self.dead_tuples() if report else {}
@@ -1356,7 +1357,7 @@ class IdMap(object):
 
     def restore(self, src_dir, entry, progress=null_progress):
         """Both tables replaced in one transaction, indexes rebuilt as they
-        were. The update token file is not touched (refactor_docs/09)."""
+        were. The update token file is not touched."""
         conn = self._own_connection()
         try:
             n = pg_copy_in(conn, [self.table, self.yuid_table], src_dir, entry, progress)
@@ -1512,16 +1513,18 @@ class ReferenceMap(object):
     Reconcile is the one phase where many workers write the *same* rows, which
     is why every statement here commits on its own: locks live microseconds, so
     contention degrades to a brief wait instead of a deadlock. Same reasoning
-    as the comment in run-reconcile.py about not deferring commits.
+    as the comment in process/phases/reconcile.py about not deferring commits.
     """
 
     def __init__(self, config):
         self.configs = config["all_configs"]
         self.table = config.get("tableName") or config["name"]
         self._conn_kw = _connect_kwargs(config, self.configs)
-        # Own connection pool, shared with the other reference map: its
-        # session settings must not leak onto the identity map. Set
-        # "asyncCommit": false in the map config to turn the setting off.
+        # Both reference maps share one connection per process, kept apart
+        # from the identity map's so their synchronous_commit = off does not
+        # leak onto it -- unless the server already has it off or the map
+        # config sets "asyncCommit": false, when they share the identity
+        # map's connection instead (_refs_connection).
         self.conn = _refs_connection(self._conn_kw, config)
         with self.conn.cursor() as cur:
             cur.execute(REF_SCHEMA.format(table=self.table))
@@ -1836,16 +1839,15 @@ class ReferenceMap(object):
         ref_batch * ref_workers the answer stops changing. Counting to a
         ceiling is an index-only scan of at most that many rows, where an
         exact count of a queue holding millions would be a full scan on every
-        claim -- and reltuples is no use here, because this table is created
-        and filled inside a single run, so autovacuum never analyses it and
-        the estimate reads 0 for the whole phase."""
+        claim -- and reltuples is no use here: it is only as fresh as the
+        last ANALYZE, and this queue fills and drains within a phase."""
         with self.conn.cursor() as cur:
             cur.execute(f"SELECT count(*) FROM (SELECT 1 FROM {self.table} LIMIT %s) t",
                         (ceiling,))
             return cur.fetchone()[0]
 
     def __len__(self):
-        """Exact, matching redis DBSIZE. Reporting (manage-data --counts) wants
+        """Exact, matching redis DBSIZE. Reporting (lux counts) wants
         the real number; the claim loop uses queue_length() instead."""
         with self.conn.cursor() as cur:
             cur.execute(f"SELECT count(*) FROM {self.table}")

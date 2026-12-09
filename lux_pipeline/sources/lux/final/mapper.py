@@ -52,7 +52,6 @@ class Cleaner(Mapper):
 
         if not img in self.wikimedia["recordcache"]:
             if not img in self.wikimedia["datacache"]:
-                # print(f"\nWMFETCH: {img}\n")
                 data = self.wikimedia["fetcher"].fetch(img)
                 if data and type(data) is dict:
                     self.wikimedia["datacache"][img] = data
@@ -127,8 +126,9 @@ class Cleaner(Mapper):
                 if not apid in ap_reps:
                     ap_reps[apid] = rep
 
-            # Now try to filter out the same image with minor variations
-            # prefer cropped over not
+            # Prefer a cropped image: drop its uncropped original. The base is
+            # made from the lower-cased URL as given, while ap_reps keeps the
+            # case (and http becomes https), so only lower-case https URLs match
             for w in wd_aps:
                 cidx = w.find("cropped")
                 if cidx > -1:
@@ -291,7 +291,6 @@ class Cleaner(Mapper):
                     llm_sortname_val = f"{last}, {first} {middle}{birthdeath}".strip()
                     llm_primaryname_val = f"{first} {middle}{last}".strip()
 
-                    # print(f"\n'{llm_primaryname_val}' / '{llm_sortname_val}'")
                     llm_primaryname = {
                         "type": "Name",
                         "content": llm_primaryname_val,
@@ -758,7 +757,6 @@ class Cleaner(Mapper):
                 block = ws[k]
                 subj.append(block)
             except:
-                # print(f"\n ------- Could not find {k} in {ws} for {data['id']}")
                 pass
 
         if subj:
@@ -845,8 +843,9 @@ class Cleaner(Mapper):
                 for k in kill:
                     data[p].remove(k)
 
-        # Trash (mostly) YUL Place parents if we have merged in a better one
-        # also prevent cycles from happening (per SCC algorithm)
+        # A Place's only parent is dropped unless that parent has an external
+        # authority equivalent (WOF, GeoNames, Wikidata, Getty, LoC, VIAF); no
+        # cycle check here
         if data["type"] == "Place" and "part_of" in data:
             my_equivs = data["equivalent"] if "equivalent" in data else []
 
@@ -858,18 +857,6 @@ class Cleaner(Mapper):
                     # Parent not found in idmap, could be off the edge of the graph
                     continue
                 okay = True
-
-                # for meq in my_equivs:
-                #     if meq["id"] in self.place_cycle_fixes:
-                #         bad_parents = [
-                #             f"{x}##quaPlace" for x in self.place_cycle_fixes[meq["id"]]
-                #         ]
-                #         for peq in equivs:
-                #             if peq in bad_parents:
-                #                 okay = False
-                #                 break
-                #         if not okay:
-                #             break
 
                 if okay and len(data["part_of"]) == 1:
                     okay = False
@@ -887,30 +874,6 @@ class Cleaner(Mapper):
                 if not okay:
                     data["part_of"].remove(parent)
         elif data['type'] in ['Type', 'Language', 'Currency', 'MeasurementUnit', 'Material'] and "broader" in data:
-
-            # my_equivs = data["equivalent"] if "equivalent" in data else []
-            # for parent in data["broader"].copy():
-            #     try:
-            #         # Note that equivs have ##qua suffix
-            #         equivs = self.idmap[parent["id"]]
-            #     except Exception:
-            #         # Parent not found in idmap, could be off the edge of the graph
-            #         continue
-            #     okay = True
-
-            #     for meq in my_equivs:
-            #         if meq["id"] in self.concept_cycle_fixes:
-            #             bad_parents = [
-            #                 f"{x}##quaPlace" for x in self.concept_cycle_fixes[meq["id"]]
-            #             ]
-            #             for peq in equivs:
-            #                 if peq in bad_parents:
-            #                     okay = False
-            #                     break
-            #             if not okay:
-            #                 break
-            #     if not okay:
-            #         data["broader"].remove(parent)
             pass
 
         # the record fixes for merged (and *), by the YUID or an equivalent

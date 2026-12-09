@@ -1,7 +1,7 @@
 """VIAF's monthly cluster dump. The download API's JSON names the current
 monthly file; the URL is the configured base plus that name.
 
-Configuration keys (see ``docs/sample_config/viaf.json``)::
+Configuration keys (as in pipeline-configs ``subs/sources_cache/viaf.json``)::
 
     "downloaderClass": "sources.oclc.downloader.ViafDownloader",
     "downloadMdUrl": "https://viaf.org/api/download/files",

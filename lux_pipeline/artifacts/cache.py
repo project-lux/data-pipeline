@@ -68,12 +68,12 @@ from .base import ArtifactError, file_rows
 logger = logging.getLogger("lux_pipeline")
 
 MANIFEST = "manifest.json"
-# An artifact's LMDB files (the compiled stores) are made in this directory
-# of ``indexes_dir``, which may be a faster disk than ``artifacts_dir``; its
-# other files and the manifest are in ``artifacts_dir``.
 LMDB_SUFFIX = ".lmdb"
 # the manifest keeps the first of what a generator left out, and the count
 LEFT_OUT_KEPT = 100
+# An artifact's LMDB files (the compiled stores) are made in this directory
+# of ``indexes_dir``, which may be a faster disk than ``artifacts_dir``; its
+# other files and the manifest are in ``artifacts_dir``.
 LMDB_SUBDIR = "artifacts"
 DEFAULT_MAX_SHRINK = 0.5
 # the repository lux_pipeline was imported from (lux_pipeline/artifacts/cache.py)

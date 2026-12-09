@@ -20,23 +20,6 @@ def _vec2d_mult(p1, p2):
     return p1[0] * p2[0] + p1[1] * p2[1]
 
 
-#  ... ... ... 8695907b-1828-4bee-b3b1-fc7abdba43cf
-# Fetching https://data.whosonfirst.org/102/051/581/102051581.geojson
-# Failed to map 102051581 to Place
-# Traceback (most recent call last):
-#   File "/Users/rs2668/Development/data/pipeline/./recurse_integration_breadth.py", line 201, in <module>
-#     process_rec(ext, False)
-#   File "/Users/rs2668/Development/data/pipeline/./recurse_integration_breadth.py", line 49, in process_rec
-#     newrec = coller.collect(rec4)
-#   File "/Users/rs2668/Development/data/pipeline/pipeline/collector/collect.py", line 159, in collect
-#     xrec = mapper.transform(dr, cls)
-#   File "/Users/rs2668/Development/data/pipeline/pipeline/sources/wof/mapper.py", line 150, in transform
-#     ncoords = ramerdouglas(coords, factor)
-#   File "/Users/rs2668/Development/data/pipeline/pipeline/sources/wof/mapper.py", line 19, in ramerdouglas
-#     _vec2d_dist(begin, curr) - _vec2d_mult(_vec2d_sub(end, begin), \
-# ZeroDivisionError: float division by zero
-
-
 def ramerdouglas(line, dist):
     """Ramer-Douglas-Peucker simplification.
 
@@ -108,7 +91,6 @@ class WofMapper(Mapper):
         if rectype != "Place":
             # WoF has great place data, but everything is a place
             # so just return None if asked for a non-Place
-            # print(f"Asked WoF for a non-Place {rectype}")
             return None
 
         top = model.Place(ident=ident)
@@ -218,7 +200,6 @@ class WofMapper(Mapper):
                     except:
                         coords = []
                         break
-                    # print(f"Reduced coordinate space from {len(coords)} to {len(ncoords)}")
                     if len(ncoords) < 100:
                         factor /= 2
                     elif len(ncoords) > 600:
@@ -262,8 +243,8 @@ class WofMapper(Mapper):
                     coords = [rounded]
 
         if not coords and bbox:
-            # Make a polygon from the bounding box
-            # Do rounding here, in case we round it down to a point
+            # Make a polygon from the bounding box; a degenerate (zero-width)
+            # box is dropped
             coords = [
                 [bbox[0], bbox[1]],
                 [bbox[2], bbox[1]],
@@ -275,7 +256,6 @@ class WofMapper(Mapper):
             broken = False
             for x in range(len(coords) - 1):
                 if coords[x] == coords[x + 1]:
-                    # drat
                     broken = True
                     break
             if broken:

@@ -1,3 +1,5 @@
+"""SNAC constellations as Linked Art. Not configured."""
+
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab

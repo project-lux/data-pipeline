@@ -48,11 +48,7 @@ class OrcidMapper(Mapper):
         ident = record.get("identifier", "?")
         xml = record.get("data", {}).get("xml")
         if not xml:
-            # The cached record has no xml payload. This used to be a bare
-            # KeyError('xml') printed by the caller as just `'xml'` -- around
-            # 2000 lines per worker with no indication of which record, which
-            # source, or what was wrong. Nothing to map either way.
-            # print(f"orcid {ident}: no xml in the cached record; skipping")
+            # the cached record has no xml payload: nothing to map
             return None
         try:
             # str from the cache, bytes if it came straight off the wire
@@ -101,7 +97,6 @@ class OrcidMapper(Mapper):
             # No year??
             return None
         return dt
-        # return make_datetime(dt)
 
     def transform(self, record, rectype, reference=False):
         # Data in is XML record from the annual dump file
@@ -272,13 +267,11 @@ class OrcidMapper(Mapper):
                     parend = ""
                 top.referred_to_by = vocab.Note(content=f"{role}{parend}")
 
-            # Employment: member_of for latest
+            # Employment: member_of every employer with an http org id (dates
+            # ignored; role-title has nowhere to go)
             for empl in act_xpath(
                 "./activities:employments/activities:affiliation-group/employment:employment-summary"
             ):
-                # selm = empl.xpath('./common:start-date', namespaces=self.nss)
-                # eelm = empl.xpath('./common:end-date', namespaces=self.nss)
-                # Also role-title is the role within the org -- but don't have anywhere to manage these
 
                 orgName = self.get_text(empl, "./common:organization/common:name")
                 orgId = self.get_text(
@@ -300,14 +293,7 @@ class OrcidMapper(Mapper):
                 if orgId and orgName and orgId.startswith("http"):
                     top.member_of = model.Group(ident=orgId, label=orgName)
 
-            # Funding: ??? Can we link this to other data
-            # for fund in acts.xpath('./activities:fundings/activities:group/funding:funding-summary', namespaces=self.nss):
-            # fname = self.get_text(fund, './funding:title')
-            # type = grant_number
-            # fid = self.get_text(fund, './common:external-ids/common:external-id/common:external-id-value')
-            # start, end
-            # org = funding org
-            # But then this would need to be a separate record ... ignore for now
+            # Fundings are not mapped: a grant would need a record of its own
 
         data = model.factory.toJSON(top)
         recid = record["identifier"]

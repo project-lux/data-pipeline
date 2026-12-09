@@ -94,8 +94,8 @@ class YpmMapper(Mapper):
             for k in to_kill:
                 data["identified_by"].remove(k)
 
-        # toss out defined_by garbage
-        # YPM recs only have valid data beginning with POLYGON
+        # YPM's valid geometries are WKT POLYGON or POINT; anything else is
+        # dropped
         if "defined_by" in data:
             defined = data["defined_by"].strip()
             if not defined.startswith(("POLYGON", "POINT")):

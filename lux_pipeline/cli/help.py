@@ -21,7 +21,8 @@ Global options (before or after the command):
   --debug              log at DEBUG and re-raise errors instead of exiting
   --source S           all, internal, external, results, or names separated by commas
   --max-records N      stop each worker after N records
-  --max-workers N      number of workers (default: max_workers in the base config)
+  --max-workers N      number of workers (default: LUX_MAX_WORKERS or the system record's
+                       max_workers, else cpus - 3)
   --my-worker N        run as worker N of --max-workers in this process (engine null)
   --engine E           mp (default), ray, or null
   --no-ui              plain output instead of the console view

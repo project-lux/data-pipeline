@@ -15,15 +15,18 @@ entry in its ``manifest.json`` saying when, by which code and
 configuration, and what it should checksum to. A stale artifact is a
 warning (older than its record's ``maxAgeDays``, its record changed, a
 source it is made from loaded since) or an error (never made, older than
-``errorAgeDays``, a source it is made from not loaded), and ``lux build``
-refuses to start on an error (docs/artifacts.md).
+``errorAgeDays``, a source it is made from not loaded). ``lux build``'s
+artifacts phase makes the stale ones again; the build refuses to start only
+on an error that making it again cannot mend (`ArtifactCache.cannot_make`),
+and stops after that phase if one is still an error (docs/artifacts.md).
 
 Making one refuses while a build runs (mappers read these files as they
 start), and refuses to replace a file whose row count drops by more than
 its ``maxShrink``; ``--force`` overrides both. Listing and checking never
 refuse. A compiled store (``"artifacts": [members]``) is made after its
-members, and making a member makes the stores compiled from it again. Needs no database, except to check the datacaches of the sources
-an artifact names in ``sources``.
+members, and making a member makes the stores compiled from it again.
+Needs no database, except to check the datacaches of the sources an
+artifact names in ``sources``.
 
 ``--from-file [FILE=]PATH`` publishes files that exist already as one
 artifact (``--type`` naming just it) when its generator cannot make it, the

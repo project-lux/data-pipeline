@@ -1,5 +1,6 @@
 """Wikipedia article texts: a JSON-lines dump (``lines.gz/json``), one
-article per line, keyed by its ``title``. Records without a title are
+article per line, keyed by its ``title``: loaded, but nothing reads them
+yet. Records without a title are
 dropped. Ported from the refactor branch; the record's class name there
 was ``Loader``, kept as an alias so configurations naming it still work.
 """

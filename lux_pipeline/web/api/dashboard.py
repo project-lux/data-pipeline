@@ -24,7 +24,7 @@ def installation(state):
 
 
 def last_build(state, lines=5):
-    """The last lines `lux build` (and run-all.sh) appended to
+    """The last lines `lux build` appended to
     ``<log_dir>/pipeline_process_status.txt``, newest last."""
     log_dir = state.log_dir()
     if not log_dir:

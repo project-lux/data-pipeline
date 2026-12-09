@@ -15,6 +15,7 @@ stores again after it.
 
 `EntityJudgments` is the first store: ``{canonical URI: judgment}``, the
 judgment ``{"id": replacement or None, "type": class, "replaces": class,
+"via": [the URIs a chain of replacements passed through],
 "origin": [{"artifact": member, ...}]}``. `JudgmentStore` reads it.
 
 `RecordFixes` is the second: edits to one record each, keyed

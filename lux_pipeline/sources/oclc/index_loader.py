@@ -47,7 +47,6 @@ class ViafIndexLoader(LmdbIndexLoader):
             updates = {}
             while l:
                 l = l.strip()
-                # l = l.decode("utf-8")
                 ident, viaf = l.split("\t")
 
                 if ":" in ident:

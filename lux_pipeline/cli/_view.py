@@ -1,12 +1,13 @@
 """Console view of a build, rendered from the workers' status and log files.
 
-`BuildView` is the only place the pipeline touches Rich. It reads the
-``w<n>.status`` files in the run's directory that
-`lux_pipeline.progress.StatusWriter` writes and tails the ``w<n>.log``
-files the workers log to, and the driver's own ``driver.log``; it never holds a reference to a worker,
-and no worker knows it exists. That is what lets `lux watch` attach to any
-build -- one started by a `lux` engine, by a ``*_parallel.sh`` loop, or by
-hand -- while it runs or after it finished.
+`BuildView` is the console view of a run (Rich); nothing under
+``process/`` or ``storage/`` imports Rich. It reads the ``w<n>.status``
+files in the run's directory that `lux_pipeline.progress.StatusWriter`
+writes and tails the ``w<n>.log`` files the workers log to, and the
+driver's own ``driver.log``; it never holds a reference to a worker, and
+no worker knows it exists. That is what lets `lux watch` attach to any
+build -- one started by a `lux` engine, by a shell loop of ``lux
+--my-worker`` slices, or by hand -- while it runs or after it finished.
 
 Screen: a header (title, prefix, clock); one `rich.progress.Progress` with a
 task per worker plus an "all workers" task; and a bounded panel of log lines

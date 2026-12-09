@@ -5,12 +5,7 @@ from lux_pipeline.process.base.fetcher import Fetcher
 # API is https://api.gbif.org/v1/species/212
 
 class GBIFFetcher(Fetcher):
-	# I don't think this is necessary
-	# def __init__(self, config):
-	# 	Fetcher.__init__(self, config)
-
 	def fetch(self, identifier):
-		#need to provide more error handling?
 		core = super().fetch(identifier)
 		if core is None:
 			return None

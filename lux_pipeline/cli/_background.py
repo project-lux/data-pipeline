@@ -14,9 +14,9 @@ so the run is listed (and `lux watch --latest` finds it) while the child
 is still loading its configuration; the child's own record replaces it.
 It then waits a little for the child to get that far, so that a mistake
 on the command line is reported here with the child's exit status rather
-than left in ``P/stdout.log``. One ``--my-worker`` slice writes no record (the
-shell scripts give every slice the same prefix): its output is
-``P/w<n>.out`` and the starter only waits a moment.
+than left in ``P/stdout.log``. One ``--my-worker`` slice writes no record
+(every slice of the run shares the prefix): its output is ``P/w<n>.out``
+and the starter only waits a moment.
 """
 
 import json

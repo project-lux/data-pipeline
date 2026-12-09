@@ -375,10 +375,9 @@ class Lmdb(object):
         Everything is encoded before anything is written, so a value the codec
         rejects still fails with the store untouched.
 
-        LMDB's MDB_APPEND would be faster again, but py-lmdb documents that an
-        out-of-order key under it corrupts the database rather than raising.
-        That is not a trade worth taking for an index rebuilt from a 40M-record
-        scan.
+        LMDB's MDB_APPEND would be faster again, but it refuses (put returns
+        False) any key not above the store's highest, so it suits only a load
+        into an empty store; update() writes into populated ones.
         """
         pre_k, pre_v = self._pre_key, self._pre_value
         if hasattr(other, "keys"):

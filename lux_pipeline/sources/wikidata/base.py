@@ -9,7 +9,8 @@ logger = logging.getLogger("lux_pipeline")
 # Wikidata's identifier properties for other authorities, and the key prefix
 # each one's values are indexed under (process_equivs: ``tgn:7000084`` ->
 # the Wikidata item). NAMESPACE_PREFIXES is the inverse the reconciler uses
-# to look up a record's equivalent URIs: keep the two in step. A configured
+# to look up a record's equivalent URIs: keep the two in step (the PREF_MAP
+# prefixes it has no namespace for are listed below it). A configured
 # source's ``wikidata_property`` lists the properties here whose URIs fall
 # in its namespace, and ``lux config check`` warns when they do not match
 # (config_store.wikidata_problems).
@@ -87,9 +88,10 @@ NAMESPACE_PREFIXES = {
 # other_external_matches, so `canonicalize` drops their URIs from every
 # record's equivalents and no lookup could hit; the three tables also
 # disagreed about them (lcpm / lcmp, two NSF paths, no P3500 here).
-# 'P305': 'lang', # this is the IETF/BCP47 language tag, not an actual URI
-# 'P1149': 'lcc', # https://id.loc.gov/authorities/classification/ Not useful?
-# 'P402': 'osm', # Open Street Map relation -- osm:2964696
+# PREF_MAP prefixes with no namespace here, so no record's equivalent is
+# looked up by them: lang (P305, an IETF/BCP47 language tag, not a URI),
+# lcc (P1149), osm (P402, an Open Street Map relation), gadm (P8714), iiif
+# (P6108) and openalex (P10283).
 
 # a property's value -> the equivalent URI the mapper gives the Wikidata
 # record (made canonical later, as every equivalent is); P244 and P6766 are

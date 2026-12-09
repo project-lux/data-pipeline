@@ -126,10 +126,6 @@ class YulMapper(Mapper):
                             }
                         )
 
-        # Trash all part_ofs for SBX testing June 5 2024
-        # if data['type'] == 'Place' and 'part_of' in data:
-        #    del data['part_of']
-
         # A Place named "Name (Parent)" gets part_of Parent from the
         # parenthetical_places rule (lux_pipeline.rules.places) in post_mapping
 

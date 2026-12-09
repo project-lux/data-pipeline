@@ -19,10 +19,10 @@ The recommendations are not generic postgres advice -- they are shaped by what
 this pipeline does, which is unusual in three ways that matter:
 
 *   **Everything is rebuildable.** Record caches are caches, the reference
-    queues are created and dropped inside a single run, and identity is
-    deterministic from the assertion logs. Durability is worth very little
-    here, so the WAL settings trade it away. `run-identify.py` is the one
-    phase where that is not true; see the notes at the end.
+    queues are emptied at the start of a build and refilled within it, and
+    identity is deterministic from the assertion logs. Durability is worth
+    very little here, so the WAL settings trade it away. `lux identify` is
+    the one phase where that is not true; see the notes at the end.
 *   **N processes, not N threads, and each opens three connections** -- two
     from PoolManager, plus one shared by the idmap and the two reference
     maps. It is four on a server whose `synchronous_commit` is `on`, because
@@ -555,7 +555,7 @@ def recommend(m, srv, workers):
         Rec("synchronous_commit", "off",
             "COMMIT stops waiting for the WAL flush. Everything reconcile and "
             "merge write is reconstructible; a crash loses ~0.6s of commits. "
-            "See the note about run-identify.py below", quote=True),
+            "See the note about lux identify below", quote=True),
         Rec("max_wal_size", pg_bytes(max_wal),
             "the 1GB default forces constant checkpoints under a build's write "
             "rate", kind="bytes"),
@@ -1137,7 +1137,7 @@ def _tail(out, srv, m, idmap_table):
       synchronous_commit = off nobody is waiting, so they do nothing. Worth
       setting only if you turn synchronous commit back on.
 
-  synchronous_commit = off, around run-identify.py
+  synchronous_commit = off, around lux identify
       That phase writes identity, and unlike the others it is not resumable
       after a crash -- it is deterministic from the assertion files, so the
       fix is to re-run it from the start. If you would rather not carry that,

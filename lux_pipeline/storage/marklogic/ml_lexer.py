@@ -1,3 +1,10 @@
+"""A query parser for MarkLogic search strings (ply lexer + cts builders).
+
+Not configured; not runnable: nothing imports this module, and its query
+classes use names it never defines (``request``, ``Parser``,
+``query_token_rules``).
+"""
+
 import logging
 import ply.lex as lex
 import ujson as json

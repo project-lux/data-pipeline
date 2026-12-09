@@ -1,3 +1,6 @@
+"""Not configured; not runnable: `transform` takes no ``reference``, which
+the acquirer passes."""
+
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import validate_timespans
 import json

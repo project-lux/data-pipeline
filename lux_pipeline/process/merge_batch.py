@@ -1,6 +1,6 @@
 """Resolving a slice of records against the idmap a batch at a time.
 
-run-merge.py walks a slice and asks the idmap two questions about every
+`merge_slice` walks a slice and asks the idmap two questions about every
 record: what YUID is it in, and has that YUID already been built. Asked one
 record at a time, on a map whose working set does not fit in memory, that is
 the phase. Measured on a resumed run of 20.7M records:
@@ -23,7 +23,7 @@ Three things make it safe to hoist the lookups out of the loop:
     therefore still produce one merged record: the second is dropped by the
     claim, where before it was dropped by the check. The resume check has
     only ever been an optimisation -- see the note on the claim in
-    run-merge.py.
+    `merge_slice` and `make_claim_member`.
 *   A key the batch cannot resolve is asked for directly, so a failed batch
     degrades to the per-record behaviour rather than writing off 500
     records.

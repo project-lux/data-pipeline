@@ -3,8 +3,6 @@ from lux_pipeline.process.base.reconciler import LmdbReconciler
 
 class AatReconciler(LmdbReconciler):
     def extract_names(self, rec):
-        # aat_english = self.configs.external['aat']['namespace'] + self.configs.globals_cfg['lang_en']
-
         ns = self.configs.external["aat"]["namespace"]
         gbls = self.configs.globals_cfg
         aat_primaryName = ns + gbls["primaryName"]
@@ -26,11 +24,8 @@ class AatReconciler(LmdbReconciler):
             cxns = nm.get("classified_as", [])
             langs = nm.get("language", [])
             if aat_primaryName in [cx["id"] for cx in cxns] and "content" in nm:
-                # primary name with value. Keys must always be lowercased --
-                # the name index is built lowercased, so the previous
-                # original-case fallback silently never matched. And the old
-                # loop overwrote the matched language priority with 3 on
-                # every later non-matching language.
+                # primary name with value; keys lowercased (clean_names),
+                # as the name index is built
                 val = self.clean_names(nm["content"])
                 langids = [lng["id"] for lng in langs]
                 num = None

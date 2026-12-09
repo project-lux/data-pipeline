@@ -129,7 +129,6 @@ class ViafMapper(Mapper):
             top = dom.xpath("/viaf:VIAFCluster", namespaces=nss)[0]
         except:
             # Likely a redirection record
-            # print(f"No cluster: {xml}")
             return None
         return top
 

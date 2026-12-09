@@ -3,14 +3,12 @@ from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
 from lux_pipeline.process.utils import safe_xml
 
-### Documentation
-    ##some properties not handled:
-        # foaf: names - ignore because getting from preflabel
-        # sameAs - ignore because just redirects back
-        # relatedMatch - ignore as not exact enough (apples -> apple trees)
-        # related - not close enough
-        # seeAlso - catalog for the same thing in BNF
-        # don't process BNF foaf:page, which are BNF URIs
+# BnfXmlMapper (the configured mapper): names from skos:prefLabel and
+# skos:altLabel (foaf:name, or rdfs:label for a place, only when there is no
+# prefLabel); equivalents from skos:exactMatch and skos:closeMatch.
+# Not used: owl:sameAs (redirects back to BnF), skos:relatedMatch (not
+# exact enough: apples -> apple trees), skos:related, rdfs:seeAlso (BnF's
+# catalogue), foaf:page (BnF URIs).
 
 
 class BnfXmlMapper(Mapper):
@@ -45,7 +43,6 @@ class BnfXmlMapper(Mapper):
             top = dom.xpath('/rdf:RDF', namespaces=nss)[0]
         except:
             # Likely a redirection record
-            # print(f"No cluster: {xml}")
             return None
         return top
 
@@ -300,6 +297,10 @@ class BnfXmlMapper(Mapper):
         return {'identifier': record['identifier'], 'data': data, 'source': 'bnf'}
 
 class BnfMapper(Mapper):
+    """The JSON-LD records' mapper. Not configured: bnf.json names
+    BnfXmlMapper. Its guess_type reads an undefined ``new`` and would
+    fail; transform does not call it."""
+
     def reconstitute(self, js, nodes):
         # recursively build tree from @graph node list
         # only replace into tree once to ensure non-infinite-recursion
@@ -332,8 +333,6 @@ class BnfMapper(Mapper):
         else: 
             topcls = None
         return None
-        
-        ##guess not currently being called in this code
 
     def transform(self, record, rectype="", reference=False):
 

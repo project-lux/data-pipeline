@@ -104,8 +104,6 @@ class IdMap(FsMap):
 
     def __init__(self, config):
         FsMap.__init__(self, config)
-        # (was `cfgs.data_dir`: an undefined global, so this class raised
-        # NameError on construction)
         with open(os.path.join(self.configs.data_dir, 'idmap_update_token.txt')) as fh:
             token = fh.read()
         token = token.strip()

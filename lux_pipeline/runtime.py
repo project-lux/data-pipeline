@@ -176,8 +176,8 @@ def get_configs(instantiate=True, basepath=None):
     """The process's `Config`, built on first call and cached after.
 
     ``instantiate=True`` also calls ``get_idmap()``, ``cache_globals()`` and
-    ``instantiate_all()``, exactly as the ``run-*.py`` scripts do. Pass
-    ``instantiate=False`` for a script that only needs some of those and
+    ``instantiate_all()`` (what every worker needs). Pass
+    ``instantiate=False`` for a caller that only needs some of those and
     wants to do them itself. Both arguments matter only on the call that
     builds the configuration.
 
@@ -213,8 +213,11 @@ def configure_logging(level="INFO", stream=None):
 
     `stream` defaults to whatever ``sys.stdout`` is *when called*, so a
     redirected stdout (a test capturing output, a shell wrapper) is honoured.
-    This is the only place that touches handlers for the non-UI case; the
-    console UI installs its own handler instead when it is on.
+    Other handlers are attached elsewhere: driver.log
+    (``cli._handler.ensure_driver_log``), each worker's file
+    (``_task_manager.make_file_handler``) and the timing file
+    (``log.send_timing_to``). The console UI installs its own handler instead
+    when it is on.
     """
     if stream is None:
         stream = sys.stdout
