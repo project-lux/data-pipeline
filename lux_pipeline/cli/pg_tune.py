@@ -42,12 +42,14 @@ def pipeline_settings(cfgs):
     The cache settings are the cache defaults (``default_cache.json``, which
     Config fills from a ``caches`` record when there is only that): reading
     ``caches`` alone measured the idmap in $USER's database under
-    pipeline-configs."""
-    idmap = (getattr(cfgs, "map_stores", None) or {}).get("idmap") or {}
+    pipeline-configs. The idmap is the map ``idmap_name`` names
+    (``LUX_IDMAP_NAME``: ``idmap_sam`` on the build server), else ``idmap``."""
+    name = getattr(cfgs, "idmap_name", None) or "idmap"
+    idmap = (getattr(cfgs, "map_stores", None) or {}).get(name) or {}
     defaults = (getattr(cfgs, "defaults", None) or {}).get("cache")
     return ((defaults or getattr(cfgs, "caches", None) or {}),
             getattr(cfgs, "max_workers", None) or DEFAULT_WORKERS,
-            idmap.get("tableName") or idmap.get("name") or "idmap")
+            idmap.get("tableName") or idmap.get("name") or name)
 
 
 class CommandHandler(BaseHandler):

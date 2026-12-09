@@ -264,6 +264,23 @@ def test_command_sizes_from_the_configuration(monkeypatch, capsys, no_server):
     assert "REINDEX (VERBOSE) TABLE CONCURRENTLY idmap2;" in out
 
 
+def test_command_sizes_the_configured_idmap(monkeypatch, capsys, no_server):
+    """The idmap is `idmap_name`'s map, not the one called ``idmap``."""
+    stores = {"idmap": {"name": "idmap"},
+              "idmap_sam": {"name": "idmap_sam", "tableName": "idmap_sam_t"},
+              "idmap_bare": {"name": "idmap_bare"}}
+    cfgs = Namespace(caches={}, max_workers=15, map_stores=stores, idmap_name="idmap_sam")
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_sam_t"
+    cfgs.idmap_name = "idmap_bare"
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_bare"
+    cfgs.idmap_name = "idmap_unconfigured"
+    assert run_cmd(monkeypatch, cfgs) == 0
+    assert no_server["idmap_table"] == "idmap_unconfigured"
+    capsys.readouterr()
+
+
 def test_command_options_override(monkeypatch, capsys, no_server):
     cfgs = Namespace(caches={}, max_workers=15, map_stores={})
     assert run_cmd(monkeypatch, cfgs, "--workers", "40", "--no-db", "--idmap-table", "t") == 0
