@@ -51,7 +51,8 @@ def iter_rows(state, source="", cache="", map="", index=""):
     for m in maps or []:
         rows, _ = counts.count_maps(cfgs, [m])
         for name, n in rows:
-            yield {"section": "maps", "cells": [name, f"~{n:,}"], "count": n}
+            label = counts.map_label(name, counts.map_master(cfgs, name))
+            yield {"section": "maps", "cells": [label, f"~{n:,}"], "count": n}
     for idx in indexes or []:
         errors = {}
         rows, _ = counts.count_indexes([idx], counts.open_index_file, errors)

@@ -14,6 +14,10 @@
        ("uri", ref.uri), ("type", ref.rectype)]) }}
 {% endif %}
 {% if j.notes %}<ul class="problems">{% for n in j.notes %}<li class="warning">{{ n }}</li>{% endfor %}</ul>{% endif %}
+{% if j.subsidiary %}{% set sub = j.subsidiary %}
+<p>Subsidiary identity map, against {{ sub.master }}: {{ sub.text }}{% if sub.key %} <span class="muted">({{ sub.key }})</span>{% endif %}</p>
+{% if sub.changes %}<ul class="members">{% for c in sub.changes %}<li class="detail">{{ c.text }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}
 {% for name, rows in j.fixes|dictsort %}
 <p>Record fixes for {{ name }} ({{ rows|length }}):</p>
 <ul class="members">{% for r in rows %}<li class="detail">{{ r.text }}</li>{% endfor %}</ul>

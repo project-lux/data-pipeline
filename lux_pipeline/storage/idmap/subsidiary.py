@@ -971,11 +971,12 @@ class IdMap(postgres.IdMap):
 
     # -------------------------------------------------------------- tracking
 
-    def iter_changes(self, since=None, ops=None):
+    def iter_changes(self, since=None, ops=None, uri=None):
         """The audit trail, oldest first, as dicts with external URIs.
 
         `since` is a timestamp (anything psycopg2 will adapt to TIMESTAMP),
-        `ops` an iterable of operation names to restrict to.
+        `ops` an iterable of operation names to restrict to, `uri` one key
+        (typed, as the map has it) whose entries alone are wanted.
         """
         where, params = [], []
         if since is not None:
@@ -984,6 +985,9 @@ class IdMap(postgres.IdMap):
         if ops:
             where.append("op = ANY(%s)")
             params.append(list(ops))
+        if uri is not None:
+            where.append("uri = %s")
+            params.append(self._manage_key_in(uri))
         sql = (f"SELECT id, ts, op, uri, old_yuid, new_yuid "
                f"FROM {self.change_table}"
                + (" WHERE " + " AND ".join(where) if where else "")
@@ -1001,8 +1005,56 @@ class IdMap(postgres.IdMap):
                     "new_yuid": self._manage_value_out(new) if new else None,
                 }
 
-    def changes(self, since=None, ops=None):
-        return list(self.iter_changes(since=since, ops=ops))
+    def changes(self, since=None, ops=None, uri=None):
+        return list(self.iter_changes(since=since, ops=ops, uri=uri))
+
+    def standing(self, key):
+        """What this map and its master say about one key, read from the
+        tables and never from the master, so looking copies nothing in::
+
+            {"master": its name,
+             "asked": whether the master was ever asked about the key,
+             "master_yuid": what the master said then (None: nothing),
+             "local_yuid": what this map says now (None: nothing),
+             "minted_here": whether local_yuid was minted by this map rather
+                            than copied from the master (None without one),
+             "state": "same" | "swapped" | "added" | "removed" | "unseen"
+                      | "unknown",
+             "changes": this key's audit trail, oldest first}
+
+        `state` is `iter_divergence`'s kind for the key, or ``same`` when the
+        two agree, or ``unknown`` when neither the master was asked nor this
+        map has it. `key` is typed (``<uri>##qua<Type>``), as the map keys
+        are."""
+        ikey = self._manage_key_in(key)
+        with self._cursor() as cur:
+            cur.execute(f"SELECT yuid FROM {self.origin_table} "
+                        f"WHERE key = %s AND kind = 'u'", (ikey,))
+            origin = cur.fetchone()
+            cur.execute(f"SELECT yuid FROM {self.table} WHERE uri = %s", (ikey,))
+            row = cur.fetchone()
+            local = row[0] if row else None
+            minted_here = None
+            if local is not None:
+                cur.execute(f"SELECT 1 FROM {self.origin_table} "
+                            f"WHERE key = %s AND kind = 'y'", (local,))
+                minted_here = cur.fetchone() is None
+        master = origin[0] if origin else None
+        if origin is None:
+            state = "unseen" if local is not None else "unknown"
+        elif master == local:
+            state = "same"
+        elif master is None:
+            state = "added"
+        elif local is None:
+            state = "removed"
+        else:
+            state = "swapped"
+        return {"master": self.master_name, "asked": origin is not None,
+                "master_yuid": self._manage_value_out(master) if master else None,
+                "local_yuid": self._manage_value_out(local) if local else None,
+                "minted_here": minted_here, "state": state,
+                "changes": self.changes(uri=key)}
 
     # The diff, derived rather than recorded: the live rows outer-joined to
     # what the master said about the same keys. Correct whatever happened to

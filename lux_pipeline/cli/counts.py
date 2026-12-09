@@ -158,6 +158,18 @@ def count_maps(cfgs, maps):
     return rows, total
 
 
+def map_master(cfgs, name):
+    """The master's name when map `name` is a subsidiary of another
+    (`storage.idmap.subsidiary`), else None. Asks nothing of the database:
+    what has diverged is ``lux idmap-report``'s, a scan of the whole map."""
+    store = targets.map_store(cfgs, name)
+    return getattr(store, "master_name", None) if hasattr(store, "standing") else None
+
+
+def map_label(name, master):
+    return f"{name} (subsidiary of {master})" if master else name
+
+
 def open_index_file(path):
     """An index file, read-only, as the reconcilers open it."""
     from lux_pipeline.storage.idmap.lmdb import TabLmdb
@@ -201,11 +213,13 @@ def counts_data(cfgs, sources=None, caches=DEFAULT_CACHES, maps=None, indexes=No
     empty with a total of 0::
 
         {"caches":  {"rows": [{"group", "source", "cache", "count", "exact"}], "total"} | None,
-         "maps":    {"rows": [{"map", "count", "exact": False}], "total"} | None,
+         "maps":    {"rows": [{"map", "count", "exact": False, "master"}], "total"} | None,
          "indexes": {"rows": [{"group", "source", "index", "count" | None, "exact": True,
                                "error" | None}], "total"} | None}
 
-    A map's count is an estimate (Postgres answers from its catalog); an
+    A map's count is an estimate (Postgres answers from its catalog), and
+    ``master`` names the map a subsidiary map takes its identities from
+    (None for any other map); an
     index's is exact, or None with the reason when the file could not be
     opened. `open_index` replaces how an index file is opened."""
     out = {"caches": None, "maps": None, "indexes": None}
@@ -215,7 +229,8 @@ def counts_data(cfgs, sources=None, caches=DEFAULT_CACHES, maps=None, indexes=No
                                   for g, s, c, n, e in rows], "total": total}
     if maps is not None:
         rows, total = count_maps(cfgs, maps)
-        out["maps"] = {"rows": [{"map": m, "count": n, "exact": False} for m, n in rows],
+        out["maps"] = {"rows": [{"map": m, "count": n, "exact": False,
+                                 "master": map_master(cfgs, m)} for m, n in rows],
                        "total": total}
     if indexes is not None:
         errors = {}
@@ -235,8 +250,10 @@ def sections(data):
             return None
         return [tuple(r[k] for k in keys) for r in part["rows"]], part["total"]
 
+    maps = data.get("maps")
     return (sec("caches", ("group", "source", "cache", "count", "exact")),
-            sec("maps", ("map", "count")),
+            None if maps is None else ([(map_label(r["map"], r.get("master")), r["count"])
+                                        for r in maps["rows"]], maps["total"]),
             sec("indexes", ("group", "source", "index", "count")))
 
 

@@ -75,6 +75,7 @@ def summary_lines(j):
             continue
         when = _time(entry["row"], "record_time")
         lines.append(f"  {stage:<12} {entry['key']}" + (f"  record_time {when}" if when else ""))
+    lines += subsidiary_lines(j.get("subsidiary"))
     fixes = j.get("fixes")
     if fixes is not None:
         if not fixes:
@@ -103,6 +104,34 @@ def summary_lines(j):
             lines.append(f"  {'':<12}   {r['rule']} ({r['table']}): "
                          + ", ".join(f"{k} -> {_short(v)}" for k, v in r["rows"].items()))
     lines += [f"  note: {n}" for n in j["notes"]]
+    return lines
+
+
+def subsidiary_text(st):
+    """One line for a subsidiary idmap's standing of a key: how it compares
+    with the master, and both YUIDs."""
+    master = st["master_yuid"] or "nothing"
+    if not st["asked"]:
+        master = "never asked"
+    here = st["local_yuid"] or "nothing"
+    return (f"{st['state']}: {st['master']} said {master}, this map says {here}"
+            + (" (minted here)" if st.get("minted_here") else ""))
+
+
+def change_text(c):
+    when = _time(c, "ts") or "?"
+    return f"{when} {c['op']}: {c['old_yuid'] or '-'} -> {c['new_yuid'] or '-'}"
+
+
+def subsidiary_lines(st):
+    """`lux show`'s lines for the journey's ``subsidiary``: nothing when the
+    idmap is not a subsidiary."""
+    if st is None:
+        return []
+    lines = [f"  {'subsidiary':<12} {subsidiary_text(st)}"]
+    if st["key"]:
+        lines.append(f"  {'':<12}   key {st['key']}")
+    lines += [f"  {'':<12}   {change_text(c)}" for c in st["changes"]]
     return lines
 
 
