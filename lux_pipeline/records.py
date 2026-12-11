@@ -459,11 +459,11 @@ def judgments_for(cfgs, ref, out, stages, notes):
     there is no store. Looked up on the record as the mapper has it before
     the judgments (`stages`), else on the stored record and the record's
     own URI."""
-    from lux_pipeline.process.utils import judgments
-    if judgments.STORE not in (getattr(cfgs, "artifacts", None) or {}):
+    from lux_pipeline.artifacts.stores import entity_judgments
+    if entity_judgments.STORE not in (getattr(cfgs, "artifacts", None) or {}):
         return None
     try:
-        store = judgments.judgment_store(cfgs)
+        store = entity_judgments.judgment_store(cfgs)
     except Exception as e:
         notes.append(f"judgments: {type(e).__name__}: {e}")
         return None
@@ -480,7 +480,7 @@ def judgments_for(cfgs, ref, out, stages, notes):
     own.discard(None)
     ids, equivs = set(own), set()
     for d in records:
-        ids |= judgments.record_ids(d)
+        ids |= entity_judgments.record_ids(d)
         for eq in d.get("equivalent") or []:
             if isinstance(eq, dict) and isinstance(eq.get("id"), str):
                 equivs.add(eq["id"])
@@ -504,12 +504,12 @@ def rules_for(cfgs, ref, out, stages, notes):
     ``rule_tables`` store. Looked up on the record as the mapper has it
     before the rules (`stages`), else on the stored record. What a rule
     does with its rows is its own (`Rule.apply`)."""
-    from lux_pipeline.process.utils import rules
-    if rules.STORE not in (getattr(cfgs, "artifacts", None) or {}):
+    from lux_pipeline.artifacts.stores import rule_tables
+    if rule_tables.STORE not in (getattr(cfgs, "artifacts", None) or {}):
         return None
     try:
-        store = rules.tables_store(cfgs)
-        rule_set = rules.RuleSet(cfgs, ref.source)
+        store = rule_tables.tables_store(cfgs)
+        rule_set = rule_tables.RuleSet(cfgs, ref.source)
     except Exception as e:
         notes.append(f"rules: {type(e).__name__}: {e}")
         return None
@@ -538,7 +538,7 @@ def pairs_for(cfgs, ref, out, notes):
     equivalents (the mapped record's, else the recordcache's, else the
     merged record's), each with its origins; None when there is no
     store."""
-    from lux_pipeline.process.utils import pairs
+    from lux_pipeline.artifacts.stores import pairs
     if not pairs.has_store(cfgs):
         return None  # a look: reconcile says it once a build runs with none
     try:
@@ -580,7 +580,7 @@ def record_fixes_for(cfgs, ref, out, notes):
     out; None when there is no store. The rows are looked up by the
     record as stored, after its fixes: a fix that removed an equivalent
     no longer finds the rows filed under it."""
-    from lux_pipeline.process.utils import record_fixes
+    from lux_pipeline.artifacts.stores import record_fixes
     if record_fixes.STORE not in (getattr(cfgs, "artifacts", None) or {}):
         return None  # a look: the mapper says it once a build maps with none
     try:

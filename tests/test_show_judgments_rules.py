@@ -9,7 +9,7 @@ import pytest
 from lux_pipeline import records
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.cli.show import summary_lines
-from lux_pipeline.process.utils import judgments, rules as rule_utils
+from lux_pipeline.artifacts.stores import entity_judgments, rule_tables
 from webui_fixtures import make_configs, make_installation, seed_records
 
 ULAN = "http://vocab.getty.edu/ulan/"
@@ -25,20 +25,20 @@ ARTIST, RENAMED, GONE = ULAN + "500000001", ULAN + "500000002", AAT + "300000009
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(judgments, "_stores", {})
-    monkeypatch.setattr(rule_utils, "_stores", {})
+    monkeypatch.setattr(entity_judgments, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 RECORDS = [
     {"name": "jm", "type": "artifact", "generatorClass": "artifact_fixtures.Judged",
      "files": ["jm.json"], "judgments": [[ARTIST, {"id": RENAMED}], [GONE, {"id": None}]]},
     {"name": "entity_judgments", "type": "artifact",
-     "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+     "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
      "files": ["entity_judgments.lmdb"], "artifacts": ["jm"]},
     {"name": "tm", "type": "artifact", "generatorClass": "artifact_fixtures.Tabled",
      "files": ["tm.json"], "rows": [[PLACES, "France", FRANCE]]},
     {"name": "rule_tables", "type": "artifact",
-     "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+     "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
      "files": ["rule_tables.lmdb"], "artifacts": ["tm"]},
     {"name": PLACES, "type": "rule", "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
      "table": PLACES, "sources": ["ycba"], "classes": ["HumanMadeObject"]},
@@ -113,9 +113,9 @@ def test_a_dropped_record_says_why(tmp_path):
     own = ref.uri
     entry = {"uri": own, "applies": "record",
              "judgment": {"id": None, "origin": [{"artifact": "sheet", "row": 4}]}}
-    assert judgments.describe(entry) == "record dropped: judged to be nothing (sheet row 4)"
+    assert entity_judgments.describe(entry) == "record dropped: judged to be nothing (sheet row 4)"
     entry["judgment"] = {"id": RENAMED, "type": "Person", "origin": []}
-    assert judgments.describe(entry) == (f"record dropped: replaced by {RENAMED}; class Person "
+    assert entity_judgments.describe(entry) == (f"record dropped: replaced by {RENAMED}; class Person "
                                          f"(origin not recorded)")
 
 

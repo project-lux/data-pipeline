@@ -200,7 +200,7 @@ class SheetImport:
         not a Linked Art class, neither given, a URI the configuration
         cannot make canonical. Each left out is logged; the rest are
         kept: one bad row never stops the others."""
-        from lux_pipeline.artifacts.stores import class_problem
+        from lux_pipeline.artifacts.stores.base import class_problem
         canonicalize = self.configs.canonicalize
         out, bad = [], []
         for n, row in enumerate(rows, FIRST_ROW):

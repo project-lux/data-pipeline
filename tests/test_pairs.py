@@ -1,5 +1,5 @@
 """Pairs (docs/artifacts.md, "Pairs", item 9): the same-as and
-different-from pairs as a compiled store (`artifacts/stores.Pairs`), its
+different-from pairs as a compiled store (`artifacts/stores/pairs.Pairs`), its
 members (`artifacts/pairs.PairFile` for a file made outside the pipeline,
 the sheet's two tabs: tests/test_artifact_sheets.py), what reads it (the
 merged source's `GlobalReconciler`, every mapper's `trash_different_from`
@@ -19,14 +19,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_store, records
 from lux_pipeline.artifacts import cache as artifact_cache
-from lux_pipeline.artifacts import stores
+from lux_pipeline.artifacts.stores import base as store_base
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.pairs import PairFile, csv_pairs
-from lux_pipeline.artifacts.stores import PairsStore, pair_key
+from lux_pipeline.artifacts.stores.pairs import PairsStore, pair_key
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process import identity_resolver as ir
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.process.utils import pairs
+from lux_pipeline.artifacts.stores import pairs
 from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
 from webui_fixtures import INTERNAL_URI, make_configs, make_installation, seed_records
 
@@ -49,7 +49,7 @@ def pair_file(name, relation, *files, **extra):
 
 def store_record(members):
     return {"name": "pairs", "type": "artifact",
-            "generatorClass": "lux_pipeline.artifacts.stores.Pairs",
+            "generatorClass": "lux_pipeline.artifacts.stores.pairs.Pairs",
             "files": ["pairs.lmdb"], "artifacts": members}
 
 
@@ -219,7 +219,7 @@ def test_many_bad_pairs_keep_the_first_hundred_and_the_count(tmp_path, caplog):
     assert entry["left_out_count"] == 150
     assert cfgs.artifacts_cache.stale("pairs")[1].startswith("150 left out")
     # the first few logged one by one, not all of them
-    assert caplog.text.count("left out: ") == stores.LOGGED_BAD
+    assert caplog.text.count("left out: ") == pairs.LOGGED_BAD
 
 
 def test_with_no_good_pair_nothing_is_made(tmp_path):
@@ -239,7 +239,7 @@ def test_a_pair_both_same_and_different_is_a_warning_and_different_wins(tmp_path
 
 
 def test_a_member_giving_the_wrong_shape_is_an_error():
-    gen = stores.Pairs({"name": "pairs", "files": ["pairs.lmdb"], "artifacts": ["m"]},
+    gen = pairs.Pairs({"name": "pairs", "files": ["pairs.lmdb"], "artifacts": ["m"]},
                        SimpleNamespace(canonicalize=lambda u: u), members={})
     for item, match in (((AAT + "1", AAT + "2"), "not \\(which, a, b"),
                         (("same", AAT + "1", AAT + "2"), "not equivs or diffs"),
@@ -250,7 +250,7 @@ def test_a_member_giving_the_wrong_shape_is_an_error():
 
 def test_write_store_with_several_databases(tmp_path):
     path = str(tmp_path / "s.lmdb")
-    out = stores.write_store(path, b"equivs", {"a": [1]}, {"k": 1},
+    out = store_base.write_store(path, b"equivs", {"a": [1]}, {"k": 1},
                              more={b"diffs": {"b": [2], "x" * 600: [3]}})
     assert out["entries"] == 1
     assert out["databases"]["diffs"] == {"entries": 1, "too long": 1}
@@ -330,7 +330,7 @@ def test_the_store_path_is_resolved_once_a_minute(tmp_path, monkeypatch):
     for _ in range(3):
         assert pairs.pairs_store(cfgs) is not None
     assert len(calls) == 1
-    monkeypatch.setattr(stores, "PATH_SECONDS", 0)
+    monkeypatch.setattr(store_base, "PATH_SECONDS", 0)
     pairs.pairs_store(cfgs)
     assert len(calls) == 2
 

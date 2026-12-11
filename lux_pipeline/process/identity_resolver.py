@@ -319,7 +319,7 @@ class IdentityResolver(object):
 
         # the pairs store's different-from pairs (docs/artifacts.md, Pairs);
         # with no pairs record, the merged source's old differents index
-        from lux_pipeline.process.utils.pairs import has_store, pairs_store
+        from lux_pipeline.artifacts.stores.pairs import has_store, pairs_store
         if has_store(self.configs):
             store = pairs_store(self.configs)
             if store is None:

@@ -22,7 +22,7 @@ that is no URI is a header), each given the record's ``judgment``::
      "note": "ULAN's unidentified people: no one in particular"}
 
 ``{"id": null}`` unlinks every reference to the URIs and drops their own
-records as they are mapped (`process/utils/judgments.py`).
+records as they are mapped (`artifacts/stores/entity_judgments.py`).
 ``unidentified_people_ulan`` is now asked of Getty instead
 (`artifacts.getty.SparqlUriJudgments`), which writes the same kind of file
 and shares `uri_judgments`.
@@ -229,7 +229,7 @@ class UriJudgments(CopiedFile):
 def judgment_record_problems(record):
     """What is wrong with a record's ``judgment`` (given to each of its
     URIs): ``[]`` or problems."""
-    from .stores import judgment_problem
+    from .stores.entity_judgments import judgment_problem
     judgment = record.get("judgment")
     if judgment is None:
         return []

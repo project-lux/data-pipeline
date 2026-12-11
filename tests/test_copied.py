@@ -19,7 +19,7 @@ from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.copied import CopiedFile, UriJudgments, uri_lines
 from lux_pipeline.artifacts.pairs import PairFile
-from lux_pipeline.artifacts.stores import JudgmentStore
+from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
 from webui_fixtures import make_configs, make_installation
 
 ULAN = "http://vocab.getty.edu/ulan/"
@@ -41,7 +41,7 @@ def listed(**extra):
 
 def store(members):
     return {"name": "entity_judgments", "type": "artifact",
-            "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+            "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
             "files": ["entity_judgments.lmdb"], "artifacts": members}
 
 

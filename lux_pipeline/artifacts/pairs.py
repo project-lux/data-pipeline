@@ -43,7 +43,7 @@ import tarfile
 from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
-from .stores import RELATIONS
+from .stores.pairs import RELATIONS
 
 logger = logging.getLogger("lux_pipeline")
 

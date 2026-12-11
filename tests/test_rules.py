@@ -18,10 +18,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.artifacts.stores import TableStore
+from lux_pipeline.artifacts.stores.rule_tables import TableStore
 from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.process import sheets
-from lux_pipeline.process.utils import rules as rule_utils
+from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.base import Rule, rule_class, table_rules
 from lux_pipeline.artifacts.rules.places import (ParentheticalPlace, candidates, parent_of, parenthetical,
                                        primary_name)
@@ -38,7 +38,7 @@ PLACES = "parenthetical_places"
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(rule_utils, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def rule_record(name=PLACES, **extra):
@@ -53,7 +53,7 @@ def member(name, rows):
 
 def store_record(members):
     return {"name": "rule_tables", "type": "artifact",
-            "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+            "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
             "files": ["rule_tables.lmdb"], "artifacts": members}
 
 
@@ -217,11 +217,11 @@ def test_only_the_rules_sources_and_classes(tmp_path):
     made(tmp_path, [[PLACES, "France", FRANCE]],
          rule_record("for_aat", sources=["aat"], classes=["Type"]))
     cfgs = make_configs(tmp_path, instantiate=True, sources=SOURCES)
-    rs = rule_utils.RuleSet(cfgs, "lcnaf")
+    rs = rule_tables.RuleSet(cfgs, "lcnaf")
     assert [r.name for r in rs.rules] == [PLACES]
     assert rs.for_class("Place") and not rs.for_class("Type")
-    assert not rule_utils.RuleSet(cfgs, "ycba")
-    assert [r.name for r in rule_utils.RuleSet(cfgs, "aat").for_class("Type")] == ["for_aat"]
+    assert not rule_tables.RuleSet(cfgs, "ycba")
+    assert [r.name for r in rule_tables.RuleSet(cfgs, "aat").for_class("Type")] == ["for_aat"]
 
 
 def test_rules_come_after_the_judgments_and_before_the_fixes(tmp_path, monkeypatch):

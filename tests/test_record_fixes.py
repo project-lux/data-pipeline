@@ -1,7 +1,7 @@
 """Record fixes (docs/artifacts.md, "Record edits: `record_fixes`", item 7):
-the store compiled from its members (`artifacts/stores.RecordFixes`), the
+the store compiled from its members (`artifacts/stores/record_fixes.RecordFixes`), the
 sheet's Fixes tab as its first member (`SheetArtifact.fix_rows`), the rows
-a record gets and their application (`process/utils/record_fixes.py`,
+a record gets and their application (`artifacts/stores/record_fixes.py`,
 `Mapper.apply_record_fixes` as the last step of `post_mapping`, the merged
 mapper's by YUID with ``UNLINK`` resolved through the idmap), and the rows
 `lux show` lists. Replaces `Mapper.process_xpath_fixes`, which read
@@ -21,12 +21,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import records
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.artifacts.stores import FixesStore, fix_row_problem, typed_argument
+from lux_pipeline.artifacts.stores.record_fixes import FixesStore, fix_row_problem, typed_argument
 from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.process.utils import record_fixes
-from lux_pipeline.process.utils.record_fixes import apply, lookup_keys, rows_for
+from lux_pipeline.artifacts.stores import record_fixes
+from lux_pipeline.artifacts.stores.record_fixes import apply, lookup_keys, rows_for
 from lux_pipeline.sources.lux.final.mapper import Cleaner
 from webui_fixtures import make_configs, make_installation, seed_records
 
@@ -56,7 +56,7 @@ def member(name, rows):
 
 def store_record(members):
     return {"name": "record_fixes", "type": "artifact",
-            "generatorClass": "lux_pipeline.artifacts.stores.RecordFixes",
+            "generatorClass": "lux_pipeline.artifacts.stores.record_fixes.RecordFixes",
             "files": ["record_fixes.lmdb"], "artifacts": members}
 
 

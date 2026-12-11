@@ -1,5 +1,5 @@
 """Entity judgments applied as a record is mapped (docs/artifacts.md,
-"Entity judgments", item 8b): `process/utils/judgments.py` and
+"Entity judgments", item 8b): `process/utils/entity_judgments.py` and
 `Mapper.apply_judgments` in `post_mapping`. A replaced id is renamed in
 references and equivalents and its own record dropped; a null removes the
 links; a class retypes the record (RETYPE) and the references. Replaces the
@@ -17,8 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts import cache as artifact_cache
-from lux_pipeline.process.utils import judgments
-from lux_pipeline.process.utils.judgments import apply, record_ids, retype
+from lux_pipeline.artifacts.stores import entity_judgments
+from lux_pipeline.artifacts.stores.entity_judgments import apply, record_ids, retype
 from webui_fixtures import make_configs, make_installation
 
 AAT = "http://vocab.getty.edu/aat/"
@@ -30,7 +30,7 @@ SOURCES = ("ycba", "aat", "ulan")
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(judgments, "_stores", {})
+    monkeypatch.setattr(entity_judgments, "_stores", {})
 
 
 def ref(uri, typ="Type", label="x"):
@@ -144,7 +144,7 @@ def judged(name, rows):
 
 
 STORE = {"name": "entity_judgments", "type": "artifact",
-         "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+         "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
          "files": ["entity_judgments.lmdb"], "artifacts": ["m"]}
 
 

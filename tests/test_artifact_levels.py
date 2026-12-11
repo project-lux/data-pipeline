@@ -301,7 +301,7 @@ def test_a_source_not_loaded_stops_the_build_before_its_first_step(tmp_path, mon
 
 def test_a_store_whose_member_cannot_be_made_stops_it_too(tmp_path):
     install(tmp_path, record(sources=["aat"]),
-            record("pairs", ["pairs.lmdb"], generatorClass="lux_pipeline.artifacts.stores.Pairs",
+            record("pairs", ["pairs.lmdb"], generatorClass="lux_pipeline.artifacts.stores.pairs.Pairs",
                    artifacts=["lines"]),
             record("other"))
     cfgs = make_configs(tmp_path)

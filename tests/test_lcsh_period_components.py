@@ -21,7 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts import cache as artifact_cache
-from lux_pipeline.process.utils import rules as rule_utils
+from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.periods import PeriodComponents, drop_unresolved, placeholders
 from webui_fixtures import make_configs, make_installation
 
@@ -39,14 +39,14 @@ FILE = {"name": TABLE, "type": "artifact",
         "generatorClass": "lux_pipeline.artifacts.copied.TableFile",
         "files": ["periods_by_name.json"], "tables": {"periods_by_name.json": TABLE}}
 STORE = {"name": "rule_tables", "type": "artifact",
-         "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+         "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
          "files": ["rule_tables.lmdb"], "artifacts": [TABLE]}
 
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(rule_utils, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def heading(*labels, subject=None, blanks=()):

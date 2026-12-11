@@ -8,14 +8,14 @@ logger = logging.getLogger("lux_pipeline")
 class GlobalReconciler(LmdbReconciler):
     """Same-as (``uri``) and different-from (``diffs``) partners of a
     record's id and equivalents, from the ``pairs`` store
-    (`process.utils.pairs`); with no ``pairs`` record, from the merged
+    (`artifacts.stores.pairs`); with no ``pairs`` record, from the merged
     source's old ``reconcile_id`` / ``differents`` indexes as they are."""
 
     def __init__(self, config):
         super().__init__(config)
         # the index opens on first use (LazyIndexes); only the configuration
         # is checked here so a fresh instance can be built before the index is
-        from lux_pipeline.process.utils.pairs import has_store
+        from lux_pipeline.artifacts.stores.pairs import has_store
         self._has_store = has_store(self.configs)
         if not self._has_store and not index_path(config, "reconcile_id"):
             logger.warning(f"No pairs artifact and no global equivalents index: no same-as pairs")
@@ -66,7 +66,7 @@ class GlobalReconciler(LmdbReconciler):
         # Only have a map of uris, no types
         vals = set([])
         if ids and getattr(self, "_has_store", False):
-            from lux_pipeline.process.utils.pairs import pairs_store
+            from lux_pipeline.artifacts.stores.pairs import pairs_store
             store = pairs_store(self.configs)
             if store is not None:
                 which = "equivs" if reconcileType == "uri" else "diffs"

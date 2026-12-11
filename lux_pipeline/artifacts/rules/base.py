@@ -22,11 +22,11 @@ its `required_keys` and `optional_keys` (``{key: default}``, read with
 generator's. ``table`` names
 the table the rule reads: the rows the ``rule_tables`` store's members
 give under that name (`ArtifactGenerator.table_rows`), compiled into one
-LMDB keyed ``<table>:<key>`` (`lux_pipeline.artifacts.stores.RuleTables`).
+LMDB keyed ``<table>:<key>`` (`lux_pipeline.artifacts.stores.rule_tables.RuleTables`).
 
 A rule is applied as a record is mapped, in `Mapper.post_mapping` after
 the entity judgments and before the record fixes
-(`lux_pipeline.process.utils.rules`): `keys` says which keys of its table
+(`lux_pipeline.artifacts.stores.rule_tables`): `keys` says which keys of its table
 the record could use, the store is read for them in one transaction, and
 `apply` changes the record from what was found. A rule's class owns its
 table's shape too: `table_row` checks a row and gives it as the store
