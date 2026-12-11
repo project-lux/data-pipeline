@@ -170,7 +170,8 @@ def _read(opener, limit, comp=None):
 
 def sniff_container(path):
     """``(container, compression)`` for a path: ``("tar", "gz")``,
-    ``("zip", None)``, ``("lmdb", None)``, ``("dir", None)``, ``(None, "gz")``
+    ``("zip", None)``, ``("lmdb", None)``, ``("dir", None)``, ``("dirs", None)``
+    (a directory of directories only), ``(None, "gz")``
     for a compressed file that is not an archive, ``(None, None)`` otherwise."""
     if os.path.isdir(path):
         if os.path.exists(os.path.join(path, "data.mdb")):

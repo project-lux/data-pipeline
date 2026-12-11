@@ -1,3 +1,8 @@
+"""QleverMapper: a merged record as N-Triples for QLever search.
+
+The triples are artificial: one only where there is a search for it.
+"""
+
 import logging
 import math
 import re
@@ -13,11 +18,6 @@ from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.phases.portal import portal_tags
 
 logger = logging.getLogger("lux_pipeline")
-
-"""
-Create a mapper that produces completely artificial triples.
-If there isn't a search, then there isn't a triple.
-"""
 
 ### TO DO
 # Consider: make different text fields for case sensitive/insensitive, diacritics/not diacritics
@@ -175,7 +175,8 @@ def format_decimal(value):
 
 class QleverMapper(Mapper):
     def make_export_filename(self, name, my_slice):
-        """What run-source-build.py writes today (gzipped there)."""
+        """Not called by the export phase (phases/export.py names its own
+        files); kept for tests."""
         return f"sources_{my_slice}.nt"
 
     def __init__(self, config):
@@ -334,9 +335,7 @@ class QleverMapper(Mapper):
 
         # names
         lt["datatype"] = ""
-        # .get: this was the one unguarded access in the mapper, and
-        # manage-data.py --nt had no error handling around transform, so a
-        # single record without identified_by ended the whole slice's export
+        # .get: a record without identified_by is mapped, not failed
         for idb in data.get("identified_by", []):
             if "content" not in idb or not idb["content"]:
                 continue
@@ -798,7 +797,5 @@ class QleverMapper(Mapper):
         lt["value"] = rtxt
         lt["datatype"] = ""
         triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
-
-        # Experiment: Try keeping recordTexts in separate triples
 
         return triples

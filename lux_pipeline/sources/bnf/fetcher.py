@@ -34,7 +34,6 @@ class BnfXmlFetcher(Fetcher):
                 allow_redirects=self.allow_redirects, timeout=self.timeout)
         except:
             # Failed to open network, resolve DNS, or similar
-            # FIXME: log
             logger.error(f"Failed to get response from {url}")
             self.networkmap[url] = 0
             return None
@@ -89,7 +88,6 @@ class BnfFetcher(Fetcher):
                 allow_redirects=self.allow_redirects, timeout=self.timeout)
         except:
             # Failed to open network, resolve DNS, or similar
-            # FIXME: log
             logger.error(f"Failed to get response from {url}")
             self.networkmap[url] = 0
             return None
@@ -109,7 +107,6 @@ class BnfFetcher(Fetcher):
             data = self.post_process(data, identifier)
         else:
             # URL returned fail status
-            # FIXME: log
             logger.error(f"Got failure {resp.status_code} from {url}")
             self.networkmap[url] = resp.status_code
             return None

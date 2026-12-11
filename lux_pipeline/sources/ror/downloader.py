@@ -3,7 +3,7 @@ whose API URL redirects to the current version
 (https://ror.readme.io/docs/zenodo). The file's download URL, name and
 MD5 are read from that record.
 
-Configuration keys (see ``docs/sample_config/ror.json``)::
+Configuration keys (as in pipeline-configs' ``ror.json``)::
 
     "downloaderClass": "sources.ror.downloader.RorDownloader",
     "downloadMdUrl": "https://zenodo.org/api/records/6347574",
@@ -13,10 +13,11 @@ which today resolves to a URL such as
 ``https://zenodo.org/api/records/23500708/files/v2.15-2026-10-20-ror-data.zip/content``.
 The sibling ``key`` and ``checksum`` of the same ``files`` entry give the
 file name and the MD5 the base class verifies. The file is saved as
-``dumpFilePath`` when that names a ``.zip``, else under its own name in
-``dumps_dir``; a ``dumpFilePath`` naming the extracted JSON, as the live
-configuration does until the loader reads the zip (item 29), is left
-alone. Any ``input_files`` entries come from the base class as usual.
+``dumpFilePath`` when that names a ``.zip`` (the live configuration's
+``ror/ror-data.zip``, which the loader reads in place), else under its
+own name in ``dumps_dir``, leaving a ``dumpFilePath`` that names the
+extracted JSON alone. Any ``input_files`` entries come from the base class
+as usual.
 """
 
 import logging

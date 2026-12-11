@@ -1,6 +1,6 @@
 """ISNI records (see ``downloader.py`` for how they are stored: one node of
 the published JSON-LD, in its compact form) as Linked Art People and
-Groups.
+Groups. Not configured (see ``downloader.py``).
 
 * ``@type`` ``schema:Person`` -> Person, ``schema:Organization`` -> Group
 * the ISNI -> an identifier, shown in its grouped form

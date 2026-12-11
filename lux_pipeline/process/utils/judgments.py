@@ -3,8 +3,9 @@
 
 The ``entity_judgments`` artifact (`lux_pipeline.artifacts.stores`) holds,
 per canonical URI, ``{"id": replacement or None, "type": class,
-"replaces": class}``. `Mapper.post_mapping` calls `apply` right after
-`fix_links`, so every id it meets is canonical:
+"replaces": class}``. `Mapper.apply_judgments` (in `post_mapping`, after
+`fix_links` and `trash_different_from`, before the rules and the record
+fixes) calls `apply`, so every id it meets is canonical:
 
 * the record's own URI judged with an ``id`` (a replacement, or null): the
   record is dropped: references to it name the replacement, or nothing;

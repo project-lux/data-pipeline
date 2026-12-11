@@ -148,7 +148,6 @@ class LcLoader(Loader):
         logger.info(f"{self.name}: reading LC's external links from {elp}")
         with open_links(elp) as fh:
             for line in fh:
-                # FIXME:  This needs to test for narrower / broader external authority and omit
                 if line.startswith(prefix) and \
                     ("CloseExternalAuthority" in line or "ExactExternalAuthority" in line):
                     # Split into triples
@@ -182,14 +181,13 @@ class LcLoader(Loader):
     def post_process_json(self, js):
 
         ident = self.get_identifier_json(js)
-        # idt = js['@id']
 
         # don't process records with a URI ending in -781
         # these are geographic subdivisions, the real record is w/o 781        
         if ident.endswith('-781'):
             return None
 
-        # Add in madsrdf:hasCloseExternalAuthority to the record from extAuths        
+        # Add in madsrdf:hasCloseExternalAuthority to the record from extAuths
         if ident in self.extAuths:
             closeAuths = self.extAuths[ident]
             graph = js['@graph']

@@ -5,15 +5,13 @@ import ujson as json
 
 logger = logging.getLogger("lux_pipeline")
 
-### 2024-04 RS: Not sure this is necessary now that Getty has made linked art the default serialization
-### for the vocabs
-
 
 class GettyFetcher(Fetcher):
     def __init__(self, config):
         Fetcher.__init__(self, config)
-        # references to a replaced id name its replacement since they were
-        # mapped (entity judgments), so a replaced id is not asked for here
+        # references to replaced ids are renamed at mapping time by the
+        # getty_replacement_uris judgments; the isReplacedBy fallback in
+        # fetch() still follows a replacement for an id it is asked for
 
         # ULAN's unidentified people are entity judgments now (the
         # unidentified_people_ulan artifact, id null: references unlinked,
@@ -33,7 +31,6 @@ class GettyFetcher(Fetcher):
         if not result:
             # Try and fetch original from vocab.getty.edu
             newurl = f"http://vocab.getty.edu/{self.name}/{identifier}.jsonld"
-            # FIXME: This should be more robust
 
             if newurl in self.networkmap:
                 return None
@@ -42,7 +39,6 @@ class GettyFetcher(Fetcher):
                 logger.debug(f"Fetching {newurl}")
                 resp = self.session.get(newurl)
             except Exception as e:
-                # FIXME: Log network failure
                 self.networkmap[newurl] = 0
                 logger.error(e)
                 return None

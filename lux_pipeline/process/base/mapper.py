@@ -18,7 +18,6 @@ model.Group._all_properties["members_exemplified_by"] = mebInfo
 
 class Mapper(object):
     def __init__(self, config):
-        # Not sure if this is useful, but worth configuration once
         self.factory = model.factory
         self.factory.auto_assign_id = False
         self.factory.validate_properties = False
@@ -28,10 +27,6 @@ class Mapper(object):
         self.factory.json_serializer = "fast"
         self.factory.order_json = False
         self.factory.cache_hierarchy()
-
-        ### FIXME: How much of this is actually needed for *all* mappers?
-        ### shouldn't they be instantiated on some constants instance
-        ### and then referenced?
 
         self.process_langs = {}
         self.aat_material_ids = []
@@ -135,10 +130,8 @@ class Mapper(object):
 
     def make_export_filename(self, name, my_slice):
         """The file this worker's export of `name` goes to, relative to the
-        exports directory. The export manager (item 26) asks the output
-        mapper, so each output format names its own files; the mappers for
-        MarkLogic and QLever override this with the names the legacy
-        scripts write today."""
+        exports directory. Not called by the export phase, which names its
+        own files (process/phases/export.export_path); kept for tests."""
         return f"export_{name}_{my_slice}.jsonl"
 
     def process_period_record(self, record):
@@ -237,14 +230,14 @@ class Mapper(object):
         return str(value) if isinstance(value, etree._ElementUnicodeResult) else value
 
     def extract_index_data(self, record):
-        """From a datacache record, the entries the loader (item 12) writes
-        to per-slice TSV files while loading, so the hand-written "write the
-        equivalents while loading" logic of the wikidata and viaf loaders
-        can move into their mappers:
+        """From a datacache record, the entries the loader writes to
+        per-slice TSV files while loading:
 
             {"label": [(key, value), ...], "equiv": [...], "diff": [...]}
 
-        Any key may be absent. Default: nothing to index."""
+        Any key may be absent. Default: nothing to index. No mapper
+        implements it and nothing reads these files yet; the wikidata and
+        viaf loaders still write their own equivs CSVs."""
         return {}
 
     def get_reference(self, identifier):

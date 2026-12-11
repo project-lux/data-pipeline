@@ -21,17 +21,17 @@ class GnMapper(Mapper):
         }
 
     def guess_type(self, data):
-        # uhh, France?
+        # every GeoNames record is a Place
         return model.Place
 
     def transform(self, record, rectype, reference=False):
         if rectype != "Place":
-            # print(f"GeoNames asked for a non-Place: {rectype}; nothing to do")
             return None
         try:
             xml = record['data']['value']
         except:
-            # Could be JSON loaded from file
+            # a Place GnLoader built from allCountries (already Linked Art):
+            # pass it through
             data = record['data']
             if 'id' in data and 'type' in data and data['type'] == 'Place':
                 return {'identifier': record['identifier'], 'data': data, 'source': 'geonames'}
@@ -41,7 +41,6 @@ class GnMapper(Mapper):
         try:
             dom = safe_xml.XML(xml.encode('utf-8'))
         except:
-            # print(f"Broken XML in geonames {record['identifier']}")
             return None
         nss = self.namespaces
         feature = dom.xpath('/rdf:RDF/gn:Feature', namespaces=nss)[0] # if doesn't exist, v broken
@@ -52,7 +51,7 @@ class GnMapper(Mapper):
         name = [self.to_plain_string(n) for n in feature.xpath('./gn:name/text()', namespaces=nss)]
         offNames = feature.xpath('./gn:officialName', namespaces=nss) # element, as need xml:lang attrib
         altNames = feature.xpath('./gn:alternateName', namespaces=nss)
-        shortNames = feature.xpath('./gn:shortName', namespaces=nss) # ???
+        shortNames = feature.xpath('./gn:shortName', namespaces=nss)
 
         fclass = [self.to_plain_string(fc) for fc in feature.xpath('./gn:featureClass/@rdf:resource', namespaces=nss)] # ignore ... too many to be bothered
         fcode = [self.to_plain_string(fc) for fc in feature.xpath('./gn:featureCode/@rdf:resource', namespaces=nss)]

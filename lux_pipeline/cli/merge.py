@@ -36,8 +36,8 @@ class CommandHandler(CH):
                            "resume": "resume"}
 
     def resolve_sources(self, args):
-        """``all`` is every internal source, as the script's ``--all``;
-        the rest as for every command."""
+        """``all`` is every internal source; the rest as for every
+        command."""
         if (args.source or self.default_source) == "all":
             return list(self.configs.internal.keys())
         return super().resolve_sources(args)

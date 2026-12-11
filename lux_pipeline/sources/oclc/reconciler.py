@@ -55,9 +55,7 @@ class ViafReconciler(LmdbReconciler):
             for eq in eqids:
                 if "/viaf/" in eq:
                     # the record has a VIAF id already: what the
-                    # reconciler finds is checked against it below. (This
-                    # sat as an `elif` of the index lookup, under a namespace
-                    # test no VIAF URI passes, so it never ran.)
+                    # reconciler finds is checked against it below
                     truth = eq.rsplit("/", 1)[1]
                     continue
                 for ns, prefix in self.ext_hash.items():

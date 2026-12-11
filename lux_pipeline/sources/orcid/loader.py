@@ -68,7 +68,7 @@ class OrcidLoader(Loader):
         if data.find(b'/keywords"/>') == -1: return True
         if data.find(b'/external-identifiers"/>') == -1: return True
 
-        # Links
+        # Links (fundings keep a record, though the mapper does not map them)
         if data.find(b'/employments"/>') == -1: return True
         if data.find(b'/fundings"/>') == -1: return True
         if data.find(b'/memberships"/>') == -1: return True
@@ -128,7 +128,7 @@ class OrcidLoader(Loader):
             # every record those slices held
             raise ValueError(
                 f"orcid shards {missing} are missing from {self._shard_base()}_*.jsonl.gz; "
-                f"re-run lux download --source orcid (or split-orcid.py for those slices), "
+                f"re-run lux download --source orcid (or OrcidLoader.split for those slices), "
                 f"or delete the shards to load from {self.in_path} instead"
             )
         return [found[n] for n in range(max(found) + 1)]
@@ -184,7 +184,7 @@ class OrcidLoader(Loader):
         """Write the archive out as JSONL shards, ready to load.
 
         The archive is one gzip stream, so it can't be seeked into: every
-        loader worker has to walk all 46GB to find its own slice, and 56% of
+        loader worker has to walk all 57GB to find its own slice, and 56% of
         what it decompresses is then dropped by should_load(). Doing that walk
         once per environment is the cost this removes -- afterwards each worker
         reads only the records it will store, out of a file of its own.

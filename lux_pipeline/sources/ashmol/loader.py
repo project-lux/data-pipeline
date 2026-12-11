@@ -1,3 +1,5 @@
+"""Ashmolean Museum records from a directory of tgz files. Not
+configured."""
 
 import logging
 import os
@@ -80,9 +82,6 @@ class AshmolLoader(Loader):
                     # Empty record means was previously deleted
                     continue
 
-                # uri = base_uri + ti.name
-                # what = f"{pfx}/{ident}"
-                
                 what = ident
                 if not self.force_reload and what and what in self.out_cache:
                     done_x += 1

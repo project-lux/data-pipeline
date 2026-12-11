@@ -210,9 +210,9 @@ class ConfigCache(FsCache):
     """A directory of configuration records: the configuration directory
     (``Config.configcache``) or a sub-config store. An `FsCache` (which
     reads, checks and writes JSON records as files) that writes normalized
-    JSON and checks against the catalogue's JSON Schema by default
-    (``json_format`` / ``json_schema`` in its configuration override
-    either), words schema errors from the catalogue, and adds the checks
+    JSON (``json_format`` in its configuration overrides it) and checks
+    against the catalogue's JSON Schema, plus the store's own
+    ``json_schema`` when it names one; words schema errors from the catalogue, and adds the checks
     that need the configuration: classes that import, a source named as its
     key, unique map names, indexes that resolve, a new key free in every
     store, a record that shadows one in an earlier store.

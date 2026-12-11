@@ -1,7 +1,7 @@
 """Back up and restore any store the configuration names: caches, maps and
 the LMDB indexes, on whichever backend they live.
 
-`backup(store, dest_dir, stem)` writes one store under `dest_dir` and
+`backup(store, kind, name, dest_dir)` writes one store under `dest_dir` and
 returns its manifest entry; `restore(store, src_dir, entry)` loads an entry
 back into a store, replacing what it holds. A store class offers its own
 exact copy by defining ``backup(dest_dir, stem, progress)`` and
@@ -17,13 +17,13 @@ goes through the portable format here:
   restore.
 * ``idmap-jsonl``: the identity map, which is more than its keys -- two
   files, the members (``{"k": uri, "v": yuid}``) and the YUID registry
-  (``{"yuid", "token", "minted"}``), so the update tokens and minted YUIDs
+  (``{"yuid", "token", "minted"[, "missing_since"]}``), so the update tokens and minted YUIDs
   without members survive. A class supports it by having
   ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``.
 
 A store that cannot be backed up says why through ``backup_refused()``
 (the subsidiary idmap, a partial view of its master; the Redis idmap,
-which `migrate-idmap.py` moves). `BackupRefused` carries the reason.
+legacy and unused). `BackupRefused` carries the reason.
 
 Native entries restore only into the class that wrote them; the manifest
 records it. A backup is a snapshot only per Postgres store (each one is a

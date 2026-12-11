@@ -16,16 +16,17 @@ same key `WmMapper` reads; default ``pd``, ``cc0``, ``cc-by-4.0``,
 
 The key is the file name as the image lookup in `lux.final.mapper`
 writes it: the title without ``File:``, spaces as underscores,
-percent-encoded (``Izvori_vru%C4%87e_vode_0114.jpg``). That is the key the
-API records the fetcher stores are under, and `WmMapper` maps both
-shapes.
+percent-encoded (``Izvori_vru%C4%87e_vode_0114.jpg``). That is also the
+key of an API record `WmFetcher` stores (it is disabled; see the mapper),
+and `WmMapper` maps both shapes.
 
 Configuration::
 
     "loaderClass": "sources.wikimedia.loader.WmLoader",
     "input_files": {"records": [
         {"path": "commonswiki", "type": "dir/mediawiki.bz2/raw", "slice": "files",
-         "include": ["*-pages-articles-multistream[0-9]*.xml-p*.bz2"]}
+         "include": ["*-pages-articles-multistream[0-9]*.xml-p*.bz2",
+                     "commonswiki-*-p[0-9]*p[0-9]*.xml.bz2"]}
     ]}
 
 for a directory of dump parts, one part per worker at a time (``include``

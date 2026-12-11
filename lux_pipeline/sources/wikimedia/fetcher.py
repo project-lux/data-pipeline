@@ -4,7 +4,8 @@ from lux_pipeline.process.base.fetcher import Fetcher
 class WmFetcher(Fetcher):
     def __init__(self, config):
         Fetcher.__init__(self, config)
-        # Just allow it always as otherwise new images won't show
+        # Disabled: the commonswiki dump (WmLoader) is the only licence source
+        # (lux refetch turns it back on for its own run)
         self.enabled = False
         self.session.headers["User-Agent"] = (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"

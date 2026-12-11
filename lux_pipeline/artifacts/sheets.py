@@ -17,9 +17,12 @@ the code before the configuration lists its file).
 
 The sheet is this machine's ``LUX_GOOGLE_SHEET_ID`` (``.env``,
 env.template), never the record's: the configuration is public. Without it,
-``<data_dir>/google_sheet_id.txt`` is read, with a warning to move it. The
-OAuth credentials and token stay in ``data_dir`` (secrets are not
-configuration). No record, no sheet: nothing is fetched.
+``<data_dir>/google_sheet_id.txt`` is read, with a warning to move it. It
+is read as the service account whose key file ``LUX_GOOGLE_SERVICE_ACCOUNT``
+names, else as a person with ``~/.lux/google-token.json`` /
+``google-credentials.json`` (the old copies in ``data_dir`` only when
+``~/.lux`` has none, with a warning). Secrets are not configuration. No
+record, no sheet: nothing is fetched.
 
 ``lux sheets --file`` (an ``.xlsx`` workbook or a directory of
 ``<tab name>.csv``) makes the same artifact from the file instead

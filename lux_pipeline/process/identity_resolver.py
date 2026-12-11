@@ -1,7 +1,7 @@
 """Deterministic identity resolution for the reconcile phase.
 
 Replaces per-record, in-flight YUID minting/merging (ReferenceManager.
-manage_identifiers) with a three step flow whose output is a pure function
+manage_identifiers) with a four step flow whose output is a pure function
 of the input assertions, independent of worker count and scheduling:
 
 1. During reconciliation each worker slice logs sameAs *assertions*
@@ -11,7 +11,8 @@ of the input assertions, independent of worker count and scheduling:
    -- lesser URI, greater URI, then the asserting record -- so the file can
    be sorted and streamed without loading it into memory. No idmap writes
    happen during reconciliation.
-2. After all slices finish, run-identify.py resolves the assertion files
+2. After all slices finish, identify (`phases/identify.resolve_identity`:
+   ``lux identify``, or the reconcile driver's tail) resolves the assertion files
    into voted pair-edges and clusters them with a constrained union-find:
    edges are processed most-voted-first (lexicographic tie-break) and a
    union is refused when any differentFrom pair spans the two clusters --
@@ -22,8 +23,12 @@ of the input assertions, independent of worker count and scheduling:
    held in the previous build (so adding a URI to a cluster never changes
    its identity); competing claims after a cluster split are resolved by
    voter count with deterministic tie-breaks; only clusters with no prior
-   YUID mint uuid5(min member). The resulting map is bulk-loaded into the
-   redis idmap in pipelined batches for the merge phase to use as before.
+   YUID mint uuid5(min member). The resulting map is written to the idmap
+   in batches (``assign_bulk``) for the merge phase to read.
+4. Presence: the idmap's registry is dumped and diffed against the YUIDs
+   assigned. A registered YUID no cluster took is marked missing (its
+   ``missing_since``), one that came back is marked present again
+   (``record_presence``).
 
 At production scale (~45M records, tens of millions of URIs) the whole flow
 is executed by ``resolve_identity`` as a sequence of unix ``sort`` passes
@@ -98,8 +103,18 @@ class DSU:
 
 
 class IdentityResolver(object):
+    """Two roles. Each reconcile slice (`reconcile_slice`) builds one as
+    the slice's append-only log of sameAs assertions; identify builds one
+    with no slice to resolve every slice's logs (`resolve_identity`).
 
-    # Only resolve_identity() builds one. run-reconcile constructs this class
+    The log is written to the temp directory, named assertions-{slice}.tsv. Each line is
+    ``lo<TAB>hi<TAB>asserter`` where (lo, hi) are the two URIs of the
+    assertion in sorted order and asserter is the record that made it (one
+    of the two, in short form). A record with no equivalents logs a
+    self-assertion (``s  s  s``) so it still receives a YUID.
+    """
+
+    # Only resolve_identity() builds one. reconcile_slice constructs this class
     # purely as an assertion writer, and the timing helpers below have to be
     # harmless there.
     _timer = None
@@ -115,15 +130,6 @@ class IdentityResolver(object):
     # key and anything that reached here another way
     refused = 0
     refused_example = None
-
-    """Per-slice append-only log of sameAs assertions.
-
-    Files are written to the temp directory, named assertions-{slice}.tsv. Each line is
-    ``lo<TAB>hi<TAB>asserter`` where (lo, hi) are the two URIs of the
-    assertion in sorted order and asserter is the record that made it (one
-    of the two, in short form). A record with no equivalents logs a
-    self-assertion (``s  s  s``) so it still receives a YUID.
-    """
     
     def __init__(self, configs, idmap, my_slice=-1, max_slice=-1):
         self.configs = configs
@@ -198,10 +204,11 @@ class IdentityResolver(object):
     def _writer(self):
         """Open the assertion log on the first write, never in __init__.
 
-        run-identify.py constructs this class purely to *resolve*, with no
-        slice, so __init__ took the `my_slice == -1` branch and opened
-        "assertions-single.tsv" in "w" mode as a side effect. In an unsliced
-        build that is exactly the file run-reconcile.py had just written, so
+        Identify (`phases/identify.resolve_identity`) constructs this class
+        purely to *resolve*, with no slice. When __init__ opened the log, it
+        took the `my_slice == -1` branch and opened "assertions-single.tsv"
+        in "w" mode as a side effect. In an unsliced build that is exactly
+        the file the reconcile slice had just written, so
         identify truncated its own input before reading it, then resolved an
         empty assertion set: nodes=0, pairs=0, clusters=0, nothing written to
         the idmap, exit 0. Silent, because the zero-byte file it had just
@@ -301,9 +308,8 @@ class IdentityResolver(object):
         qua'd form of those URIs, matching how the GlobalReconciler applies
         diffs against equivalent ids irrespective of type.
     
-        ``nodes`` are curie-shortened when the graph is (pass ``prefix_in`` so
-        the full-URI diff keys are shortened to match); otherwise both sides are
-        full URIs and prefix_in is left None.
+        ``nodes`` are in the idmap's curie form; the full-URI diff keys are
+        shortened with ``self.prefix_in`` (`shorten`) to meet them.
         """
 
         prefix_in = self.prefix_in
@@ -513,8 +519,9 @@ class IdentityResolver(object):
     
 
     def fetch_prior(self, members):
-        """Pipelined member -> YUID lookup from the current idmap (in-memory
-        reference; the streaming path fetches priors in batches on the fly)."""
+        """Member -> YUID lookup from the current idmap, in batches.
+        In-memory reference for the streaming path (`_fetch_prior_stream`);
+        not called by the pipeline."""
         prior = {}
         members = list(members)
         for i in range(0, len(members), self.batch_size):
@@ -528,14 +535,14 @@ class IdentityResolver(object):
     
     
     def apply_assignments(self, clusters, yuids, prior):
-        """Bulk-load the resolved identity map into the redis idmap (in-memory
-        reference used by the comparison harness; resolve_identity applies the
-        streaming equivalent).
-    
-        Keeps the same storage shape the merge phase expects: member -> yuid
-        (string) and yuid -> set(members + current update token). Members that
-        moved between YUIDs are removed from their old set; YUID sets left
-        holding only tokens are deleted.
+        """Load the resolved identity map into the idmap. In-memory
+        reference for `_apply_stream`, which resolve_identity uses; not
+        called by the pipeline.
+
+        Writes through ``assign_bulk`` as `_apply_stream` does: member ->
+        yuid and yuid -> members. Members that moved between YUIDs leave
+        their old one; YUIDs left with no members are deleted
+        (`_delete_dead_yuids`).
         """
         touched_old = set()
         stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
@@ -577,7 +584,7 @@ class IdentityResolver(object):
     # tell whether it was still on the first sort or most of the way through.
     # The step boundaries were already marked in commented-out print()s; these
     # make them observable, and add them up into the same timing JSON every
-    # other phase writes so timing-report.py can roll it in.
+    # other phase writes so lux timing-report can roll it in.
 
     @contextmanager
     def _step(self, label):
@@ -629,8 +636,8 @@ class IdentityResolver(object):
         checked by `_all_sorted`) and only need interleaving, one linear
         pass with no buffer and no temporary runs.
 
-        Announces itself before starting rather than after finishing: nine of
-        these run per phase and one of them is usually where the time goes, so
+        Announces itself before starting rather than after finishing: a dozen
+        of these run per phase and one of them is usually where the time goes, so
         the useful line is the one that tells you what you are waiting for.
         """
         size = 0
@@ -1100,7 +1107,7 @@ class IdentityResolver(object):
             cluster took as missing, clear the ones that came back
         """
 
-        # Not built in __init__: run-reconcile constructs this class purely as
+        # Not built in __init__: reconcile_slice constructs this class purely as
         # an assertion writer, and a PhaseTimer there would steal the global
         # that timing.stage() reads out from under reconcile's own timer.
         self._timer = PhaseTimer("identify", out_dir=timing_out_dir(self.configs))

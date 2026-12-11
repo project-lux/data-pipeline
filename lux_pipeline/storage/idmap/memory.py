@@ -236,8 +236,7 @@ class IdMap(object):
 
     # Make an iterator for keys, that match type and/or pattern
     def iter_keys(self, **kw):
-        # match: glob style expression for keys to match
-
+        # every key; **kw accepted and ignored
         for key in self.data.keys():
             yield self._manage_key_out(key)
 

@@ -17,7 +17,6 @@ class ViafFetcher(Fetcher):
             resp = self.session.get(url, allow_redirects=False)
         except:
             # Failed to open network, resolve DNS, or similar
-            # FIXME: log
             logger.error(f"Failed to get response from {url}")
             self.networkmap[url] = 0
             return None
@@ -46,7 +45,6 @@ class ViafFetcher(Fetcher):
         elif resp.status_code > 299 and resp.status_code < 400:
             # Got a redirected record :/
             newurl = resp.next.url
-            # print(f"Got redirect to {newurl}")
             # Need to communicate the new identifier
             # turn redirect into identifier...
             newid = newurl.rsplit('/', 2)[-2]
@@ -65,7 +63,6 @@ class ViafFetcher(Fetcher):
 
         else:
             # URL returned fail status
-            # FIXME: log
             logger.error(f"Got failure {resp.status_code} from {url}")
             self.networkmap[url] = resp.status_code
             return None

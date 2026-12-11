@@ -1,3 +1,7 @@
+"""Not configured; not runnable: a one-off script that maps the artists
+of objects saved under a personal directory, which it reads on import (and
+``from ..mapper`` names no module)."""
+
 import os
 import json 
 import requests
@@ -6,26 +10,6 @@ from cromulent import model
 model.factory.auto_assign_id = False
 model.factory.base_dir = "/Users/kd736/Desktop/artic/"
 model.factory.base_url = "https://api.artic.edu/api/v1/agents"
-
-# session = requests.Session()
-
-# def get_jobs():
-#     url = "https://api.artic.edu/api/v1/galleries" 
-#     first_page = session.get(url).json()
-#     yield first_page
-#     num_pages = first_page['pagination']['total_pages']
-
-#     for page in range(2, num_pages + 1):
-#         next_page = session.get(url, params={'page': page}).json()
-#         yield next_page
-
-# galleries = {}
-# for page in get_jobs():
-# 	data = page['data']
-# 	for d in data:
-# 		ident = d['id']
-# 		title = d['title']
-# 		galleries[ident] = title
 
 artistlist = []
 for file in os.listdir('/Users/kd736/Desktop/artic/HumanMadeObject'):

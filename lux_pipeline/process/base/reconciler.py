@@ -156,18 +156,6 @@ class Reconciler(object):
                         vals[f"{v}, -{death}"] = 1
                     if birth and death and birth not in v and death not in v:
                         vals[f"{v}, {birth}-{death}"] = 1
-
-            # FIXME Out of pipeline:
-            # subst out b. if after two ,s and followed by numbers
-            # e.g. pierce, e. dana (edwin dana), b. 1871
-            # but not jones, fred b., 1871-
-            # for v in vals[:]:
-            #    if v.endswith('-'):
-            #        # Check if there's v with a death date
-            #        plus_deaths = self.get_keys_like('name', v)
-            #        if len(plus_deaths) == 1:
-            #            vals.append(plus_deaths[0])
-            #            print(f" %%% Found +death for {rec['data']['id']}")
         return vals
 
 

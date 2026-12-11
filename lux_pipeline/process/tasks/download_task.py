@@ -1,7 +1,7 @@
 """`DownloadManager`: fetch every file the selected sources need, spread
 over the workers. The manager behind `lux download`.
 
-`maybe_add` asks each source's downloader (item 14) for its files,
+`maybe_add` asks each source's downloader for its files,
 ``get_urls(download_type)``, and flattens them into ``sources`` as
 ``(which, name, {"url", "path"})``. Worker `n` takes every
 ``max_workers``-th entry, so one file is never fetched twice and a source

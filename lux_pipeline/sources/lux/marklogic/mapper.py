@@ -16,9 +16,8 @@ logger = logging.getLogger("lux_pipeline")
 
 class MlMapper(Mapper):
     def make_export_filename(self, name, my_slice):
-        """What run-export.py writes today. It adds .gz when compressing and
-        uses export_merged_ when MarkLogic is skipped; item 26 carries
-        those two switches."""
+        """Not called by the export phase (phases/export.py names its own
+        files); kept for tests."""
         return f"export_full_{my_slice}.jsonl"
 
     def __init__(self, config):
@@ -248,7 +247,8 @@ class MlMapper(Mapper):
         data = record["data"]
         me = data["id"]
 
-        ### TEMPORARY FIX 2026-09-18
+        # Temporary fix (2026-09-18): a Set with no classification is
+        # classified as a collection (aat:300025976), so every Set has one
 
         if data['type'] == 'Set' and "classified_as" not in data:
             data['classified_as'] = [{"id": self.temp_collection_uri, "type": "Type", "_label": "Final: Collection",\
@@ -814,7 +814,8 @@ class MlMapper(Mapper):
         reffed_set = set(reffed)
         for r in all_reffed:
             if r[-36:] in self.ref_ctr_excludes:
-                # exclude globals and top 20
+                # exclude the globals and the heavily referenced records
+                # in non_global_externals
                 continue
             elif r in reffed_set:
                 # exclude lux:any

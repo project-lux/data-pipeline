@@ -6,15 +6,15 @@ Two layers:
 walk one kind of feed. `crawl()` is a generator of
 ``(change, identifier, record, changeTime)`` tuples; a protocol does I/O
 over the feed and nothing else. It reports progress through
-``self.progress`` (the item 02 callable, `null_progress` by default), so
-one used from a script reports nowhere.
+``self.progress`` (a `lux_pipeline.progress` callable, `null_progress` by
+default), so one used outside a harvest run reports nowhere.
 
 **Drivers** (`ASHarvester`, `PmhHarvester`, and source subclasses such as
 `GettyHarvester`) own a protocol instance, chosen from the
 ``harvestProtocolClass`` config key or the driver's `protocol_class`
 default, and apply each change to the caches through
-`UpdateManager.process_change`. A driver is `Sliced` (item 02): the
-harvest manager (item 17) calls ``prepare(n, max_workers, progress=...)``
+`UpdateManager.process_change`. A driver is `Sliced`: the
+harvest manager (process/tasks/harvest_task.py) calls ``prepare(n, max_workers, progress=...)``
 then one of
 
 * ``process()`` — walk the feed and apply every change (one worker per
@@ -24,7 +24,7 @@ then one of
   from the feed, then, with every worker taking its share of the lines,
   apply the deletes as ``process()`` does and fetch the listed records;
 * ``harvest_pages(my_slice, max_slice)`` — fetch every ``max_slice``-th
-  page into the page cache (today's ``harvest_parallel.sh --pages``).
+  page into the page cache (``lux harvest --pages``).
 
 Configuration keys read here, all per source:
 
@@ -32,7 +32,7 @@ Configuration keys read here, all per source:
 ``pmhEndpoint``, ``pmhMetadataPrefix``  an OAI-PMH endpoint instead
 ``harvestProtocolClass``       override the protocol (dotted class path)
 ``last_harvest``               walk back to this time (default: the
-                               datacache's latest record time)
+                               datacache's newest insert_time, latest())
 ``harvest_from``               ignore changes newer than this
 ``harvest_overwrite``          replace cached records (default true)
 ``start_page``                 begin at this page rather than the last
@@ -50,8 +50,8 @@ OAI-PMH endpoint, whichever protocol the source uses.
 
 The legacy names `Harvester`, `ASHarvester`, `PmhHarvester` stay
 importable: ``harvesterClass`` values in existing configs are unchanged,
-and `UpdateManager` / ``run-harvest.py`` keep reading ``last_harvest``,
-``fetcher`` and ``page_cache`` and calling ``crawl()`` on the driver.
+and `UpdateManager` keeps reading ``last_harvest``, ``fetcher`` and
+``page_cache`` and calling ``crawl()`` on the driver.
 """
 
 import datetime
@@ -298,9 +298,9 @@ class ASProtocol(HarvestProtocol):
         try:
             prev = page.get("prev", {"id": ""})["id"]
             if prev != self.page:
-                # infinite loop
                 self.page = prev
             else:
+                # a page whose prev is itself: stop rather than loop forever
                 self.page = None
         except Exception:
             # This is normal behavior for first page
@@ -447,7 +447,7 @@ class ASProtocol(HarvestProtocol):
             self.progress(advance=1)
 
 
-# Legacy name: on main the protocol methods lived on `Harvester`
+# Old name for HarvestProtocol, kept importable
 Harvester = HarvestProtocol
 
 
@@ -486,7 +486,7 @@ class ASHarvester(Sliced):
         protocol.progress = self.progress
         return protocol
 
-    # Pass-throughs so UpdateManager and run-harvest.py keep working
+    # Pass-throughs so UpdateManager keeps working
     @property
     def last_harvest(self):
         return self.protocol.last_harvest

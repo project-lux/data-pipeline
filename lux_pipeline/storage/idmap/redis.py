@@ -26,22 +26,17 @@ class RedisCache(object):
         self.prefix_map_in = {}
         self.prefix_map_out = {}
 
-    # Manage unicode <--> bytes
     # Manage prefix <--> full URI
     def _manage_key_in(self, key):
-        # from str to bytes
         if key.startswith('http'):
             # replace full with prefix
             for (k,v) in self.prefix_map_in.items():
                 if key.startswith(k):
                     key = key.replace(k, f"{v}:")
                     break
-        #key = key.encode('utf-8')
         return key
 
     def _manage_key_out(self, key):
-        # from bytes to str
-        #key = key.decode('utf-8')
         if not key.startswith('http'):
             # replace prefix with full
             for (k,v) in self.prefix_map_out.items():
@@ -85,7 +80,6 @@ class RedisCache(object):
     # Make an iterator for keys, that match type and/or pattern
     def iter_keys(self, **kw):
         # match: glob style expression for keys to match
-        # scan is defined in redis, but at this scale would be terrible
         # FIXME: match is on the internal form, but can't manage_key_in as it's a glob?
         for key in self.conn.scan_iter(**kw):
             yield self._manage_key_out(key)
@@ -150,8 +144,7 @@ class RedisCache(object):
 
 
 class IdMap(RedisCache):
-    # All values are bytes, not strings
-    # Wrap to require UTF-8
+    # Legacy: no live configuration keeps a map in Redis.
     # db 0 is default real database
     # db 1 is test database
     # db 2 is network operation cache for redirects, errors
@@ -159,9 +152,10 @@ class IdMap(RedisCache):
     def backup_refused(self):
         """No live instance keeps its idmap in Redis any more, and the
         portable idmap format needs the YUID registry this layout keeps
-        as pseudo-members; migrate-idmap.py moves it to Postgres."""
-        return ("the Redis idmap is not backed up: move it to Postgres with "
-                "migrate-idmap.py, then back that up")
+        as pseudo-members. migrate-idmap.py, which moved one to Postgres,
+        is now only in git history."""
+        return ("the Redis idmap is not backed up: move it to Postgres first "
+                "(migrate-idmap.py, now only in git history), then back that up")
 
     def __init__(self, config):
         RedisCache.__init__(self, config)
@@ -193,11 +187,9 @@ class IdMap(RedisCache):
                 if value.startswith(k):
                     value = value.replace(k, f"{v}:")
                     break
-        #value = value.encode('utf-8')
         return value
 
     def _manage_value_out(self, value):
-        #value = value.decode('utf-8')
         if not value.startswith('http'):
             # replace prefix with full
             for (k,v) in self.prefix_map_out.items():
@@ -352,7 +344,6 @@ class IdMap(RedisCache):
 
         # Make a new id of the form: yuid:{uuid}
         uu = str(uuid.uuid4())
-        # sys.stdout.write("MINT|"); sys.stdout.flush()
         if slug:
             value = f"{self.prefix_map_out['yuid']}{slug}/{uu}"
         else:
@@ -979,7 +970,6 @@ class ReferenceMap(NetworkOperationMap):
     # Make an iterator for keys, that match type and/or pattern
     def iter_keys(self, **kw):
         # match: glob style expression for keys to match
-        # scan is defined in redis, but at this scale would be terrible
         # FIXME: match is on the internal form, but can't manage_key_in as it's a glob?
         for key in self.conn.scan_iter(**kw):
             yield RedisDictValue(key, self)

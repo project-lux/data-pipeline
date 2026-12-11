@@ -49,9 +49,10 @@ def test_globals_take_any_name():
     assert schema.known({"type": "external"}, "someMapperKnob") is None
 
 
-def test_unused_and_planned_keys_are_marked():
+def test_unused_keys_are_marked():
     assert schema.BASE["subconfigs"].unused and schema.CACHES["refresh_delta"].unused
-    assert schema.BASE["web"].planned
+    # lux serve reads the web block, so it is neither unused nor planned
+    assert not schema.BASE["web"].planned and not schema.BASE["web"].unused
 
 
 @pytest.mark.parametrize("typ", sorted(schema.TEMPLATES))

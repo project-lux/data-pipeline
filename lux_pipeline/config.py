@@ -128,7 +128,7 @@ def importObject(objectType):
     return obj
 
 
-# --- named indexes (item 34) -------------------------------------------------
+# --- named indexes -----------------------------------------------------------
 #
 # A source's reconciliation indexes may be configured as a named block:
 #
@@ -137,7 +137,7 @@ def importObject(objectType):
 #         "reconcile_id":    {"path": "id_to_aat.lmdb", "indexClass": "storage.idmap.lmdb.TabLmdb"}
 #     }
 #
-# or, as today, as paths on the source (reconcileDbPath, inverseEquivDbPath,
+# or, the older form, as paths on the source (reconcileDbPath, inverseEquivDbPath,
 # and differentDbPath on merged). Config.resolve_indexes() reads both forms
 # into one canonical block and keeps the legacy keys filled in, so every
 # reader sees the same thing whichever form the configuration used.
@@ -500,8 +500,8 @@ class Config(object):
         self.caches = {}
         # Per-kind defaults merged under every cache / map / marklogic store
         # config. Populated from {"type": "default", "name": "cache"|"map"|
-        # "marklogic"} records; "cache" falls back to the single "caches"
-        # record (today's shape) when no default record exists.
+        # "marklogic"} records; "cache" falls back to a legacy "caches"
+        # record when no default record exists.
         self.defaults = {"cache": {}, "map": {}, "marklogic": {}}
         self.results = {}
         self.marklogic_stores = {}
@@ -520,7 +520,7 @@ class Config(object):
         self.validator = None
         self.configcache = None
         # {record key: record} for "type": "config" records: other caches
-        # whose records are more configuration (item 35). Loaded after the
+        # whose records are more configuration. Loaded after the
         # main directory, in key order; see load_subconfig_store()
         self.subconfig_stores = {}
         # the order they were read in: a later store's record replaces an
@@ -574,8 +574,8 @@ class Config(object):
         self.config_dir = os.path.abspath(
             basepath or getattr(configcache, "config", {}).get("base_dir") or os.getcwd())
 
-        # Machine-specific settings live in a "system" record when the
-        # instance has one, else in "base" (today's name). Checked with `in`
+        # Machine-specific settings live in a "system" record, else (older
+        # installations) in "base". Checked with `in`
         # first so the filesystem cache does not warn about the missing one.
         base = None
         for name in ("system", "base"):
@@ -645,7 +645,7 @@ class Config(object):
             self.indexes_dir = os.path.join(self.base_dir, self.indexes_dir)
 
         # How many workers a parallel phase may start by default: three less
-        # than the cores (postgres, redis and the controlling process need
+        # than the cores (postgres and the controlling process need
         # some), never fewer than one. The base record may set it explicitly.
         if not hasattr(self, "max_workers"):
             self.max_workers = max(1, multiprocessing.cpu_count() - 3)
@@ -679,8 +679,8 @@ class Config(object):
             pending.extend(sorted(k for k in self.subconfig_stores
                                   if k not in loaded and k not in pending))
 
-        # Today's single "caches" record is the cache default when the
-        # instance has no explicit one
+        # A legacy "caches" record is the cache default when no default
+        # record exists
         if self.caches and not self.defaults["cache"]:
             self.defaults["cache"] = self.caches
         # the environment's Postgres connection over the cache defaults (a
@@ -710,7 +710,7 @@ class Config(object):
 
     def handle_config_record(self, k, rec, origin=None):
         """File one configuration record where the rest of the code looks
-        for it, by its `type`. Sub-config stores (item 35) reuse this.
+        for it, by its `type`. Sub-config stores reuse this.
         `origin` (``{"store", "path"}``) is kept in `record_origins`, with
         ``local``, the local override files that changed it
         (`LocalOverrides`); one they remove is not filed."""
@@ -1040,9 +1040,7 @@ class Config(object):
                 if ext in uri:
                     return uri
             # Trash them
-            # print(f" No split, no match: {uri}")
             return None
-        # print(f" Canon: {uri} -> {source['namespace']}{identifier}")
         return f"{source['namespace']}{identifier}"
 
     def merge_configs(self, base, overlay):
@@ -1060,7 +1058,7 @@ class Config(object):
         glbs = self.globals_cfg
         idmap_name = self.idmap_name
         if idmap_name == "":
-            raise ValueError(f"No idmap set in config/base.json via code")
+            raise ValueError("No idmap: set idmap_name in the system record or LUX_IDMAP_NAME")
 
         cfg = self.map_stores[idmap_name]
         if "store" in cfg and cfg["store"] is not None:

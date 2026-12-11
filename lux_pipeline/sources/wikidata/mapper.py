@@ -48,15 +48,6 @@ class WdMapper(Mapper, WdConfigManager):
             "Q668": "http://vocab.getty.edu/aat/300018863",
         }  # covers ~3 mil out of 5.3 total across WD records in use
 
-        #'P830': 'eol',
-        #'P6944': 'bionomia',
-        #'P213': 'isni',
-        #'P8516': 'lcpm', # https://id.loc.gov/authorities/performanceMediums/{ident}
-        #'P3763': 'mimo', # http://www.mimo-db.eu/InstrumentsKeywords/{ident}
-        #'P402': 'osm', # Open Street Map relation id
-        #'P349': 'ndl', # Japan
-        #'P5587': 'snl' # Sweden
-
     def clean_date(self, date):
         if type(date) == list:
             date = date[0]
@@ -79,9 +70,7 @@ class WdMapper(Mapper, WdConfigManager):
 
     def make_datetime(self, date, precision=11):
         if precision < 9:
-            # 8 = decade, 7 = century, 6 = millenium
-            # Log and ignore for now
-            # print(f"Got precision {precision} for {date} -- ignoring")
+            # 8 = decade, 7 = century, 6 = millennium: not mapped
             return None
 
         # Don't send extra data beyond precision
@@ -453,55 +442,8 @@ class WdMapper(Mapper, WdConfigManager):
             for occ in occupation:
                 top.classified_as = vocab.Occupation(ident=self.expand_uri(occ))
 
-        #
-        # Don't show residences
-        #
-        # residence = data.get("P551", None)
-        # if residence:
-        #    for rp in residence:
-        #        top.residence = model.Place(ident=self.expand_uri(rp))
-
-        #
-        # Instead show occupation above
-        #
-
-        # field_of_work = data.get("P101", None)
-        # work_location = data.get("P937", None)
-        # work_start = data.get("P2031", None)
-        # work_end = data.get("P2032", None)
-        # if work_location or field_of_work or work_start or work_end:
-        #     # Make a professional activities
-        #     act = vocab.Active()
-        #     if work_location:
-        #         for wl in work_location:
-        #             act.took_place_at = model.Place(ident=self.expand_uri(wl))
-        #     if work_start or work_end:
-        #         ts = model.TimeSpan()
-        #         bstart = None
-        #         dstart = None
-        #         if work_start:
-        #             bdate, precision = self.clean_date(work_start)
-        #             try:
-        #                 bstart, bend = self.make_datetime(bdate, precision)
-        #             except TypeError:
-        #                 bstart = None
-        #             if bstart is not None:
-        #                 ts.begin_of_the_begin = bstart
-        #                 ts.end_of_the_begin = bend
-        #         if work_end:
-        #             ddate, precision = self.clean_date(work_end)
-        #             try:
-        #                 dstart, dend = self.make_datetime(ddate, precision)
-        #             except TypeError:
-        #                 dstart = None
-        #             if dstart is not None:
-        #                 ts.begin_of_the_end = dstart
-        #                 ts.end_of_the_end = dend
-        #         if bstart or dstart:
-        #             act.timespan = ts
-        #     if field_of_work:
-        #         for fow in field_of_work:
-        #             act.classified_as = model.Type(ident=self.expand_uri(fow))
+        # Residence (P551) and the work fields (P101, P937, P2031, P2032)
+        # are not mapped: the occupations above stand for them
 
     def process_person(self, data, top):
         # Name Parts: Family Name P734, Given Name P735
@@ -517,8 +459,7 @@ class WdMapper(Mapper, WdConfigManager):
                 if g in self.gender_map:
                     top.classified_as = self.gender_map[g]
                 else:
-                    # FIXME: logging
-                    # print(f"Unknown wikidata gender: {g}")
+                    # a gender not in gender_map is left out
                     pass
 
         bdate = data.get("P569", None)
@@ -598,17 +539,7 @@ class WdMapper(Mapper, WdConfigManager):
                 if n in self.nat_map:
                     top.classified_as = vocab.Nationality(ident=self.nat_map[n])
 
-        # FIXME: Need to map country of origin to nationality as classification
-        # Reconcile Place.P1549 with AAT?
-        # 1549 is just a lang-string :(
-        # SELECT ?item ?itemLabel ?demo
-        # WHERE
-        # {
-        #  ?item wdt:P1549 ?demo ; wdt:P31 wd:Q6256 . FILTER(lang(?demo)='en')
-        #  SERVICE wikibase:label { bd:serviceParam wikibase:language "[AUTO_LANGUAGE],en". } # Helps get the label in your language, if not, then en language
-        # }
-        # But there's Q33829 Human Population, which has P27 Country of Citizenship
-        # Might be able to back into it comparing P1549 and P27 ?
+        # nat_map covers the common P27 countries; others would need P1549 demonyms
 
         # Relationship to Group: Ethnic Group P172, Religion P140
         # classifications? memberships?
@@ -1154,8 +1085,6 @@ class WdMapper(Mapper, WdConfigManager):
 
     def transform(self, record, rectype=None, reference=False):
         # Take native wikidata json and produce linked art
-        # self.factory is a pre-configured factory...
-        # ... but it is just the same factory instance from model
         if not self.acquirer:
             self.acquirer = self.config["acquirer"]
 

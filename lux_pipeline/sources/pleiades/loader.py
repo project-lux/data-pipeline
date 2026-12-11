@@ -8,7 +8,8 @@
   ``<https://pleiades.stoa.org/vocabularies/...>`` subject line to the
   closing ``.``; the ``other`` format stores it as ``{"data": <block>}``
   under the concept id (``abbey``), the text the mapper's
-  ``parse_types`` reads.
+  ``parse_types`` is written for. NOTE: `PleiadesMapper.transform` does
+  not map these yet.
 """
 
 import io

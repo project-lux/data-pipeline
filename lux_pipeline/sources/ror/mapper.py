@@ -7,12 +7,13 @@ class RorMapper(Mapper):
         Mapper.__init__(self, config)
 
     def guess_type(self, data):
-        # uhh, France?
+        # every ROR record is an organisation
         return model.Group
 
     def transform(self, record, rectype, reference=False):
-        # NOTE this is v2 of the API
-        # api.ror.org/v2/organizations/{ident}
+        # Maps the v2 schema (names, locations, links as objects), as in the
+        # data dump; v1 shapes (name, labels, addresses, links as strings)
+        # are converted first
         rec = record["data"]
 
         if "name" in rec and not "names" in rec:

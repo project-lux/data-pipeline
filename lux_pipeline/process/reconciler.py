@@ -69,7 +69,9 @@ class Reconciler(object):
                 logger.debug("    (uris)")
             self.reconcile_uris(record)
             leqs = record["data"].get("equivalent", [])
-            if self.filter_internal:  ## FIXME: uhhh... huh????
+            # optional (reconcile_filter_internal_equivs, unset in every
+            # config): drop internal records' URIs from the equivalents
+            if self.filter_internal:
                 to_remove = []
                 for e in leqs:
                     for i in self.config.internal.values():
@@ -80,7 +82,6 @@ class Reconciler(object):
 
             nleq = len(leqs)
             if nleq == leq and nleq < self.min_equivs:
-                # XXX -- this could be smarter perhaps?
                 # Try and reconcile based on names
                 if self.debug:
                     logger.debug("    (names)")
@@ -159,14 +160,6 @@ class Reconciler(object):
             record["data"]["equivalent"] = [
                 x for x in record["data"]["equivalent"] if x["id"] not in dropped
             ]
-
-        # [<lux_pipeline.sources.getty.reconciler.AatReconciler object at 0x7fc89991dbe0>,
-        # <lux_pipeline.sources.lc.reconciler.LcnafReconciler object at 0x7fc8985b7a00>,
-        # <lux_pipeline.sources.lc.reconciler.LcshReconciler object at 0x7fc89841a550>,
-        # <lux_pipeline.sources.getty.reconciler.UlanReconciler object at 0x7fc897c71e20>,
-        # <lux_pipeline.sources.oclc.reconciler.ViafReconciler object at 0x7fc897b69a00>,
-        # <lux_pipeline.sources.wikidata.reconciler.WdReconciler object at 0x7fc8916b6bb0>,
-        # <lux_pipeline.sources.lux.final.reconciler.GlobalReconciler object at 0x7fc8911dd610>]
 
         reconcilers = self.reconcilers
         # FIXME: Order reconcilers based on source of record if reconcileType == names

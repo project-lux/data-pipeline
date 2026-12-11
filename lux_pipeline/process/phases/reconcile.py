@@ -4,13 +4,14 @@
 records, in what order. `reconcile_slice` is everything after it: build the
 reconciler, the reference manager and the assertion log, walk this slice of
 each source's datacache, then claim and process references from the shared
-queue, and tidy up. The legacy script parses argv and calls the two; the
-manager (item 21) calls them from each worker.
+queue, and tidy up. `ReconcileManager` (`process/tasks/reconcile_task.py`)
+calls them from each worker.
 
 The per-record loops are run-reconcile.py's, moved and not changed: nothing
 inside a ``with timer.stage(...)`` block may be edited here. Identity is not
 decided in this phase -- each record's equivalents are logged as assertions
-and resolved afterwards by run-identify.py -- but what gets logged is exactly
+and resolved afterwards by the identify step (`phases/identify.py`) -- but
+what gets logged is exactly
 what these loops produce, so the loops are the phase.
 """
 
@@ -32,16 +33,17 @@ logger = logging.getLogger("lux_pipeline")
 def select_sources(cfgs, names=(), all_internal=False, baseline=False, recids=()):
     """``[[name, cfg, recids], ...]`` in the order the phase processes them.
 
-    ``all_internal`` is every internal source (the script's ``--all``);
-    otherwise `names` are internal or external sources (``--<src>``), and an
+    ``all_internal`` is every internal source (no command passes it:
+    ``lux reconcile --source all`` names them); otherwise `names` are
+    internal or external sources (``--source``), and an
     unknown name raises ``ValueError``. The list is sorted smallest datacache
     first (``len_estimate()``). `recids` restricts the run to those records,
     which needs exactly one selected source.
 
-    ``baseline`` is the script's ``--baseline``: only the global terms a new
+    ``baseline`` is ``lux reconcile --baseline``: only the global terms a new
     idmap needs -- the aat globals and language concepts, then the wikidata
-    globals -- as an explicit record list per source. As in the script, that
-    list is not sorted and `recids` is ignored.
+    globals -- as an explicit record list per source. That list is not
+    sorted and `recids` is ignored.
     """
     # NOTE: This implies the existence and use of AAT
     if baseline:
@@ -200,9 +202,10 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
 
     ``my_slice`` / ``max_slice`` are this worker's share of each datacache
     (``-1``: everything, unsliced, in this process). ``do_references=False``
-    is the script's ``--norefs``. `progress` is a ``lux_pipeline.progress``
-    callable. `write_flag` writes the ``reconcile_is_done-<n>.txt`` flag the
-    shell orchestration waits for (sliced runs only). `distance_log` is a
+    is ``--no-refs``. `progress` is a ``lux_pipeline.progress`` callable.
+    `write_flag` writes the ``reconcile_is_done-<n>.txt`` flag (sliced runs
+    only) that the retired shell orchestration waited for; nothing in lux
+    reads it. `distance_log` is a
     file for the references dropped for being beyond ``max_distance``
     (`DistanceLog`; None: counted only).
 

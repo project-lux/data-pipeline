@@ -10,13 +10,13 @@ one, else from those legacy keys. Collisions keep the smallest ``recid`` so the
 index is the same whatever order the records arrive in. Names longer than
 `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited to 511 bytes).
 
-It is a `Sliced` component (item 02): a manager calls
-``prepare(my_slice, max_slice, progress=...)`` then ``process()``, and the
-loader reports the datacache's size and each record through
+It is a `Sliced` component: the index load manager
+(process/tasks/index_load_task.py) calls ``prepare(my_slice, max_slice,
+progress=...)`` then ``process()``, and the loader reports the datacache's size and each record through
 ``self.progress``. LMDB has a single writer, so ``prepare`` refuses more
-than one slice. ``load()`` is the legacy entry point (``manage-data.py
---load-index``) and the subclasses that override it (`ViafIndexLoader`,
-`WdFileIndexLoader`, ...) keep working unchanged.
+than one slice. ``load()`` is the legacy entry point: ``lux load-index``
+runs it instead of ``process()`` for the subclasses that override it
+(`ViafIndexLoader`, `WdFileIndexLoader`, ...).
 
 The storage subclass, `LmdbIndexLoader`, opens the two indexes by path
 in `get_storage()`.
@@ -230,7 +230,6 @@ class IndexLoader(Sliced):
 class LmdbIndexLoader(IndexLoader):
     def get_storage(self):
         mapExp = self.config.get("mapSizeExponent", 30)
-        # n = remove and recreate
         if self.out_path:
             index = TabLmdb.open(self.out_path, "c", map_size=2**mapExp, readahead=False, writemap=True)
         else:

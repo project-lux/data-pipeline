@@ -10,9 +10,6 @@ from lux_pipeline.config import INDEX_LABELS
 logger = logging.getLogger("lux_pipeline")
 
 DEFAULT_CACHES = ("datacache", "recordcache", "reconciledRecordcache", "recordcache2")
-# a source's indexes come from its named `indexes` block or the legacy path
-# keys (lux_pipeline.config.source_indexes); INDEX_LABELS gives the words
-# used in the output
 # below this a catalog estimate is replaced by an exact count
 EXACT_BELOW = 100_000
 

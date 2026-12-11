@@ -7,15 +7,16 @@
     lux timing-report --compare old/ new/      # two runs side by side
     lux timing-report --profile                # and the top 20 functions (--profile runs)
     lux timing-report --profile 40 --phase reconcile
-    lux --no-ui timing-report                  # plain text, as timing-report.py prints it
+    lux --no-ui timing-report                  # plain text, for logs and diffs
 
-`timing-report.py` as a command. Every phase's `PhaseTimer` writes
+Every phase's `PhaseTimer` writes
 ``timing-<phase>-<slice>.json`` into its run's directory
 (``<log_dir>/<command>-<timestamp>/``; ``log_dir`` itself for a run
 with no prefix); this finds each phase's latest run in the directory
 given and the runs below it, and adds that run's slices up: records,
-wall time, worker- and cpu-hours, the share of worker time in each stage (nested stages listed under their parent, never
-subtracted twice), and the slow and fast slices. Works on a running build
+wall time, worker- and cpu-hours, the share of worker time in each stage
+(nested stages listed under their parent, never subtracted twice), and the
+slow and fast slices. Works on a running build
 too: a phase still in flight shows as not finished, with partial numbers.
 Phases are listed in the order the build runs them (reconcile,
 reconcile-refs, identify, merge, ...).
@@ -37,8 +38,8 @@ for ``log_dir``. Read-only, so safe while a build runs.
 
 Rendered with Rich: a panel per phase, a bar for each stage's share of
 worker time, slow slices in red, and in ``--compare`` changes coloured by
-whether they are better or worse. ``--no-ui`` prints the plain text the
-root ``timing-report.py`` does, for logs and diffs.
+whether they are better or worse. ``--no-ui`` prints plain text, for logs
+and diffs.
 """
 
 from lux_pipeline import runtime

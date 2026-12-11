@@ -4,9 +4,10 @@ The mapper wants, per entity, an ``rdf:RDF`` document holding every
 node of that entity, the shape the fetcher stores (``{"xml": ...}``), so
 the ``entities`` container groups the nodes of each file by their ARK id
 and yields one such document per entity; the ``raw`` format then stores
-it under the ARK id (``dumpFileType: tar.gz/entities/raw``). The dumps
-say ``http://data.bnf.fr``; the mapper's XPaths and the live site say
-``https``, so the documents are normalised to ``https``.
+it under the ARK id (each ``input_files`` entry's ``"type"``,
+``tar.gz/entities/raw``). The dumps say ``http://data.bnf.fr``; the
+mapper's XPaths and the live site say ``https``, so the documents are
+normalised to ``https``.
 """
 
 import logging

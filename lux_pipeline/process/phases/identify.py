@@ -7,8 +7,7 @@ identity map (see `IdentityResolver.resolve_identity`); `vacuum_idmap`
 then clears the litter that left in the map's tables. It is a streaming
 unix ``sort`` pipeline and is never sliced.
 
-Called by run-identify.py, `ReconcileManager.finish` (item 21) and
-``lux identify`` (item 22).
+Called by `ReconcileManager.finish` and ``lux identify``.
 """
 
 import logging
@@ -33,10 +32,10 @@ def resolve_identity(cfgs, idmap):
 
 
 def report_lines(stats):
-    """The lines run-identify.py prints for `stats`: the three it always
-    printed, plus the registry's presence changes (YUIDs no cluster took
-    this build, ones that came back, ones registered) when the map records
-    them."""
+    """The lines ``lux identify`` and `ReconcileManager.finish` log for
+    `stats`: the counts, the conflicts and the time, plus the registry's
+    presence changes (YUIDs no cluster took this build, ones that came back,
+    ones registered) when the map records them."""
     lines = [f"nodes={stats.get('nodes')} pairs={stats.get('pairs')} "
              f"diff_pairs={stats.get('diff_pairs')} clusters={stats.get('clusters')}",
              f"conflicts={stats.get('conflicts')} (see identity_conflicts.jsonl)"]

@@ -3,18 +3,20 @@
     cd /srv/lux && lux testinstall
     lux testinstall --skip-workers           # everything but the spawn check
 
-Each check prints one line, OK or FAIL, and the command stops at the
-first failure with a non-zero exit status: .env found; LUX_BASEPATH set;
-the configuration directory exists; the Config builds; Postgres answers
-with the cache defaults' settings; Redis answers wherever a map record
-still names it (a warning only: the pipeline no longer needs Redis);
-the idmap is reachable; the globals load; every source's components build and the
-first datacache answers; every data directory exists and is writable;
-the validator's schema files are present; ``max_workers`` worker
-processes can be spawned and report back. Last, Postgres's settings are
-compared with what ``lux pg-tune`` recommends for this machine and
-``max_workers``: a warning naming the settings that differ, never a
-failure (``--skip-pg-tune`` leaves it out).
+Each check prints one line, OK, WARN or FAIL, and the command stops at
+the first failure with a non-zero exit status. A WARN is something to act
+on, never a failure. In order: .env found; LUX_BASEPATH set; the
+configuration directory exists; the Config builds; Postgres answers with
+the cache defaults' settings; Redis answers wherever a map record still
+names it (a WARN only: the pipeline no longer needs Redis); the idmap is
+reachable; the globals load; every source's components build and the first
+datacache answers; every data directory exists and is writable; the
+validator's schema files are present; ``max_workers`` worker processes can
+be spawned and report back (``--skip-workers`` leaves it out); Postgres's
+settings match what ``lux pg-tune`` recommends for this machine and
+``max_workers`` (a WARN naming the settings that differ; ``--skip-pg-tune``
+leaves it out). Last, every configured artifact is made and current: one
+not usable fails, a stale one is a WARN.
 """
 
 import io
@@ -227,8 +229,8 @@ class CommandHandler(BaseHandler):
 
     def check_artifacts(self):
         """Every configured artifact made and current (docs/artifacts.md):
-        an error-level stale one fails the check (``lux build`` would refuse
-        to start), a warning-level one is an `Advice`."""
+        an error-level stale one fails the check (a build would have to make
+        it again before reading it), a warning-level one is an `Advice`."""
         rows = [r for r in self.cfgs.artifacts_cache.status() if r["configured"]]
         if not rows:
             return "no artifacts configured"

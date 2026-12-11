@@ -213,18 +213,9 @@ class DnbMapper(Mapper):
                 diss.timespan = ts
                 top.dissolved_by = diss
 
-        # if 'placeOfBusiness' in rec:
-        #    pob = rec['placeOfBusiness']
-        #    # residence
-        #    for p in pob:
-        #        if '@id' in p:
-        #            pl = model.Place(ident=p['@id'], label=p.get('preferredName', "Place Entity"))
-        #            top.residence = pl
-
         if "isA" in rec:
-            # classified_as ?
+            # read but not mapped
             isa = rec["isA"]
-            ### FIXME: no idea what these are. Ignore
 
     def handle_type(self, rec, top):
         pass
@@ -379,17 +370,6 @@ class DnbMapper(Mapper):
         data = model.factory.toJSON(top)
         return {"identifier": record["identifier"], "data": data, "source": "dnb"}
 
-        #  "https://d-nb.info/standards/elementset/gnd#contributingPerson"
-        #  e.g. william morris contributed to arts and crafts movement ?
-        #  "https://d-nb.info/standards/elementset/gnd#dateOfProduction"
-        #  e.g arts and crafts dop is "1884-1903"
-
-        # "https://d-nb.info/standards/elementset/gnd#geographicAreaCode"
-        # is the same as
-        # "https://d-nb.info/standards/elementset/gnd#relatedPlaceOrGeographicName"
-        # ?
-        # KD: it is. area code is vocab look up, but related place is auth record.
-
     # gets called from config.py
     def fix_identifier(self, identifier):
         if identifier.endswith("/about"):
@@ -400,7 +380,8 @@ class DnbMapper(Mapper):
     def transform(self, record, rectype="", reference=False):
         rec = record["data"]
         if "list" in rec:
-            # lds.jsonld record
+            # an lds.jsonld record: a subject heading from the loader, or
+            # any record the fetcher got as a list
             return self.handle_lds(record, rectype)
 
         if rectype is None:

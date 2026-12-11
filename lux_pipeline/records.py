@@ -19,7 +19,7 @@ A look never changes anything: nothing here stores a record, and
 own mapper without fetching or storing (what that mapper reads of other
 sources it reads as in a build).
 
-Keys, as the pipeline writes them (refactor_docs/42 will change the first):
+Keys, as the pipeline writes them:
 
 * a datacache row is keyed by the identifier;
 * an internal source's recordcache by the identifier, an external one's

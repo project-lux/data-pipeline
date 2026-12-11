@@ -2,14 +2,15 @@
 "Pairs").
 
 `csv_pairs` reads a CSV of pairs: the first two cells of each line, a
-first line that is not two URIs (a header, ``s,o``) skipped. The sheet's
+first line neither of whose first two cells is a URI (a header, ``s,o``)
+skipped. The sheet's
 Same As and Different From tabs (`artifacts.sheets.SheetArtifact.pairs`)
 and every `PairFile` are read with it.
 
 `PairFile` is the stopgap for a file of pairs made outside the pipeline
 (an LLM run, a file a person made) until it has a generator of its own.
 `SparqlPairs` asks a SPARQL endpoint for them instead (Wikidata's
-different-from pairs). Making it copies the file from ``data_dir`` into the artifacts, so the
+different-from pairs). Making a `PairFile` copies the file from ``data_dir`` into the artifacts, so the
 store is built from a copy the manifest describes (size, md5, rows, and in
 ``from`` the file it was copied from, its md5 and the record's ``note``)::
 
@@ -304,13 +305,15 @@ class NtPairs(Download):
          "files": ["dnb/mapping-authorities-gnd-lcsh-ram_lds.nt.gz"],
          "input_files": {"records": [{"url": "https://data.dnb.de/opendata/mapping-authorities-gnd-lcsh-ram_lds.nt.gz",
                                       "path": "dnb/mapping-authorities-gnd-lcsh-ram_lds.nt.gz"}]},
-         "relations": {"http://www.w3.org/2004/02/skos/core#closeMatch": "sameAs",
-                       "http://www.w3.org/2004/02/skos/core#exactMatch": "sameAs"}}
+         "relations": {"http://www.w3.org/2004/02/skos/core#exactMatch": "sameAs"}}
 
     Made as `Download` makes any downloaded artifact. A member of the pairs
     store: every triple whose predicate ``relations`` names is a pair of
     its relation (``sameAs`` or ``differentFrom``), its origin the file and
-    line; other triples (labels, notes) are passed over. An IRI with
+    line; other triples (labels, notes) are passed over. Name
+    ``skos:exactMatch`` only, never ``skos:closeMatch``: a close match is not
+    the same entity, and taken as sameAs BnF's near-matches chained persons,
+    places and topics into one cluster (the 2026-12-07 build). An IRI with
     whitespace in it is not one (DNB's file has a few,
     ``https://data.bnf.fr/ ark:/…``): its triple is left out with a warning
     here, not listed as a bad pair, since nobody here can correct it.

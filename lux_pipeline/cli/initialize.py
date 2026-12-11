@@ -33,8 +33,8 @@ to ``<dir>``, and the installation's ``.env`` (below) points
 ``LUX_BASEPATH`` at ``<dir>``. With a
 pipeline-configs checkout, it is copied (less ``.git``) or cloned to
 ``<dir>/pipeline-configs/`` the first time and reused after, each
-sub-config store's relative ``base_dir`` becomes ``../subs`` (what item 35
-resolves against the configuration directory; a local override), and the ``.env`` points at
+sub-config store's relative ``base_dir`` becomes ``../subs`` (resolved
+against the configuration directory; a local override), and the ``.env`` points at
 ``<dir>/pipeline-configs/system`` (``.../configs/system`` for a checkout
 from before 2026-12-02, which had a ``configs/`` level: `configs_dir`;
 after a ``git pull`` past that change, a rerun points the ``.env`` at the new

@@ -20,7 +20,7 @@ places where that difference is real and handled here: get_cluster only
 exists on the postgres backend (`_master_cluster` falls back to the two
 lookups it replaces), and redis keeps update tokens as pseudo-members of the
 YUID set while postgres keeps them in a column (`_is_token` filters them out
-on the way in, as migrate-idmap.py does).
+on the way in).
 
 Isolation is enforced three ways, because "must not affect the master" is the
 requirement the whole thing exists to satisfy:
@@ -158,7 +158,7 @@ def _is_token(value):
 
     The redis backend keeps them as members of the YUID set, so they arrive
     mixed in with real members and have to be dropped; this schema keeps them
-    in a column. Same test as migrate-idmap.py's.
+    in a column.
     """
     return value.startswith("__") and value.endswith("__")
 
@@ -202,10 +202,13 @@ class IdMap(postgres.IdMap):
         masterMap        name of the map store to copy from. Required.
         tableName        this map's own tables. Required, and must not be the
                          master's.
-        copyUpdateToken  copy the master's update token onto a YUID as it is
-                         copied (default true). Costs one extra call per
-                         class against a postgres master; free against redis,
-                         which returns the token as a member.
+        copyUpdateToken  register a copied YUID under this build's token when
+                         the master says it is current (default true): one
+                         has_update_token_multi call per hydrated batch
+                         against a postgres master; free against redis,
+                         which returns the token as a member. missing_since
+                         is not copied, so a hydrated YUID always reads as
+                         current here.
         logChanges       write the {table}_changes audit trail (default
                          true). The origin snapshot is kept either way.
     """
@@ -701,7 +704,8 @@ class IdMap(postgres.IdMap):
     def backup_refused(self):
         """Not backed up or restored: the table is a partial view of the
         master, and restoring one would hide the master's keys behind it."""
-        return (f"a subsidiary idmap holds only what has diverged from its master; "
+        return (f"a subsidiary idmap holds only the classes it has copied from its "
+                f"master, with its own changes and additions: a partial view; "
                 f"back up the master map ('{self.master_name}') instead")
 
     def get_multi(self, keys, chunk=1000):
@@ -1137,7 +1141,7 @@ class IdMap(postgres.IdMap):
         return out
 
     def report(self):
-        """Print what this map has taken from the master and done since."""
+        """Log what this map has taken from the master and done since."""
         s = self.divergence_summary()
         logger.info(f"subsidiary idmap {self.table} "
               f"(master: {self.master_name})")

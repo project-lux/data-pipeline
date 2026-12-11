@@ -14,7 +14,7 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class WdFileIndexLoader(LmdbIndexLoader):
-	# Load diffs in the normal load-csv-map way
+	# Load the sames WdLoader wrote to temp_dir/wd_equivs_<slice>.csv into the equivalents index
 	def load(self):
 		n = 0
 		ttl = 23915661 # estimate as of 2024-04

@@ -10,9 +10,10 @@ import ujson as json
 class WmMapper(Mapper):
     """A Commons image as the DigitalImage a record's representation is
     digitally shown by, when its licence is in ``allowed_licenses``. Reads
-    both shapes the datacache holds: the imageinfo API response the
-    fetcher stores, and a file page from a dump (`WmLoader`: the page's
-    wikitext with its ``license``). Only titles with one of the
+    both shapes the datacache can hold: a file page from a dump
+    (`WmLoader`: the page's wikitext with its ``license``), and the
+    imageinfo API response `WmFetcher` stores (it is disabled, so only
+    from an earlier fetch or ``lux refetch``). Only titles with one of the
     ``image_extensions`` are shown, as only those are loaded."""
 
     def __init__(self, config):
@@ -59,12 +60,8 @@ class WmMapper(Mapper):
                 "artist": escape(fields.get('author', ''))}
 
     def transform(self, record, rectype, reference=False):
-
-        # if good:
-        #   return a DigitalObject suitable to be the object of digitally_shown_by
-        # if not exists: return None
-        # if not good license: return None   (?)
-
+        # a DigitalObject to be the object of digitally_shown_by; None if
+        # there is no record or its licence is not allowed
         data = record.get('data')
         if not isinstance(data, dict):
             return None

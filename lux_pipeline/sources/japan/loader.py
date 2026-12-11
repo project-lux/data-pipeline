@@ -1,10 +1,8 @@
+"""Not configured; not runnable (``requests`` is not imported, and what it
+finds is never stored).
 
-
-# NOTE WELL - this doesn't actually load from a dump file
-# it uses wikidata to inverse all the referenced subjects and looks them up online.
-
-# XXX FIXME - this is a terrible hack
-
+It reads no dump: it walks the Wikidata records in use and asks NDL for
+each P349 (NDL authority) identifier they name."""
 
 import logging
 

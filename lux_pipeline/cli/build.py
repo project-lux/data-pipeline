@@ -17,7 +17,7 @@ What `run-all.sh` did, as one command. The phases, in order:
 
     clear      only with --clear: lux clear --source <S> --force (the build's
                --source, default all), lux clear --refs --force, lux new-token [--force]
-    sheets     lux sheets: read the curators' spreadsheet, load its same/different pairs
+    sheets     lux sheets: make the google_sheets artifact and the stores compiled from it
     artifacts  lux artifact --stale: make every stale artifact again
     reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
     identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:

@@ -16,7 +16,6 @@ class GettyMapper(Mapper):
         # a date after today is an estimate (ULAN's future death dates), not
         # a fact: fix_getty_timestamp drops it. Read once per process.
         self.today = datetime.date.today().isoformat()
-        # None = drop / no mapping
         self.name_classifications = {
             "http://vocab.getty.edu/term/type/Descriptor": vocab.PrimaryName,
             "http://vocab.getty.edu/aat/300404670": vocab.PrimaryName,
@@ -312,7 +311,6 @@ class AatMapper(GettyMapper):
         # strip cache metadata
         rec = record["data"]
 
-        # Why isn't this just record['identifier'] ?
         myid = rec["id"].rsplit("/", 1)[1]
         myid = f"http://vocab.getty.edu/{self.name}/{myid}"
 

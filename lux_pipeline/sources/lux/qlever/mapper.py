@@ -1,3 +1,5 @@
+"""Superseded by mapper2.QleverMapper; not imported anywhere."""
+
 import logging
 from rdflib import URIRef, Literal
 from lux_pipeline.process.base.mapper import Mapper

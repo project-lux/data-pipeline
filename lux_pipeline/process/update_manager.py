@@ -22,7 +22,9 @@ class UpdateManager(object):
             fh.write(json.dumps(entry) + "\n")
 
     def process_pending_deletes(self, fn=None):
-        """Consume pending_deletes.jsonl (run-process-deletes.py).
+        """Consume pending_deletes.jsonl. No command calls this today:
+        entries accumulate until something does (delete processing is
+        future work).
 
         Both actions drop the stale merged record so the next merge/export
         cannot serve a version containing the deleted member:
@@ -30,7 +32,7 @@ class UpdateManager(object):
                            the record from them (identity map was already
                            updated at delete time)
           delete-merged  - nothing left in the cluster; also remove the
-                           token-only YUID set from the idmap
+                           now memberless YUID from the idmap (delete_yuid)
         Processed entries are rotated to pending_deletes.done.jsonl.
         """
         if fn is None:
@@ -155,10 +157,8 @@ class UpdateManager(object):
         for cfg in self.configs.internal.values():
             self.harvest(cfg)
         if not store_only:
-            # This should do the same as run-integrated
-            # Meaning it should be a function not a script
+            # not implemented: changed records are not rebuilt here
             for record, ident, source in self.changed:
-                # FIXME: rebuild record
                 pass
 
     def harvest_single(self, name, store_only=False):
@@ -171,7 +171,7 @@ class UpdateManager(object):
 
         self.harvest(cfg)
         if not store_only:
-            # FIXME: rebuild
+            # not implemented: changed records are not rebuilt here
             pass
 
     def harvest(self, config):
@@ -185,7 +185,7 @@ class UpdateManager(object):
 
     def harvest_from_list(self, config, mySlice=None, maxSlice=None):
         # Phase 2 of a two-phase harvest; the driver (process.base.harvester)
-        # owns the logic since item 16
+        # owns the logic
         return config["harvester"].harvest_from_list(mySlice, maxSlice)
 
     def get_record_list(self, config, until="0001-01-01T00:00:00"):

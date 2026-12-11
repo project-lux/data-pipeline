@@ -100,15 +100,8 @@ class YuagMapper(Mapper):
                 else:
                     del data['took_place_at']
 
-        # 2022-08-15
-        # https://media.art.yale.edu/content/lux/obj/307686.json
-        # Dimension units shouldn't be in lists
-        # Axis - not useful from nomisma
-        # Instead:  http://nomisma.org/id/axis to 
-        #           https://www.wikidata.org/entity/Q5141550 
-        # https://media.art.yale.edu/content/lux/obj/170979.json 
-        # https://media.art.yale.edu/content/lux/obj/31619.json 
-
+        # Switched off (2022-08-15 fixes): a dimension's unit out of its
+        # list, nomisma's axis to Wikidata, AAT page URIs to AAT ids
         if False:
             if 'dimension' in data:
                 for d in data['dimension']:

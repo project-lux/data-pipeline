@@ -84,7 +84,7 @@ class LCProtocol(ASProtocol):
                     logger.warning(f"Skipping item with no valid JSON URL: {item}")
                     continue
 
-                # Skip records ending in '-781.json'
+                # -781 records are geographic subdivisions: skipped, as the loader does
                 if json_url.endswith('-781.json'):
                     continue
 

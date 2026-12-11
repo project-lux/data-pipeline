@@ -577,10 +577,8 @@ class LcnafMapper(LcMapper):
                 elif gdr in self.lc_male_uris:
                     txt = "male"
                 else:
-                    # print(f"*** [{recid}] Unknown gender id: {g}")
                     txt = ""
             else:
-                # print(f"*** [{recid}] Unknown gender format: {g}")
                 txt = ""
 
             # FIXME: Actually make use of the transgender URIs
@@ -595,7 +593,6 @@ class LcnafMapper(LcMapper):
             elif txt in ["female", "females", "woman", "women"]:
                 gender = vocab.instances["female"]
             else:
-                # print(f"*** [{recid}] Unknown gender: {txt}")
                 gender = None
             if gender:
                 top.classified_as = gender
@@ -621,7 +618,6 @@ class LcnafMapper(LcMapper):
                 (bdate, edate) = make_datetime(txt)
             except:
                 # No date found
-                # print(f"*** [{recid}] Unparsable birthDate: {txt}")
                 bdate = None
             if bdate:
                 birth = model.Birth()
@@ -697,7 +693,6 @@ class LcnafMapper(LcMapper):
             try:
                 (bdate, edate) = make_datetime(txt)
             except:
-                # print(f"*** [{recid}] Unparsable deathDate: {txt}")
                 bdate = None
             if bdate:
                 death = model.Death()
@@ -784,20 +779,8 @@ class LcnafMapper(LcMapper):
                     act.classified_as = model.Type(ident=fid, label=al)
                     top.carried_out = act
 
-        # Three separate bugs lived in these two blocks, all of which cost
-        # the entire record rather than just the date:
-        #  * asdd was assigned only inside the type checks, so any other
-        #    shape (a list, most often) left it unbound -- "local variable
-        #    'asdd' referenced before assignment"
-        #  * make_datetime returns None for anything it can't parse, and
-        #    asdd[0] on that is "'NoneType' object is not subscriptable"
-        #  * silently, the end block reused the same variable, so an end date
-        #    that failed its type checks after a start date had succeeded
-        #    gave the record its START date as the end of the end.
-        # NB indexing the RAW value (asd[0]) is not the fix for the first
-        # two: make_datetime's output is the (begin, end) pair, so asd[0] on
-        # the usual string date yields its first CHARACTER -- "1923-05-01"
-        # becomes a begin_of_the_begin of "1".
+        # _activity_date returns make_datetime's (begin, end) pair, or None
+        # for a value it cannot read: an unreadable date loses only the date
         ts = None
         asdd = self._activity_date(rwo, "madsrdf:activityStartDate")
         if asdd is not None:
@@ -881,7 +864,6 @@ class LcnafMapper(LcMapper):
                                     bit = bit["@value"]
                                 bits.append(bit)
                         if bits:
-                            # print(f"contact bits: {bits}")
                             cp = vocab.StreetAddress(content=", ".join(bits))
                             if topcls in [model.Group, model.Person]:
                                 top.contact_point = cp
@@ -935,7 +917,6 @@ class LcnafMapper(LcMapper):
             try:
                 (bdate, edate) = make_datetime(txt)
             except:
-                # print(f"*** [{recid}] Unparsable establishDate: {txt}")
                 bdate = None
             if bdate:
                 frm = model.Formation()
@@ -965,7 +946,6 @@ class LcnafMapper(LcMapper):
             try:
                 (bdate, edate) = make_datetime(txt)
             except:
-                # print(f"*** [{recid}] Unparsable terminateDate: {txt}")
                 bdate = None
             if bdate:
                 dss = model.Dissolution()

@@ -1,6 +1,6 @@
 """The ``periods_by_name`` artifact: LCSH's period components, resolved to
 period records, and the period records that are one period
-(docs/artifacts.md, "Periods").
+(docs/artifacts.md, "Record rules").
 
 An LCSH heading such as ``France--History--1789-1799`` lists its components;
 its period, a blank node (``madsrdf:Temporal``) with only a label, has no

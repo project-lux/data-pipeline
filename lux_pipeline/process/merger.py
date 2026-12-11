@@ -149,7 +149,8 @@ class MergeHandler(object):
                 ext_rec["data"] = json.loads(ext_rec["data"])
             to_do.append((ext_src, ext_rec))
 
-        # Find best order to merge in. to_merge comes from a redis set, so
+        # Find best order to merge in. to_merge comes from the idmap's member
+        # set (unordered on every backend), so
         # tie-break equal merge_orders on source name + record identifier
         # (records share the same yuid id at this point) to keep the merge
         # order -- and thus first-wins field selection -- deterministic.
@@ -250,15 +251,12 @@ class RecordMerger(object):
                                 elif rc[i]["type"] == "Type" and mc[i]["type"] != "Type":
                                     infs.append(mc[i])
                                 else:
-                                    # print(f" {rec['id']} Df type: {mc[i]}\n          {rc[i]}")
                                     # Arbitrarily keep the largest record definition
                                     # XXX This should try to check consensus upstream:
                                     #    if there's 100 records for Person, and 1 for Group, then use Person
                                     #    but that means a second sweep over all the data
                                     infs.append(rc[i])
                             else:
-                                # ???
-                                # print(f" {rec['id']} ???????: {mc[i]}\n          {rc[i]}")
                                 pass
 
                         else:
@@ -282,8 +280,8 @@ class RecordMerger(object):
 
     def merge_place(self, rec, merge, msource, skip):
         if "defined_by" in merge and not "defined_by" in skip:
-            # FIXME do something sensible here
-            # Not sure how to merge if different? Just ignore?
+            # Different shapes: keep the more useful one (one that parses, a
+            # polygon over a point, the more detailed polygon)
             if rec["defined_by"] != merge["defined_by"]:
                 a = rec["defined_by"].strip()
                 b = merge["defined_by"].strip()
@@ -737,7 +735,6 @@ class RecordMerger(object):
                     except Exception:
                         mdelta = None
                 else:
-                    # print(f"Merge's timespan: {mts}")
                     mdelta = None
 
                 if mdelta and mdelta < rdelta:
@@ -811,8 +808,7 @@ class RecordMerger(object):
             elif merge["type"] in ["Language", "Material", "MeasurementUnit", "Currency"] and rec["type"] == "Type":
                 rec["type"] = merge["type"]
             else:
-                # print(f"Trying to merge records with different classes: {rec.get('id', '')}={rec['type']} / {merge.get('id', '')}={merge['type']}")
-                # Just don't do it
+                # Different classes: don't merge
                 return []
         del merge["type"]
 
@@ -963,7 +959,9 @@ class RecordMerger(object):
                                 if lang.get("id", None) not in mlangs:
                                     main["language"].append(lang)
 
-        # Sets, not lists, here and at every `ids = [...]` above.
+        # Sets, not lists, here and wherever a membership test scans the
+        # merged record (merge_actor's `ids`, one activity's classifications,
+        # stay lists).
         # merge_common() runs once per cluster member and these hold
         # everything accumulated so far, so `cont in conts` scans the
         # whole merged record -- quadratic in the size of the cluster.
@@ -1131,9 +1129,6 @@ class RecordMerger(object):
                     logger.error("Failed to detect identifier merge:")
                     logger.error(f"Main record: {rec['id']} = {reqs}")
                     logger.error(f"Merging: {merge['id']} = {eqid}")
-                    # print(f"Merge eq in idmap: {self.idmap[eqid]}")
-                    # Something has gone HORRIBLY wrong
-                    # raise ValueError()
                     return rec
 
         if self.should_merge(base, to_merge):
@@ -1145,10 +1140,5 @@ class RecordMerger(object):
             self.merge_common(rec, merge, msource)
             base["sources"].append(to_merge["source"])
         else:
-            # No need to debug this
             pass
-            # try:
-            #    print(f"Did not merge {to_merge['identifier']} into {base['yuid']}")
-            # except:
-            #    print(f"Skipped merging {to_merge} into {base}")
         return base

@@ -20,9 +20,6 @@ try:
 except Exception:
     HebrewDate = None
 
-# ABANDON ALL HOPE, YE WHO ENTER HERE
-# Lasciate ogne speranza, voi ch'intrate
-
 default_dt = datetime.strptime("0001-01-01T00:00:00", "%Y-%m-%dT%H:%M:%S")
 dp_settings = {"PREFER_DAY_OF_MONTH": "first", "PREFER_DATES_FROM": "past"}
 # Without an explicit list, DateDataParser re-derives which of dateparser's
@@ -111,11 +108,9 @@ def walk_for_timespan(nodes):
                         continue
                     if tsp.startswith("begin"):
                         if dt != b:
-                            # print(f"make datetime suggests: {b} for {dt}")
                             ts[tsp] = b
                     elif tsp.startswith("end"):
                         if dt != e:
-                            # print(f"make datetime suggests: {e} for {dt}")
                             ts[tsp] = e
         if "part" in node:
             # descend
@@ -266,7 +261,7 @@ def make_datetime(value, precision=""):
     value = value.replace("edtf", "")
     value = value.replace("=", "-")
 
-    # Add hyphens to 8- or 6-digit date strings
+    # Add hyphens to 8-digit date strings (6-digit: below)
     if re.fullmatch(r"\d{8}", value):
         value = f"{value[:4]}-{value[4:6]}-{value[6:]}"
 

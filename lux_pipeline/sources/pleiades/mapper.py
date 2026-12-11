@@ -1,4 +1,3 @@
-# from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 import re
@@ -7,13 +6,12 @@ class PleiadesMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
         self.factory.auto_assign_id = False
-        # pass
     
     def guess_type(self, data):
-        # Check the @type field first
+        # a Concept is a Type; anything else, records with placeTypeURIs too,
+        # a Place
         if data.get("@type") == "Concept":
             return model.Type
-        # Default to Place for everything else, including records with placeTypeURIs
         return model.Place
 
     def geojson_to_wkt(self, geom):
@@ -209,6 +207,8 @@ class PleiadesMapper(Mapper):
         if rectype == "Place":
             return self.parse_place(record)
         elif rectype == "Type":
+            # NOTE: there is no parse_concept yet (parse_types is not wired
+            # in), so place types are not mapped
             return self.parse_concept(record)
         else:
             return None

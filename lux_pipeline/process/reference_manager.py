@@ -63,7 +63,8 @@ class ReferenceManager(object):
         self.ref_cache = {}
 
         # pop_ref() hands out one reference at a time, but claims them from
-        # redis in batches -- popitem() cost four round trips per reference.
+        # the reference store in batches -- popitem() cost four round trips
+        # per reference.
         # Keep the batch modest: references claimed but not yet processed
         # when a worker dies are dropped for this build, and that was already
         # true of the one reference popitem() held.
@@ -197,8 +198,8 @@ class ReferenceManager(object):
                 for (key, dist) in wanted:
                     yuid = yuids.get(key)
                     if yuid is None:
-                        # No YUID: nothing to collide with, and run-merge
-                        # reports it. Keep the line so the gap stays visible.
+                        # No YUID: nothing to collide with, and merge_slice
+                        # warns about it. Keep the line so the gap stays visible.
                         unresolved += 1
                     else:
                         token = self._yuid_token(yuid)
@@ -336,7 +337,7 @@ class ReferenceManager(object):
 
     def collect_ref(self, ref, pending, distance, ctype):
         """Record a reference for the batched resolve at the end of the
-        record. Pure bookkeeping -- no redis. Keeps the shortest distance
+        record. Pure bookkeeping -- no store access. Keeps the shortest distance
         seen, and the first non-empty ctype (matching the HSETNX the merge
         does, where the first writer sets the type)."""
         if ref in self.ref_cache:
@@ -351,10 +352,10 @@ class ReferenceManager(object):
                 cur[1] = ctype
 
     def resolve_refs(self, pending):
-        """Resolve one record's collected references in four round trips --
-        one pipelined HGETALL against each map, one pipelined merge, one
-        pipelined delete -- instead of the 7 to 11 per reference that the
-        per-reference EXISTS/HGET/WATCH-MULTI path cost.
+        """Resolve one record's collected references in at most four round
+        trips -- one paired lookup against both maps (two lookups where the
+        backend has no paired form), one merge, one delete -- instead of the
+        7 to 11 per reference that the old per-reference path cost.
 
         Returns the refs newly added to all_refs, as add_ref always did."""
         refs = {}
@@ -426,7 +427,7 @@ class ReferenceManager(object):
     def add_ref(self, ref, refs, distance, ctype):
         """Collect and resolve a single reference immediately. The record
         walk uses collect_ref/resolve_refs so a whole record's references
-        cost four round trips rather than four per reference."""
+        cost at most four round trips rather than four per reference."""
         if ref in refs:
             return None
         refs.update(self.resolve_refs({ref: [distance, ctype]}))
@@ -472,8 +473,8 @@ class ReferenceManager(object):
         if not "id" in rec:
             return {}
 
-        # Collect the whole record's references first, then hit redis once
-        # for all of them: this walk used to issue 7-11 round trips per
+        # Collect the whole record's references first, then hit the reference
+        # store once for all of them: this walk used to issue 7-11 round trips per
         # reference node inline.
         pending = {}
         try:
@@ -495,6 +496,10 @@ class ReferenceManager(object):
         return self.resolve_refs(pending)
 
     def manage_identifiers(self, rec):
+        """Superseded by the assertion log and identify (`IdentityResolver`);
+        not called by the pipeline, only by scripts under experiments/.
+        Reconcile must not write the idmap: identify's output is a pure
+        function of the assertions only because nothing else writes it."""
         if not rec or not "data" in rec or not "id" in rec["data"]:
             return
         recid = rec["data"]["id"]

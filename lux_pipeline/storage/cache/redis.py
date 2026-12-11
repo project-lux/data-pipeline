@@ -81,10 +81,9 @@ class RedisDataCache(object):
     def commit(self):
         return self.conn.save()
 
-    # Write batching API, matching postgres.PooledCache. Redis has no
-    # transaction to hold open here, so these are no-ops; they exist so
-    # callers can batch against any cache backend without checking which
-    # one they have.
+    # No-op stand-ins for PooledCache's write batching API (Redis has no
+    # transaction to hold open). Unused: no configuration keeps a cache in
+    # Redis.
     def defer_commits(self, every=100):
         pass
 
@@ -104,7 +103,6 @@ class RedisDataCache(object):
     def iter_keys(self, **kw):
         # match: glob style expression for keys to match
         # _type: string, list, set, zset, hash, stream
-        # scan is defined in redis, but at this scale would be terrible
         for key in self.conn.scan_iter(**kw):
             yield self._manage_key_out(key)
 
