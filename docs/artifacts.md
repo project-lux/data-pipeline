@@ -51,7 +51,8 @@ reads it (see "The other files" below).
 * `<artifacts_dir>/<file>` for each file an artifact lists; subdirectories
   allowed (`sameAs/google.csv`).
 * `<indexes_dir>/artifacts/<file>` instead for an LMDB file (`.lmdb`: the
-  compiled stores), since `indexes_dir` may be a faster disk than
+  compiled stores, and the source indexes once they are artifacts:
+  "Source indexes"), since `indexes_dir` may be a faster disk than
   `artifacts_dir` (2026-12-03). With `indexes_dir` not set (it defaults to
   `data_dir`) the two are the same directory. Making one again removes a
   copy left in `artifacts_dir` from before; until then it is missing (an
@@ -947,7 +948,8 @@ every CSV in `sameAs/` and `differentFrom/` (#432). This gives:
 
 The per-source `reconcile_id` indexes (`id_to_lcnaf`, `id_to_wikidata`,
 …), built from each source's datacache by `lux load-index`, are not
-part of this.
+part of this; they are to become derived artifacts of their own ("Source
+indexes").
 
 Members:
 
@@ -1521,6 +1523,256 @@ companion PR.
     * part_of / broader removals, parsed person names, cycle breaks:
       `record_fixes` (7);
     * bad equivalent links: different-from pairs (9).
+
+## Source indexes
+
+Plan, decided with Rob 2026-12-11; not built yet. The reconciliation
+indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
+reads that the pipeline generates, so they become artifacts. Each belongs
+to one source's reconciler, so each is *derived* from the source's
+record, not written as an artifact record of its own.
+
+### What is wrong today
+
+* **No record of a build.** There is no manifest entry: no build time, no
+  row count, no code or configuration commit. Reconcile only checks that
+  the file exists (`process/base/reconciler.missing_indexes`), so an index
+  made from last year's datacache looks the same as one made yesterday.
+* **Not part of a build.** `lux load-index` is a step done by hand
+  (rebuild.md §1.3). Indexes are not on the web artifacts page, testinstall
+  does not check them, and `lux build` does not make them.
+* **Built in place.** `IndexLoader.process` clears the live LMDB and then
+  fills it, so a failed or interrupted build leaves a half-empty index
+  under the name reconcile opens. It also holds every name and URI in one
+  dict in one process (all of wikidata's equivalents), with one worker per
+  source at most.
+* **Undeclared dependencies.** `place_parentheticals` reads the LCNAF and
+  LCSH label indexes (`index_path`) but cannot say so: it fails when they
+  are missing, and is not marked stale when they are made again.
+* **Hidden inputs.** `lux load` for wikidata and VIAF writes
+  `temp_dir/wd_equivs_<n>.csv` / `viaf_equivs_<n>.csv` (VIAF also
+  `viaf_sort_equivs.csv`), and `WdFileIndexLoader` / `ViafIndexLoader`
+  read them. Clear `temp_dir` and those indexes cannot be made without
+  loading the dump again. `reconcileDumpPath` is read into
+  `IndexLoader.in_path`, which nothing uses.
+* **Two collision rules.** `IndexLoader` keeps the smallest recid for a
+  key, so the index does not depend on record order. `WdFileIndexLoader`
+  keeps the last line after a sort, the largest recid.
+
+### Derived index artifacts
+
+Each entry of a source's `indexes` block becomes an artifact when the
+configuration is read, added to `cfgs.artifacts` beside the records of
+`subs/artifacts_cache/`:
+
+| | |
+|---|---|
+| name | `<source>.<index>`: `lcnaf.reconcile_label`, `wikidata.reconcile_id` |
+| file | `<source>.<index>.lmdb` under `<indexes_dir>/artifacts/` (`ArtifactCache.home`), as every other LMDB artifact |
+| generator | `artifacts/indexes.py` `SourceIndex`, which drives the source's index loader (`indexLoaderClass`; its per-record hooks `acquire_record`, `extract_names`, `extract_uris` stay as they are) |
+| sources | `[<source>]`: not configured, or an empty datacache, is an error, as for any artifact |
+| record | the derived record carries `derived_from: <source>`. Its SHA-256 is taken over what decides the index's contents: the index entry, `indexLoaderClass`, `reconcilerClass`, `mapperClass`, `namespace` |
+
+* **One file, not a directory.** Today's indexes are LMDB directories
+  (`data.mdb`, `lock.mdb`); an artifact's file is one file with an md5.
+  An index artifact is a single-file LMDB (`subdir=False`), as the
+  compiled stores are (`write_store`). Readers open it read only with
+  `subdir=False, lock=False` (`TabLmdb.open` passes both through).
+* **Its md5 is computed as it is written.** The merge hashes the file as
+  it writes it, so `ArtifactCache.set` does not read tens of gigabytes
+  back on a server limited by disk reads. `--check` still reads the file.
+* Only the two canonical indexes, `reconcile_label` and `reconcile_id`.
+  `differents` went with the merged source's global indexes (Pairs).
+* An index entry may set `maxAgeDays` (default 90), `errorAgeDays` (default
+  none) and `mapExponent` (default the source's `mapSizeExponent`, else
+  30). They are optional, with these fallbacks.
+* **Retired keys** (pipeline-configs companion PR, no shim):
+  * the entry's `path` and `indexClass` (always `TabLmdb`);
+  * the legacy `reconcileDbPath`, `inverseEquivDbPath` and
+    `differentDbPath`, with their `path_types` in the system record;
+  * the index-name aliases (`INDEX_ALIASES`, `INDEX_LEGACY_KEYS`);
+  * `reconcileDumpPath`.
+* `lux config check`: a record in `artifacts_cache` with a derived
+  artifact's name is an error. `lux config show lcnaf.reconcile_label`
+  shows the derived record and says where it came from.
+* Readers open an index through `Config.artifact_path(name, file)`, which
+  logs a stale index once per process, as for any artifact. This covers
+  the reconcilers (`_init_indexes`), `place_parentheticals` (through
+  `inputs`, below), and counts / list / clear / backup / restore / the web
+  counts and maintenance pages (`cli/_targets.py`). `index_path`,
+  `source_indexes` and `IndexSpec` go.
+* `LlmNameIndexLoader` (`yuid_personname.lmdb`) is not a source index:
+  no source configures it, and "Record edits" replaces the file with
+  `record_fixes` rows. It goes when that is done.
+
+### When an index is stale
+
+Rob, 2026-12-11: age first, then a changed record. A newer datacache does
+not make an index stale: every harvest would then rebuild every index, and
+each costs hours.
+
+* **Errors:** never made; its file missing; the source not configured, or
+  its datacache empty; past `errorAgeDays` when set.
+* **Warnings:** past `maxAgeDays`; the derived record's SHA-256 changed;
+  the generator class changed; a stand-in.
+* **Not stale:** the datacache has newer records. `lux artifact` lists
+  this as a note ("datacache 12 days newer") and does not count it.
+
+`lux artifact --stale`, and so `lux build`'s artifacts phase, makes stale
+indexes again like any other artifact.
+
+Reconcile (Rob): an index that is missing *or out of date* (an error, or
+a warning for age or a changed record) is unusable. Without
+`--skip-missing-indexes`, reconcile refuses before any worker starts and
+lists them, each with the `lux artifact --type <name>` that makes it.
+With the flag, each is treated as not configured: that reconciler declines
+that kind of match, as `skip_missing_indexes` does today for a missing
+file. The flag keeps its name and `lux build` still forwards it; its help
+says it covers out-of-date indexes too. `missing_indexes` becomes
+`unusable_indexes`, read from the artifacts' state.
+
+### Making them in parallel
+
+Rob, 2026-12-11: essential, or wikidata takes days. LMDB has one writer,
+but the work before the write does not need to be in one process:
+
+* **Workers.** `lux artifact` makes the index artifacts it is asked for
+  (`--type`, `--stale`, `--all`, `--source`) through a task manager,
+  `IndexManager` (`process/tasks/index_task.py`, replacing
+  `IndexLoadManager`). It uses the mp or ray engine, `--workers`, and a run
+  directory that `lux watch` and the web runs page follow. Worker *n* takes
+  slice *n* of every index being made: the datacache's
+  `iter_records_slice(n, N)`, acquired and extracted by the source's
+  hooks.
+* **Runs.** Each worker writes sorted runs per index, keys with
+  `[recid, type]`, into the artifact's temporary directory
+  (`.tmp-<name>-*` under `<indexes_dir>/artifacts`), then `w<n>.done`.
+  This is the pattern of `storage/distribution.py`'s `RunWriter`.
+* **Merge.** The driver merges each index's runs into one LMDB
+  (`putmulti(append=True)`), one process per index, in parallel. The
+  runs are sorted by key, then recid, and the first is kept: the smallest
+  recid wins, as today, whatever the slicing. `ArtifactCache.set` then
+  checks the rows against `maxShrink`, moves the file in and writes the
+  manifest entry.
+* **What changes as a result.** A failed run leaves the live index as it
+  was, since nothing is half written under the real name. No process holds
+  a whole index in memory. Several sources' indexes are made at once, and
+  one source's by every worker.
+* **Order.** Index artifacts that no other artifact is waiting on are made
+  first, together. Ordinary artifacts are made after them in `make_order`,
+  in process, as now; one with `inputs` waits for them.
+* `--my-worker` and `--merge-only`, as `lux export --format lmdb` has, can
+  spread one index over several machines later. The ray engine covers that
+  first.
+
+### Read the big files once
+
+Rob, 2026-12-11: a dump read once to load should not be read again to
+index. The wikidata and VIAF loaders already pull equivalents out of each
+line as they load it, so their index rows come from `lux load`, not from
+the datacache:
+
+* **Load.** A loader that gives index rows (class attribute
+  `index_rows = ("reconcile_id",)`, say, plus a method yielding
+  `(key, recid, type)` for each line) writes them through the load task
+  as sorted runs into `<indexes_dir>/artifacts/.rows/<source>.<index>/`.
+  Each slice writes `w<n>.done`, and `rows.json` names the load run
+  (prefix, start, slices). This replaces the `temp_dir` CSVs.
+* **Index.** For such an index, `SourceIndex` only merges those rows, with
+  the same merge as the parallel build and no datacache read. When there
+  is no complete set of rows (a slice without `w<n>.done`, or no rows), it
+  is an error naming `lux load --source <source>`.
+* **Keeping the rows.** They stay until the next load replaces them, so
+  the index can be made again without reading the dump (disaster
+  recovery). `lux artifact` lists their size. They are inputs, so
+  `lux backup` takes them with the index.
+* **Collision rule.** The wikidata index keeps the smallest recid like
+  every other index (Rob, 2026-12-11); today `WdFileIndexLoader` keeps
+  the largest. `WdFileIndexLoader` and `ViafIndexLoader` reduce to the
+  loaders' row methods.
+* Mapping every record while it loads, so that every source's index came
+  from its load, is not planned: it would slow every load, and reading a
+  datacache costs far less than reading a dump.
+
+### `inputs`: artifacts an artifact reads
+
+* **The key.** A new optional key, `inputs`: names of artifacts a
+  generator reads but is not compiled from. Stores keep `artifacts`, for
+  their members. `place_parentheticals` gets
+  `"inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"]`.
+* **Checks.** `lux config check`: each input must be configured, derived
+  ones included.
+* **Order.** `make_order` makes an input before what reads it.
+  `cannot_make`: an input that is an error, and cannot be mended by making
+  it here, stops it.
+* **Staleness.** An input made after the artifact that reads it makes that
+  artifact a warning ("input lcnaf.reconcile_label made since"), as a
+  member does for a store.
+* **What the generator gets.** `self.inputs`, `{name: {rel: path}}`; the
+  generator no longer calls `index_path`.
+
+### Moving the files
+
+Rob, 2026-12-11: clean over compatible. The goal is disaster recovery and
+resilience: every file a build reads has a record of how it was made, and
+can be made again.
+
+* **Old files.** Existing indexes in `<indexes_dir>/` are not read once
+  their entries lose `path`. Either make them again, or publish each as
+  it is: `lux artifact --type lcnaf.reconcile_label --from-file
+  <indexes_dir>/label_to_lcnaf.lmdb/data.mdb` (an LMDB directory's
+  `data.mdb` is a single-file LMDB as it is). A stand-in is a warning until its
+  generator makes it, so `--stale` makes it at the next build.
+  testinstall lists old index files left in `indexes_dir` to delete.
+* **Backups.** `lux backup --index` backs up the index artifacts' files
+  (lmdb-copy) with their manifest entries, and their load rows where they
+  have them. `lux restore` puts both back. A restored index is current
+  when its manifest entry matches.
+* **Docs.** rebuild.md §1.3, install.md and data-files.md §2 lose
+  `lux load-index`.
+
+### PRs
+
+One each, in this order, each with its pipeline-configs companion where a
+key changes:
+
+1. **Parallel index building.** `IndexManager` with workers, runs and a
+   merge into a temporary file moved into place, behind today's
+   `lux load-index` and today's paths. No configuration change. The two
+   collision rules are kept as they are, so the indexes do not change
+   (checked by building one both ways on test data).
+2. **Derived index artifacts.**
+   * the derived records, `SourceIndex`, files under
+     `<indexes_dir>/artifacts/`, the manifest;
+   * the staleness rules above;
+   * readers through `artifact_path`;
+   * `lux artifact` making them through `IndexManager`;
+   * `unusable_indexes` and `--skip-missing-indexes` covering out-of-date
+     indexes;
+   * counts / list / clear / backup / restore / web on the artifacts;
+   * `lux load-index` removed (`lux artifact --source lcnaf` makes a
+     source's indexes);
+   * the retired keys dropped in pipeline-configs, and the `--from-file`
+     migration documented.
+3. **`inputs`**, and `place_parentheticals` reading its two indexes
+   through it.
+4. **Index rows from the load** for wikidata and VIAF. The `temp_dir`
+   CSVs and the two index loaders' file reading go, and the wikidata
+   index moves to the smallest recid.
+5. **Docs.** rebuild.md, install.md and data-files.md; the old index
+   files' cleanup.
+
+### Open
+
+* **Reloads.** Should rows from a newer complete `lux load` make a
+  load-fed index stale? Making the index from its rows is only a merge:
+  the dump is not read again and no record is mapped, only the sorted
+  rows the load wrote, merged and written in key order. A reload would
+  otherwise leave new identifiers out of the index until `maxAgeDays`.
+  Recommended: yes, a warning. That is an exception to "age, then
+  record", so it needs Rob's agreement.
+* **Default `maxAgeDays`.** 90 is a guess; the right number depends on how
+  often the big sources are reloaded.
 
 ## The other files
 
