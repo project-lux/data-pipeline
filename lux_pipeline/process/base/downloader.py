@@ -3,7 +3,9 @@ and fetch them.
 
 A downloader answers two questions for the download manager
 (process/tasks/download_task.py): *which* files does this source need
-(`get_urls`), and *how* is one of them fetched (`process`). Sources whose dump lives behind a "splash page" (a
+(`get_urls`), and *how* is one of them fetched (`process`, which hands
+each to the transfer for its protocol: `HttpTransfer`, `RsyncTransfer`
+or `S3Transfer`, in `lux_pipeline.process.base.transfers`). Sources whose dump lives behind a "splash page" (a
 Zenodo record, a GitHub release, a page with a "latest" link) subclass this
 and override `get_urls`, using `get_value_from_json` and friends to discover
 the real URL.
@@ -34,7 +36,7 @@ Configuration keys, all per source and all optional:
     list: ``{"source": "rsync://host/module/path/", "path": "subdir",
     "include": [...], "exclude": [...], "options": [...], "delete": false,
     "type": "records"}`` or just the source string. See
-    `lux_pipeline.process.base.rsync`. Each entry is one download, run by
+    `lux_pipeline.process.base.transfers.RsyncTransfer`. Each entry is one download, run by
     one worker, with the bar following rsync's progress.
 
 ``s3``
@@ -42,8 +44,8 @@ Configuration keys, all per source and all optional:
     entry or a list: ``{"source": "s3://bucket/prefix/", "path": "subdir",
     "include": [...], "exclude": [...], "delete": false, "unsigned":
     false, "region": "...", "type": "records"}`` or just the ``s3://``
-    string. See `lux_pipeline.process.base.s3` (boto3, the ``.[s3]``
-    extra). Inside AWS the transfer stays in the region. Each entry is one
+    string. See `lux_pipeline.process.base.transfers.S3Transfer` (boto3,
+    the ``.[s3]`` extra). Inside AWS the transfer stays in the region. Each entry is one
     download, run by one worker.
 
 ``dumps_dir``
@@ -60,21 +62,19 @@ A file is streamed to ``<path>.part`` and renamed into place when the
 transfer completes, so an interrupted download never leaves a truncated
 file for the loader to find. A download entry may carry a ``checksum``
 (``"md5:<hex>"`` or ``"sha256:<hex>"``; a bare hex is MD5), which is
-verified over the stream before the rename. Every request sends a
+verified over the stream before the rename (`HttpTransfer`). Every request sends a
 descriptive ``User-Agent`` (`USER_AGENT`): some hosts, Zenodo among
 them, may refuse the default library one.
 """
 
-import hashlib
 import json
 import logging
 import os
 import re
-from pathlib import Path
 
 import requests
 
-from lux_pipeline.process.base import rsync, s3
+from lux_pipeline.process.base.transfers import ENTRY_TRANSFERS, HttpTransfer
 from lux_pipeline.progress import Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -135,15 +135,11 @@ class BaseDownloader(Sliced):
         if url and path and type in ("all", "records"):
             urls.append({"url": url, "path": self.resolve_path(path)})
 
-        for spec in rsync.rsync_specs(self.config):
-            if type in ("all", spec.get("type") or "records"):
-                urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
-                             "rsync": spec})
-
-        for spec in s3.s3_specs(self.config):
-            if type in ("all", spec.get("type") or "records"):
-                urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
-                             "s3": spec})
+        for transfer in ENTRY_TRANSFERS:
+            for spec in transfer.specs(self.config):
+                if type in ("all", spec.get("type") or "records"):
+                    urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
+                                 transfer.key: spec})
 
         for rtype, entries in (self.config.get("input_files") or {}).items():
             if type not in ("all", rtype):
@@ -238,98 +234,32 @@ class BaseDownloader(Sliced):
 
     # --- fetching ----------------------------------------------------------
 
-    @staticmethod
-    def parse_checksum(value):
-        """``(algorithm, hex)`` from ``"md5:abc..."``, ``"sha256:..."`` or a
-        bare hex (MD5); ``None`` for an empty or unknown value."""
-        if not value or not isinstance(value, str):
-            return None
-        algo, _, digest = value.partition(":")
-        if not digest:
-            algo, digest = "md5", algo
-        algo = algo.lower()
-        if algo not in hashlib.algorithms_available:
-            logger.warning(f"Unknown checksum algorithm {algo!r}; not verifying")
-            return None
-        return algo, digest.strip().lower()
+    def http_transfer(self):
+        """The `HttpTransfer` this source's files are streamed with: its
+        timeout, chunk size, TLS verification and headers."""
+        return HttpTransfer(timeout=self.timeout, chunk_size=self.chunk_size,
+                            verify=self.verify_ssl(), headers=self.headers())
 
     def process(self, download, overwrite=True):
-        """Stream ``download["url"]`` to ``download["path"]``.
+        """Fetch one of `get_urls`'s downloads: an ``rsync`` or ``s3`` entry
+        brings ``download["path"]`` up to date with its source
+        (`RsyncTransfer`, `S3Transfer`), anything else streams
+        ``download["url"]`` to ``download["path"]`` (`HttpTransfer`).
 
-        Returns 1 when a file was written and 0 when an existing file was
-        kept because ``overwrite`` is false. Raises on any HTTP or transfer
-        error, or a ``checksum`` mismatch, after removing the partial file.
-        An ``rsync`` entry goes to `process_rsync`, an ``s3`` one to
-        `process_s3`.
-        """
-        if download.get("rsync"):
-            return self.process_rsync(download, overwrite)
-        if download.get("s3"):
-            return self.process_s3(download, overwrite)
-        url = download["url"]
-        path = download["path"]
-        filename = os.path.basename(path)
+        Returns 1 when files were written and 0 when there was nothing to
+        fetch, or an existing file was kept because ``overwrite`` is false.
+        Raises on any transfer error, or a ``checksum`` mismatch, after
+        removing the partial file."""
+        dest = download["path"]
+        for transfer in ENTRY_TRANSFERS:
+            spec = download.get(transfer.key)
+            if spec:
+                label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
+                files, _ = transfer().download(spec, dest, self.progress, label, overwrite=overwrite)
+                return 1 if files else 0
+        filename = os.path.basename(dest)
         label = f"{self.name}/{filename}" if self.name else filename
-        checksum = self.parse_checksum(download.get("checksum"))
-        hasher = hashlib.new(checksum[0]) if checksum else None
-
-        if not overwrite and os.path.exists(path):
-            logger.info(f"{label}: exists, not overwriting")
-            self.progress(description=f"{label} (kept)")
-            return 0
-
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        part = path + ".part"
-        written = 0
-        try:
-            with requests.get(url, stream=True, timeout=self.timeout, verify=self.verify_ssl(),
-                              headers=self.headers()) as response:
-                response.raise_for_status()
-                total = int(response.headers.get("content-length") or 0)
-                if total:
-                    self.progress(total=total, completed=0, description=label)
-                else:
-                    self.progress(description=label)
-                with open(part, "wb") as fh:
-                    for chunk in response.iter_content(chunk_size=self.chunk_size):
-                        if chunk:
-                            size = fh.write(chunk)
-                            written += size
-                            if hasher is not None:
-                                hasher.update(chunk)
-                            self.progress(advance=size)
-            if total and written != total:
-                raise IOError(f"{label}: short download, {written:,} of {total:,} bytes")
-            if hasher is not None and hasher.hexdigest() != checksum[1]:
-                raise IOError(f"{label}: {checksum[0]} checksum mismatch, got {hasher.hexdigest()} "
-                              f"expected {checksum[1]}")
-        except BaseException:
-            try:
-                os.remove(part)
-            except FileNotFoundError:
-                pass
-            raise
-        os.replace(part, path)
-        self.progress(completed=written)
-        logger.info(f"Finished downloading {label} ({written:,} bytes)")
-        return 1
-
-    def process_rsync(self, download, overwrite=True):
-        """Bring ``download["path"]`` up to date with its rsync source
-        (`rsync.transfer`): 1 when files arrived, 0 when there was nothing
-        to fetch. ``overwrite`` false keeps every file already there."""
-        spec = download["rsync"]
-        dest = download["path"]
-        label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
-        files, _ = rsync.transfer(spec, dest, self.progress, label, overwrite=overwrite)
-        return 1 if files else 0
-
-    def process_s3(self, download, overwrite=True):
-        """Bring ``download["path"]`` up to date with its S3 prefix
-        (`s3.transfer`): 1 when files arrived, 0 when there was nothing to
-        fetch. ``overwrite`` false keeps every file already there."""
-        spec = download["s3"]
-        dest = download["path"]
-        label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
-        files, _ = s3.transfer(spec, dest, self.progress, label, overwrite=overwrite)
-        return 1 if files else 0
+        files, _ = self.http_transfer().download(download["url"], dest, self.progress, label,
+                                                 overwrite=overwrite,
+                                                 checksum=download.get("checksum"))
+        return files

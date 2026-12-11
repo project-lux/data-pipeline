@@ -299,11 +299,12 @@ SOURCE = {
     "remoteDumpFile": _k("url", "Where the dump is downloaded from."),
     "rsync": _k("any", "What lux download copies with rsync: a source (rsync://host/module/path/, "
                        "host::module/path, user@host:path) or {source, path, include, exclude, "
-                       "options, delete, type}, or a list of them; see process/base/rsync.py."),
+                       "options, delete, type}, or a list of them; see "
+                       "process/base/transfers.py (RsyncTransfer)."),
     "s3": _k("any", "What lux download copies from Amazon S3, as aws s3 sync would: "
                     "s3://bucket/prefix/ (or one object) or {source, path, include, exclude, "
-                    "delete, unsigned, region, type}, or a list of them; see process/base/s3.py "
-                    "(boto3, the .[s3] extra)."),
+                    "delete, unsigned, region, type}, or a list of them; see "
+                    "process/base/transfers.py (S3Transfer; boto3, the .[s3] extra)."),
     "input_files": _k("dict", "Dump files by load type: [{url, path, type, slice, identifier, include}] "
                               "(the loader DSL; identifier: \"name\", \"record\" or {from, "
                               "fields, form}, see process/base/loader.py)."),

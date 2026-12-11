@@ -14,6 +14,7 @@ import requests
 
 from lux_pipeline.process.base import downloader as dl_mod
 from lux_pipeline.process.base.downloader import BaseDownloader
+from lux_pipeline.process.base.transfers import HttpTransfer
 
 
 class Recorder:
@@ -297,12 +298,12 @@ def test_process_verifies_a_checksum(served, tmp_path):
 
 
 def test_parse_checksum(caplog):
-    assert BaseDownloader.parse_checksum("md5:ABC") == ("md5", "abc")
-    assert BaseDownloader.parse_checksum("abc") == ("md5", "abc")
-    assert BaseDownloader.parse_checksum("SHA256:ff") == ("sha256", "ff")
-    assert BaseDownloader.parse_checksum("") is None and BaseDownloader.parse_checksum(None) is None
+    assert HttpTransfer.parse_checksum("md5:ABC") == ("md5", "abc")
+    assert HttpTransfer.parse_checksum("abc") == ("md5", "abc")
+    assert HttpTransfer.parse_checksum("SHA256:ff") == ("sha256", "ff")
+    assert HttpTransfer.parse_checksum("") is None and HttpTransfer.parse_checksum(None) is None
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert BaseDownloader.parse_checksum("nope:ff") is None
+        assert HttpTransfer.parse_checksum("nope:ff") is None
     assert "Unknown checksum algorithm 'nope'" in caplog.text
 
 
