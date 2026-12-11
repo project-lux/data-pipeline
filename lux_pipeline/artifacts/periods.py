@@ -5,9 +5,9 @@ period records, and the period records that are one period
 An LCSH heading such as ``France--History--1789-1799`` lists its components;
 its period, a blank node (``madsrdf:Temporal``) with only a label, has no
 URI. The LCSH mapper maps it as a placeholder and the ``PeriodComponents``
-rule (`lux_pipeline.rules.periods`) gives it a URI from the table this
+rule (`lux_pipeline.artifacts.rules.periods`) gives it a URI from the table this
 artifact makes, keyed by the label as LCSH writes it (stripped and
-lower-cased, `rules.periods.period_key`).
+lower-cased, `artifacts.rules.periods.period_key`).
 
 `PeriodsByName` makes it from two datacaches, the library's (``ils``) and
 LCSH's (``lcsh``):
@@ -40,7 +40,7 @@ import json
 import logging
 
 from lux_pipeline.process.utils.period_spans import name_key, show
-from lux_pipeline.rules.periods import period_key
+from lux_pipeline.artifacts.rules.periods import period_key
 
 from .base import ArtifactError, ArtifactGenerator
 from .pairs import file_pairs

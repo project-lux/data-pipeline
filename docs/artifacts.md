@@ -696,7 +696,7 @@ record in pipeline-configs, filed into `cfgs.rules`:
 {
   "name": "parenthetical_places",
   "type": "rule",
-  "ruleClass": "lux_pipeline.rules.places.ParentheticalPlace",
+  "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
   "table": "parenthetical_places",
   "sources": ["lcnaf", "ils"],
   "classes": ["Place"],
@@ -732,7 +732,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
 
 * **Records.** `"type": "rule"`, filed into `cfgs.rules`; in
   pipeline-configs, the `rules` sub-config store (`subs/rules_cache/`).
-  `ruleClass` (a `lux_pipeline.rules.base.Rule`), `table`, `sources`
+  `ruleClass` (a `lux_pipeline.artifacts.rules.base.Rule`), `table`, `sources`
   required; `classes` (default: the class's), `mode` (one of the class's
   `modes`, the first its default: `replace`, `add_if_none`, `append`),
   `note`, and the class's own keys (`required_keys`, `optional_keys`, as
@@ -759,7 +759,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   `keys(data)` says which keys it could use, `apply(data, found)` changes
   the record. Values a rule adds are canonical but not judged: a table
   naming a replaced URI keeps it (the entity judgments run first).
-* **`ParentheticalPlace`** (`lux_pipeline/rules/places.py`): the
+* **`ParentheticalPlace`** (`lux_pipeline/artifacts/rules/places.py`): the
   record's first primary name, else its `_label`; the text in its closing
   parentheses looked up whole first (as the LCNAF mapper did), then by
   the library mapper's parser (each side of a `:`, a comma's second then
@@ -777,7 +777,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   punctuation after the closing parenthesis is ignored (`Quebec
   (Province).`: 10,722 of the library's place names were read as having
   no parenthetical).
-* **`ParentheticalPlaceType`** (`lux_pipeline/rules/places.py`, since
+* **`ParentheticalPlaceType`** (`lux_pipeline/artifacts/rules/places.py`, since
   2026-12-05): the same parenthetical and pieces (`candidates`) looked up
   in table `parenthetical_place_types` (a piece -> a concept URI); each
   found is added to `classified_as` (`append`, the default: a type the
@@ -895,7 +895,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   A member of both `rule_tables` (`table_rows`) and `pairs` (`pairs`).
   `optional_keys`: `library` (`ils`), `subjects` (`lcsh`), `table`
   (`periods_by_name`).
-* **`PeriodComponents`** (`lux_pipeline/rules/periods.py`): the LCSH
+* **`PeriodComponents`** (`lux_pipeline/artifacts/rules/periods.py`): the LCSH
   mapper maps a heading's blank-node period components
   (`madsrdf:Temporal`) as placeholders,
   `{"type": "Period", "_label": ...}` with no `id`, in
@@ -919,7 +919,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   its components: in a 40,000-record sample, 2,551 of the 2,912
   headings with a blank component, against 386 blank components that
   were periods.
-* **`IdentifierLookup`** (`lux_pipeline/rules/identifiers.py`): the
+* **`IdentifierLookup`** (`lux_pipeline/artifacts/rules/identifiers.py`): the
   record's first identifier starting with `prefix`, its last
   `:`-separated part the key; a reference of class `referenceType` to
   each URI the table gives it, in `property` (default `about`); modes

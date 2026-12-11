@@ -8,7 +8,7 @@ the identifier's last ``:``-separated part, and gets a reference, of class
 YCBA's tables of the objects and exhibitions about each library record::
 
     {"name": "ils_ycba_objects", "type": "rule",
-     "ruleClass": "lux_pipeline.rules.identifiers.IdentifierLookup",
+     "ruleClass": "lux_pipeline.artifacts.rules.identifiers.IdentifierLookup",
      "table": "ils_ycba_objects", "sources": ["ils"],
      "classes": ["LinguisticObject", "VisualItem", "Set"],
      "prefix": "ils:yul:", "referenceType": "HumanMadeObject"}

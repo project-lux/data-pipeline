@@ -6,7 +6,7 @@ sheet) or generated (an artifact of its own). A rule is a configuration
 record, filed into ``cfgs.rules``::
 
     {"name": "parenthetical_places", "type": "rule",
-     "ruleClass": "lux_pipeline.rules.places.ParentheticalPlace",
+     "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
      "table": "parenthetical_places",
      "sources": ["lcnaf", "ils"],
      "classes": ["Place"],
@@ -126,7 +126,7 @@ def rule_class(record):
     if error:
         return None, error
     if not (isinstance(cls, type) and issubclass(cls, Rule)):
-        return None, f"{path} is not a Rule (lux_pipeline.rules.base)"
+        return None, f"{path} is not a Rule (lux_pipeline.artifacts.rules.base)"
     return cls, None
 
 

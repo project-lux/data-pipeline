@@ -512,7 +512,7 @@ class Config(object):
         self.artifacts = {}
         self._artifacts_cache = None
         # {record key: record} for "type": "rule" records: the record rules
-        # (lux_pipeline.rules) mappers apply, each reading a table of the
+        # (lux_pipeline.artifacts.rules) mappers apply, each reading a table of the
         # rule_tables store (docs/artifacts.md, "Record rules")
         self.rules = {}
         self.globals = {}

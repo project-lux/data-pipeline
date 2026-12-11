@@ -465,14 +465,14 @@ def rule_problems(key, data, cfgs=None):
     "Record rules"): its name is its key; ``ruleClass`` a `Rule`;
     ``sources`` a list of source names, each configured; ``classes`` Linked
     Art classes; ``mode`` one of the class's `Rule.modes` (of
-    `rules.base.MODES` without one); the class's `required_keys` given and
+    `artifacts.rules.base.MODES` without one); the class's `required_keys` given and
     no key it does not know (a warning); and, with the
     configuration, a ``rule_tables`` store to read its table from (a
     warning: without it the rule changes nothing), another rule reading the
     same table with another class (a warning: the store checks the rows by
     the first's), and the rule's own `Rule.record_problems`."""
     from lux_pipeline.artifacts.stores import class_problem
-    from lux_pipeline.rules.base import MODES, rule_class
+    from lux_pipeline.artifacts.rules.base import MODES, rule_class
     problems = []
     if data.get("name") != key:
         problems.append(f"name is {data.get('name')!r}: a rule's name must be its key {key!r}")

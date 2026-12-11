@@ -118,7 +118,7 @@ class ArtifactGenerator:
 
     def table_rows(self, files):
         """Yield ``(table, key, value)`` or ``(table, key, value, origin)``
-        for the rule tables (`lux_pipeline.rules`): `table` the name a rule
+        for the rule tables (`lux_pipeline.artifacts.rules`): `table` the name a rule
         record's ``table`` reads, `origin` a dict saying where in the member
         the row is (``{"row": 12}``). The rule reading the table checks the
         row (`Rule.table_row`)."""
