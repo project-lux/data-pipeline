@@ -1687,8 +1687,8 @@ the datacache:
   recovery). `lux artifact` lists their size. They are inputs, so
   `lux backup` takes them with the index.
 * **Collision rule.** The wikidata index keeps the smallest recid like
-  every other index; today `WdFileIndexLoader` keeps the largest (see
-  "Open"). `WdFileIndexLoader` and `ViafIndexLoader` reduce to the
+  every other index (Rob, 2026-12-11); today `WdFileIndexLoader` keeps
+  the largest. `WdFileIndexLoader` and `ViafIndexLoader` reduce to the
   loaders' row methods.
 * Mapping every record while it loads, so that every source's index came
   from its load, is not planned: it would slow every load, and reading a
@@ -1758,20 +1758,19 @@ key changes:
    through it.
 4. **Index rows from the load** for wikidata and VIAF. The `temp_dir`
    CSVs and the two index loaders' file reading go, and the wikidata
-   collision rule changes (or not) as decided.
+   index moves to the smallest recid.
 5. **Docs.** rebuild.md, install.md and data-files.md; the old index
    files' cleanup.
 
 ### Open
 
-* **Wikidata collision rule.** Should the wikidata index move to smallest
-  recid? Recommended, for one rule and order-independent results. It
-  changes which record a shared equivalent points to.
 * **Reloads.** Should rows from a newer complete `lux load` make a
-  load-fed index stale? Remaking from rows is only a merge, so a reload
-  would otherwise leave new identifiers out of the index until
-  `maxAgeDays`. Recommended: yes, a warning. That is an exception to
-  "age, then record", so it needs Rob's agreement.
+  load-fed index stale? Making the index from its rows is only a merge:
+  the dump is not read again and no record is mapped, only the sorted
+  rows the load wrote, merged and written in key order. A reload would
+  otherwise leave new identifiers out of the index until `maxAgeDays`.
+  Recommended: yes, a warning. That is an exception to "age, then
+  record", so it needs Rob's agreement.
 * **Default `maxAgeDays`.** 90 is a guess; the right number depends on how
   often the big sources are reloaded.
 
