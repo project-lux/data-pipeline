@@ -1,5 +1,5 @@
 """Downloads from S3: a source's ``s3`` entries become downloads of the base
-downloader, copied as ``aws s3 sync`` would (lux_pipeline/process/base/s3.py).
+downloader, copied as ``aws s3 sync`` would (`process/base/transfers.S3Transfer`).
 The bucket here is a fake boto3 client over a dict, so no network and no
 credentials; boto3 itself is only needed by `make_client`."""
 
@@ -14,8 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts.download import download_problems
-from lux_pipeline.process.base import s3
 from lux_pipeline.process.base.downloader import BaseDownloader
+from lux_pipeline.process.base.transfers import S3Transfer
 from lux_pipeline.progress import read_status
 
 from test_download_task import StubConfigs, run_command, stub_runtime  # noqa: F401 (fixture)
@@ -90,9 +90,9 @@ def files(dest):
 # --- configuration ---------------------------------------------------------------
 
 def test_entries_from_the_config():
-    assert s3.s3_specs({"s3": "s3://lux/sources/aat/"}) == [{"source": "s3://lux/sources/aat/"}]
-    assert s3.s3_specs({}) == []
-    two = s3.s3_specs({"s3": [{"source": "s3://a/x/"}, "s3://b/y"]})
+    assert S3Transfer.specs({"s3": "s3://lux/sources/aat/"}) == [{"source": "s3://lux/sources/aat/"}]
+    assert S3Transfer.specs({}) == []
+    two = S3Transfer.specs({"s3": [{"source": "s3://a/x/"}, "s3://b/y"]})
     assert [s["source"] for s in two] == ["s3://a/x/", "s3://b/y"]
     for bad, msg in (({"path": "x"}, "needs a source"),
                      ({"source": "s3://a/", "dest": "x"}, "unknown s3 keys"),
@@ -100,9 +100,9 @@ def test_entries_from_the_config():
                      ({"source": "s3:///x"}, "names no bucket"),
                      ({"source": "s3://a/", "include": "*.gz"}, "include should be a list")):
         with pytest.raises(ValueError, match=msg):
-            s3.s3_specs({"name": "s", "s3": bad})
-    assert s3.split_source("s3://lux/sources/aat/") == ("lux", "sources/aat/")
-    assert s3.split_source("s3://lux") == ("lux", "")
+            S3Transfer.specs({"name": "s", "s3": bad})
+    assert S3Transfer.split_source("s3://lux/sources/aat/") == ("lux", "sources/aat/")
+    assert S3Transfer.split_source("s3://lux") == ("lux", "")
 
 
 def test_downloads_from_the_config(tmp_path):
@@ -120,23 +120,23 @@ def test_downloads_from_the_config(tmp_path):
 
 def test_globs_match_a_name_or_its_path():
     spec = {"include": ["*.jsonl.gz"], "exclude": ["old/*"]}
-    assert s3.wanted("export_aat_datacache_0.jsonl.gz", spec)
-    assert not s3.wanted("README.txt", spec)
-    assert not s3.wanted("old/x.jsonl.gz", spec)
-    assert s3.wanted("anything", {})
+    assert S3Transfer.wanted("export_aat_datacache_0.jsonl.gz", spec)
+    assert not S3Transfer.wanted("README.txt", spec)
+    assert not S3Transfer.wanted("old/x.jsonl.gz", spec)
+    assert S3Transfer.wanted("anything", {})
 
 
 # --- listing and copying ----------------------------------------------------------
 
 def test_a_prefix_is_its_objects_below_it():
     c = FakeS3(bucket())
-    rels = [r for r, *_ in s3.listing(c, "s3://lux/sources/aat/")]
+    rels = [r for r, *_ in S3Transfer.listing(c, "s3://lux/sources/aat/")]
     assert rels == ["README.txt", "export_aat_datacache_0.jsonl.gz",
                     "export_aat_datacache_1.jsonl.gz", "old/x.jsonl.gz"]
     # without the slash: still the directory, never aatx/
-    assert [r for r, *_ in s3.listing(c, "s3://lux/sources/aat")] == rels
+    assert [r for r, *_ in S3Transfer.listing(c, "s3://lux/sources/aat")] == rels
     # one object, by its name
-    [(rel, key, size, mtime)] = s3.listing(c, "s3://lux/sources/tgn/export_tgn_datacache_0.jsonl.gz")
+    [(rel, key, size, mtime)] = S3Transfer.listing(c, "s3://lux/sources/tgn/export_tgn_datacache_0.jsonl.gz")
     assert (rel, key, size, mtime) == ("export_tgn_datacache_0.jsonl.gz",
                                        "sources/tgn/export_tgn_datacache_0.jsonl.gz", 50, T2.timestamp())
 
@@ -146,24 +146,24 @@ def test_a_copy_fills_the_bar_and_a_second_run_fetches_nothing(tmp_path):
     spec = {"source": "s3://lux/sources/aat/", "include": ["*.jsonl.gz"], "exclude": ["old/*"]}
     dest = tmp_path / "aat"
     bar = Recorder()
-    assert s3.transfer(spec, str(dest), bar, "aat/aat", client=c) == (2, 5500)
+    assert S3Transfer(c).download(spec, str(dest), bar, "aat/aat") == (2, 5500)
     assert files(dest) == ["export_aat_datacache_0.jsonl.gz", "export_aat_datacache_1.jsonl.gz"]
     assert bar.values("total") == [5500] and sum(bar.values("advance")) == 5500
     # the object's time is the file's, as aws s3 sync leaves it
     assert int(os.stat(dest / "export_aat_datacache_0.jsonl.gz").st_mtime) == int(T1.timestamp())
 
     c.fetched, bar = [], Recorder()
-    assert s3.transfer(spec, str(dest), bar, "aat/aat", client=c) == (0, 0)
+    assert S3Transfer(c).download(spec, str(dest), bar, "aat/aat") == (0, 0)
     assert c.fetched == [] and bar.values("description") == ["aat/aat (up to date)"]
 
     # a changed object, by time or size, is fetched again
     c.buckets["lux"]["sources/aat/export_aat_datacache_1.jsonl.gz"] = (b"b" * 2500, T2)
     c.buckets["lux"]["sources/aat/export_aat_datacache_0.jsonl.gz"] = (b"A" * 3001, T1)
-    assert s3.transfer(spec, str(dest), Recorder(), "aat/aat", client=c) == (2, 5501)
+    assert S3Transfer(c).download(spec, str(dest), Recorder(), "aat/aat") == (2, 5501)
     # --no-overwrite keeps what is there
     c.buckets["lux"]["sources/aat/export_aat_datacache_1.jsonl.gz"] = (b"c" * 10, T1)
     c.fetched = []
-    assert s3.transfer(spec, str(dest), Recorder(), "aat/aat", overwrite=False, client=c) == (0, 0)
+    assert S3Transfer(c).download(spec, str(dest), Recorder(), "aat/aat", overwrite=False) == (0, 0)
     assert (dest / "export_aat_datacache_1.jsonl.gz").read_bytes() == b"b" * 2500
 
 
@@ -174,9 +174,9 @@ def test_delete_removes_only_what_the_globs_take(tmp_path):
     (dest / "export_aat_datacache_7.jsonl.gz").write_bytes(b"gone")
     (dest / "notes.txt").write_bytes(b"mine")
     spec = {"source": "s3://lux/sources/aat/", "include": ["*.jsonl.gz"], "exclude": ["old/*"]}
-    s3.transfer(spec, str(dest), Recorder(), "aat", client=c)
+    S3Transfer(c).download(spec, str(dest), Recorder(), "aat")
     assert "export_aat_datacache_7.jsonl.gz" in files(dest)
-    s3.transfer({**spec, "delete": True}, str(dest), Recorder(), "aat", client=c)
+    S3Transfer(c).download({**spec, "delete": True}, str(dest), Recorder(), "aat")
     assert files(dest) == ["export_aat_datacache_0.jsonl.gz", "export_aat_datacache_1.jsonl.gz",
                            "notes.txt"]
 
@@ -185,23 +185,23 @@ def test_a_failed_file_leaves_no_part(tmp_path):
     c = FakeS3(bucket(), fail="sources/aat/export_aat_datacache_1.jsonl.gz")
     dest = tmp_path / "aat"
     with pytest.raises(OSError, match="connection reset"):
-        s3.transfer({"source": "s3://lux/sources/aat/", "include": ["export_*"]}, str(dest),
-                    Recorder(), "aat", client=c)
+        S3Transfer(c).download({"source": "s3://lux/sources/aat/", "include": ["export_*"]}, str(dest),
+                               Recorder(), "aat")
     # the first arrived whole; the second is neither there nor half there
     assert files(dest) == ["export_aat_datacache_0.jsonl.gz"]
 
 
 def test_an_empty_prefix_warns(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert s3.transfer({"source": "s3://lux/nothing/"}, str(tmp_path / "d"), Recorder(), "x",
-                           client=FakeS3(bucket())) == (0, 0)
+        assert S3Transfer(FakeS3(bucket())).download({"source": "s3://lux/nothing/"},
+                                                     str(tmp_path / "d"), Recorder(), "x") == (0, 0)
     assert "has no object the entry takes" in caplog.text
 
 
 def test_without_boto3_it_says_how_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "boto3", None)
     with pytest.raises(RuntimeError, match=r"pip install -e '\.\[s3\]'"):
-        s3.make_client({"source": "s3://lux/"})
+        S3Transfer.make_client({"source": "s3://lux/"})
 
 
 def test_unsigned_when_asked_or_without_credentials(monkeypatch):
@@ -221,12 +221,12 @@ def test_unsigned_when_asked_or_without_credentials(monkeypatch):
                         unsigned=config is not None and config.signature_version is UNSIGNED)
 
     monkeypatch.setattr(boto3.session, "Session", lambda: Session(None))
-    s3.make_client({"source": "s3://lux/", "region": "us-east-1"})
+    S3Transfer.make_client({"source": "s3://lux/", "region": "us-east-1"})
     assert made == {"name": "s3", "region": "us-east-1", "unsigned": True}
     monkeypatch.setattr(boto3.session, "Session", lambda: Session(object()))
-    s3.make_client({"source": "s3://lux/"})
+    S3Transfer.make_client({"source": "s3://lux/"})
     assert made["unsigned"] is False
-    s3.make_client({"source": "s3://lux/", "unsigned": True})
+    S3Transfer.make_client({"source": "s3://lux/", "unsigned": True})
     assert made["unsigned"] is True
 
 
@@ -234,7 +234,7 @@ def test_unsigned_when_asked_or_without_credentials(monkeypatch):
 
 def test_lux_download_reports_the_transfer_in_the_status_file(tmp_path, stub_runtime, monkeypatch):  # noqa: F811 (fixture)
     c = FakeS3(bucket())
-    monkeypatch.setattr(s3, "make_client", lambda spec: c)
+    monkeypatch.setattr(S3Transfer, "make_client", staticmethod(lambda spec: c))
     dl = downloader(tmp_path, {"source": "s3://lux/sources/aat/", "include": ["export_*"]})
     cfgs = stub_runtime(StubConfigs(aat=dl))
     m = run_command(cfgs, [], tmp_path, source="aat", workers=1)

@@ -37,7 +37,7 @@ dev = ["pytest", "coverage", "fakeredis"]
 ui-extras = ["gnureadline", "netext", "networkx"]
 google = ["google-api-python-client", "google-auth-oauthlib"]
 xlsx = ["openpyxl"]
-# lux download from s3:// (process/base/s3.py)
+# lux download from s3:// (process/base/transfers.py, S3Transfer)
 s3 = ["boto3"]
 # lux serve: the web UI (webui_docs/)
 web = ["fastapi", "uvicorn", "jinja2", "python-multipart"]

@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.base import rsync
+from lux_pipeline.process.base.transfers import RsyncProgress, RsyncTransfer, lines
 from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.progress import read_status
 
@@ -53,24 +53,24 @@ def downloader(root, **spec):
 # --- configuration ---------------------------------------------------------------
 
 def test_entries_from_the_config():
-    assert rsync.rsync_specs({"rsync": "rsync://m.org/d/"}) == [{"source": "rsync://m.org/d/"}]
-    assert rsync.rsync_specs({}) == []
-    two = rsync.rsync_specs({"rsync": [{"source": "a::x/"}, "b::y/"]})
+    assert RsyncTransfer.specs({"rsync": "rsync://m.org/d/"}) == [{"source": "rsync://m.org/d/"}]
+    assert RsyncTransfer.specs({}) == []
+    two = RsyncTransfer.specs({"rsync": [{"source": "a::x/"}, "b::y/"]})
     assert [s["source"] for s in two] == ["a::x/", "b::y/"]
     for bad, msg in (({"path": "x"}, "needs a source"), ({"source": "a", "dest": "x"}, "unknown rsync keys"),
                      ({"source": "a", "include": "*.bz2"}, "include should be a list")):
         with pytest.raises(ValueError, match=msg):
-            rsync.rsync_specs({"name": "s", "rsync": bad})
+            RsyncTransfer.specs({"name": "s", "rsync": bad})
 
 
 def test_the_command_line():
     spec = {"source": "rsync://m.org/dumps/x/", "include": ["*.bz2"], "exclude": ["*-meta*"],
             "options": ["--bwlimit=20m"], "delete": True}
-    assert rsync.command(spec, "/dumps/x") == [
+    assert RsyncTransfer().command(spec, "/dumps/x") == [
         "rsync", "-rtL", "--partial", "--delay-updates", "--progress", "--out-format=%n", "--delete",
         "--include=*/", "--include=*.bz2", "--exclude=*-meta*", "--exclude=*", "--prune-empty-dirs",
         "--bwlimit=20m", "rsync://m.org/dumps/x/", "/dumps/x/"]
-    dry = rsync.command({"source": "h::m/"}, "/d/", overwrite=False, dry_run=True)
+    dry = RsyncTransfer().command({"source": "h::m/"}, "/d/", overwrite=False, dry_run=True)
     assert dry == ["rsync", "-rtL", "--partial", "--delay-updates", "--dry-run", "--out-format=%l %n",
                    "--ignore-existing", "h::m/", "/d/"]
 
@@ -91,7 +91,7 @@ def test_downloads_from_the_config(tmp_path):
 
 def test_progress_from_openrsync_and_rsync_2():
     names = []
-    r = rsync.ProgressReader(on_name=names.append)
+    r = RsyncProgress(on_name=names.append)
     out = ["./", "a-pages-articles1.xml.bz2", "       10289152  34%    9.78MB/s   00:00:01",
            "       20512768  68%    9.75MB/s   00:00:00",
            "       30000000 100%   13.86MB/s   00:00:02 (xfer#1, to-check=1/5)",
@@ -103,7 +103,7 @@ def test_progress_from_openrsync_and_rsync_2():
 
 
 def test_progress_from_rsync_3():
-    r = rsync.ProgressReader()
+    r = RsyncProgress()
     # rsync 3 groups digits and may print the name after the file is done
     out = ["         32,768   0%    0.00kB/s    0:00:00", "    268,435,456  50%  120.00MB/s    0:00:02",
            "    536,870,912 100%  119.21MB/s    0:00:04 (xfr#1, to-chk=1/2)", "big.bz2",
@@ -114,14 +114,14 @@ def test_progress_from_rsync_3():
 
 
 def test_a_new_file_without_a_name_line_starts_again():
-    r = rsync.ProgressReader()
+    r = RsyncProgress()
     assert [r.feed("  900 90%  1kB/s  0:00:01"), r.feed("  100 10%  1kB/s  0:00:01")] == [900, 100]
 
 
 def test_lines_split_at_carriage_returns_and_newlines():
     import io
     data = io.BytesIO(b"name\n   10  1%\r   20  2%\r   30 100% (xfr#1)\nlast")
-    assert list(rsync.lines(data, size=7)) == ["name", "   10  1%", "   20  2%", "   30 100% (xfr#1)", "last"]
+    assert list(lines(data, size=7)) == ["name", "   10  1%", "   20  2%", "   30 100% (xfr#1)", "last"]
 
 
 # --- real transfers ----------------------------------------------------------------
@@ -166,7 +166,7 @@ def test_a_failed_transfer_raises_with_rsyncs_message(tmp_path):
 
 def test_no_rsync_installed(tmp_path):
     with pytest.raises(RuntimeError, match="no-such-rsync is not installed"):
-        rsync.transfer({"source": "x/"}, str(tmp_path / "d"), Recorder(), "s", binary="no-such-rsync")
+        RsyncTransfer(binary="no-such-rsync").download({"source": "x/"}, str(tmp_path / "d"), Recorder(), "s")
 
 
 @needs_rsync
