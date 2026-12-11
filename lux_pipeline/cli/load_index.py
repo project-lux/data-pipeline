@@ -3,10 +3,15 @@
     lux load-index --source lcnaf,lcsh,aat,ulan,wikidata,viaf
     lux load-index --source all            # every source with an indexLoader
     lux load-index --source aat --no-overwrite   # merge over the existing entries
+    lux load-index --source lcnaf --my-worker 3 --max-workers 8   # one slice's runs
+    lux load-index --source lcnaf --merge-only --max-workers 8    # then merge them
 
-Replaces `manage-data.py --load-index`. One worker per source (an LMDB
-index has a single writer), so no more workers run than there are
-sources. A source that fails is logged and the rest still build; the
+Replaces `manage-data.py --load-index`. A source built from its datacache
+is split across every worker: each writes sorted runs of its slice, and
+the indexes are then merged from them into new files moved into place,
+several at once (process/tasks/index_load_task.py). Viaf and wikidata,
+whose loaders read files their ``lux load`` left, are built whole, one
+worker each. A source that fails is logged and the rest still build; the
 command exits non-zero at the end if any failed.
 """
 
@@ -23,7 +28,10 @@ class CommandHandler(CH):
     def add_args(self, ap):
         ap.add_argument("--no-overwrite", dest="overwrite", action="store_false",
                         help="Keep the existing index entries and merge the new ones over them")
-        self.extra_args = {"overwrite": "overwrite"}
+        ap.add_argument("--merge-only", dest="merge_only", action="store_true",
+                        help="Only merge the runs earlier --my-worker runs wrote (same "
+                             "--max-workers) into the indexes")
+        self.extra_args = {"overwrite": "overwrite", "merge_only": "merge_only"}
 
     def make_manager(self, wks, args):
         return IndexLoadManager(self.configs, wks, args)

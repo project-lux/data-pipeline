@@ -40,6 +40,12 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * If a cache has changed, rebuild the indexes used for reconciliation:
   `lux load-index --source <name>`.
 * To rebuild every index, use `--source all`.
+* A source built from its datacache is split across every worker
+  (`--max-workers 24`): each writes sorted runs of its slice, then the
+  indexes are merged from them into new files moved into place, several at
+  once. A build that fails leaves the old index as it was. Viaf and
+  wikidata are built whole, one worker each, from the files their `lux
+  load` left in `temp_dir`.
 * `lux counts --index <name>` shows their sizes.
 
 ### 1.4. Fetch the latest internal records

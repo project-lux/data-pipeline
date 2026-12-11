@@ -34,6 +34,11 @@ class InCache:
         for r in self.records:
             yield {"identifier": r["id"], "data": r}
 
+    def iter_records_slice(self, my_slice, max_slice):
+        for i, r in enumerate(self.records):
+            if i % max_slice == my_slice:
+                yield {"identifier": r["id"], "data": r}
+
 
 class Reconciler:
     def __init__(self, uris_forbidden=False, names_forbidden=False):
@@ -191,12 +196,13 @@ def test_components_fall_back_to_the_config_at_process_time():
 # --- managed component -------------------------------------------------------
 
 
-def test_prepare_refuses_more_than_one_slice():
+def test_process_refuses_a_slice_of_several():
     ldr = make_loader(RECORDS)
-    with pytest.raises(ValueError, match="single writer"):
-        ldr.prepare(0, 2)
     assert ldr.prepare(0, 1) is ldr
     assert ldr.prepare(0, -1).max_slice == -1
+    ldr.prepare(0, 2)
+    with pytest.raises(ValueError, match="single writer"):
+        ldr.process()
 
 
 def test_progress_sees_the_total_the_description_and_every_record():
