@@ -7,7 +7,7 @@ from cromulent import model, vocab
 
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
-from lux_pipeline.rules.periods import drop_unresolved
+from lux_pipeline.artifacts.rules.periods import drop_unresolved
 
 from .equivalents import external_equivalents
 
@@ -341,7 +341,7 @@ class LcshMapper(LcMapper):
         """After the rules: a component period the ``PeriodComponents``
         rule did not resolve (no rule configured, no table, a label it does
         not know) is left out, so no placeholder leaves the mapper; the
-        heading keeps its other components (`rules.periods.drop_unresolved`)."""
+        heading keeps its other components (`artifacts.rules.periods.drop_unresolved`)."""
         record = LcMapper.post_mapping(self, record, xformtype)
         if record and isinstance(record.get("data"), dict):
             left = drop_unresolved(record["data"])
@@ -431,7 +431,7 @@ class LcshMapper(LcMapper):
                                     # a placeholder: the PeriodComponents rule
                                     # gives it its id by label in post_mapping,
                                     # or it is left out
-                                    # (lux_pipeline.rules.periods)
+                                    # (lux_pipeline.artifacts.rules.periods)
                                     cre.influenced_by = model.Period(label=lbl)
                                 else:
                                     uri = uri.replace("rwo/agents", "authorities/names")
@@ -505,7 +505,7 @@ class LcnafMapper(LcMapper):
 
         self.config = config
         # a Place named "Name (Parent)" gets part_of Parent from the
-        # parenthetical_places rule (lux_pipeline.rules.places), as the
+        # parenthetical_places rule (lux_pipeline.artifacts.rules.places), as the
         # record is mapped: no table read here
 
     def transform(self, record, rectype=None, reference=False):

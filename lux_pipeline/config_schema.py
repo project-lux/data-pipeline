@@ -224,7 +224,7 @@ ARTIFACT = {
 RULE = {
     "name": _NAME,
     "type": _TYPE,
-    "ruleClass": _k("class", "The rule (lux_pipeline.rules): what it looks for in a record and "
+    "ruleClass": _k("class", "The rule (lux_pipeline.artifacts.rules): what it looks for in a record and "
                              "how it changes it.", required=True, nullable=False),
     "table": _k("str", "The table the rule reads: rows the rule_tables store's members give "
                        "under this name (the sheet's Parenthetical Places tab gives "

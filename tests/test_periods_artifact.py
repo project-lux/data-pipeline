@@ -43,7 +43,7 @@ PAIRS = {"name": "pairs", "type": "artifact",
          "generatorClass": "lux_pipeline.artifacts.stores.Pairs",
          "files": ["pairs.lmdb"], "artifacts": ["periods_by_name"]}
 RULE = {"name": "lcsh_period_components", "type": "rule",
-        "ruleClass": "lux_pipeline.rules.periods.PeriodComponents",
+        "ruleClass": "lux_pipeline.artifacts.rules.periods.PeriodComponents",
         "table": "periods_by_name", "sources": ["lcsh"]}
 
 # the library's records: (number, type, name, as the primary name or the _label)

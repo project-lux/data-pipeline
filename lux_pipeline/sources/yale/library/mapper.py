@@ -41,7 +41,7 @@ class YulMapper(Mapper):
         # Replacements tab, applied to every source in post_mapping
         # YCBA's objects and exhibitions about a library record (once two
         # CSVs from YCBA in data_dir) are the ils_ycba_* IdentifierLookup
-        # rules (lux_pipeline.rules.identifiers), applied in post_mapping
+        # rules (lux_pipeline.artifacts.rules.identifiers), applied in post_mapping
 
     def walk_multi(self, node, top=False):
         for k, v in node.items():
@@ -127,7 +127,7 @@ class YulMapper(Mapper):
                         )
 
         # A Place named "Name (Parent)" gets part_of Parent from the
-        # parenthetical_places rule (lux_pipeline.rules.places) in post_mapping
+        # parenthetical_places rule (lux_pipeline.artifacts.rules.places) in post_mapping
 
         # Swap MarcGT to AAT equivalents
         if "classified_as" in data:

@@ -62,7 +62,7 @@ ARTIFACT = {"name": "getty_replacement_uris", "type": "artifact",
             "endpoint": "https://vocab.getty.edu/sparql.json",
             "query": "SELECT ?from ?to WHERE { ?from <http://purl.org/dc/terms/isReplacedBy> ?to }"}
 RULE = {"name": "ycba_links", "type": "rule",
-        "ruleClass": "lux_pipeline.rules.identifiers.IdentifierLookup",
+        "ruleClass": "lux_pipeline.artifacts.rules.identifiers.IdentifierLookup",
         "table": "ycba_links", "sources": ["ycba"], "classes": ["LinguisticObject"],
         "prefix": "ils:yul:", "referenceType": "Activity", "property": "about"}
 

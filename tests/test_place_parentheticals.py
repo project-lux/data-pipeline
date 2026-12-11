@@ -2,7 +2,7 @@
 the library's place-name parentheticals resolved to parents through LCNAF's
 label index and records (TGN where LCNAF links one), and to types from the
 curated list; and the two rules that read the tables
-(`rules/places.ParentheticalPlace`, `ParentheticalPlaceType`). On the W00
+(`artifacts/rules/places.ParentheticalPlace`, `ParentheticalPlaceType`). On the W00
 installation; no database, no network."""
 
 import csv
@@ -18,7 +18,7 @@ from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.places import PlaceParentheticals, lc_links, read_list, tgn_place
 from lux_pipeline.artifacts.copied import package_path
 from lux_pipeline.process.utils import rules as rule_utils
-from lux_pipeline.rules.places import ParentheticalPlace, ParentheticalPlaceType, parenthetical
+from lux_pipeline.artifacts.rules.places import ParentheticalPlace, ParentheticalPlaceType, parenthetical
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
 from webui_fixtures import make_configs, make_installation
 
@@ -45,10 +45,10 @@ RULE_TABLES = {"name": "rule_tables", "type": "artifact",
                "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
                "files": ["rule_tables.lmdb"], "artifacts": ["place_parentheticals"]}
 PARENT_RULE = {"name": "parenthetical_places", "type": "rule",
-               "ruleClass": "lux_pipeline.rules.places.ParentheticalPlace",
+               "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
                "table": "parenthetical_places", "sources": ["ils"], "mode": "replace"}
 TYPE_RULE = {"name": "parenthetical_place_types", "type": "rule",
-             "ruleClass": "lux_pipeline.rules.places.ParentheticalPlaceType",
+             "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlaceType",
              "table": "parenthetical_place_types", "sources": ["ils"]}
 
 # the library's records: (number, type, primary name)

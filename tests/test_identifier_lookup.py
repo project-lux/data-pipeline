@@ -1,6 +1,6 @@
 """A library record's ``ils:yul:`` number adds ``about`` links to YCBA's
 objects and exhibitions: the `IdentifierLookup` rule
-(lux_pipeline/rules/identifiers.py) and its tables, copied in from YCBA's
+(lux_pipeline/artifacts/rules/identifiers.py) and its tables, copied in from YCBA's
 ``ils-objs.csv`` and ``ils-exhs.csv`` (`artifacts.copied.TableFile`), or
 downloaded from YCBA's bucket (`artifacts.copied.TableDownload`). On the
 W00 installation; no database; a download from a server on 127.0.0.1."""
@@ -20,7 +20,7 @@ from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.copied import TableDownload, TableFile, table_file_rows
 from lux_pipeline.artifacts.stores import TableStore
 from lux_pipeline.process.utils import rules as rule_utils
-from lux_pipeline.rules.identifiers import IdentifierLookup
+from lux_pipeline.artifacts.rules.identifiers import IdentifierLookup
 from webui_fixtures import make_configs, make_installation
 
 SOURCES = ("ycba", "aat", "ils")
@@ -39,7 +39,7 @@ def _fresh(monkeypatch):
 
 def rule(table, cls, **extra):
     return {"name": table, "type": "rule",
-            "ruleClass": "lux_pipeline.rules.identifiers.IdentifierLookup",
+            "ruleClass": "lux_pipeline.artifacts.rules.identifiers.IdentifierLookup",
             "table": table, "sources": ["ils"], "classes": CLASSES,
             "prefix": "ils:yul:", "referenceType": cls, **extra}
 

@@ -5,7 +5,7 @@ rules", "Parenthetical places").
 A library Place named ``Lyon (France)`` is in France; one named ``Quebec
 (Province)`` is a province; ``Kent (England : County)`` is both. Two rules
 read the tables this artifact makes, keyed by the text in the parentheses,
-or a piece of it, as `rules.places.candidates` splits it (``:``, ``,``,
+or a piece of it, as `artifacts.rules.places.candidates` splits it (``:``, ``,``,
 ``and``):
 
 * ``ParentheticalPlace`` (``parenthetical_places``): the piece -> a place
@@ -14,7 +14,7 @@ or a piece of it, as `rules.places.candidates` splits it (``:``, ``,``,
   concept URI, added to its ``classified_as``.
 
 `PlaceParentheticals` reads every Place record of the ``library`` source
-(``ils``) and its first primary name's parenthetical (`rules.places`: the
+(``ils``) and its first primary name's parenthetical (`artifacts.rules.places`: the
 rules' own reading, so a key is what they look up), and resolves each piece:
 
 * a piece in the ``types`` list (a CSV of ``text,uri,label,note``; default
@@ -39,7 +39,7 @@ rules' own reading, so a key is what they look up), and resolves each piece:
   the LC record itself.
 
 Only the entries the rules would use are written: for each parenthetical,
-the parent `rules.places.parent_of` picks from the pieces found, and every
+the parent `artifacts.rules.places.parent_of` picks from the pieces found, and every
 type piece. The parenthetical texts with no parent are the third file, a
 report (``text, records, why``, most records first) for the sheet's
 Parenthetical Places tab, which ``rule_tables`` lists after this artifact,
@@ -55,7 +55,7 @@ import logging
 import os
 
 from lux_pipeline.config import index_path
-from lux_pipeline.rules.places import candidates, parent_of, parenthetical, primary_name
+from lux_pipeline.artifacts.rules.places import candidates, parent_of, parenthetical, primary_name
 
 from .base import ArtifactError, ArtifactGenerator
 

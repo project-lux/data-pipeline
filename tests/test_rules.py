@@ -22,8 +22,8 @@ from lux_pipeline.artifacts.stores import TableStore
 from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.process import sheets
 from lux_pipeline.process.utils import rules as rule_utils
-from lux_pipeline.rules.base import Rule, rule_class, table_rules
-from lux_pipeline.rules.places import (ParentheticalPlace, candidates, parent_of, parenthetical,
+from lux_pipeline.artifacts.rules.base import Rule, rule_class, table_rules
+from lux_pipeline.artifacts.rules.places import (ParentheticalPlace, candidates, parent_of, parenthetical,
                                        primary_name)
 from webui_fixtures import make_configs, make_installation
 
@@ -42,7 +42,7 @@ def _fresh(monkeypatch):
 
 
 def rule_record(name=PLACES, **extra):
-    return {"name": name, "type": "rule", "ruleClass": "lux_pipeline.rules.places.ParentheticalPlace",
+    return {"name": name, "type": "rule", "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
             "table": PLACES, "sources": ["lcnaf"], "classes": ["Place"], **extra}
 
 
@@ -326,8 +326,8 @@ def test_rule_records_are_filed_and_the_class_resolves(tmp_path):
     assert set(cfgs.rules) == {PLACES}
     assert rule_class(cfgs.rules[PLACES]) == (ParentheticalPlace, None)
     assert table_rules(cfgs) == {PLACES: ParentheticalPlace}
-    assert rule_class({"ruleClass": "lux_pipeline.rules.base.MODES"})[1].endswith("is not a Rule "
-                                                                                 "(lux_pipeline.rules.base)")
+    assert rule_class({"ruleClass": "lux_pipeline.artifacts.rules.base.MODES"})[1].endswith(
+        "is not a Rule (lux_pipeline.artifacts.rules.base)")
 
 
 def test_a_good_rule_record_has_no_problems(tmp_path):
@@ -341,8 +341,8 @@ def test_a_good_rule_record_has_no_problems(tmp_path):
     ({"classes": ["Nothing"]}, "classes: Nothing is not a Linked Art class"),
     ({"mode": "append"}, "mode should be one of replace, add_if_none, not 'append'"),
     ({"table": ""}, "table should be a table name"),
-    ({"ruleClass": "lux_pipeline.rules.base.table_rules"}, "ruleClass: lux_pipeline.rules.base."
-                                                          "table_rules is not a Rule"),
+    ({"ruleClass": "lux_pipeline.artifacts.rules.base.table_rules"},
+     "ruleClass: lux_pipeline.artifacts.rules.base.table_rules is not a Rule"),
 ])
 def test_rule_record_problems(tmp_path, change, problem):
     found = problems(tmp_path, {**rule_record(), **change}, store_record([]))

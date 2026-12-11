@@ -1,7 +1,7 @@
 """An LCSH heading's period components (blank nodes such as "1789-1799")
 (``madsrdf:Temporal``; other blank nodes are left out) get the library's
 period records by label: the `PeriodComponents` rule
-(lux_pipeline/rules/periods.py) and its table ``periods_by_name``, copied
+(lux_pipeline/artifacts/rules/periods.py) and its table ``periods_by_name``, copied
 in from ``periods_by_name.json`` (`artifacts.copied.TableFile`). A period
 the table does not know is left out on its own, with the rule or without
 it, and the heading keeps its other components (until 2026-12 one unknown
@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.process.utils import rules as rule_utils
-from lux_pipeline.rules.periods import PeriodComponents, drop_unresolved, placeholders
+from lux_pipeline.artifacts.rules.periods import PeriodComponents, drop_unresolved, placeholders
 from webui_fixtures import make_configs, make_installation
 
 UUID = "bb39b46c-6a06-4bed-b0c8-a1e8cceb5ef4"
@@ -33,7 +33,7 @@ TABLE = "periods_by_name"
 AAT = "http://vocab.getty.edu/aat/300020539"
 
 RULE = {"name": "lcsh_period_components", "type": "rule",
-        "ruleClass": "lux_pipeline.rules.periods.PeriodComponents",
+        "ruleClass": "lux_pipeline.artifacts.rules.periods.PeriodComponents",
         "table": TABLE, "sources": ["lcsh"]}
 FILE = {"name": TABLE, "type": "artifact",
         "generatorClass": "lux_pipeline.artifacts.copied.TableFile",

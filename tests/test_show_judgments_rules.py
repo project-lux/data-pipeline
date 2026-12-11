@@ -40,7 +40,7 @@ RECORDS = [
     {"name": "rule_tables", "type": "artifact",
      "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
      "files": ["rule_tables.lmdb"], "artifacts": ["tm"]},
-    {"name": PLACES, "type": "rule", "ruleClass": "lux_pipeline.rules.places.ParentheticalPlace",
+    {"name": PLACES, "type": "rule", "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
      "table": PLACES, "sources": ["ycba"], "classes": ["HumanMadeObject"]},
 ]
 

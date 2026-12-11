@@ -27,7 +27,7 @@ each URI to its partners in ``equivs`` and ``diffs`` and each pair's
 origins in ``origins``. `PairsStore` reads it.
 
 `RuleTables` is the fourth: the tables the record rules read
-(`lux_pipeline.rules`), keyed ``<table>:<key>``. `TableStore` reads it.
+(`lux_pipeline.artifacts.rules`), keyed ``<table>:<key>``. `TableStore` reads it.
 """
 
 import datetime
@@ -655,7 +655,7 @@ class RuleTables(CompiledStore):
 
     def compile(self):
         """``(entries, counts)``."""
-        from lux_pipeline.rules.base import table_rules
+        from lux_pipeline.artifacts.rules.base import table_rules
         rules = table_rules(self.configs)
         entries = {}
         counts = {m: {"rows": 0, "bad": 0, "no rule": 0} for m in self.members}

@@ -16,7 +16,7 @@ changes nothing.
 import logging
 
 from lux_pipeline.artifacts.stores import TableStore, opened_store
-from lux_pipeline.rules.base import rule_class
+from lux_pipeline.artifacts.rules.base import rule_class
 
 logger = logging.getLogger("lux_pipeline")
 
