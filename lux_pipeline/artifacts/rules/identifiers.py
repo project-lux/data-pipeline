@@ -17,7 +17,7 @@ Its modes: ``append`` (the default; a URI the property has already is not
 added twice), ``replace``, ``add_if_none``.
 """
 
-from lux_pipeline.artifacts.stores import class_problem
+from lux_pipeline.artifacts.stores.base import class_problem
 
 from .base import Rule
 

@@ -4,7 +4,7 @@ import re
 from cromulent import model, vocab
 from lxml import etree
 
-from lux_pipeline.process.utils import judgments, record_fixes, rules
+from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 
 logger = logging.getLogger("lux_pipeline")
@@ -373,7 +373,7 @@ class Mapper(object):
 
     def apply_rules(self, record):
         """Apply the record rules (docs/artifacts.md, "Record rules") that
-        list this source, for the record's class (`rules.RuleSet`), from the
+        list this source, for the record's class (`rule_tables.RuleSet`), from the
         ``rule_tables`` store: every key they could use read in one
         transaction. The rules are built on first use, never in
         ``__init__``; without any, or without the store, nothing changes."""
@@ -384,16 +384,16 @@ class Mapper(object):
             return record
         rule_set = getattr(self, "_rule_set", None)
         if rule_set is None:
-            rule_set = self._rule_set = rules.RuleSet(self.configs, self.name)
+            rule_set = self._rule_set = rule_tables.RuleSet(self.configs, self.name)
         if not rule_set:
             return record
         mine = rule_set.for_class(data.get("type"))
         if not mine:
             return record
-        store = rules.tables_store(self.configs)
+        store = rule_tables.tables_store(self.configs)
         if store is None:
             return record
-        done = rules.apply(mine, data, store)
+        done = rule_tables.apply(mine, data, store)
         if self.debug:
             for name, what in done:
                 logger.debug(f"{self.name}: {data.get('id')}: rule {name}: {what}")
@@ -405,20 +405,20 @@ class Mapper(object):
         `trash_different_from`; before the record fixes, which still win.
         None when the record is dropped: its own URI is replaced by
         another, or judged to be nothing. Reads the store's entries for the record's ids in one
-        transaction (`judgments.record_ids`); a record none of whose ids is
+        transaction (`entity_judgments.record_ids`); a record none of whose ids is
         judged is not changed."""
         if not record:
             return record
         data = record.get("data")
         if not isinstance(data, dict):
             return record
-        store = judgments.judgment_store(self.configs)
+        store = entity_judgments.judgment_store(self.configs)
         if store is None:
             return record
-        found = store.get_many(judgments.record_ids(data))
+        found = store.get_many(entity_judgments.record_ids(data))
         if not found:
             return record
-        changed = judgments.apply(data, found)
+        changed = entity_judgments.apply(data, found)
         if changed is None:
             j = found.get(data.get("id"))
             logger.debug(f"{self.name}: {data.get('id')} dropped: "

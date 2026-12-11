@@ -1,11 +1,15 @@
-"""Entity judgments applied as a record is mapped (docs/artifacts.md,
-"Entity judgments").
+"""The ``entity_judgments`` store (docs/artifacts.md, "Entity judgments"):
+compiled, read and applied.
 
-The ``entity_judgments`` artifact (`lux_pipeline.artifacts.stores`) holds,
-per canonical URI, ``{"id": replacement or None, "type": class,
-"replaces": class}``. `Mapper.apply_judgments` (in `post_mapping`, after
-`fix_links` and `trash_different_from`, before the rules and the record
-fixes) calls `apply`, so every id it meets is canonical:
+`EntityJudgments` compiles its members' judgments into ``{canonical URI:
+judgment}``, the judgment ``{"id": replacement or None, "type": class,
+"replaces": class, "via": [the URIs a chain of replacements passed
+through], "origin": [{"artifact": member, ...}]}``; `JudgmentStore` reads
+it, and `judgment_store` opens it once per process.
+
+`Mapper.apply_judgments` (in `post_mapping`, after `fix_links` and
+`trash_different_from`, before the rules and the record fixes) calls
+`apply`, so every id it meets is canonical:
 
 * the record's own URI judged with an ``id`` (a replacement, or null): the
   record is dropped: references to it name the replacement, or nothing;
@@ -21,11 +25,172 @@ A judgment's class applies to a node when it has no ``replaces`` or
 language becomes ``Language``; nothing else changes).
 """
 
+import datetime
 import logging
 
 from cromulent import model
 
+from ..base import ArtifactError
+from .base import CompiledStore, StoreReader, class_problem, opened_store, where, write_store
+
 logger = logging.getLogger("lux_pipeline")
+
+JUDGMENT_FIELDS = ("id", "type", "replaces")
+
+
+def judgment_problem(judgment):
+    """Why `judgment` (from a member) is not one, or None."""
+    if not isinstance(judgment, dict):
+        return f"{judgment!r} is not a dict"
+    extra = sorted(set(judgment) - set(JUDGMENT_FIELDS) - {"origin"})
+    if extra:
+        return f"unknown keys {', '.join(extra)}"
+    if "id" not in judgment and "type" not in judgment:
+        return "neither id nor type"
+    if "id" in judgment and judgment["id"] is not None and \
+            not (isinstance(judgment["id"], str) and judgment["id"]):
+        return f"id {judgment['id']!r} is not a URI or null"
+    if "replaces" in judgment and "type" not in judgment:
+        return "replaces without type"
+    for k in ("type", "replaces"):
+        if k in judgment:
+            problem = class_problem(judgment[k])
+            if problem:
+                return f"{k}: {problem}"
+    if "origin" in judgment and not isinstance(judgment["origin"], dict):
+        return f"origin {judgment['origin']!r} is not a dict"
+    return None
+
+
+def resolve_chains(judgments):
+    """`judgments` with every chain of replacements followed to its end:
+    ``a`` replaced by ``b`` and ``b`` by ``c`` gives ``a`` replaced by
+    ``c``, and a ``null`` anywhere on the way ends it in ``null``. A
+    judgment with no class of its own takes the first one on its chain
+    (``replaces`` with it). Returns ``(judgments, chains)``; a cycle is an
+    `ArtifactError` naming it."""
+    out = {}
+    chains = 0
+    for key, j in judgments.items():
+        if j.get("id") is None:
+            out[key] = j
+            continue
+        path = [key]
+        target = j["id"]
+        typed = j if "type" in j else None
+        while target is not None and target in judgments and "id" in judgments[target]:
+            if target in path:
+                raise ArtifactError("a cycle of replacements: " + " -> ".join(path + [target]))
+            path.append(target)
+            nxt = judgments[target]
+            if typed is None and "type" in nxt:
+                typed = nxt
+            target = nxt["id"]
+        if typed is None and target is not None and "type" in judgments.get(target, {}):
+            typed = judgments[target]
+        j = dict(j, id=target)
+        if len(path) > 1:
+            chains += 1
+            j["via"] = path[1:]
+        if typed is not None and "type" not in j:
+            j["type"] = typed["type"]
+            if "replaces" in typed:
+                j["replaces"] = typed["replaces"]
+        out[key] = j
+    return out, chains
+
+
+class EntityJudgments(CompiledStore):
+    """``{"files": ["entity_judgments.lmdb"], "artifacts": [members]}``:
+    every member's judgments, keyed by canonical URI (docs/artifacts.md,
+    "Entity judgments"). A later member's ``id`` or ``type`` (with its
+    ``replaces``) wins over an earlier one's, with a warning when they
+    differ; a URI, or a replacement, the configuration cannot make
+    canonical is left out and counted, as ``fix_links`` would drop it
+    anyway; a judgment replacing a URI by itself keeps only its class.
+    Chains are followed (`resolve_chains`)."""
+
+    compiles = "judgments"
+    db_name = b"judgments"
+
+    def compile(self):
+        """``(judgments, counts)``."""
+        canon = self.configs.canonicalize
+        judgments = {}
+        counts = {m: {"judgments": 0, "not canonical": 0, "replacement not canonical": 0,
+                      "itself": 0} for m in self.members}
+        conflicts = 0
+        for member, item in self.member_items():
+            try:
+                uri, judgment = item
+            except (TypeError, ValueError):
+                raise ArtifactError(f"{self.name}: member {member} gave {item!r}, not (uri, judgment)")
+            problem = judgment_problem(judgment)
+            if problem:
+                raise ArtifactError(f"{self.name}: member {member}: {uri}: {problem}")
+            c = counts[member]
+            key = canon(uri) if isinstance(uri, str) else None
+            if key is None:
+                c["not canonical"] += 1
+                continue
+            j = {k: judgment[k] for k in JUDGMENT_FIELDS if k in judgment}
+            if j.get("id") is not None:
+                target = canon(j["id"])
+                if target is None:
+                    c["replacement not canonical"] += 1
+                    continue
+                j["id"] = target
+                if target == key:
+                    del j["id"]
+                    if "type" not in j:
+                        c["itself"] += 1
+                        continue
+            origin = {"artifact": member, **(judgment.get("origin") or {})}
+            have = judgments.get(key)
+            if have is None:
+                judgments[key] = {**j, "origin": [origin]}
+            else:
+                differs = [k for k in ("id", "type") if k in j and k in have and have[k] != j[k]]
+                if differs:
+                    conflicts += 1
+                    logger.debug(f"{self.name}: {key}: {member} says "
+                                 + ", ".join(f"{k} {j[k]}, not {have[k]}" for k in differs))
+                if "id" in j:
+                    have["id"] = j["id"]
+                if "type" in j:
+                    have.pop("replaces", None)
+                    have.update({k: j[k] for k in ("type", "replaces") if k in j})
+                have["origin"].append(origin)
+            c["judgments"] += 1
+        if conflicts:
+            logger.warning(f"{self.name}: {conflicts:,} URIs judged differently by two members; "
+                           f"the later member's judgment is kept")
+        judgments, chains = resolve_chains(judgments)
+        return judgments, {"members": counts, "conflicts": conflicts, "chains": chains}
+
+    def generate(self, out_dir):
+        rel = self.one_file()
+        judgments, counts = self.compile()
+        meta = {"store": self.name, "kind": "entity judgments",
+                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **counts}
+        written = write_store(self.out_path(out_dir, rel), self.db_name, judgments, meta)
+        logger.info(f"{self.name}: {written['entries']:,} judgments; "
+                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
+                                for m, c in counts["members"].items())
+                    + (f"; {counts['chains']:,} chains followed" if counts["chains"] else "")
+                    + (f"; {written['too long']:,} URIs too long for LMDB left out"
+                       if written["too long"] else ""))
+        return {rel: written["entries"]}
+
+
+class JudgmentStore(StoreReader):
+    """The entity judgments store's file (`EntityJudgments`), read."""
+
+    db_name = EntityJudgments.db_name
+
+
+# --- applied as a record is mapped --------------------------------------------------------------
 
 STORE = "entity_judgments"
 STORE_FILE = "entity_judgments.lmdb"
@@ -52,7 +217,6 @@ def judgment_store(configs):
     ``entity_judgments`` record (a warning once per process), not made
     (`Config.artifact_path` warns), or a configuration with no artifacts (a
     test's stub)."""
-    from lux_pipeline.artifacts.stores import JudgmentStore, opened_store
     return opened_store(configs, STORE, STORE_FILE, JudgmentStore, _stores,
                         f"no {STORE} artifact in the configuration: replaced Getty ids, language "
                         f"types and other entity judgments are not applied (docs/artifacts.md)")
@@ -61,7 +225,6 @@ def judgment_store(configs):
 def describe(entry):
     """A judgment `journey` found (``{"uri", "applies", "judgment"}``) as
     one line: what it does to the record and where it came from."""
-    from lux_pipeline.artifacts.stores import where
     j = entry["judgment"]
     said = []
     if "id" in j:

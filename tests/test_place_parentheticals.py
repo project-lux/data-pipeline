@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.places import PlaceParentheticals, lc_links, read_list, tgn_place
 from lux_pipeline.artifacts.copied import package_path
-from lux_pipeline.process.utils import rules as rule_utils
+from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.places import ParentheticalPlace, ParentheticalPlaceType, parenthetical
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
 from webui_fixtures import make_configs, make_installation
@@ -42,7 +42,7 @@ GENERATOR = {"name": "place_parentheticals", "type": "artifact",
              "generatorClass": "lux_pipeline.artifacts.places.PlaceParentheticals",
              "files": FILES, "sources": ["ils", "lcnaf", "lcsh", "wikidata"], "maxAgeDays": None}
 RULE_TABLES = {"name": "rule_tables", "type": "artifact",
-               "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+               "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
                "files": ["rule_tables.lmdb"], "artifacts": ["place_parentheticals"]}
 PARENT_RULE = {"name": "parenthetical_places", "type": "rule",
                "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
@@ -108,7 +108,7 @@ WIKIDATA = {"Q1439": {"id": "Q1439", "P1667": ["7007826"]}, "Q176": {"id": "Q176
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(rule_utils, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def library_record(n, typ, name):
@@ -259,12 +259,12 @@ def test_the_tables_and_the_report(tmp_path):
 def test_the_rules_use_them(tmp_path):
     root, cfgs = made(tmp_path)
     assert not cfgs.artifacts_cache.entry("rule_tables").get("left_out")
-    rules = rule_utils.RuleSet(cfgs, "ils").for_class("Place")
-    store = rule_utils.tables_store(cfgs)
+    rules = rule_tables.RuleSet(cfgs, "ils").for_class("Place")
+    store = rule_tables.tables_store(cfgs)
 
     def apply(n):
         data = library_record(*LIBRARY[n - 1])
-        done = dict(rule_utils.apply(rules, data, store))
+        done = dict(rule_tables.apply(rules, data, store))
         return data, done
 
     data, done = apply(7)       # Bologna (Italy : Province)

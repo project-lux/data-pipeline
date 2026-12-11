@@ -15,9 +15,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.periods import PeriodsByName, lcsh_periods, primary_name
-from lux_pipeline.artifacts.stores import PairsStore
-from lux_pipeline.process.utils import pairs as pair_utils
-from lux_pipeline.process.utils import rules as rule_utils
+from lux_pipeline.artifacts.stores.pairs import PairsStore
+from lux_pipeline.artifacts.stores import pairs
+from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.process.utils.period_spans import name_key, show, span_key
 from webui_fixtures import make_configs, make_installation
 
@@ -37,10 +37,10 @@ GENERATOR = {"name": "periods_by_name", "type": "artifact",
              "sources": ["ils", "lcsh"], "library": "ils", "subjects": "lcsh",
              "table": "periods_by_name", "maxAgeDays": None}
 RULE_TABLES = {"name": "rule_tables", "type": "artifact",
-               "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+               "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
                "files": ["rule_tables.lmdb"], "artifacts": ["periods_by_name"]}
 PAIRS = {"name": "pairs", "type": "artifact",
-         "generatorClass": "lux_pipeline.artifacts.stores.Pairs",
+         "generatorClass": "lux_pipeline.artifacts.stores.pairs.Pairs",
          "files": ["pairs.lmdb"], "artifacts": ["periods_by_name"]}
 RULE = {"name": "lcsh_period_components", "type": "rule",
         "ruleClass": "lux_pipeline.artifacts.rules.periods.PeriodComponents",
@@ -105,8 +105,8 @@ LCSH = {
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(rule_utils, "_stores", {})
-    monkeypatch.setattr(pair_utils, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
+    monkeypatch.setattr(pairs, "_stores", {})
 
 
 def install(tmp_path, records=(GENERATOR, RULE_TABLES, PAIRS, RULE)):

@@ -229,8 +229,8 @@ def run_sheets(cfgs, *opts):
     return sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), list(opts))
 
 
-STORES = {"record_fixes": "lux_pipeline.artifacts.stores.RecordFixes",
-          "pairs": "lux_pipeline.artifacts.stores.Pairs"}
+STORES = {"record_fixes": "lux_pipeline.artifacts.stores.record_fixes.RecordFixes",
+          "pairs": "lux_pipeline.artifacts.stores.pairs.Pairs"}
 
 
 def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
@@ -248,7 +248,7 @@ def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
     assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
-    from lux_pipeline.artifacts.stores import PairsStore
+    from lux_pipeline.artifacts.stores.pairs import PairsStore
     store = PairsStore(cache.path("pairs"))
     canon = cfgs.canonicalize
     assert store.partners("equivs", [canon(AAT + "1"), canon(AAT + "6")]) == {
@@ -297,7 +297,7 @@ def test_without_the_record_no_phase_makes_it(tmp_path):
 
 # --- the Replacements tab: entity judgments -----------------------------------------------------
 
-from lux_pipeline.artifacts.stores import JudgmentStore
+from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
 
 YCBA = "https://ycba-lux.s3.amazonaws.com/v3/"
 REPLACEMENTS = [
@@ -334,7 +334,7 @@ def test_parse_replacements_keeps_the_good_rows_and_says_why_not(tmp_path, caplo
 
 def test_the_replacements_tab_is_an_entity_judgments_member(tmp_path):
     store = {"name": "entity_judgments", "type": "artifact",
-             "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+             "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
              "files": ["entity_judgments.lmdb"], "artifacts": ["google_sheets"]}
     root = install(tmp_path)
     (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(store))

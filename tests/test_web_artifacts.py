@@ -37,7 +37,7 @@ def web(tmp_path, monkeypatch):
     for rec in (record("made", maxAgeDays=30), record("never"),
                 record("unloaded", sources=["nonesuch"]),
                 {"name": "store", "type": "artifact",
-                 "generatorClass": "lux_pipeline.artifacts.stores.Pairs",
+                 "generatorClass": "lux_pipeline.artifacts.stores.pairs.Pairs",
                  "files": ["store.lmdb"], "artifacts": ["made", "never"]}):
         (inst / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec, indent=2))
     make_configs(inst).artifacts_cache.make("made")

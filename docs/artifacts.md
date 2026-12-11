@@ -399,9 +399,9 @@ The readers changed:
 
 | File | Reader |
 |---|---|
-| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`process/utils/judgments.judgment_store`) |
+| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`artifacts/stores/entity_judgments.judgment_store`) |
 | `xpath_fixes.json` | read by no pipeline code since item 7: a member of `record_fixes`, which every mapper reads |
-| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`process/utils/pairs.pairs_store`). Nothing loads a CSV into an index any more |
+| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`artifacts/stores/pairs.pairs_store`). Nothing loads a CSV into an index any more |
 
 ## `lux artifact`
 
@@ -551,7 +551,7 @@ A new record key, `artifacts`, lists the members in order, for example
 * a member made since the store was is a warning ("Stale: warnings and
   errors").
 
-The stores' generators (`artifacts/stores.py`) only compile and check.
+The stores' generators (`artifacts/stores/`) only compile and check.
 The manifest entry's `rows` is the count per member. Every entry keeps
 its `origin`: the member artifact and, for the sheet, the row number.
 URIs are made canonical when the store is built.
@@ -742,7 +742,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   a warning for a key it does not know, and warnings for no
   `rule_tables` record and for two rules reading one table as different
   classes.
-* **Tables.** One store, `rule_tables` (`artifacts/stores.py`
+* **Tables.** One store, `rule_tables` (`artifacts/stores/rule_tables.py`
   `RuleTables`, `TableStore`), compiled from its members' `table_rows`,
   which yield `(table, key, value[, origin])`; `table` is the name a rule
   record's `table` reads, so one member can give several tables (the
@@ -753,7 +753,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   while mapping. Rows of a table no rule reads are not compiled (a
   warning); a key given twice keeps the later row.
 * **Applied** by `Mapper.apply_rules` in `post_mapping`, after the entity
-  judgments and before the record fixes (`process/utils/rules.py`
+  judgments and before the record fixes (`artifacts/stores/rule_tables.py`
   `RuleSet`: the source's rules, built on first use, by class; one
   `get_many` for every key the class's rules could use). A rule's
   `keys(data)` says which keys it could use, `apply(data, found)` changes
@@ -1046,7 +1046,7 @@ among its close matches. It is a download key on the LC sources.
 
 As built (item 9, 2026-12-03):
 
-* **The store.** `artifacts/stores.py` `Pairs` writes `pairs.lmdb` (under
+* **The store.** `artifacts/stores/pairs.py` `Pairs` writes `pairs.lmdb` (under
   `<indexes_dir>/artifacts`, like every LMDB artifact) with three
   databases: `equivs` and `diffs`, each canonical URI to its partners
   (both ways, in the order first given), and `origins`, `pair_key`
@@ -1089,9 +1089,9 @@ As built (item 9, 2026-12-03):
   under an `s,o` header: the same queries).
 * **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
   `Mapper.trash_different_from` through it, and identify's
-  `load_diff_pairs` read the store (`process/utils/pairs.pairs_store`,
+  `load_diff_pairs` read the store (`artifacts/stores/pairs.pairs_store`,
   once per process; its path resolved again once a minute,
-  `stores.store_path`, since `Config.artifact_path` reads the manifest).
+  `stores.base.store_path`, since `Config.artifact_path` reads the manifest).
   With no `pairs` record they read the merged source's old
   `global_equivs` / `global_diffs` indexes as they are, with a catch-up
   warning; nothing writes them any more.
@@ -1298,7 +1298,7 @@ companion PR.
    record. Built after 8, on its framework.
 
    As built (2026-12-02):
-   * `artifacts/stores.py` `RecordFixes` (`compiles = "fix_rows"`) and
+   * `artifacts/stores/record_fixes.py` `RecordFixes` (`compiles = "fix_rows"`) and
      `FixesStore`. The value of a key is its rows as compact JSON, like
      the entity judgments, not zlib: the rows are small. Each row keeps
      `n`, its place across the store (member order, then row order), so
@@ -1335,8 +1335,8 @@ companion PR.
      its equivalents. A row's `class` limits it to records of that class,
      identifier rows too: the same Wikidata id can be mapped once per
      class.
-   * `process/utils/record_fixes.py`:
-     * `fixes_store` opens the store once per process (`stores.opened_store`,
+   * `artifacts/stores/record_fixes.py`:
+     * `fixes_store` opens the store once per process (`stores.base.opened_store`,
        shared with `judgment_store`);
      * `rows_for` looks up the record's `<source>:<identifier>` (less
        `##qua`) and the `uri:` keys of its id and its equivalents in one
@@ -1373,7 +1373,7 @@ companion PR.
    decided 2026-12-02: 6, 8, 4, 7, 9, 10), in two PRs:
    * **8a, the framework and the store** (nothing reads it yet): the
      `artifacts` record key and its checks; the compile interface on
-     `ArtifactGenerator`; `artifacts/stores.py`; the entity judgments
+     `ArtifactGenerator`; `artifacts/stores/`; the entity judgments
      LMDB, with `getty_replacement_uris` and `type_overrides` giving
      judgments.
    * **8b, applying it:** `RETYPE`, and the judgments applied in
@@ -1433,7 +1433,7 @@ companion PR.
      cycles in Getty's data.
 
    As built (8b):
-   * `Mapper.apply_judgments` (`process/utils/judgments.py`) reads the
+   * `Mapper.apply_judgments` (`artifacts/stores/entity_judgments.py`) reads the
      store's entries for every id in the record in one transaction
      (`record_ids`: its own, its equivalents', every nested reference's but
      access points' and `conforms_to`) and applies them (`apply`): the

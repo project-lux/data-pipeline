@@ -2,7 +2,7 @@
 the ``artifacts`` record key and its checks, `ArtifactCache` building a store
 from its members and keeping it stale when one is made again, `lux artifact`
 making members before their stores, and the first store, the entity
-judgments (`artifacts/stores.py`), compiled from the Getty replaced ids and
+judgments (`artifacts/stores/entity_judgments.py`), compiled from the Getty replaced ids and
 the language type overrides. On the W00 installation; no database, no
 network (the Getty endpoint is stubbed)."""
 
@@ -20,8 +20,8 @@ from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.languages import LanguageTypes
-from lux_pipeline.artifacts.stores import (JudgmentStore, judgment_problem, resolve_chains,
-                                           write_store)
+from lux_pipeline.artifacts.stores.base import write_store
+from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore, judgment_problem, resolve_chains
 from lux_pipeline.cli import entry
 from webui_fixtures import make_configs, make_installation, use_installation
 
@@ -48,7 +48,7 @@ def judged(name, judgments, **extra):
 
 def store(members, name="entity_judgments", **extra):
     return {"name": name, "type": "artifact",
-            "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+            "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
             "files": [f"{name}.lmdb"], "artifacts": members, **extra}
 
 

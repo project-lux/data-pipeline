@@ -28,7 +28,7 @@ RECORD = {"name": "type_overrides", "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.languages.LanguageTypes",
           "files": ["type_overrides.json"], "maxAgeDays": 180}
 STORE = {"name": "entity_judgments", "type": "artifact",
-         "generatorClass": "lux_pipeline.artifacts.stores.EntityJudgments",
+         "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
          "files": ["entity_judgments.lmdb"], "artifacts": ["type_overrides"]}
 
 # what the stubbed endpoints know
@@ -263,7 +263,7 @@ def test_a_known_different_equivalent_does_not_count(built):
 
 
 def test_the_store_is_opened_once_per_process(built):
-    from lux_pipeline.process.utils.judgments import judgment_store
+    from lux_pipeline.artifacts.stores.entity_judgments import judgment_store
     a = judgment_store(built)
     assert a is judgment_store(built)
     # Wikidata is not a source here: only the AAT and LC ids are judged

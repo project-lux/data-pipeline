@@ -471,7 +471,7 @@ def rule_problems(key, data, cfgs=None):
     warning: without it the rule changes nothing), another rule reading the
     same table with another class (a warning: the store checks the rows by
     the first's), and the rule's own `Rule.record_problems`."""
-    from lux_pipeline.artifacts.stores import class_problem
+    from lux_pipeline.artifacts.stores.base import class_problem
     from lux_pipeline.artifacts.rules.base import MODES, rule_class
     problems = []
     if data.get("name") != key:

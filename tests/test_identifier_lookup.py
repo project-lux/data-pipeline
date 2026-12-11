@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.copied import TableDownload, TableFile, table_file_rows
-from lux_pipeline.artifacts.stores import TableStore
-from lux_pipeline.process.utils import rules as rule_utils
+from lux_pipeline.artifacts.stores.rule_tables import TableStore
+from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.identifiers import IdentifierLookup
 from webui_fixtures import make_configs, make_installation
 
@@ -34,7 +34,7 @@ CLASSES = ["LinguisticObject", "VisualItem", "Set"]
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     monkeypatch.setattr(artifact_cache, "_warned", set())
-    monkeypatch.setattr(rule_utils, "_stores", {})
+    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def rule(table, cls, **extra):
@@ -49,7 +49,7 @@ FILES = {"name": "ils_ycba_links", "type": "artifact",
          "files": ["ils-objs.csv", "ils-exhs.csv"],
          "tables": {"ils-objs.csv": "ils_ycba_objects", "ils-exhs.csv": "ils_ycba_exhibitions"}}
 STORE = {"name": "rule_tables", "type": "artifact",
-         "generatorClass": "lux_pipeline.artifacts.stores.RuleTables",
+         "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
          "files": ["rule_tables.lmdb"], "artifacts": ["ils_ycba_links"]}
 OBJS = f"583000,{OBJ1},{OBJ2},,\n8559851,{OBJ1}\n,{OBJ2}\n777,http://elsewhere.org/x\n"
 EXHS = f"583000,{EXH},,\n"
