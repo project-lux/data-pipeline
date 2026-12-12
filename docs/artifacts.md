@@ -1707,7 +1707,8 @@ the datacache:
 * **Checks.** `lux config check`: each input must be configured, derived
   ones included.
 * **Order.** `make_order` makes an input before what reads it, and adds
-  what reads it after it, as it adds a member's stores (as built: making
+  what reads it after it, as it adds a member's stores (Rob, 2026-12-11,
+  agreed when it was built: making
   `lcnaf.reconcile_label` makes `place_parentheticals` and so
   `rule_tables` again, rather than leaving them stale until the next
   `--stale`). `cannot_make`: an input that is an error, and cannot be
