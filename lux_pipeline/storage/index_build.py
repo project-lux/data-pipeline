@@ -20,12 +20,27 @@ Where several records give the same key, the smallest recid wins, as
 `IndexLoader` has always kept it: the runs are sorted by key and then
 recid, so the first row of a key is that one whatever the slicing.
 
+A row with no class (``type`` empty) is written as the recid alone: the
+wikidata and VIAF identifier indexes hold a bare id, which their
+reconcilers compare as a string.
+
+**Rows from a load.** A loader that reads its dump once for the datacache
+and the index (wikidata, VIAF) writes the index's rows while it loads, into
+a directory of their own per load run, ``<rows root>/<run>/``, beside the
+`ROWS_FILE` that says which load wrote them (`write_rows_record`: the run,
+its prefix, when it started, how many slices). They are complete when
+every slice has its done marker (`rows_complete`); `latest_rows` is the
+newest complete set, which an index is merged from (``remove_runs=False``:
+the rows stay, so the index can be made again without reading the dump),
+and `prune_rows` removes the sets before it once a newer one is complete.
+
 An index is read with `open_index`: read only, without a lock file (the
 file is never written again once made; a new one replaces it).
 """
 
 import hashlib
 import heapq
+import json
 import logging
 import os
 import shutil
@@ -46,6 +61,8 @@ WRITE_CHUNK = 100_000
 GROW_ATTEMPTS = 12
 # key length, recid length, type length
 _FRAME = struct.Struct(">HII")
+# what a load's rows directory says of the load that wrote it
+ROWS_FILE = "rows.json"
 
 
 class IndexRunWriter:
@@ -191,7 +208,7 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
             if key == last:
                 continue
             last = key
-            chunk.append((key, recid + b"\t" + typ))
+            chunk.append((key, recid + b"\t" + typ if typ else recid))
             if len(chunk) >= WRITE_CHUNK:
                 _put(env, chunk)
                 entries += len(chunk)
@@ -212,3 +229,85 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
     if remove_runs:
         shutil.rmtree(directory, ignore_errors=True)
     return {"entries": entries, "runs": len(runs), "md5": digest}
+
+
+# --- rows written by a load ----------------------------------------------------------
+
+
+def write_rows_record(directory, record):
+    """Write `record` (``{"run", "prefix", "started", "slices", ...}``) as
+    `ROWS_FILE` in `directory`, replacing it whole: every slice of a load
+    writes the same one."""
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, ROWS_FILE)
+    tmp = f"{path}.tmp-{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def read_rows_record(directory):
+    """`directory`'s `ROWS_FILE`, or None when it has none or it cannot be
+    read."""
+    try:
+        with open(os.path.join(directory, ROWS_FILE), encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def rows_complete(directory, record=None):
+    """Whether every slice of the load that wrote `directory` finished its
+    rows."""
+    record = record or read_rows_record(directory)
+    slices = (record or {}).get("slices")
+    return isinstance(slices, int) and slices > 0 and not missing_workers(directory, slices)
+
+
+def rows_sets(root):
+    """``[(directory, record)]`` of the load runs' rows under `root`, oldest
+    first (by when the load started, then the run's name)."""
+    try:
+        names = os.listdir(root)
+    except FileNotFoundError:
+        return []
+    out = []
+    for name in names:
+        directory = os.path.join(root, name)
+        record = read_rows_record(directory) if os.path.isdir(directory) else None
+        if record is not None:
+            out.append((directory, record))
+    return sorted(out, key=lambda dr: (str(dr[1].get("started") or ""), os.path.basename(dr[0])))
+
+
+def latest_rows(root):
+    """``(directory, record)`` of the newest complete set of rows under
+    `root`, or None."""
+    for directory, record in reversed(rows_sets(root)):
+        if rows_complete(directory, record):
+            return directory, record
+    return None
+
+
+def rows_size(directory):
+    """The bytes of the rows in `directory`."""
+    total = 0
+    for name in os.listdir(directory):
+        if name.endswith(".run"):
+            total += os.path.getsize(os.path.join(directory, name))
+    return total
+
+
+def prune_rows(root, keep):
+    """Remove every set of rows under `root` older than the one in `keep`
+    (a newer one, still being written, stays). Returns the directories
+    removed."""
+    removed = []
+    for directory, _ in rows_sets(root):
+        if os.path.abspath(directory) == os.path.abspath(keep):
+            break
+        shutil.rmtree(directory, ignore_errors=True)
+        removed.append(directory)
+    return removed

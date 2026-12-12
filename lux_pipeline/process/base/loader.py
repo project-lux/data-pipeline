@@ -98,10 +98,18 @@ unused, and only wikidata's own ``load()`` calls ``filter_line``.
 loader whose ``load()`` finds its own files sets ``reads_own_files``: its
 ``input_files`` are then only downloads. Such a loader may still be read by the DSL: a class
 ``dump_type`` stands in for ``dumpFileType`` (sources/lc/loader.py).
+
+A loader whose class lists indexes in ``index_rows`` writes those indexes'
+rows as it loads (docs/artifacts.md, "Read the big files once"), so the
+dump is read once: ``with self.index_row_writers(slicen, maxSlice) as
+rows`` and ``rows.add(index, key, recid)`` for each
+(`lux_pipeline.artifacts.indexes.LoadRows`). The load manager gives every
+slice of one ``lux load`` the same ``rows_run``.
 """
 
 import bz2
 import collections
+import datetime
 import fnmatch
 import gzip
 import inspect
@@ -243,6 +251,12 @@ class Loader(Sliced):
     # whose dump has one known shape is read by the DSL, and sliced,
     # without configuring it (sources/lc/loader.py)
     dump_type = None
+    # the indexes whose rows the loader writes as it loads, not an index
+    # loader from the datacache (sources/wikidata/loader.py: reconcile_id)
+    index_rows = ()
+    # the load run the rows go in, ``{"run", "prefix", "started"}``: set by
+    # the load manager, the same for every slice of one ``lux load``
+    rows_run = None
 
     def __init__(self, config):
         self.config = config
@@ -977,10 +991,37 @@ class Loader(Sliced):
                     entries += 1
         return entries
 
+    def loaded_indexes(self):
+        """The indexes of `index_rows` the source configures."""
+        from lux_pipeline.config import source_index_entries
+        configured = source_index_entries(self.config)
+        return [index for index in self.index_rows if index in configured]
+
+    def index_row_writers(self, slicen=None, maxSlice=None):
+        """A `LoadRows` for this slice's rows of each index in
+        `loaded_indexes` (none: rows are dropped), into the load run
+        `rows_run`. Use it as a context manager: a slice that fails leaves
+        its rows incomplete."""
+        from lux_pipeline.artifacts.indexes import LoadRows
+        slices = maxSlice if maxSlice and maxSlice > 0 else 1
+        slice_n = slicen if slicen is not None and slicen >= 0 else 0
+        run = self.rows_run
+        if run is None:
+            if slices > 1:
+                raise RuntimeError(f"{self.config.get('name')}: a sliced load writes index rows "
+                                   f"only through lux load, which names the run")
+            started = datetime.datetime.now(datetime.timezone.utc)
+            run = {"run": f"load-{started:%Y%m%dT%H%M%S}", "prefix": None,
+                   "started": started.isoformat(timespec="seconds")}
+        max_records = getattr(self, "max_records", None)
+        return LoadRows(self.config["all_configs"], self.config["name"], self.loaded_indexes(),
+                        run, slice_n, slices,
+                        max_records=max_records if max_records and max_records > 0 else None)
+
     def open_temp_files(self):
         """One TSV per index kind this source is configured for, named for
-        the slice, under the temp_dir. Nothing reads these files yet; the
-        wikidata and viaf loaders still write their own equivs CSVs."""
+        the slice, under the temp_dir. Nothing reads these files yet (an
+        index fed by the load is written through `index_row_writers`)."""
         temp_dir = getattr(self.configs, "temp_dir", None)
         if not temp_dir or self.mapper is None or not hasattr(self.mapper, "extract_index_data"):
             return

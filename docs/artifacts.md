@@ -1525,9 +1525,10 @@ companion PR.
 
 ## Source indexes
 
-Plan, decided with Rob 2026-12-11. PRs 1 to 3 below are built (2026-12-11):
-the indexes are artifacts, made by `lux artifact`, and an artifact names
-the ones it reads in `inputs`; 4 and 5 are not yet. The reconciliation
+Plan, decided with Rob 2026-12-11. PRs 1 to 4 below are built (2026-12-11):
+the indexes are artifacts, made by `lux artifact`, an artifact names the
+ones it reads in `inputs`, and wikidata's and VIAF's identifier indexes
+are merged from rows their loads write; 5 is not yet. The reconciliation
 indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
 reads that the pipeline generates, so they become artifacts. Each belongs
 to one source's reconciler, so each is *derived* from the source's
@@ -1813,13 +1814,66 @@ key changes:
 * Not done yet: `lux config show <source>.<index>`; testinstall listing
   the old files in `indexes_dir`.
 
+### As built (PR 4)
+
+* A loader class lists the indexes it writes in `index_rows`
+  (`WdLoader`, `ViafLoader`: `("reconcile_id",)`); its `load` writes them
+  through `with self.index_row_writers(slicen, maxSlice) as rows` and
+  `rows.add(index, key, recid)` (`artifacts.indexes.LoadRows`). Only the
+  indexes the source configures get rows. `WdFileIndexLoader`,
+  `ViafIndexLoader` and the `temp_dir` CSVs (`wd_equivs_<n>.csv`,
+  `viaf_equivs_<n>.csv`, `viaf_sort_equivs.csv`) are gone; such a source
+  needs no `indexLoaderClass` (`config_store.index_problems` warns when
+  one is set and unused).
+* **A set per load run.** The rows go in
+  `<indexes_dir>/artifacts/.rows/<source>.<index>/<run>/`, `<run>` the
+  load's prefix's directory name (`LoadManager.new_rows_run`; a load
+  spread over machines with `--my-worker` gives each the same `--prefix`),
+  beside `rows.json` (run, prefix, started, slices, source, index, and
+  `max_records` for a partial load). A set is complete when every slice
+  has its `w<n>.done`; the slice that completes it removes the sets before
+  it (`index_build.prune_rows`). A load that fails leaves its set
+  incomplete, and the index keeps being made from the set before.
+* **The index.** `SourceIndex` merges the newest complete set
+  (`merge_rows`, the rows kept); the manifest entry's `from` names the run
+  (`rows`, `load`, `loaded`, `slices`). `IndexManager` plans it as a merge
+  in the driver, with no worker. No complete set is an error naming
+  `lux load --source <source>`, and one making it again cannot mend
+  (`ArtifactGenerator.blockers`, read by `ArtifactCache.cannot_make`, so
+  `lux build` does not try).
+* **Stale.** A newer complete set than the entry's `from.rows` is a
+  warning ("the load X wrote newer reconcile_id rows since it was made"),
+  through the generator's `changed` (Rob, 2026-12-11).
+* **Values.** These indexes hold the bare id (their reconcilers compare
+  strings): a row with no class is written as the recid alone
+  (`merge_index`).
+* **Collision rule.** The smallest recid wins, as for every index: compared
+  as text, so `Q10` before `Q9`. Wikidata kept the largest; VIAF compared
+  the ids as numbers, so a key in clusters `99` and `100` now goes to
+  `100`.
+* `lux artifact` lists the rows' run and size; `lux backup --index` takes
+  the newest complete set with the index (`<stem>.rows/<run>/`) and
+  `lux restore` puts it back, so the index can be made again without the
+  dump.
+* **Migration.** The wikidata and VIAF records lose `indexLoaderClass`,
+  so their indexes' records change (a warning, which reconcile refuses),
+  and there are no rows until each is loaded again. Until then, publish
+  the files there are as stand-ins: `lux artifact --type
+  wikidata.reconcile_id --from-file
+  <indexes_dir>/artifacts/wikidata.reconcile_id.lmdb` (and VIAF's). The
+  next load writes rows, and the next `lux artifact --stale` merges them.
+* `lux artifact --stale` leaves an artifact making again cannot mend
+  (`cannot_make`), with a warning, so such a stand-in does not fail every
+  build's artifacts phase until the load; one that is an error still
+  fails the command, after the rest are made.
+
 ### Decided since
 
 * **Reloads** (Rob, 2026-12-11): when a newer complete `lux load` has
   written fresh index rows for a load-fed index, the index is made again
   (stale, a warning). Making it from its rows is only a merge: the dump is
   not read again and no record is mapped. This is the one exception to
-  "age, then record", and comes with the rows themselves in PR 4.
+  "age, then record". Built in PR 4.
 
 ### Open
 

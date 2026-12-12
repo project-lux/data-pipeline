@@ -12,9 +12,14 @@ temporary directory beside where its file goes (``.tmp-<name>-*`` under
   (`artifacts.indexes.write_slice`). When the workers have finished, the
   driver merges each index from its runs into one file, several indexes at
   once in a process pool (`merge_slices`, which also takes the file's md5).
-* **Whole** (a loader that reads files of its own: viaf, wikidata): worker
-  `n` takes every ``max_workers``-th such source and writes its indexes
-  whole (`build_whole`).
+* **Whole** (an index loader that reads files of its own,
+  ``builds_in_runs = False``): worker `n` takes every ``max_workers``-th
+  such source and writes its indexes whole (`build_whole`).
+* **From a load's rows** (an index the source's loader writes as it loads:
+  wikidata's and VIAF's ``reconcile_id``, `artifacts.indexes.load_fed`): no
+  worker; the driver merges the newest complete set of rows with the
+  others (`merge_rows`; the rows stay), and the entry's ``from`` names the
+  load.
 
 Each index made is then published with `ArtifactCache.set` (its rows
 checked against its ``maxShrink``, the file moved into place, its manifest
@@ -33,17 +38,20 @@ from multiprocessing import get_context
 
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.cache import source_group
-from lux_pipeline.artifacts.indexes import (build_whole, builds_in_runs, loader_class,
-                                            merge_slices, runs_dir, source_loader, write_slice)
+from lux_pipeline.artifacts.indexes import (build_whole, builds_in_runs, latest_load_rows,
+                                            load_fed, loader_class, rows_made_from, runs_dir,
+                                            source_loader, write_slice)
+from lux_pipeline.storage.index_build import merge_index
 from ._task_manager import TaskManager, WorkerFailed
 
 logger = logging.getLogger("lux_pipeline")
 
 
 def _merge(job):
-    """One index's merge, in a process of the driver's pool."""
-    name, path, directory, workers, map_size = job
-    return name, merge_slices(path, directory, workers, map_size)
+    """One index's merge, in a process of the driver's pool: from the
+    workers' runs, which go, or a load's rows, which stay."""
+    name, path, directory, workers, map_size, remove = job
+    return name, merge_index(path, directory, workers, map_size=map_size, remove_runs=remove)
 
 
 class IndexManager(TaskManager):
@@ -54,8 +62,9 @@ class IndexManager(TaskManager):
         super().__init__(configs, max_workers, args)
         self.names = list(names)
         self.force = force
-        # {name: {"source", "index", "tmp", "rel", "map_size", "runs"}}: set
-        # on the driver, read by the workers from the pickled manager
+        # {name: {"source", "index", "tmp", "rel", "map_size", "how", "rows"}}
+        # (how: "runs", "whole" or "rows"): set on the driver, read by the
+        # workers from the pickled manager
         self.plans = {}
         self.made = []
         self.failed = {}
@@ -64,14 +73,21 @@ class IndexManager(TaskManager):
 
     def plan(self, cache):
         """Plan each of `names`, or count it failed (a source not configured
-        or not loaded, no index loader)."""
+        or not loaded, no index loader, no complete rows from a load)."""
         for name in self.names:
+            rows = None
             try:
-                cache.generator(name)
+                gen = cache.generator(name)
                 rec = cache.record(name)
                 source = rec["derived_from"]
                 cfg = getattr(self.configs, source_group(self.configs, source))[source]
-                cls = loader_class(cfg)
+                if load_fed(cfg, rec["index"]):
+                    rows = latest_load_rows(self.configs, source, rec["index"])
+                    if rows is None:
+                        raise ArtifactError(gen.blockers()[0])
+                    how = "rows"
+                else:
+                    how = "runs" if builds_in_runs(loader_class(cfg)) else "whole"
             except (ArtifactError, KeyError, TypeError) as e:
                 self.fail(name, e)
                 continue
@@ -80,7 +96,7 @@ class IndexManager(TaskManager):
             tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=cache.lmdb_directory)
             self.plans[name] = {"source": source, "index": rec["index"], "tmp": tmp, "rel": rel,
                                 "map_size": 2 ** int(rec.get("mapExponent") or 30),
-                                "runs": builds_in_runs(cls)}
+                                "how": how, "rows": rows}
         return self.plans
 
     def fail(self, name, error):
@@ -90,12 +106,12 @@ class IndexManager(TaskManager):
     def out_path(self, plan):
         return os.path.join(plan["tmp"], plan["rel"])
 
-    def by_source(self, runs):
-        """``[(source, [name])]`` of the plans that do (`runs`) or do not
-        build in runs, in the order they were asked for."""
+    def by_source(self, how):
+        """``[(source, [name])]`` of the plans made `how` (``runs``,
+        ``whole``), in the order they were asked for."""
         out = {}
         for name, plan in self.plans.items():
-            if plan["runs"] == runs:
+            if plan["how"] == how:
                 out.setdefault(plan["source"], []).append(name)
         return list(out.items())
 
@@ -107,7 +123,7 @@ class IndexManager(TaskManager):
         {name: why}}`` for the whole ones; a slice that fails leaves no done
         marker, so its index fails at the merge."""
         out = {"made": {}, "failed": {}}
-        for source, names in self.by_source(True):
+        for source, names in self.by_source("runs"):
             progress(phase="index", description=source)
             try:
                 ldr = source_loader(cfgs, source)
@@ -121,7 +137,7 @@ class IndexManager(TaskManager):
                         f"{written.get('records', 0):,} records, " + ", ".join(
                             f"{written.get(self.plans[nm]['index'], 0):,} "
                             f"{self.plans[nm]['index']} rows" for nm in names))
-        for source, names in self.by_source(False)[n::self.max_workers]:
+        for source, names in self.by_source("whole")[n::self.max_workers]:
             progress(phase="index", description=source)
             try:
                 ldr = source_loader(cfgs, source)
@@ -139,10 +155,18 @@ class IndexManager(TaskManager):
     # ----------------------------------------------------------- driver
 
     def merge_all(self):
-        """Merge each index built in runs, several at once; ``{name:
-        {"entries", "md5"}}`` of those merged, the rest counted failed."""
-        jobs = [(name, self.out_path(plan), runs_dir(plan["tmp"]), self.max_workers,
-                 plan["map_size"]) for name, plan in self.plans.items() if plan["runs"]]
+        """Merge each index built in runs or from a load's rows, several at
+        once; ``{name: {"entries", "md5"}}`` of those merged, the rest
+        counted failed."""
+        jobs = []
+        for name, plan in self.plans.items():
+            if plan["how"] == "runs":
+                jobs.append((name, self.out_path(plan), runs_dir(plan["tmp"]), self.max_workers,
+                             plan["map_size"], True))
+            elif plan["how"] == "rows":
+                directory, record = plan["rows"]
+                jobs.append((name, self.out_path(plan), directory, record["slices"],
+                             plan["map_size"], False))
         merged = {}
         if not jobs:
             return merged
@@ -179,7 +203,8 @@ class IndexManager(TaskManager):
             plan = self.plans[name]
             try:
                 cache.set(name, {plan["rel"]: (self.out_path(plan), result["entries"])},
-                          seconds=seconds, force=self.force, md5s={plan["rel"]: result["md5"]})
+                          seconds=seconds, force=self.force, md5s={plan["rel"]: result["md5"]},
+                          made_from=rows_made_from(plan["rows"]) if plan["rows"] else None)
             except Exception as e:
                 self.fail(name, e)
                 continue
@@ -195,19 +220,20 @@ class IndexManager(TaskManager):
             self.plan(cache)
             if not self.plans:
                 return self.summary()
-            whole = self.by_source(False)
+            whole = self.by_source("whole")
             if engine == "null":
                 # the null engine runs worker 0 only
                 self.max_workers = 1
-            elif not self.by_source(True):
+            elif not self.by_source("runs"):
                 self.max_workers = max(1, min(self.max_workers, len(whole)))
-            logger.info(f"making {len(self.plans)} index(es) over {self.max_workers} worker(s): "
-                        f"{', '.join(self.plans)}")
-            try:
-                results = super().process(engine, prefix, view) or []
-            except WorkerFailed as e:
-                logger.error(f"index workers failed: {e}")
-                results = []
+            logger.info(f"making {len(self.plans)} index(es): {', '.join(self.plans)}")
+            results = []
+            if whole or self.by_source("runs"):
+                logger.info(f"over {self.max_workers} worker(s)")
+                try:
+                    results = super().process(engine, prefix, view) or []
+                except WorkerFailed as e:
+                    logger.error(f"index workers failed: {e}")
             built = {}
             for r in results:
                 if isinstance(r, dict):
@@ -215,7 +241,7 @@ class IndexManager(TaskManager):
                     for name, why in r.get("failed", {}).items():
                         self.failed[name] = why
             for name, plan in self.plans.items():
-                if not plan["runs"] and name not in built and name not in self.failed:
+                if plan["how"] == "whole" and name not in built and name not in self.failed:
                     self.failed[name] = "its worker did not finish"
             built.update(self.merge_all())
             self.publish(cache, built, time.time() - start)

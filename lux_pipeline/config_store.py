@@ -373,7 +373,8 @@ def index_problems(data):
     names (`config.INDEX_NAMES`) and whose entries are objects of the keys
     `config.INDEX_ENTRY_KEYS`, ages not negative; the retired ``path`` and
     ``indexClass`` (the index is an artifact now) an error; an
-    ``indexLoaderClass`` to make them."""
+    ``indexLoaderClass`` to make those the source's loader does not write
+    as it loads (its ``index_rows``)."""
     block = data.get("indexes")
     if block is None:
         return []
@@ -401,9 +402,16 @@ def index_problems(data):
             elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
                                     or v < 0):
                 problems.append(f"indexes.{name}.{k} should be a number not below 0, not {v!r}")
-    if any(v is not None and v is not False for v in block.values()) \
-            and not data.get("indexLoaderClass"):
-        problems.append("indexes: no indexLoaderClass to make them")
+    from lux_pipeline.artifacts.indexes import load_fed
+    configured = [n for n, v in block.items() if v is not None and v is not False
+                  and n in _config.INDEX_NAMES]
+    need = [n for n in configured if not load_fed(data, n)]
+    if need and not data.get("indexLoaderClass"):
+        problems.append(f"indexes: no indexLoaderClass to make {', '.join(need)} (the "
+                        f"loader does not write its rows as it loads)")
+    elif data.get("indexLoaderClass") and configured and not need:
+        problems.append("warning: indexLoaderClass is not used: the loader writes every "
+                        "index's rows as it loads")
     return problems
 
 
