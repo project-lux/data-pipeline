@@ -8,10 +8,12 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import counts
 from lux_pipeline.cli.counts import CommandHandler
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+
+from index_stubs import IndexConfigs, write_index  # noqa: E402
 
 
 # --- stubs -------------------------------------------------------------------
@@ -51,7 +53,7 @@ class StubStore:
         return self.n
 
 
-class StubConfigs:
+class StubConfigs(IndexConfigs):
     def __init__(self, tmp=None):
         self.internal = {
             "ycba": {"name": "ycba",
@@ -65,11 +67,10 @@ class StubConfigs:
                     "recordcache": PlainCache(5),
                     "reconciledRecordcache": StubCache(99_999, exact=99_998),
                     "recordcache2": StubCache(3),
-                    "reconcileDbPath": str(tmp / "label_to_aat.lmdb") if tmp else "",
-                    "inverseEquivDbPath": str(tmp / "aat_equivs.lmdb") if tmp else ""},
+                    "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "wikidata": {"name": "wikidata",
                          "datacache": StubCache(1),
-                         "reconcileDbPath": str(tmp / "nope.lmdb") if tmp else ""},
+                         "indexes": {"reconcile_label": {}}},
         }
         self.results = {
             "merged": {"name": "merged",
@@ -82,6 +83,7 @@ class StubConfigs:
             "done_refs": {"name": "done_refs", "store": StubStore(9)},
         }
         self.instantiated = []
+        self.setup_indexes(tmp or "/nowhere")
 
     def instantiate_map(self, key):
         self.instantiated.append(key)
@@ -195,14 +197,9 @@ def test_unknown_map_is_an_error():
 @pytest.fixture
 def indexed(tmp_path):
     cfgs = StubConfigs(tmp_path)
-    for path, n in [(cfgs.external["aat"]["reconcileDbPath"], 3),
-                    (cfgs.external["aat"]["inverseEquivDbPath"], 2)]:
-        db = TabLmdb.open(path, "c")
-        for i in range(n):
-            db[f"key{i}"] = f"value{i}"
-        db.commit()
-        db.close()
-    # wikidata's reconcileDbPath points at a file that was never built
+    for index, n in [("reconcile_label", 3), ("reconcile_id", 2)]:
+        write_index(cfgs, "aat", index, {f"key{i}": f"value{i}" for i in range(n)})
+    # wikidata's label index was never made
     return cfgs
 
 

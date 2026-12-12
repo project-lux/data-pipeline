@@ -1,8 +1,7 @@
 import logging
-import os
 from lux_pipeline.process.utils.mapper_utils import get_year_from_timespan
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
-from lux_pipeline.config import index_path, resolve_object
+from lux_pipeline.storage.index_build import open_index
+from lux_pipeline.config import index_artifact_name, resolve_object
 import re
 import time
 
@@ -165,22 +164,27 @@ _UNOPENED = object()
 class LazyIndexes:
     """``name_index`` / ``id_index`` opened on first use, not in ``__init__``.
 
-    Opening eagerly meant a source could not be instantiated at all while
-    its index did not exist yet -- which blocked `lux load-index`, the very
-    command that builds it, and every other command on a fresh machine --
-    and that every worker opened every index at start-up whether it
-    reconciled against it or not. A configured index that fails to open
+    The indexes are the source's index artifacts (``<source>.reconcile_label``,
+    ``<source>.reconcile_id``: `Config.index_path`). Opening eagerly meant a
+    source could not be instantiated at all while its index did not exist
+    yet -- which blocked making it, and every other command on a fresh
+    machine -- and that every worker opened every index at start-up whether
+    it reconciled against it or not. A configured index that fails to open
     must still be LOUD: swallowing it set the index to None,
     should_reconcile() then returned False, and that worker silently
     emitted zero assertions for its whole slice. So the first access
-    raises, with the same message as before. An unconfigured index is
-    ``None``. The attributes stay assignable (tests, subclasses).
+    raises, with the same message as before; a stale index is logged once
+    per process as it is opened. An unconfigured index is ``None``. The
+    attributes stay assignable (tests, subclasses).
     """
 
     def _init_indexes(self, config):
-        # the named `indexes` block first, then the legacy path keys
-        self._index_paths = {"name": index_path(config, "reconcile_label", ""),
-                             "id": index_path(config, "reconcile_id", "")}
+        cfgs = config.get("all_configs")
+        source = config.get("name")
+        paths = {}
+        for which, index in INDEX_KINDS:
+            paths[which] = cfgs.index_path(source, index) if cfgs is not None and source else ""
+        self._index_paths = paths
         self._indexes = {"name": _UNOPENED, "id": _UNOPENED}
 
     def _ensure_index_state(self):
@@ -193,8 +197,18 @@ class LazyIndexes:
         self._ensure_index_state()
         idx = self._indexes[which]
         if idx is _UNOPENED:
+            self._warn_if_stale(which)
             idx = self._indexes[which] = self._open_index(self._index_paths[which], which)
         return idx
+
+    def _warn_if_stale(self, which):
+        config = getattr(self, "config", None) or {}
+        cfgs, source = config.get("all_configs"), config.get("name")
+        if cfgs is not None and source and self._index_paths.get(which):
+            try:
+                cfgs.index_path(source, dict(INDEX_KINDS)[which], warn=True)
+            except Exception as e:
+                logger.debug(f"{source}: the {which} index's state not read: {e}")
 
     @property
     def name_index(self):
@@ -229,7 +243,7 @@ class LmdbReconciler(LazyIndexes, Reconciler):
         last_err = None
         for attempt in range(3):
             try:
-                return TabLmdb.open(fn, "r", readahead=False, writemap=True)
+                return open_index(fn)
             except Exception as e:
                 last_err = e
                 time.sleep(0.5 * (attempt + 1))
@@ -333,53 +347,71 @@ class LmdbReconciler(LazyIndexes, Reconciler):
             return None
 
 
-# ------------------------------------------------- indexes not built yet
+# ------------------------------------------------- indexes not usable
 
 INDEX_KINDS = (("name", "reconcile_label"), ("id", "reconcile_id"))
 
 
-def missing_indexes(cfgs):
-    """``[(source, "name"|"id", path)]``: the reconciliation indexes the
-    configured reconcilers would open that do not exist yet. Read from the
-    configuration, nothing instantiated, so the driver can say so before
-    any worker starts -- a reconciler raises on the first record that
-    needs a missing index (see LazyIndexes). The sources the reconciler
-    uses: external and results (the merged global index)."""
+def index_unusable(cache, name):
+    """Why index artifact `name` cannot be reconciled against, or None:
+    stale at the error level (never made, its file missing, past its
+    errorAgeDays) or out of date (past its maxAgeDays, its record or
+    generator changed). A stand-in is usable: it is there to be used until
+    its generator can make it. The source's datacache is not read."""
+    entry = cache.entry(name) or {}
+    state = cache.stale(name, entry=entry, check_sources=False)
+    if state is None or entry.get("stand_in"):
+        return None
+    return state[1]
+
+
+def unusable_indexes(cfgs):
+    """``[(source, "name"|"id", artifact, why)]``: the indexes the
+    configured reconcilers would open that are missing or out of date
+    (`index_unusable`). Read from the configuration and the artifacts'
+    manifest, nothing instantiated, so the driver can say so before any
+    worker starts -- a reconciler raises on the first record that needs a
+    missing index (see LazyIndexes). The sources the reconciler uses:
+    external and results."""
     out = []
+    cache = cfgs.artifacts_cache
     for group in (cfgs.external, cfgs.results):
-        for name, cfg in group.items():
+        for source, cfg in group.items():
             r = cfg.get("reconciler")
             cls = type(r) if r is not None else None
             if cls is None and cfg.get("reconcilerClass"):
                 cls, _err, _modern = resolve_object(cfg["reconcilerClass"])
             if not isinstance(cls, type) or not issubclass(cls, LazyIndexes):
                 continue
-            for which, key in INDEX_KINDS:
-                path = index_path(cfg, key, "")
-                if not path:
+            for which, index in INDEX_KINDS:
+                name = index_artifact_name(source, index)
+                if name not in cfgs.artifacts:
                     continue
-                if not os.path.isabs(path):
-                    path = os.path.join(cfgs.indexes_dir, path)
-                if not os.path.exists(path):
-                    out.append((name, which, path))
+                why = index_unusable(cache, name)
+                if why:
+                    out.append((source, which, name, why))
     return out
 
 
-def skip_missing_indexes(reconcilers):
-    """Treat each index of `reconcilers` whose file does not exist as not
-    configured (None): that reconciler then declines that kind of match,
-    as one without the index always has. Only for a run told to
-    (``lux reconcile --skip-missing-indexes``); otherwise the first access
-    raises. Returns ``[(source, which, path)]`` skipped."""
+def skip_unusable_indexes(reconcilers, cfgs):
+    """Treat each index of `reconcilers` that is missing or out of date
+    (`index_unusable`) as not configured (None): that reconciler then
+    declines that kind of match, as one without the index always has. Only
+    for a run told to (``lux reconcile --skip-missing-indexes``); otherwise
+    the driver refuses before any worker starts. Returns ``[(source,
+    which, artifact)]`` skipped."""
     skipped = []
+    cache = cfgs.artifacts_cache
     for r in reconcilers:
         if not isinstance(r, LazyIndexes):
             continue
         r._ensure_index_state()
-        for which, _key in INDEX_KINDS:
-            path = r._index_paths.get(which)
-            if path and r._indexes.get(which) is _UNOPENED and not os.path.exists(path):
+        source = (getattr(r, "config", None) or {}).get("name", "?")
+        for which, index in INDEX_KINDS:
+            name = index_artifact_name(source, index)
+            if not r._index_paths.get(which) or r._indexes.get(which) is not _UNOPENED:
+                continue
+            if name in cfgs.artifacts and index_unusable(cache, name):
                 r._indexes[which] = None
-                skipped.append((getattr(r, "config", {}).get("name", "?"), which, path))
+                skipped.append((source, which, name))
     return skipped
-

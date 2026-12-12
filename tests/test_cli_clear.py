@@ -10,11 +10,13 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import _targets as targets
 from lux_pipeline.cli import clear
 from lux_pipeline.cli.clear import CommandHandler
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+
+from index_stubs import IndexConfigs, write_index  # noqa: E402
 
 
 # --- stubs -------------------------------------------------------------------
@@ -33,10 +35,8 @@ class NoClear:
     """A store without clear(): skipped, never an error."""
 
 
-class StubConfigs:
+class StubConfigs(IndexConfigs):
     def __init__(self, tmp=None):
-        def idx(fn):
-            return str(tmp / fn) if tmp else ""
         self.internal = {
             "ycba": {"name": "ycba",
                      "datacache": StubStore("ycba.datacache"),
@@ -53,11 +53,10 @@ class StubConfigs:
                     "recordcache": StubStore("aat.recordcache"),
                     "reconciledRecordcache": StubStore("aat.reconciledRecordcache"),
                     "recordcache2": NoClear(),
-                    "reconcileDbPath": idx("label_to_aat.lmdb"),
-                    "inverseEquivDbPath": idx("aat_equivs.lmdb")},
+                    "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "lcnaf": {"name": "lcnaf",
                       "recordcache": StubStore("lcnaf.recordcache"),
-                      "reconcileDbPath": idx("label_to_lcnaf.lmdb")},
+                      "indexes": {"reconcile_label": {}}},
         }
         self.results = {
             "merged": {"name": "merged",
@@ -71,6 +70,7 @@ class StubConfigs:
             "networkmap": {"name": "networkmap", "store": StubStore("networkmap")},
         }
         self.instantiated = []
+        self.setup_indexes(tmp or "/nowhere")
 
     def instantiate_map(self, key):
         self.instantiated.append(key)
@@ -316,31 +316,25 @@ def test_clear_all_equivalent_is_source_all_plus_refs():
 @pytest.fixture
 def indexed(tmp_path):
     cfgs = StubConfigs(tmp_path)
-    for path in (cfgs.external["aat"]["reconcileDbPath"],
-                 cfgs.external["aat"]["inverseEquivDbPath"],
-                 cfgs.external["lcnaf"]["reconcileDbPath"]):
-        db = TabLmdb.open(path, "c")
-        db["k"] = "v"
-        db.commit()
-        db.close()
-        assert os.path.exists(os.path.join(path, "data.mdb"))
+    for source, index in (("aat", "reconcile_label"), ("aat", "reconcile_id"),
+                          ("lcnaf", "reconcile_label")):
+        assert os.path.isfile(write_index(cfgs, source, index, {"k": "v"}))
     return cfgs
 
 
 def test_index_removes_the_lmdb_files_for_a_source(indexed, capsys):
     run(indexed, ["--index", "lcnaf"])
-    assert not os.path.exists(indexed.external["lcnaf"]["reconcileDbPath"])
-    assert os.path.exists(indexed.external["aat"]["reconcileDbPath"])
+    assert not os.path.exists(indexed.index_path("lcnaf", "reconcile_label"))
+    assert os.path.exists(indexed.index_path("aat", "reconcile_label"))
     assert indexed.cleared() == []
     assert "Removing index" in capsys.readouterr().out
 
 
 def test_index_all_and_missing_files_are_fine(indexed):
     run(indexed, ["--index", "all"])
-    for cfg in (indexed.external["aat"], indexed.external["lcnaf"]):
-        for key in ("reconcileDbPath", "inverseEquivDbPath"):
-            if cfg.get(key):
-                assert not os.path.exists(cfg[key])
+    for source in ("aat", "lcnaf"):
+        for index in indexed.source_index_names(source):
+            assert not os.path.exists(indexed.index_path(source, index))
     # a second run has nothing left to delete and does not fail
     run(indexed, ["--index", "all"])
 
@@ -348,7 +342,7 @@ def test_index_all_and_missing_files_are_fine(indexed):
 def test_index_unknown_source_is_an_error(indexed):
     with pytest.raises(ValueError, match="Unknown source: nope"):
         run(indexed, ["--index", "nope"])
-    assert os.path.exists(indexed.external["aat"]["reconcileDbPath"])
+    assert os.path.exists(indexed.index_path("aat", "reconcile_label"))
 
 
 # --- listing -----------------------------------------------------------------

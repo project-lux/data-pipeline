@@ -1,5 +1,5 @@
 """Building a reconciliation index from sorted runs, so many workers can
-share one index build (docs/artifacts.md, "Source indexes", PR 1).
+share one index build (docs/artifacts.md, "Source indexes").
 
 An index (`TabLmdb`: key -> ``recid\\ttype``) has one writer, but reading
 and extracting its rows need not be in one process. A build is two steps,
@@ -7,22 +7,24 @@ as a distribution store's is (`lux_pipeline.storage.distribution`):
 
 1. Each worker reads its slice of the source and writes its rows with an
    `IndexRunWriter`: up to `RUN_ROWS` rows held in memory, sorted by key
-   then recid, and written to ``<runs_dir>/w<worker>-<n>.run``; when the
+   then recid, and written to ``<runs dir>/w<worker>-<n>.run``; when the
    slice is done, ``w<worker>.done``, so a merge can tell a finished slice
    from one that failed or never ran.
 2. `merge_index` reads every run at once in key order and writes the index
-   in that order (LMDB's append, the fast way to fill one) to
-   ``<path>.tmp-<pid>``, then moves it into place: a failed build never
-   leaves a half-written index where reconcile opens it.
+   in that order (LMDB's append, the fast way to fill one) as one file, a
+   single-file LMDB (`subdir=False`), and returns its md5, read straight
+   after it is written, in the merging process, so the artifact cache does
+   not read it again (`ArtifactCache.set`).
 
 Where several records give the same key, the smallest recid wins, as
 `IndexLoader` has always kept it: the runs are sorted by key and then
-recid, so the first row of a key is that one whatever the slicing. Without
-`overwrite`, the existing index's entries are merged in under the new ones
-(a key in both keeps the new row), as ``lux load-index --no-overwrite``
-has always done.
+recid, so the first row of a key is that one whatever the slicing.
+
+An index is read with `open_index`: read only, without a lock file (the
+file is never written again once made; a new one replaces it).
 """
 
+import hashlib
 import heapq
 import logging
 import os
@@ -44,11 +46,6 @@ WRITE_CHUNK = 100_000
 GROW_ATTEMPTS = 12
 # key length, recid length, type length
 _FRAME = struct.Struct(">HII")
-
-
-def runs_dir(path):
-    """Where the runs of the index at `path` are written."""
-    return f"{path.rstrip('/')}.runs"
 
 
 class IndexRunWriter:
@@ -110,8 +107,7 @@ class IndexRunWriter:
 
 
 def read_run(path, buffering=-1):
-    """``(key, 0, recid, type)`` from a run file, in its sorted order; the 0
-    puts a new row before an existing entry of the same key (`merge_index`)."""
+    """``(key, 0, recid, type)`` from a run file, in its sorted order."""
     with open(path, "rb", buffering=buffering) as fh:
         while True:
             head = fh.read(_FRAME.size)
@@ -120,18 +116,6 @@ def read_run(path, buffering=-1):
             kl, rl, tl = _FRAME.unpack(head)
             body = fh.read(kl + rl + tl)
             yield body[:kl], 0, body[kl:kl + rl], body[kl + rl:]
-
-
-def existing_entries(path):
-    """``(key, 1, value, b"")`` for every entry of the index at `path`, in
-    key order (opened read only, without a lock: nothing writes it)."""
-    env = lmdb.open(path, readonly=True, lock=False, max_dbs=1)
-    try:
-        with env.begin() as txn, txn.cursor() as cur:
-            for key, value in cur:
-                yield bytes(key), 1, bytes(value), b""
-    finally:
-        env.close()
 
 
 def _put(env, chunk):
@@ -149,26 +133,37 @@ def _put(env, chunk):
     raise RuntimeError(f"index merge: the map did not grow enough after {GROW_ATTEMPTS} doublings")
 
 
-def _replace(tmp, path):
-    """Move the new index directory `tmp` to `path`, removing the old one."""
-    old = None
-    if os.path.lexists(path):
-        old = f"{path.rstrip('/')}.old-{os.getpid()}"
-        os.replace(path, old)
-    os.replace(tmp, path)
-    if old:
-        if os.path.isdir(old):
-            shutil.rmtree(old, ignore_errors=True)
-        else:
-            os.remove(old)
+def open_index(path, cls=None):
+    """The single-file index at `path` (a `TabLmdb` unless `cls`), read only
+    and without a lock: nothing writes an index once it is made."""
+    if cls is None:
+        from lux_pipeline.storage.idmap.lmdb import TabLmdb as cls
+    return cls.open(path, "r", subdir=False, lock=False, readahead=False)
 
 
-def merge_index(path, directory, workers, overwrite=True, map_size=2**30, remove_runs=True):
-    """Merge the runs `workers` workers left in `directory` into the index
-    at `path` (an LMDB directory, replaced only once the new one is
-    complete). Without `overwrite`, the existing entries are kept under the
-    new ones. Returns ``{"entries", "runs"}``; raises when a worker has not
-    finished its runs."""
+def index_entries(path):
+    """The number of entries of the single-file LMDB at `path`."""
+    env = lmdb.open(path, readonly=True, lock=False, subdir=False, max_dbs=1)
+    try:
+        return env.stat()["entries"]
+    finally:
+        env.close()
+
+
+def md5_file(path):
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
+    """Merge the runs `workers` workers left in `directory` into a new
+    single-file index at `path` (written as ``<path>.tmp-<pid>`` and
+    renamed, so a failed merge leaves no file there). Returns
+    ``{"entries", "runs", "md5"}``; raises when a worker has not finished
+    its runs."""
     missing = missing_workers(directory, workers)
     if missing:
         shown = ", ".join(map(str, missing[:10])) + (" ..." if len(missing) > 10 else "")
@@ -177,28 +172,26 @@ def merge_index(path, directory, workers, overwrite=True, map_size=2**30, remove
     runs = sorted(os.path.join(directory, f) for f in os.listdir(directory) if f.endswith(".run"))
     buffering = read_buffer(len(runs))
     streams = [read_run(r, buffering) for r in runs]
-    existing = 0
-    if not overwrite and os.path.isdir(path):
-        streams.append(existing_entries(path))
-        existing = sum(os.path.getsize(os.path.join(path, f)) for f in os.listdir(path))
     run_bytes = sum(os.path.getsize(r) for r in runs)
-    size = max(map_size, 2 * (run_bytes + existing))
+    size = max(map_size, 2 * run_bytes)
 
-    parent = os.path.dirname(path.rstrip("/"))
+    parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    tmp = f"{path.rstrip('/')}.tmp-{os.getpid()}"
-    shutil.rmtree(tmp, ignore_errors=True)
-    env = lmdb.open(tmp, map_size=size, max_dbs=1, metasync=False, sync=False)
+    tmp = f"{path}.tmp-{os.getpid()}"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    env = lmdb.open(tmp, map_size=size, max_dbs=1, subdir=False, lock=False, metasync=False,
+                    sync=False)
     entries = 0
     try:
         chunk = []
         last = None
-        for key, rank, a, b in heapq.merge(*streams):
+        for key, _rank, recid, typ in heapq.merge(*streams):
             if key == last:
                 continue
             last = key
-            chunk.append((key, a if rank else a + b"\t" + b))
+            chunk.append((key, recid + b"\t" + typ))
             if len(chunk) >= WRITE_CHUNK:
                 _put(env, chunk)
                 entries += len(chunk)
@@ -207,12 +200,15 @@ def merge_index(path, directory, workers, overwrite=True, map_size=2**30, remove
             _put(env, chunk)
             entries += len(chunk)
         env.sync(True)
+        env.close()
+        # read back at once, while the file is still in the page cache
+        digest = md5_file(tmp)
     except BaseException:
         env.close()
-        shutil.rmtree(tmp, ignore_errors=True)
+        if os.path.exists(tmp):
+            os.remove(tmp)
         raise
-    env.close()
-    _replace(tmp, path)
+    os.replace(tmp, path)
     if remove_runs:
         shutil.rmtree(directory, ignore_errors=True)
-    return {"entries": entries, "runs": len(runs)}
+    return {"entries": entries, "runs": len(runs), "md5": digest}

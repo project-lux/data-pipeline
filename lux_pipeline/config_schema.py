@@ -80,8 +80,9 @@ BASE = {
     "temp_dir": _k("path", "Scratch files, and the files the phases hand each other "
                            "(metatypes slices, reference_uris.txt). Default <base_dir>/tmp. "
                            "LUX_TEMP_DIR."),
-    "indexes_dir": _k("path", "Reconcile index files; relative index paths resolve here. "
-                              "Default data_dir. LUX_INDEXES_DIR."),
+    "indexes_dir": _k("path", "The LMDB files: the source indexes and the other LMDB "
+                              "artifacts in <indexes_dir>/artifacts. Default data_dir. "
+                              "LUX_INDEXES_DIR."),
     "dumps_dir": _k("path", "Downloaded dump files; relative dump paths resolve here. "
                             "LUX_DUMPS_DIR."),
     "nt_dir": _k("path", "Where N-Triples exports go. Default exports_dir. LUX_NT_DIR."),
@@ -286,14 +287,11 @@ SOURCE = {
                                      roles=("external",)),
     "recordcache2Class": _k("class", "The rewritten-record cache.",
                             default="storage.cache.postgres.RecordCache"),
-    "indexes": _k("dict", "Named reconcile indexes: name -> {path, indexClass, mapExponent}."),
-    "reconcileDbPath": _k("path", "The name index (legacy form of indexes.reconcile_label)."),
-    "inverseEquivDbPath": _k("path", "The identifier index (legacy form of "
-                                     "indexes.reconcile_id)."),
-    "differentDbPath": _k("path", "The different-from index (merged)."),
+    "indexes": _k("dict", "The source's reconcile indexes, each an artifact <source>.<index> "
+                          "(reconcile_label, reconcile_id) -> {maxAgeDays (default 90), "
+                          "errorAgeDays, maxShrink, mapExponent}; made by lux artifact."),
     "mapSizeExponent": _k("int", "LMDB map size of the source's indexes, as a power of two "
                                  "(default 30)."),
-    "reconcileDumpPath": _k("path", "The dump the index loader reads."),
     "dumpFilePath": _k("path", "The dump file the loader reads (relative to dumps_dir)."),
     "dumpFileType": _k("str", "The dump's format, e.g. tar.gz/json."),
     "remoteDumpFile": _k("url", "Where the dump is downloaded from."),

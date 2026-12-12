@@ -38,7 +38,7 @@ DEFAULT_TOP = 20
 # the portal pass, then the exports. Reports list phases in this order; a
 # phase not named here comes after them, alphabetically.
 PHASE_ORDER = (
-    "download", "harvest", "load", "load-index", "clear", "sheets",
+    "download", "harvest", "load", "clear", "sheets",
     "reconcile", "reconcile-refs", "identify", "metatypes", "write-refs",
     "merge", "merge-refs", "portal",
     "export", "export-merged", "export-nt", "export-sources", "export-external",

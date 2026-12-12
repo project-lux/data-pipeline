@@ -175,6 +175,12 @@ def is_lmdb(rel):
     return isinstance(rel, str) and rel.endswith(LMDB_SUFFIX)
 
 
+def is_index(record):
+    """Whether an artifact record is a source's index, derived from the
+    source's ``indexes`` block (`Config.derive_index_artifacts`)."""
+    return bool((record or {}).get("derived_from"))
+
+
 def record_sha256(record):
     """SHA-256 of a configuration record as read: what the manifest compares
     to tell that the record changed since the artifact was made."""
@@ -552,12 +558,33 @@ class ArtifactCache:
                              f"{first.get('origin')}: {first.get('problem')}")
         if source_problems:
             return source_problems[0]
-        if check_sources:
-            newer = [s for s in self.sources(name)
-                     if (self.source_state(s)[0] or made) > made]
+        # a source's index is not stale for newer records: every harvest
+        # would make every index again, hours each (Rob, 2026-12-11); `note`
+        # says so instead
+        if check_sources and not is_index(rec):
+            newer = self.newer_sources(name, made)
             if newer:
                 return (WARNING, f"{', '.join(newer)} loaded since it was made")
         return None
+
+    def newer_sources(self, name, made):
+        """The sources of artifact `name` whose datacaches were written to
+        after `made`."""
+        return [s for s in self.sources(name) if (self.source_state(s)[0] or made) > made]
+
+    def note(self, name, entry=None):
+        """What `lux artifact` says of a current artifact without counting
+        it stale: for an index, how much newer its source's datacache is."""
+        rec = self.record(name)
+        entry = self.entry(name) if entry is None else entry
+        made = _parse_time((entry or {}).get("generated_at"))
+        if not is_index(rec) or made is None:
+            return None
+        notes = []
+        for s in self.newer_sources(name, made):
+            days = (self.source_state(s)[0] - made).total_seconds() / 86400
+            notes.append(f"{s}'s datacache {days:.0f} days newer")
+        return "; ".join(notes) or None
 
     def inputs_changed(self, name, entry):
         """Its generator's `changed`: why what artifact `name` was made from
@@ -644,6 +671,13 @@ class ArtifactCache:
                 except ArtifactError as e:
                     state = (ERROR, str(e))
             row["level"], row["stale"] = state if state else (None, None)
+            row["derived_from"] = (rec or {}).get("derived_from")
+            row["note"] = None
+            if rec is not None and entry and row["level"] is None:
+                try:
+                    row["note"] = self.note(name, entry)
+                except Exception as e:
+                    logger.debug(f"artifact {name}: no note: {type(e).__name__}: {e}")
             rows.append(row)
         return rows
 
@@ -675,7 +709,7 @@ class ArtifactCache:
     # --- writing -------------------------------------------------------------------
 
     def set(self, name, files, generator=None, seconds=None, force=False, members=None,
-            made_from=None, left_out=None, stand_in=False):
+            made_from=None, left_out=None, stand_in=False, md5s=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
@@ -686,7 +720,10 @@ class ArtifactCache:
         (what the generator read and did not use, and why) as ``left_out``
         (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
         more), a warning (`stale`) until it is made without any; `stand_in`
-        marks files its generator did not make (`stand_in`). Returns the
+        marks files its generator did not make (`stand_in`); `md5s`
+        (``{relative path: md5}``) are the files' md5s when what wrote them
+        took them, so a file of tens of gigabytes is not read again here (a
+        source's index: `storage.index_build.merge_index`). Returns the
         entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
@@ -712,8 +749,10 @@ class ArtifactCache:
                     f"artifact {name}: {rel} has {rows:,} rows, down from {before:,}, more than "
                     f"its maxShrink of {shrink:.0%}; --force replaces it anyway")
 
+        md5s = md5s or {}
         described = [{"path": rel, "size": os.path.getsize(files[rel][0]),
-                      "md5": md5_file(files[rel][0]), "rows": files[rel][1]} for rel in want]
+                      "md5": md5s.get(rel) or md5_file(files[rel][0]), "rows": files[rel][1]}
+                     for rel in want]
         os.makedirs(self.directory, exist_ok=True)
         for rel in want:
             dest = self.file_path(rel)
@@ -725,7 +764,9 @@ class ArtifactCache:
                 logger.info(f"artifact {name}: removed {old}, made before LMDB files went in "
                             f"{self.lmdb_directory}")
 
-        origin = (getattr(self.configs, "record_origins", {}) or {}).get(name) or {}
+        # a source's index: the source record's file
+        origins = getattr(self.configs, "record_origins", {}) or {}
+        origin = origins.get(name) or origins.get(rec.get("derived_from")) or {}
         entry = {
             "generator": generator or generator_path(rec),
             "generated_at": _now().isoformat(timespec="seconds"),
@@ -829,7 +870,8 @@ class ArtifactCache:
             return self.set(name, files, generator=generator_path(self.record(name)),
                             seconds=time.time() - start, force=force, members=members,
                             made_from=getattr(gen, "made_from", None),
-                            left_out=getattr(gen, "left_out", None))
+                            left_out=getattr(gen, "left_out", None),
+                            md5s=getattr(gen, "md5s", None))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -861,7 +903,7 @@ class ArtifactCache:
                 dest = os.path.join(tmp, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copy2(path, dest)
-                files[rel] = (dest, file_rows(dest))
+                files[rel] = (dest, self.stand_in_rows(name, dest))
                 made_from[rel] = {
                     "path": os.path.abspath(path), "md5": md5_file(dest),
                     "modified": datetime.datetime.fromtimestamp(
@@ -873,6 +915,18 @@ class ArtifactCache:
                             made_from={"files": made_from}, stand_in=True)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def stand_in_rows(self, name, path):
+        """The rows of a stand-in's file: an index's entries (which checks it
+        is a single-file LMDB: an LMDB directory's ``data.mdb`` is one), else
+        `file_rows`."""
+        if not is_index(self.record(name)):
+            return file_rows(path)
+        from lux_pipeline.storage.index_build import index_entries
+        try:
+            return index_entries(path)
+        except Exception as e:
+            raise ArtifactError(f"index {name}: {path} is not an LMDB file: {type(e).__name__}: {e}")
 
 
 def stand_in_why(entry):

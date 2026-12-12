@@ -73,7 +73,7 @@ view. Other commands worth knowing:
 lux list                                     # the configured sources, maps and indexes
 lux counts --source all                      # what is in the caches, maps and indexes
 lux harvest --source aat                     # pull a source's change feed into its caches
-lux load-index --source wikidata             # build a source's reconciliation indexes
+lux artifact --source wikidata               # make a source's reconciliation indexes
 lux backup --map idmap                       # back up a store, whatever its backend
 lux backup --all                             # every cache, map and index (not MarkLogic)
 lux restore <backup-dir> --map idmap --force # put it back
@@ -183,7 +183,7 @@ maintenance and the installation checks. See [docs/web.md](docs/web.md).
 * AAT, TGN, ULAN: Dump files are NTriples based. More effort to reconstruct than it would be worth. Instead we use IIIF Change Discovery (`lux harvest`) to synchronize. Getty Museum is harvested the same way (ActivityStreams).
 * WOF: Dump file is a 33Gb sqlite db... we just use it as the cache directly
 * Wikipedia: article texts are loaded for lookup only; the mapper produces no records.
-* Index: the reconciliation indexes built by `lux load-index` (LMDB).
+* Index: the reconciliation indexes, artifacts made by `lux artifact` from each source's `indexes` block (single-file LMDBs under `<indexes_dir>/artifacts`; docs/artifacts.md, "Source indexes").
 * Besides the Yale units (`sources/yale/`), `sources/` also holds loaders and mappers for other record sources: Ashmolean (`ashmol`), Europeana / MDS (`mds`), `ethan`, and an Art Institute of Chicago experiment (`artic`).
 
 ### Fetching external source dump files

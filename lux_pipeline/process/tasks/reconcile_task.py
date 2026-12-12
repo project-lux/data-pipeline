@@ -35,7 +35,7 @@ of the evidence, and delete the YUIDs it no longer saw.
 
 import logging
 
-from lux_pipeline.process.base.reconciler import missing_indexes
+from lux_pipeline.process.base.reconciler import unusable_indexes
 from lux_pipeline.process.identity_resolver import assertions_pattern
 from lux_pipeline.process.phases.identify import report_lines, resolve_identity, vacuum_idmap
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
@@ -116,23 +116,25 @@ class ReconcileManager(TaskManager):
             raise ValueError("Can only build individual records from a single source")
 
     def check_indexes(self):
-        """Every reconciler's indexes must exist: a missing one used to
-        fail every worker on its first record. With
-        ``--skip-missing-indexes`` the run goes on without them, said once
-        here and by each worker."""
-        missing = missing_indexes(self.configs)
-        if not missing:
+        """Every reconciler's indexes must be made and up to date
+        (`unusable_indexes`): a missing one used to fail every worker on its
+        first record, and an old one matched against last year's records.
+        With ``--skip-missing-indexes`` the run goes on without them, said
+        once here and by each worker."""
+        unusable = unusable_indexes(self.configs)
+        if not unusable:
             return
-        lines = [f"  {name}: {which} index {path}" for name, which, path in missing]
-        sources = ",".join(sorted({name for name, _w, _p in missing}))
+        lines = [f"  {name}: {why} (lux artifact --type {name})"
+                 for _source, _which, name, why in unusable]
         if self.skip_missing_indexes:
-            logger.warning("reconciling without the indexes not built yet "
+            logger.warning("reconciling without the indexes missing or out of date "
                            "(--skip-missing-indexes):\n" + "\n".join(lines))
             return
+        names = ",".join(name for _s, _w, name, _why in unusable)
         raise ValueError(
-            "reconciliation indexes not built yet:\n" + "\n".join(lines) + "\n"
-            f"Build them (after downloading and loading those sources) with "
-            f"lux load-index --source {sources}, or rerun with --skip-missing-indexes "
+            "reconciliation indexes missing or out of date:\n" + "\n".join(lines) + "\n"
+            f"Make them (after downloading and loading those sources) with "
+            f"lux artifact --type {names}, or rerun with --skip-missing-indexes "
             f"to reconcile without them (fewer matches: a partial build)")
 
     # ----------------------------------------------------------- workers

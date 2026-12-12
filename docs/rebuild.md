@@ -37,15 +37,24 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 
 ### 1.3. Rebuild the reconciliation indexes
 
-* If a cache has changed, rebuild the indexes used for reconciliation:
-  `lux load-index --source <name>`.
-* To rebuild every index, use `--source all`.
-* A source built from its datacache is split across every worker
-  (`--max-workers 24`): each writes sorted runs of its slice, then the
-  indexes are merged from them into new files moved into place, several at
+* The indexes used for reconciliation are artifacts, one per entry of a
+  source's `indexes` block (`lcnaf.reconcile_label`,
+  `wikidata.reconcile_id`; docs/artifacts.md, "Source indexes"). Make a
+  source's again with `lux artifact --source <name>`, or one with
+  `lux artifact --type <source>.<index>`.
+* `lux artifact --stale` (and `lux build`'s artifacts phase) makes every
+  index that is never made, older than its `maxAgeDays` (default 90) or
+  whose source record changed what decides it. New records in a datacache
+  do not make an index stale: `lux artifact` notes how much newer the
+  datacache is, and you decide when to make it again.
+* A source made from its datacache is split across every worker
+  (`--max-workers 24`): each writes sorted runs of its slice, then each
+  index is merged from them into a new file moved into place, several at
   once. A build that fails leaves the old index as it was. Viaf and
-  wikidata are built whole, one worker each, from the files their `lux
+  wikidata are made whole, one worker each, from the files their `lux
   load` left in `temp_dir`.
+* `lux reconcile` refuses to start while an index is missing or out of
+  date; `--skip-missing-indexes` reconciles without it.
 * `lux counts --index <name>` shows their sizes.
 
 ### 1.4. Fetch the latest internal records

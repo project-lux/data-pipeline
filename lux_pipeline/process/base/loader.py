@@ -984,11 +984,12 @@ class Loader(Sliced):
         temp_dir = getattr(self.configs, "temp_dir", None)
         if not temp_dir or self.mapper is None or not hasattr(self.mapper, "extract_index_data"):
             return
-        kinds = [("reconcileDbPath", "label", "labels"),
-                 ("inverseEquivDbPath", "equiv", "equivs"),
-                 ("hasDifferentFrom", "diff", "diffs")]
-        for key, kind, word in kinds:
-            if self.config.get(key):
+        indexes = self.config.get("indexes") or {}
+        kinds = [(indexes.get("reconcile_label") is not None, "label", "labels"),
+                 (indexes.get("reconcile_id") is not None, "equiv", "equivs"),
+                 (self.config.get("hasDifferentFrom"), "diff", "diffs")]
+        for configured, kind, word in kinds:
+            if configured:
                 fn = os.path.join(temp_dir, f"{self.name}_{word}_{self.my_slice}.tsv")
                 self.temp_file_handles[kind] = open(fn, "w")
 

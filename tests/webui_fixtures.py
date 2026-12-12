@@ -88,8 +88,7 @@ def installation_records(root, sources=DEFAULT_SOURCES):
                                 "Activity": "activity", "Event": "activity", "Period": "activity"},
             "parent_record_types": {"Material": "Type", "Language": "Type"},
             "reconcile_record_types": ["Person", "Group", "Place", "Type", "Language", "Material"],
-            "path_types": {"reconcileDbPath": "indexes_dir", "inverseEquivDbPath": "indexes_dir",
-                           "dumpFilePath": "dumps_dir", "exportPath": "exports_dir"},
+            "path_types": {"dumpFilePath": "dumps_dir", "exportPath": "exports_dir"},
             "other_external_matches": [], "external_uri_rewrites": {}, "do_not_reidentify": [],
         },
         # merged under every cache's configuration: the filesystem caches

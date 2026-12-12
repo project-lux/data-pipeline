@@ -120,7 +120,7 @@ kind that does not set them itself. An instance without them keeps using the sin
   * `mp`: spawned processes (the default)
   * `null`: this process; with `--my-worker i` it is slice `i` of `--max-workers`, so the slices can be started separately (each with `--background`)
   * `ray`: Ray tasks
-* One manager per parallel command: `download_task`, `load_task`, `index_load_task`, `harvest_task`, `reconcile_task`, `merge_task`, `export_task`. Every record is processed by exactly one worker: sources are split by worker, or records by `seen % max_workers == n`.
+* One manager per parallel command: `download_task`, `load_task`, `index_task` (index artifacts, run by `lux artifact`), `harvest_task`, `reconcile_task`, `merge_task`, `export_task`. Every record is processed by exactly one worker: sources are split by worker, or records by `seen % max_workers == n`.
 * A manager may do work in the driver before or after its workers: `ReconcileManager` runs identify, metatypes and write-refs once every worker has finished; `MergeManager` checks the update token and `reference_uris.txt` before any worker starts.
 
 

@@ -9,7 +9,7 @@
     lux build --skip sheets,portal             # leave phases out
     lux build --skip artifacts                 # build with the artifacts as they are
     lux build --dry-run                        # print the steps, run nothing
-    lux build --skip-missing-indexes           # reconcile without indexes not built yet
+    lux build --skip-missing-indexes           # reconcile without indexes missing or out of date
     lux build --from merge --resume            # carry on after a merge that stopped
     lux build --no-vacuum                      # identify without vacuuming the idmap
 
@@ -107,11 +107,13 @@ def made_by_phases(cfgs, phases):
     return order
 
 
-def check_artifacts(cfgs, force=False, made_here=()):
+def check_artifacts(cfgs, force=False, made_here=(), skip_indexes=False):
     """Log every configured artifact that is stale, and refuse (ValueError)
     when one is an error, unless `force`. An artifact in `made_here` is made
     by one of the build's phases first (the sheets phase makes
-    ``google_sheets``), so is only noted. Returns the stale rows. The
+    ``google_sheets``), so is only noted. With `skip_indexes`
+    (``--skip-missing-indexes``) a source's index that is an error is only
+    a warning: reconcile runs without it. Returns the stale rows. The
     datacaches opened to check the artifacts' sources are closed again.
     Making an artifact refuses while a build runs, so every record of the
     build reads the versions the build's record names (`artifact_versions`;
@@ -127,7 +129,11 @@ def check_artifacts(cfgs, force=False, made_here=()):
     for r in rows:
         if r["level"] == "warning":
             logger.warning(f"artifact {r['name']} is stale: {r['stale']}")
-    errors = [r for r in rows if r["level"] == "error"]
+        elif skip_indexes and r.get("derived_from"):
+            logger.warning(f"index {r['name']} is not usable ({r['stale']}); reconciling without "
+                           f"it (--skip-missing-indexes)")
+    errors = [r for r in rows if r["level"] == "error"
+              and not (skip_indexes and r.get("derived_from"))]
     if errors:
         shown = "; ".join(f"{r['name']} ({r['stale']})" for r in errors)
         if not force:
@@ -171,7 +177,8 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--skip-missing-indexes", dest="skip_missing_indexes",
                         action="store_true",
                         help="Pass --skip-missing-indexes to reconcile: reconcile without "
-                             "the indexes not built yet")
+                             "the indexes missing or out of date (and do not refuse to start "
+                             "on them)")
         ap.add_argument("--no-vacuum", "--no_vacuum", dest="no_vacuum", action="store_true",
                         help="Pass --no-vacuum to identify: do not vacuum the identity map")
         ap.add_argument("--resume", action="store_true",
@@ -339,7 +346,8 @@ class CommandHandler(BaseHandler):
         where = self.step_prefix(step)
         where = f" ({os.path.join(where, 'driver.log')} says why)" if where else ""
         try:
-            rows = check_artifacts(cfgs, force)
+            rows = check_artifacts(cfgs, force,
+                                   skip_indexes=getattr(self, "skip_indexes", False))
         except ValueError as e:
             logger.error(f"{e}{where}")
             return False
@@ -380,7 +388,9 @@ class CommandHandler(BaseHandler):
             return steps
 
         refuse_while_building(cfgs, "build", args.force)
-        check_artifacts(cfgs, args.force, made_by_phases(cfgs, self.phases(args)))
+        self.skip_indexes = bool(getattr(args, "skip_missing_indexes", False))
+        check_artifacts(cfgs, args.force, made_by_phases(cfgs, self.phases(args)),
+                        skip_indexes=self.skip_indexes)
         self.build_prefix = prefix
         self.run_prefix = None      # a build has no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed

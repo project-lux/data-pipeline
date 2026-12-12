@@ -169,8 +169,8 @@ def map_label(name, master):
 
 def open_index_file(path):
     """An index file, read-only, as the reconcilers open it."""
-    from lux_pipeline.storage.idmap.lmdb import TabLmdb
-    return TabLmdb.open(path, "r", readahead=False, writemap=True)
+    from lux_pipeline.storage.index_build import open_index
+    return open_index(path)
 
 
 def count_indexes(indexes, opener=open_index_file, errors=None):

@@ -311,13 +311,13 @@ def test_a_record_but_the_store_not_made_reads_nothing(tmp_path, caplog):
     assert "the pairs artifact is not made" in caplog.text
 
 
-def test_without_the_record_it_says_so_once_and_reads_the_old_indexes(tmp_path, caplog):
+def test_without_the_record_it_says_so_and_has_no_pairs(tmp_path, caplog):
     cfgs = make_configs(install(tmp_path), sources=SOURCES)
     r = global_reconciler(cfgs)
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert r.reconcile(AAT + "1", "uri") == set()
         assert r.reconcile(AAT + "1", "diffs") == set()
-    assert "No pairs artifact and no global equivalents index" in caplog.text
+    assert "No pairs artifact: no same-as or different-from pairs" in caplog.text
     assert pairs.pairs_store(cfgs) is None
 
 

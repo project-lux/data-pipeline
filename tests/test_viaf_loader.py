@@ -12,6 +12,7 @@ import gzip
 from types import SimpleNamespace
 
 from lux_pipeline.sources.oclc.index_loader import ViafIndexLoader
+from lux_pipeline.storage.index_build import open_index
 from lux_pipeline.sources.oclc.loader import ViafLoader
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler
@@ -70,11 +71,12 @@ def test_every_line_is_stored_and_the_links_written(tmp_path):
 
 def test_the_index_has_dnb_and_bnf_keys_the_reconciler_finds(tmp_path, monkeypatch):
     load(tmp_path)
-    index = {}
     il = object.__new__(ViafIndexLoader)
     il.configs = SimpleNamespace(temp_dir=str(tmp_path))
-    il.get_storage = lambda: (None, index)
-    il.load()
+    il.build_whole({"reconcile_id": str(tmp_path / "viaf.reconcile_id.lmdb")})
+    idx = open_index(str(tmp_path / "viaf.reconcile_id.lmdb"))
+    index = dict(idx.items())
+    idx.close()
     assert index == {"dnb:118540238": "102333412", "bnf:cb11904052q": "102333412",
                      "lcnaf:n79021164": "102333412", "wikidata:Q5879": "102333412"}
 

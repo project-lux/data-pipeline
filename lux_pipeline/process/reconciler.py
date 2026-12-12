@@ -22,9 +22,10 @@ class Reconciler(object):
 
         self.global_reconciler = config.results["merged"].get("reconciler", None)
         if skip_missing_indexes:
-            from lux_pipeline.process.base.reconciler import skip_missing_indexes as skip
-            for name, which, path in skip(self.reconcilers):
-                logger.warning(f"{name}: no {which} index ({path}); reconciling without it")
+            from lux_pipeline.process.base.reconciler import skip_unusable_indexes as skip
+            for name, which, artifact in skip(self.reconcilers, config):
+                logger.warning(f"{name}: its {which} index {artifact} is missing or out of date; "
+                               f"reconciling without it")
         self.collector = Collector(config, idmap, networkmap)
         try:
             self.min_equivs = config.reconcile_min_equivs

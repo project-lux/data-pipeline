@@ -3,7 +3,7 @@ import os
 
 import ujson as json
 
-from lux_pipeline.process.base.index_loader import LmdbIndexLoader
+from lux_pipeline.process.base.index_loader import IndexLoader
 from lux_pipeline.storage.idmap.lmdb import JsonLmdb
 
 # The merged source's GlobalIndexLoader is gone (2026-12-03): the same-as and
@@ -12,7 +12,10 @@ from lux_pipeline.storage.idmap.lmdb import JsonLmdb
 logger = logging.getLogger("lux_pipeline")
 
 
-class LlmNameIndexLoader(LmdbIndexLoader):
+class LlmNameIndexLoader(IndexLoader):
+    # not a source index: load(filename) reads an LLM run into its own files
+    builds_in_runs = False
+
     def get_storage(self):
         mapExp = self.config.get("mapSizeExponent", 31)
         path = self.config.get(

@@ -301,11 +301,11 @@ command exits non-zero at the end, and running it again with
 `--no-overwrite` fetches only what is missing.
 
 To load a source's own dump instead (`--type records`, the default), and
-to build the reconciliation indexes from the datacaches:
+to make the reconciliation indexes from the datacaches:
 
 ```
 lux load --source wikidata --max-workers 24
-lux load-index --source all
+lux artifact --source wikidata
 ```
 
 Then see what is there:

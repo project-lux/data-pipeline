@@ -12,8 +12,7 @@
     "loaderClass": "sources.lc.loader.LcLoader",
     "indexLoaderClass": "process.base.index_loader.IndexLoader",
     "reconcilerClass": "sources.lc.reconciler.LcshReconciler",
-    "reconcileDbPath": "label_to_lcsh.sqlite",
-    "inverseEquivDbPath": "id_to_lcsh.sqlite",
+    "indexes": {"reconcile_label": {}, "reconcile_id": {}},
     "dumpFilePath": "lcsh/subjects.madsrdf.jsonld.gz",
     "externalLinksPath": "lcsh/external_links.nt",
     

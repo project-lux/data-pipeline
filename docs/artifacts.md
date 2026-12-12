@@ -808,8 +808,8 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
     -> `New York (State)`, `Georgia` -> `Georgia (Republic)`; and pieces
     several headings start with, `Kent` -> `Kent (England)`; every heading
     checked against the authoritative label of its id.loc.gov record), in
-    the label indexes (their reconcilers' `reconcile_label`, built by
-    `lux load-index`) of the `authorities`: LCNAF, then LCSH, which has the
+    the label indexes (the index artifacts `<source>.reconcile_label`,
+    made by `lux artifact`) of the `authorities`: LCNAF, then LCSH, which has the
     continents, regions and physical features (`Africa`, `West Bank`). A
     Place heading found exactly, in either, is used; else the one Place
     heading starting with the piece and a qualifier (`Hesse` -> `Hesse
@@ -946,10 +946,9 @@ every CSV in `sameAs/` and `differentFrom/` (#432). This gives:
 * **staleness per member;**
 * **a rebuilt store that matches its record.**
 
-The per-source `reconcile_id` indexes (`id_to_lcnaf`, `id_to_wikidata`,
-…), built from each source's datacache by `lux load-index`, are not
-part of this; they are to become derived artifacts of their own ("Source
-indexes").
+The per-source `reconcile_id` indexes (`lcnaf.reconcile_id`,
+`wikidata.reconcile_id`, …) are not part of this; they are derived
+artifacts of their own ("Source indexes").
 
 Members:
 
@@ -1526,7 +1525,8 @@ companion PR.
 
 ## Source indexes
 
-Plan, decided with Rob 2026-12-11; not built yet. The reconciliation
+Plan, decided with Rob 2026-12-11. PRs 1 and 2 below are built (2026-12-11):
+the indexes are artifacts, made by `lux artifact`; 3 to 5 are not yet. The reconciliation
 indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
 reads that the pipeline generates, so they become artifacts. Each belongs
 to one source's reconciler, so each is *derived* from the source's
@@ -1578,9 +1578,12 @@ configuration is read, added to `cfgs.artifacts` beside the records of
   An index artifact is a single-file LMDB (`subdir=False`), as the
   compiled stores are (`write_store`). Readers open it read only with
   `subdir=False, lock=False` (`TabLmdb.open` passes both through).
-* **Its md5 is computed as it is written.** The merge hashes the file as
-  it writes it, so `ArtifactCache.set` does not read tens of gigabytes
-  back on a server limited by disk reads. `--check` still reads the file.
+* **Its md5 is taken by the merge.** The merging process reads the file
+  back straight after writing it, while it is still in the page cache, and
+  several merges run at once; `ArtifactCache.set` is given the md5
+  (`md5s=`) and does not read tens of gigabytes again, serially, on a
+  server limited by disk reads. (LMDB does not write a file in order, so
+  it cannot be hashed as it is written.) `--check` still reads the file.
 * Only the two canonical indexes, `reconcile_label` and `reconcile_id`.
   `differents` went with the merged source's global indexes (Pairs).
 * An index entry may set `maxAgeDays` (default 90), `errorAgeDays` (default
@@ -1762,15 +1765,39 @@ key changes:
 5. **Docs.** rebuild.md, install.md and data-files.md; the old index
    files' cleanup.
 
+### As built (PR 2)
+
+* `Config.derive_index_artifacts` adds the records; `Config.index_path`
+  is where an index is read from (made or not); `LazyIndexes` logs a stale
+  one once, as it opens it. `index_path`, `source_indexes`, `IndexSpec`,
+  the aliases and the legacy keys are gone, and so is `lux load-index`.
+* `lux artifact --source lcnaf,lcsh` makes those sources' indexes. The
+  index artifacts are made first, all together, through `IndexManager`
+  (`process/tasks/index_task.py`), then the other artifacts in
+  `make_order`. `--my-worker` does not apply to them (not built: the
+  merge-only half).
+* Viaf and wikidata keep reading the `temp_dir` CSVs their loads write,
+  whole in one worker (`IndexLoader.build_whole`), as before, now into one
+  file each; PR 4 replaces that.
+* `place_parentheticals` reads the two label indexes through
+  `Config.index_path` until PR 3 gives it `inputs`.
+* The merged source's fallback to its old global indexes, with no `pairs`
+  record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
+* `lux backup --index` copies an index's file as it is, with its manifest
+  entry, and `lux restore` writes both back (`artifacts.indexes.IndexFile`).
+* Not done yet: `lux config show <source>.<index>`; testinstall listing
+  the old files in `indexes_dir`.
+
+### Decided since
+
+* **Reloads** (Rob, 2026-12-11): when a newer complete `lux load` has
+  written fresh index rows for a load-fed index, the index is made again
+  (stale, a warning). Making it from its rows is only a merge: the dump is
+  not read again and no record is mapped. This is the one exception to
+  "age, then record", and comes with the rows themselves in PR 4.
+
 ### Open
 
-* **Reloads.** Should rows from a newer complete `lux load` make a
-  load-fed index stale? Making the index from its rows is only a merge:
-  the dump is not read again and no record is mapped, only the sorted
-  rows the load wrote, merged and written in key order. A reload would
-  otherwise leave new identifiers out of the index until `maxAgeDays`.
-  Recommended: yes, a warning. That is an exception to "age, then
-  record", so it needs Rob's agreement.
 * **Default `maxAgeDays`.** 90 is a guess; the right number depends on how
   often the big sources are reloaded.
 
