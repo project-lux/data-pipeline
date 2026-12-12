@@ -35,7 +35,7 @@ from lux_pipeline.cli.help import list_commands
 logger = logging.getLogger("lux_pipeline")
 
 GROUPS = {
-    "phases": ("download", "harvest", "load", "load-index", "reconcile", "merge", "export",
+    "phases": ("download", "harvest", "load", "reconcile", "merge", "export",
                "portal", "sheets", "build"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
@@ -64,7 +64,6 @@ CONFIRM = {
              "names some) and the reference queues, and mints a new update token",
     "refetch": "fetches records again over the network and replaces the cached copies",
     "load": "writes records from the dump files over the datacache's copies",
-    "load-index": "rebuilds the reconcile indexes",
     "harvest": "writes harvested records over the datacache's copies",
     "download": "replaces dump files under dumps_dir",
 }

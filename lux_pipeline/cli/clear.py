@@ -6,7 +6,7 @@
     lux clear --map all_refs,done_refs         # the reference queues ...
     lux clear --refs                           # ... which is what this means
     lux clear --map idmap --force              # the identity map (the map idmap_name names); refuses without --force
-    lux clear --index lcnaf                    # delete the lmdb index files; the next load recreates them
+    lux clear --index lcnaf                    # delete the index artifacts' files (lux artifact --source lcnaf makes them)
 
 Equivalents of the `manage-data.py` flags:
 
@@ -28,6 +28,7 @@ current update run, and a cleared map is still part of that run.
 """
 
 import logging
+import os
 import sys
 
 from lux_pipeline.cli import _targets as targets
@@ -115,10 +116,10 @@ class CommandHandler(BaseHandler):
             store.clear()
 
     def clear_indexes(self, indexes):
-        from lux_pipeline.storage.idmap.lmdb import remove_lmdb
         for source, path in indexes:
             print(f"Removing index {path} for {source}")
-            remove_lmdb(path, missing_ok=True)
+            if os.path.isfile(path):
+                os.remove(path)
 
     # --- the command -------------------------------------------------------
 

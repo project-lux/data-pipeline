@@ -21,12 +21,11 @@ not touch ``idmap_update_token.txt``.
 
 import os
 
-from lux_pipeline.config import source_indexes
 from lux_pipeline.storage import backup as bk
 
 from . import _targets as targets
 from ._handler import BaseHandler, refuse_while_building
-from .backup import add_target_args, open_index
+from .backup import add_target_args, index_file
 
 
 def is_empty(store):
@@ -120,11 +119,10 @@ class CommandHandler(BaseHandler):
             if name not in cfgs.map_stores:
                 raise ValueError(f"Unknown map: {name}")
             return targets.map_store(cfgs, name)
-        _, cfg = targets.lookup(cfgs, name)
-        path = source_indexes(cfg).get(entry["index"])
-        if not path:
+        targets.lookup(cfgs, name)
+        if entry["index"] not in cfgs.source_index_names(name):
             raise ValueError(f"{name} has no {entry['index']} index configured")
-        return open_index(path, "c")
+        return index_file(cfgs, name, entry["index"])
 
     def process(self, args, rest):
         super().process(args, rest)

@@ -85,10 +85,15 @@ def test_set_and_unset_write_only_what_changed(root, capsys):
     assert aat_file(root).read_text() == before.replace('"merge_order": 10', '"merge_order": 11')
     code, out, _ = lux(capsys, "set", "aat", "merge_order", "11")
     assert out.strip() == "no change"
-    code, out, _ = lux(capsys, "set", "aat", "indexes.reconcile_label.path", "label_to_aat.lmdb")
+    # an indexes block needs an index loader to make them
+    code, out, err = lux(capsys, "set", "aat", "indexes.reconcile_label.maxAgeDays", "60")
+    assert code == 1 and "indexes: no indexLoaderClass to make them" in out + err
+    lux(capsys, "set", "aat", "indexLoaderClass", "lux_pipeline.process.base.index_loader.IndexLoader")
+    code, out, _ = lux(capsys, "set", "aat", "indexes.reconcile_label.maxAgeDays", "60")
     assert code == 0
-    assert json.loads(aat_file(root).read_text())["indexes"] == {"reconcile_label": {"path": "label_to_aat.lmdb"}}
+    assert json.loads(aat_file(root).read_text())["indexes"] == {"reconcile_label": {"maxAgeDays": 60}}
     code, out, _ = lux(capsys, "unset", "aat", "indexes")
+    lux(capsys, "unset", "aat", "indexLoaderClass")
     assert code == 0 and json.loads(aat_file(root).read_text()) == json.loads(
         before.replace('"merge_order": 10', '"merge_order": 11'))
 

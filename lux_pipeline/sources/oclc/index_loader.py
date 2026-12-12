@@ -1,5 +1,5 @@
 import logging
-from lux_pipeline.process.base.index_loader import LmdbIndexLoader
+from lux_pipeline.process.base.index_loader import IndexLoader, new_index
 import glob
 import gzip
 import time
@@ -8,8 +8,15 @@ import os
 logger = logging.getLogger("lux_pipeline")
 
 
-class ViafIndexLoader(LmdbIndexLoader):
-    def load(self):
+class ViafIndexLoader(IndexLoader):
+    """The identifier index from the equivalents ``lux load`` wrote to
+    ``temp_dir/viaf_equivs_<n>.csv``, whole, in one worker."""
+
+    builds_in_runs = False
+
+    def build_whole(self, paths, map_size=2**30):
+        if "reconcile_id" not in paths:
+            return
         viaf_prefixes = {
             "ISNI": "isni",
             "WKP": "wikidata",
@@ -23,7 +30,7 @@ class ViafIndexLoader(LmdbIndexLoader):
         }
 
         total = 115000000  # approx as of 2024-04
-        (index, eqindex) = self.get_storage()
+        eqindex = new_index(paths["reconcile_id"], map_size)
 
         # Now use data extracted from records
         # Merge and sort. Regenerate whenever any shard is newer than the
@@ -81,7 +88,10 @@ class ViafIndexLoader(LmdbIndexLoader):
                     logger.info(f"Read: {n} / {total} in {durn} = {nps} ==> {ttld} secs")
 
         start = time.time()
-        eqindex.update(updates)
+        try:
+            eqindex.update(updates)
+        finally:
+            eqindex.close()
         end = time.time()
         durn = end - start
         logger.info(f"Load: {durn} = {n/durn}/sec")

@@ -420,7 +420,7 @@ class IndexingMapper:
 
 def test_index_tsvs_are_written_per_slice(tmp_path):
     ldr = make_loader(MULTI, "lines/json", tmp=tmp_path, mapper=IndexingMapper(),
-                      reconcileDbPath="/idx/labels.lmdb", inverseEquivDbPath="/idx/equivs.lmdb")
+                      indexes={"reconcile_label": {}, "reconcile_id": {}})
     ldr.prepare(1, 2)
     ldr.process()
     labels = (tmp_path / "test_labels_1.tsv").read_text().splitlines()
@@ -432,7 +432,7 @@ def test_index_tsvs_are_written_per_slice(tmp_path):
 
 
 def test_no_temp_files_without_a_mapper(tmp_path):
-    ldr = make_loader(MULTI, "lines/json", tmp=tmp_path, reconcileDbPath="/idx/labels.lmdb")
+    ldr = make_loader(MULTI, "lines/json", tmp=tmp_path, indexes={"reconcile_label": {}})
     ldr.prepare(0, 1)
     ldr.process()
     assert list(tmp_path.iterdir()) == []

@@ -52,7 +52,6 @@ decision (`lux config` refuses without ``--force``): its workers read the
 configuration when they start.
 """
 
-import copy
 import difflib
 import json
 import re
@@ -328,11 +327,8 @@ class ConfigCache(FsCache):
         if typ == "rule":
             problems.extend(rule_problems(key, data, self.configs))
 
-        if isinstance(data.get("indexes"), dict) and self.configs is not None:
-            try:
-                self.configs.resolve_indexes(copy.deepcopy(data))
-            except Exception as e:
-                problems.append(f"indexes: {type(e).__name__}: {e}")
+        if "indexes" in data:
+            problems.extend(index_problems(data))
 
         if typ in ("base", "system"):
             mw = data.get("max_workers")
@@ -371,6 +367,46 @@ class ConfigCache(FsCache):
         return problems
 
 
+def index_problems(data):
+    """What a source record's ``indexes`` block's checks find
+    (docs/artifacts.md, "Source indexes"): an object whose keys are index
+    names (`config.INDEX_NAMES`) and whose entries are objects of the keys
+    `config.INDEX_ENTRY_KEYS`, ages not negative; the retired ``path`` and
+    ``indexClass`` (the index is an artifact now) an error; an
+    ``indexLoaderClass`` to make them."""
+    block = data.get("indexes")
+    if block is None:
+        return []
+    if not isinstance(block, dict):
+        return [f"indexes should be an object of index name -> settings, not {block!r}"]
+    problems = []
+    for name, entry in block.items():
+        if name not in _config.INDEX_NAMES:
+            problems.append(f"indexes: {name} is not an index name "
+                            f"({', '.join(_config.INDEX_NAMES)})")
+            continue
+        if entry is None or entry is False:
+            continue
+        if not isinstance(entry, dict):
+            problems.append(f"indexes.{name} should be an object, not {entry!r}")
+            continue
+        artifact = _config.index_artifact_name(data.get("name"), name)
+        for k, v in entry.items():
+            if k in ("path", "indexClass"):
+                problems.append(f"indexes.{name}.{k} is retired: the index is the artifact "
+                                f"{artifact} (<indexes_dir>/artifacts/{artifact}.lmdb)")
+            elif k not in _config.INDEX_ENTRY_KEYS:
+                problems.append(f"warning: indexes.{name}.{k} is not an index setting "
+                                f"({', '.join(_config.INDEX_ENTRY_KEYS)})")
+            elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
+                                    or v < 0):
+                problems.append(f"indexes.{name}.{k} should be a number not below 0, not {v!r}")
+    if any(v is not None and v is not False for v in block.values()) \
+            and not data.get("indexLoaderClass"):
+        problems.append("indexes: no indexLoaderClass to make them")
+    return problems
+
+
 def artifact_problems(key, data, cfgs=None):
     """What an artifact record's checks find beyond the schema's
     (docs/artifacts.md): its name is its key; ``files`` relative paths
@@ -388,6 +424,10 @@ def artifact_problems(key, data, cfgs=None):
     problems = []
     if data.get("name") != key:
         problems.append(f"name is {data.get('name')!r}: an artifact's name must be its key {key!r}")
+    derived = (getattr(cfgs, "derived_artifacts", None) or {}) if cfgs is not None else {}
+    if key in derived and not data.get("derived_from"):
+        problems.append(f"{key} is the name of source {derived[key]}'s index, an artifact "
+                        f"derived from its indexes block: this record is replaced by it")
     files = data.get("files")
     if isinstance(files, list):
         for rel in files:

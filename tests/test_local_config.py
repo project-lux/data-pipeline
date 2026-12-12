@@ -152,10 +152,13 @@ def test_set_and_unset_local_write_patches_not_the_record(root, capsys):
     assert json.loads((root / "local" / "base.json").read_text()) == {"max_distance": 2}
     # normalized: 2-space indent, one trailing newline
     assert (root / "local" / "base.json").read_text() == '{\n  "max_distance": 2\n}\n'
-    code, out, _ = lux(capsys, "set", "aat", "indexes.reconcile_label.path", "x.lmdb", "--local")
+    lux(capsys, "set", "aat", "indexLoaderClass", "lux_pipeline.process.base.index_loader.IndexLoader",
+        "--local")
+    code, out, _ = lux(capsys, "set", "aat", "indexes.reconcile_label.maxAgeDays", "60", "--local")
     assert code == 0
     assert json.loads((root / "local" / "aat.json").read_text()) == {
-        "indexes": {"reconcile_label": {"path": "x.lmdb"}}}
+        "indexLoaderClass": "lux_pipeline.process.base.index_loader.IndexLoader",
+        "indexes": {"reconcile_label": {"maxAgeDays": 60}}}
     code, out, _ = lux(capsys, "unset", "aat", "namespace", "--local")
     # a source needs its namespace: refused, nothing written
     assert code != 0 and "not written" in out + _
@@ -175,9 +178,12 @@ def test_a_type_wide_change(root, capsys):
 
 def test_revert_takes_a_local_change_back_out(root, capsys):
     lux(capsys, "set", "aat", "merge_order", "3", "--local")
-    lux(capsys, "set", "aat", "indexes.reconcile_label.path", "x.lmdb", "--local")
-    code, _, _ = lux(capsys, "revert", "aat", "indexes.reconcile_label.path")
-    assert code == 0 and json.loads((root / "local" / "aat.json").read_text()) == {"merge_order": 3}
+    lux(capsys, "set", "aat", "indexLoaderClass", "lux_pipeline.process.base.index_loader.IndexLoader",
+        "--local")
+    lux(capsys, "set", "aat", "indexes.reconcile_label.maxAgeDays", "60", "--local")
+    code, _, _ = lux(capsys, "revert", "aat", "indexes.reconcile_label.maxAgeDays")
+    assert code == 0 and json.loads((root / "local" / "aat.json").read_text()) == {
+        "merge_order": 3, "indexLoaderClass": "lux_pipeline.process.base.index_loader.IndexLoader"}
     code, _, _ = lux(capsys, "revert", "aat")
     assert code == 0 and not (root / "local" / "aat.json").exists()
     code, out, err = lux(capsys, "revert", "aat")

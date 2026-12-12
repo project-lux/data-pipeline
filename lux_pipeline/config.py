@@ -128,88 +128,69 @@ def importObject(objectType):
     return obj
 
 
-# --- named indexes -----------------------------------------------------------
+# --- source indexes ------------------------------------------------------------
 #
-# A source's reconciliation indexes may be configured as a named block:
+# A source's reconciliation indexes are named in its ``indexes`` block:
 #
-#     "indexes": {
-#         "reconcile_label": {"path": "label_to_aat.lmdb"},
-#         "reconcile_id":    {"path": "id_to_aat.lmdb", "indexClass": "storage.idmap.lmdb.TabLmdb"}
-#     }
+#     "indexes": {"reconcile_label": {}, "reconcile_id": {"maxAgeDays": 60}}
 #
-# or, the older form, as paths on the source (reconcileDbPath, inverseEquivDbPath,
-# and differentDbPath on merged). Config.resolve_indexes() reads both forms
-# into one canonical block and keeps the legacy keys filled in, so every
-# reader sees the same thing whichever form the configuration used.
+# Each entry is an artifact derived from the source's record when the
+# configuration is read (`Config.derive_index_artifacts`, docs/artifacts.md
+# "Source indexes"): ``<source>.<index>``, one single-file LMDB,
+# ``<source>.<index>.lmdb`` under ``<indexes_dir>/artifacts``, made by
+# `lux_pipeline.artifacts.indexes.SourceIndex`.
 
-INDEX_NAMES = ("reconcile_label", "reconcile_id", "differents")
-INDEX_ALIASES = {
-    "reconcile_labels": "reconcile_label", "labels": "reconcile_label", "names": "reconcile_label",
-    "reconcile_ids": "reconcile_id", "equivalents": "reconcile_id", "equivs": "reconcile_id",
-    "ids": "reconcile_id",
-    "diffs": "differents", "different": "differents",
-}
-INDEX_LEGACY_KEYS = {"reconcile_label": "reconcileDbPath", "reconcile_id": "inverseEquivDbPath",
-                     "differents": "differentDbPath"}
+INDEX_NAMES = ("reconcile_label", "reconcile_id")
 # the short words `lux counts` / `lux list` print for each index
-INDEX_LABELS = {"reconcile_label": "name", "reconcile_id": "id", "differents": "differents"}
-DEFAULT_INDEX_CLASS = "storage.idmap.lmdb.TabLmdb"
-# the refactor's wrapper class, superseded by main's stores
-_LEGACY_INDEX_CLASSES = {"storage.index.lmdb.LmdbIndex": DEFAULT_INDEX_CLASS,
-                         "lux_pipeline.storage.index.lmdb.LmdbIndex": DEFAULT_INDEX_CLASS}
+INDEX_LABELS = {"reconcile_label": "name", "reconcile_id": "id"}
+INDEX_GENERATOR = "lux_pipeline.artifacts.indexes.SourceIndex"
+# an index entry's keys, with their defaults (mapExponent: the source's
+# mapSizeExponent, else 30)
+INDEX_ENTRY_KEYS = {"maxAgeDays": 90, "errorAgeDays": None, "maxShrink": None,
+                    "mapExponent": None}
+# the source's keys that decide what its index holds: a change to one makes
+# the index stale (the derived record's SHA-256 changes)
+INDEX_BASIS_KEYS = ("indexLoaderClass", "reconcilerClass", "mapperClass", "namespace")
 
 
-def canonical_index_name(name):
-    """The canonical name for an index: aliases (``reconcile_labels``,
-    ``equivalents``, ...) are mapped with a one-time warning; a name that is
-    neither canonical nor an alias is a custom index and is kept."""
-    if name in INDEX_NAMES:
-        return name
-    if name in INDEX_ALIASES:
-        new = INDEX_ALIASES[name]
-        _warn_legacy_once(f"index {name}", f"index {new}")
-        return new
-    return name
+def index_artifact_name(source, index):
+    """The artifact `index` of source `source` is: ``<source>.<index>``."""
+    return f"{source}.{index}"
 
 
-def index_path(cfg, name, default=None):
-    """The file path of index `name` (canonical or alias) for source config
-    `cfg`: from its ``indexes`` block, else from the legacy key
-    (``reconcileDbPath``, ...), else `default`."""
-    name = canonical_index_name(name)
+def index_record(cfg, index, entry):
+    """The artifact record derived from source record `cfg`'s index
+    `index` (its ``indexes`` entry `entry`, a dict)."""
+    source = cfg["name"]
+    name = index_artifact_name(source, index)
+    exp = entry.get("mapExponent") or cfg.get("mapSizeExponent") or 30
+    rec = {"type": "artifact", "name": name, "derived_from": source, "index": index,
+           "generatorClass": INDEX_GENERATOR, "files": [f"{name}.lmdb"], "sources": [source],
+           "mapExponent": int(exp),
+           # what decides the index's contents, so the record's SHA-256 changes
+           # with any of them
+           "basis": {"index": entry, **{k: cfg.get(k) for k in INDEX_BASIS_KEYS}}}
+    for key in ("maxAgeDays", "errorAgeDays", "maxShrink"):
+        value = entry.get(key, INDEX_ENTRY_KEYS[key])
+        if value is not None:
+            rec[key] = value
+    return rec
+
+
+def source_index_entries(cfg):
+    """``{index: entry}`` of source record `cfg`'s ``indexes`` block, the
+    canonical names only, in `INDEX_NAMES` order; an entry that is not a
+    dict but is set counts as ``{}``."""
     block = cfg.get("indexes") or {}
-    entry = block.get(name)
-    if entry is None:
-        for other, canon in INDEX_ALIASES.items():
-            if canon == name and other in block:
-                entry = block[other]
-                break
-    if isinstance(entry, dict) and entry.get("path"):
-        return entry["path"]
-    if isinstance(entry, IndexSpec):
-        return entry.path
-    key = INDEX_LEGACY_KEYS.get(name)
-    if key and cfg.get(key):
-        return cfg[key]
-    return default
-
-
-def source_indexes(cfg):
-    """``{canonical name: path}`` for every index source config `cfg` has,
-    canonical ones first, from the block when present else the legacy
-    keys."""
+    if not isinstance(block, dict):
+        return {}
     out = {}
-    block = cfg.get("indexes") or {}
-    for raw, entry in block.items():
-        path = entry.get("path") if isinstance(entry, dict) else getattr(entry, "path", None)
-        if path:
-            out[canonical_index_name(raw)] = path
-    for name, key in INDEX_LEGACY_KEYS.items():
-        if name not in out and cfg.get(key):
-            out[name] = cfg[key]
-    ordered = {n: out[n] for n in INDEX_NAMES if n in out}
-    ordered.update({n: p for n, p in out.items() if n not in ordered})
-    return ordered
+    for name in INDEX_NAMES:
+        entry = block.get(name)
+        if entry is None or entry is False:
+            continue
+        out[name] = dict(entry) if isinstance(entry, dict) else {}
+    return out
 
 
 def record_origin(cache, key, store=None):
@@ -219,32 +200,6 @@ def record_origin(cache, key, store=None):
     path_of = getattr(cache, "_path", None)
     path = os.path.abspath(path_of(key)) if path_of is not None else None
     return {"store": store, "path": path}
-
-
-class IndexSpec:
-    """A configured index, not yet opened: ``name``, ``path``, the store
-    class and its map size. ``open(flag)`` opens it; nothing is opened at
-    configuration time, so 24 workers do not each open every index at
-    start-up and a source can be configured before its index is built."""
-
-    def __init__(self, name, path, cls, map_size=2**30):
-        self.name = name
-        self.path = path
-        self.cls = cls
-        self.map_size = map_size
-
-    def exists(self):
-        return bool(self.path) and os.path.exists(self.path)
-
-    def open(self, flag="r", **kwargs):
-        kw = {"readahead": False, "writemap": True}
-        kw.update(kwargs)
-        if flag != "r":
-            kw.setdefault("map_size", self.map_size)
-        return self.cls.open(self.path, flag, **kw)
-
-    def __repr__(self):
-        return f"IndexSpec({self.name!r}, {self.path!r}, {getattr(self.cls, '__name__', self.cls)})"
 
 
 # A source's name starts each of its Postgres tables (<name>_datacache,
@@ -510,6 +465,9 @@ class Config(object):
         # reads that a generator makes (docs/artifacts.md); read, never
         # instantiated. The ArtifactCache over them is built on first use
         self.artifacts = {}
+        # {artifact: source} for the artifacts derived from a source's indexes
+        # (derive_index_artifacts)
+        self.derived_artifacts = {}
         self._artifacts_cache = None
         # {record key: record} for "type": "rule" records: the record rules
         # (lux_pipeline.artifacts.rules) mappers apply, each reading a table of the
@@ -690,6 +648,9 @@ class Config(object):
             self.defaults["cache"] = {**self.defaults["cache"], **pg}
             by_key = {key: var for var, key in ENV_POSTGRES.items()}
             self.settings_from_env.update({f"cache.{k}": by_key[k] for k in pg})
+
+        # every source read: its indexes are artifacts too
+        self.derive_index_artifacts()
 
     def read_local_overrides(self, base_data):
         """The `LocalOverrides` of ``LUX_LOCAL_CONFIG`` (relative to
@@ -1179,49 +1140,48 @@ class Config(object):
         logger.debug(f"Read {n} configuration records from sub-config store {key}")
         return n
 
-    def resolve_indexes(self, cfg):
-        """Normalise a source's index configuration in place: the ``indexes``
-        block with canonical names, every ``path`` absolute (relative ones
-        under ``indexes_dir``), an `IndexSpec` as each entry's ``"index"``;
-        and the legacy keys (``reconcileDbPath``, ``inverseEquivDbPath``,
-        ``differentDbPath``) filled in from the block, or the block from the
-        legacy keys, so both forms describe the same files. When both are
-        given for the same index the block wins. Returns the block."""
-        raw = cfg.get("indexes") or {}
-        block = {}
-        for name, entry in raw.items():
-            canon = canonical_index_name(name)
-            if isinstance(entry, IndexSpec):
-                block[canon] = {"path": entry.path, "indexClass": entry.cls, "index": entry}
-                continue
-            entry = dict(entry or {})
-            path = entry.get("path")
-            if path and not os.path.isabs(path):
-                path = os.path.join(self.indexes_dir, path)
-            entry["path"] = path
-            if canon in block:
-                logger.warning(f"{cfg.get('name')}: index {name!r} duplicates {canon!r}; keeping the first")
-                continue
-            block[canon] = entry
-        for canon, key in INDEX_LEGACY_KEYS.items():
-            if canon in block and block[canon].get("path"):
-                cfg[key] = block[canon]["path"]
-            elif cfg.get(key):
-                block[canon] = {"path": cfg[key]}
-        for canon, entry in block.items():
-            if "index" in entry:
-                continue
-            clsname = entry.get("indexClass") or DEFAULT_INDEX_CLASS
-            if clsname in _LEGACY_INDEX_CLASSES:
-                _warn_legacy_once(clsname, _LEGACY_INDEX_CLASSES[clsname])
-                clsname = _LEGACY_INDEX_CLASSES[clsname]
-            cls = clsname if not isinstance(clsname, str) else importObject(clsname)
-            exp = entry.get("mapExponent") or entry.get("mapSizeExponent") or cfg.get("mapSizeExponent", 30)
-            entry["name"] = canon
-            entry["indexClass"] = clsname
-            entry["index"] = IndexSpec(canon, entry.get("path"), cls, 2 ** int(exp))
-        cfg["indexes"] = block
-        return block
+    def derive_index_artifacts(self):
+        """Add an artifact record to ``artifacts`` for each index a source's
+        ``indexes`` block names (`index_record`); ``derived_artifacts`` is
+        ``{artifact: source}``. A record of ``artifacts_cache`` with a
+        derived artifact's name is replaced (``lux config check`` says so:
+        `config_store.index_problems`)."""
+        self.derived_artifacts = {}
+        for group in ("internal", "external", "results"):
+            for source, cfg in getattr(self, group).items():
+                for index, entry in source_index_entries(cfg).items():
+                    rec = index_record(cfg, index, entry)
+                    if rec["name"] in self.artifacts:
+                        logger.error(f"artifact record {rec['name']} has the name of {source}'s "
+                                     f"{index} index; the index replaces it")
+                    self.artifacts[rec["name"]] = rec
+                    self.derived_artifacts[rec["name"]] = source
+
+    def source_index_names(self, source):
+        """``{index: artifact name}`` for each index source `source`
+        configures."""
+        return {rec["index"]: name for name, rec in self.artifacts.items()
+                if rec.get("derived_from") == source and rec.get("index")}
+
+    def index_path(self, source, index, warn=False):
+        """Where source `source`'s `index` is read from (the index artifact's
+        file, `ArtifactCache.file_path`, made or not), ``""`` when the
+        source does not configure it. With `warn`, a stale index is logged
+        once per process (as `artifact_path` does), when it exists."""
+        name = index_artifact_name(source, index)
+        rec = self.artifacts.get(name)
+        if not rec or rec.get("derived_from") != source:
+            return ""
+        cache = self.artifacts_cache
+        path = cache.file_path(cache.files(name)[0])
+        if warn and os.path.isfile(path):
+            from .artifacts.cache import warn_once
+            state = cache.stale(name, check_sources=False)
+            if state:
+                level, why = state
+                warn_once(f"index {name} is stale ({level}: {why}): lux artifact --type {name} "
+                          f"makes it again", level=level)
+        return path
 
     def instantiate(self, key, which=None):
         # build the set of components for a configured source
@@ -1249,8 +1209,6 @@ class Config(object):
                     else:
                         path = os.path.join(pfx, pth)
                     cfg[k] = path
-
-        self.resolve_indexes(cfg)
 
         # Add self to config
         cfg["all_configs"] = self

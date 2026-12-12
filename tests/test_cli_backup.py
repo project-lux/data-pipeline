@@ -15,14 +15,17 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import backup as backup_cmd
 from lux_pipeline.cli import restore as restore_cmd
 from lux_pipeline.storage import backup as bk
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+from lux_pipeline.storage.index_build import open_index
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
+
+from index_stubs import IndexConfigs, write_index  # noqa: E402
 
 
 def fs_cache(root, name, tabletype):
@@ -30,7 +33,7 @@ def fs_cache(root, name, tabletype):
     return FsCache({"name": name, "tabletype": tabletype, "base_dir": str(root)})
 
 
-class StubConfigs:
+class StubConfigs(IndexConfigs):
     def __init__(self, tmp):
         self.data_dir = str(tmp / "data")
         self.log_dir = str(tmp / "logs")
@@ -42,8 +45,7 @@ class StubConfigs:
                                   "recordcache": fs_cache(caches, "ycba", "recordcache")}}
         self.external = {"aat": {"name": "aat",
                                  "datacache": fs_cache(caches, "aat", "datacache"),
-                                 "reconcileDbPath": str(tmp / "idx" / "label_to_aat.lmdb"),
-                                 "inverseEquivDbPath": str(tmp / "idx" / "aat_equivs.lmdb")}}
+                                 "indexes": {"reconcile_label": {}, "reconcile_id": {}}}}
         self.results = {"merged": {"name": "merged",
                                    "recordcache": fs_cache(caches, "merged", "recordcache")}}
         os.makedirs(tmp / "maps", exist_ok=True)
@@ -54,6 +56,7 @@ class StubConfigs:
                           "store": FsMap({"base_dir": str(tmp / "maps"), "name": "redirects",
                                           "all_configs": None})},
         }
+        self.setup_indexes(tmp / "idx")
 
 
 def populate(cfgs, tmp):
@@ -64,10 +67,8 @@ def populate(cfgs, tmp):
     y = cfgs.map_stores["idmap"]["store"].mint("http://test.example.com/1##quaPerson")
     cfgs.map_stores["idmap"]["store"]._add(y, "__20261028__")
     cfgs.map_stores["redirects"]["store"]["http://a"] = "http://b"
-    os.makedirs(tmp / "idx", exist_ok=True)
-    idx = TabLmdb.open(cfgs.external["aat"]["reconcileDbPath"], "c", map_size=2**22)
-    idx.update({"label one": ["http://x/1", "Type"], "label two": "http://x/2"})
-    idx.close()
+    write_index(cfgs, "aat", "reconcile_label",
+                {"label one": ["http://x/1", "Type"], "label two": "http://x/2"})
 
 
 @pytest.fixture
@@ -250,7 +251,7 @@ def test_a_native_entry_into_another_class_is_refused(cfgs, tmp_path):
     run_backup(cfgs, ["--index", "aat", "--label", "n"])
     path = tmp_path / "backups" / "n" / bk.MANIFEST
     m = json.loads(path.read_text())
-    m["entries"][0]["store_class"] = "storage.idmap.lmdb.JsonLmdb"
+    m["entries"][0]["store_class"] = "lux_pipeline.storage.idmap.lmdb.JsonLmdb"
     path.write_text(json.dumps(m))
     with pytest.raises(ValueError, match="restore it from a portable backup"):
         run_restore(cfgs, [str(tmp_path / "backups" / "n"), "--force"])
@@ -271,17 +272,15 @@ def test_round_trip_of_everything(cfgs, tmp_path, capsys):
                     cfg[c].clear()
     cfgs.map_stores["idmap"]["store"].data = {}
     cfgs.map_stores["redirects"]["store"].clear()
-    path = cfgs.external["aat"]["reconcileDbPath"]
-    idx = TabLmdb.open(path, "w")
-    idx.clear()
-    idx.close()
+    path = cfgs.index_path("aat", "reconcile_label")
+    os.remove(path)
 
     run_restore(cfgs, [str(tmp_path / "backups" / "rt"), "--force"])
     assert sorted(cfgs.external["aat"]["datacache"].iter_keys()) == snapshot["aat"]
     assert sorted(cfgs.results["merged"]["recordcache"].iter_keys()) == snapshot["merged"]
     assert cfgs.map_stores["idmap"]["store"].data == snapshot["idmap"]
     assert cfgs.map_stores["redirects"]["store"].data == snapshot["redirects"]
-    idx = TabLmdb.open(path, "r")
+    idx = open_index(path)
     assert dict(idx.items()) == {"label one": ["http://x/1", "Type"], "label two": "http://x/2"}
     idx.close()
     assert "index aat reconcile_label: 2 rows restored (lmdb-copy)" in capsys.readouterr().out

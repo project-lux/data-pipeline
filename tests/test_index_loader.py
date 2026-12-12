@@ -1,11 +1,9 @@
-"""`IndexLoader` as a Sliced component (item 18): collision rule, byte-length
-drop, progress, the single-writer rule, overwrite, the legacy load() alias,
-export, a real LMDB round trip, and the subclasses still importing."""
+"""`IndexLoader` (docs/artifacts.md, "Source indexes"): the rows it takes
+from a datacache (collision rule, byte-length drop, guessed types, only
+the indexes asked for), progress, slicing, the runs it writes and the
+index merged from them, and the subclasses still importing."""
 
-import csv
 import importlib
-import logging
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,9 +13,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.base import index_loader as il
-from lux_pipeline.process.base.index_loader import IndexLoader, LmdbIndexLoader, MAX_KEY_BYTES
+from lux_pipeline.process.base.index_loader import MAX_KEY_BYTES, IndexLoader, new_index
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+from lux_pipeline.storage.index_build import merge_index, open_index
 
 
 # --- stubs -------------------------------------------------------------------
@@ -84,35 +82,12 @@ class Recorder:
         self.calls.append(kw)
 
 
-class DictIndexLoader(IndexLoader):
-    """Storage as two plain dicts (or None when the path is unset)."""
-
-    def __init__(self, config):
-        super().__init__(config)
-        self.names_index = {} if self.out_path else None
-        self.uris_index = {} if self.inverse_path else None
-        self.opened = []
-
-    def get_storage(self):
-        return self.names_index, self.uris_index
-
-    def open_index_readonly(self, path):
-        self.opened.append(path)
-        return self.names_index if path == self.out_path else self.uris_index
-
-
-def make_loader(records, names=True, uris=True, missing=(), reconciler=None, cls=DictIndexLoader,
-                tmp_path=None, **extra):
+def make_loader(records, missing=(), reconciler=None, names=True, uris=True, cls=IndexLoader):
     cache = InCache(records)
-    cfg = {"name": "src", "all_configs": SimpleNamespace(data_dir=str(tmp_path) if tmp_path else "/data"),
-           "datacache": cache, "namespace": "http://x.org/",
+    cfg = {"name": "src", "all_configs": SimpleNamespace(), "datacache": cache,
+           "namespace": "http://x.org/",
            "reconciler": reconciler or Reconciler(uris_forbidden=not uris, names_forbidden=not names),
            "acquirer": Acquirer(cache, missing), "mapper": Mapper()}
-    if names:
-        cfg["reconcileDbPath"] = str(tmp_path / "names.lmdb") if tmp_path else "/idx/names.lmdb"
-    if uris:
-        cfg["inverseEquivDbPath"] = str(tmp_path / "uris.lmdb") if tmp_path else "/idx/uris.lmdb"
-    cfg.update(extra)
     return cls(cfg)
 
 
@@ -123,32 +98,56 @@ RECORDS = [
 ]
 
 
-# --- the build ---------------------------------------------------------------
+def read(path):
+    idx = open_index(str(path))
+    try:
+        return dict(idx.items())
+    finally:
+        idx.close()
 
 
-def test_names_and_uris_keyed_with_smallest_recid_on_collision():
-    ldr = make_loader(RECORDS)
-    assert ldr.prepare(0, 1).process() == {"records": 3, "names": 3, "uris": 2}
-    assert ldr.names_index == {"smith, john": ["a", "Person"], "j. smith": ["b", "Person"],
-                               "acme": ["c", "Group"]}
-    assert ldr.uris_index == {"http://viaf.org/1": ["a", "Person"], "http://wd.org/Q1": ["a", "Person"]}
+def build(ldr, tmp_path, indexes=("reconcile_label", "reconcile_id"), workers=1):
+    """Each index's runs written by every slice of `ldr`'s records, then
+    merged: ``{index: {key: [recid, type]}}``."""
+    out = {}
+    for n in range(workers):
+        ldr.prepare(n, workers)
+        ldr.write_runs({i: str(tmp_path / f"{i}.runs") for i in indexes}, worker=n)
+    for i in indexes:
+        merge_index(str(tmp_path / f"{i}.lmdb"), str(tmp_path / f"{i}.runs"), workers)
+        out[i] = read(tmp_path / f"{i}.lmdb")
+    return out
 
 
-def test_order_of_records_does_not_change_the_winner():
-    ldr = make_loader(list(reversed(RECORDS)))
-    ldr.process()
-    assert ldr.names_index["smith, john"] == ["a", "Person"]
-    assert ldr.uris_index["http://viaf.org/1"] == ["a", "Person"]
+# --- the rows ----------------------------------------------------------------
+
+
+def test_names_and_uris_keyed_with_smallest_recid_on_collision(tmp_path):
+    out = build(make_loader(RECORDS), tmp_path)
+    assert out["reconcile_label"] == {"smith, john": ["a", "Person"], "j. smith": ["b", "Person"],
+                                      "acme": ["c", "Group"]}
+    assert out["reconcile_id"] == {"http://viaf.org/1": ["a", "Person"],
+                                   "http://wd.org/Q1": ["a", "Person"]}
+
+
+def test_order_of_records_and_slicing_do_not_change_the_winner(tmp_path):
+    one, many = tmp_path / "one", tmp_path / "many"
+    one.mkdir()
+    many.mkdir()
+    records = [{"id": f"r{i:03d}", "type": "Person", "names": [f"name {i % 7}", f"N{i}"],
+                "uris": [f"http://x.org/{i % 5}"]} for i in range(60)]
+    assert build(make_loader(records), one) == build(make_loader(list(reversed(records))),
+                                                     many, workers=4)
+    assert read(one / "reconcile_label.lmdb")["name 3"] == ["r003", "Person"]
 
 
 def test_long_names_are_dropped_by_byte_length(caplog):
     cjk = "名" * 200                  # 200 chars, 600 bytes: over the limit
     ascii_ok = "x" * (MAX_KEY_BYTES - 1)
     recs = [{"id": "a", "type": "Type", "names": [cjk, ascii_ok, ""], "uris": [""]}]
-    ldr = make_loader(recs)
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert ldr.process() == {"records": 1, "names": 1, "uris": 0}
-    assert list(ldr.names_index) == [ascii_ok]
+        rows = list(make_loader(recs).rows())
+    assert rows == [("names", ascii_ok, "a", "Type")]
     assert "Dropping name as too long (200>500)" in caplog.text
 
 
@@ -157,58 +156,50 @@ def test_unacquirable_and_untyped_records_are_skipped_and_types_are_guessed():
             {"id": "b", "type": "Person", "names": ["Gone"], "uris": []},   # acquirer returns None
             {"id": "", "type": "Person", "names": ["No Id"], "uris": []}]
     ldr = make_loader(recs, missing=["b"])
-    ldr.process()
-    assert ldr.names_index == {"no type": ["a", "Guessed"]}
+    assert list(ldr.rows()) == [("names", "no type", "a", "Guessed")]
+    assert ldr.records == 3
 
 
-def test_only_the_configured_indexes_are_extracted():
+def test_only_the_indexes_asked_for_are_extracted(tmp_path):
     ldr = make_loader(RECORDS, uris=False)
-    assert ldr.process() == {"records": 3, "names": 3, "uris": 0}
-    assert ldr.uris_index is None
+    assert ldr.write_runs({"reconcile_label": str(tmp_path / "n")}) == {
+        "records": 3, "reconcile_label": 4}
     ldr = make_loader(RECORDS, names=False)
-    assert ldr.process() == {"records": 3, "names": 0, "uris": 2}
+    assert ldr.write_runs({"reconcile_id": str(tmp_path / "u")}) == {
+        "records": 3, "reconcile_id": 3}
 
 
-def test_no_index_configured_warns_and_returns_none(caplog):
-    ldr = make_loader(RECORDS, names=False, uris=False)
-    with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert ldr.process() is None
-    assert "src has no indexes configured" in caplog.text
-
-
-def test_overwrite_clears_first_and_no_overwrite_merges():
+def test_no_index_asked_for_reads_nothing():
+    class Nothing(InCache):
+        def iter_records(self):
+            raise AssertionError("read")
     ldr = make_loader(RECORDS)
-    ldr.names_index["stale"] = ["z", "Type"]
-    ldr.process()
-    assert "stale" not in ldr.names_index
-    ldr.names_index["stale"] = ["z", "Type"]
-    ldr.process(overwrite=False)
-    assert ldr.names_index["stale"] == ["z", "Type"] and "acme" in ldr.names_index
+    ldr.in_cache = Nothing(RECORDS)
+    assert ldr.write_runs({}) == {"records": 0}
 
 
-def test_components_fall_back_to_the_config_at_process_time():
+def test_components_fall_back_to_the_config_when_the_runs_are_written(tmp_path):
     ldr = make_loader(RECORDS)
     ldr.reconciler = ldr.mapper = ldr.acquirer = None
-    ldr.process()
+    ldr.write_runs({"reconcile_label": str(tmp_path / "n")})
     assert ldr.reconciler is ldr.config["reconciler"] and ldr.acquirer is ldr.config["acquirer"]
+
+
+def test_a_slice_reads_only_its_share(tmp_path):
+    ldr = make_loader(RECORDS).prepare(1, 2)
+    assert ldr.sliced()
+    assert ldr.write_runs({"reconcile_label": str(tmp_path / "n"),
+                           "reconcile_id": str(tmp_path / "u")}, worker=1) == {
+        "records": 1, "reconcile_label": 1, "reconcile_id": 2}
 
 
 # --- managed component -------------------------------------------------------
 
 
-def test_process_refuses_a_slice_of_several():
-    ldr = make_loader(RECORDS)
-    assert ldr.prepare(0, 1) is ldr
-    assert ldr.prepare(0, -1).max_slice == -1
-    ldr.prepare(0, 2)
-    with pytest.raises(ValueError, match="single writer"):
-        ldr.process()
-
-
 def test_progress_sees_the_total_the_description_and_every_record():
     rec = Recorder()
     ldr = make_loader(RECORDS).prepare(0, 1, progress=rec)
-    ldr.process()
+    list(ldr.rows())
     assert rec.calls[0] == {"total": 3, "completed": 0, "description": "src index"}
     assert sum(c.get("advance", 0) for c in rec.calls) == 3
 
@@ -216,85 +207,39 @@ def test_progress_sees_the_total_the_description_and_every_record():
 def test_without_prepare_progress_reports_nowhere():
     ldr = make_loader(RECORDS)
     assert ldr.progress is null_progress
-    ldr.process()
-
-
-def test_load_is_prepare_then_process():
-    ldr = make_loader(RECORDS)
-    assert ldr.load() == {"records": 3, "names": 3, "uris": 2}
+    list(ldr.rows())
 
 
 def test_periodic_log_line(caplog, monkeypatch):
     monkeypatch.setattr(il, "LOG_EVERY", 2)
-    ldr = make_loader(RECORDS)
     with caplog.at_level("INFO", logger="lux_pipeline"):
-        ldr.process()
+        list(make_loader(RECORDS).rows())
     assert "2 of 3 in" in caplog.text
 
 
-# --- export ------------------------------------------------------------------
-
-
-def test_export_writes_one_csv_per_index(tmp_path):
-    ldr = make_loader(RECORDS, tmp_path=tmp_path)
-    ldr.process()
-    ldr.export()
-    assert ldr.opened == [str(tmp_path / "names.lmdb"), str(tmp_path / "uris.lmdb")]
-    rows = list(csv.reader(open(tmp_path / "names.csv")))
-    assert ["smith, john", "a\tPerson"] in rows
-    assert (tmp_path / "uris.csv").exists()
-
-
-# --- real LMDB ---------------------------------------------------------------
-
-
-def test_lmdb_loader_round_trip_and_export(tmp_path):
-    ldr = make_loader(RECORDS, cls=LmdbIndexLoader, tmp_path=tmp_path, mapSizeExponent=24)
-    assert ldr.load() == {"records": 3, "names": 3, "uris": 2}
-    # the loader closed its handles, so the files open again in this process
-    names = TabLmdb.open(str(tmp_path / "names.lmdb"), "r", readahead=False, writemap=True)
-    assert names["smith, john"] == ["a", "Person"]
-    assert len(list(names.items())) == 3
-    uris = TabLmdb.open(str(tmp_path / "uris.lmdb"), "r", readahead=False, writemap=True)
-    assert uris["http://wd.org/Q1"] == ["a", "Person"]
-    names.close()
-    uris.close()
-    ldr.export()
-    rows = list(csv.reader(open(tmp_path / "uris.csv")))
-    assert ["http://viaf.org/1", "a\tPerson"] in rows
-
-
-def test_indexes_are_closed_after_the_build():
-    class Closable(dict):
-        def __init__(self):
-            super().__init__()
-            self.committed = self.closed = 0
-
-        def commit(self):
-            self.committed += 1
-
-        def close(self):
-            self.closed += 1
-
-    ldr = make_loader(RECORDS)
-    ldr.names_index, ldr.uris_index = Closable(), Closable()
-    ldr.process()
-    assert (ldr.names_index.committed, ldr.names_index.closed) == (1, 1)
-    assert (ldr.uris_index.committed, ldr.uris_index.closed) == (1, 1)
-
-
-def test_base_class_has_no_storage():
+def test_the_base_class_builds_in_runs_not_whole(tmp_path):
+    assert IndexLoader.builds_in_runs
     with pytest.raises(NotImplementedError):
-        IndexLoader({"name": "x"}).get_storage()
+        make_loader(RECORDS).build_whole({"reconcile_id": str(tmp_path / "x.lmdb")})
 
 
-@pytest.mark.parametrize("module, cls", [
-    ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader"),
-    ("lux_pipeline.sources.oclc.index_loader", "ViafIndexLoader"),
-    ("lux_pipeline.sources.wikidata.index_loader", "WdFileIndexLoader"),
+def test_new_index_is_one_file_without_a_lock(tmp_path):
+    path = tmp_path / "x.lmdb"
+    idx = new_index(str(path), 2**20)
+    idx.update({"k": ["r", "Type"]})
+    idx.close()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.lmdb"]
+    assert read(path) == {"k": ["r", "Type"]}
+
+
+@pytest.mark.parametrize("module, cls, runs", [
+    ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader", True),
+    ("lux_pipeline.sources.oclc.index_loader", "ViafIndexLoader", False),
+    ("lux_pipeline.sources.wikidata.index_loader", "WdFileIndexLoader", False),
 ])
-def test_subclasses_import_and_build_from_a_config(module, cls):
+def test_subclasses_import_and_build_from_a_config(module, cls, runs):
     klass = getattr(importlib.import_module(module), cls)
     ldr = klass({"name": "x", "all_configs": SimpleNamespace(data_dir="/d"), "datacache": None,
                  "namespace": "http://x.org/"})
-    assert isinstance(ldr, LmdbIndexLoader) and ldr.name == "x"
+    assert isinstance(ldr, IndexLoader) and ldr.name == "x"
+    assert klass.builds_in_runs is runs

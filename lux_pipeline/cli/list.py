@@ -16,7 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from lux_pipeline.cli._handler import BaseHandler
-from lux_pipeline.config import INDEX_LABELS, source_indexes
+from lux_pipeline.config import INDEX_LABELS
 
 GROUPS = ("internal", "external", "results")
 
@@ -140,8 +140,9 @@ def index_rows(cfgs, which):
         for name, cfg in getattr(cfgs, group).items():
             if names is not None and name not in names:
                 continue
-            for idx_name, path in source_indexes(cfg).items():
-                rows.append((group, name, INDEX_LABELS.get(idx_name, idx_name), path))
+            for idx_name in cfgs.source_index_names(name):
+                rows.append((group, name, INDEX_LABELS.get(idx_name, idx_name),
+                             cfgs.index_path(name, idx_name)))
     return rows
 
 

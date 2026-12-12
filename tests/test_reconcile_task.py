@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli.reconcile import CommandHandler
 from lux_pipeline.process.phases import identify as identify_phase
@@ -23,6 +24,8 @@ from lux_pipeline.process.tasks import _task_manager, reconcile_task
 from lux_pipeline.process.tasks._task_manager import WorkerFailed
 from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
 from lux_pipeline.progress import StatusWriter, null_progress
+
+from index_stubs import IndexConfigs, write_index  # noqa: E402
 
 AAT = "http://vocab.getty.edu/aat/"
 
@@ -59,7 +62,7 @@ class Mapper:
     process_langs = {}
 
 
-class StubConfigs:
+class StubConfigs(IndexConfigs):
     """Two internal and two external sources with sized datacaches, the
     directories, an idmap, the maps the phase and the tail ask for."""
 
@@ -85,6 +88,7 @@ class StubConfigs:
         self.stores = {"networkmap": Store(self.log, "networkmap"),
                        "done_refs": Store(self.log, "done_refs"),
                        "all_refs": Store(self.log, "all_refs")}
+        self.setup_indexes(tmp_path / "indexes")
 
     def get_idmap(self):
         return self.idmap
@@ -599,14 +603,15 @@ def test_a_partial_run_leaves_them(harness, tmp_path, options):
     assert len(list(flags.iterdir())) == 2
 
 
-# --- reconciliation indexes not built yet --------------------------------------
+# --- reconciliation indexes missing or out of date ------------------------------
 
 
 def with_lcnaf(h, tmp_path):
     cfgs = h.configure()
-    cfgs.indexes_dir = str(tmp_path / "indexes")
     cfgs.external["lcnaf"] = {"name": "lcnaf", "reconcilerClass": "sources.lc.reconciler.LcnafReconciler",
-                              "indexes": {"reconcile_id": {"path": "id_to_lcnaf.lmdb"}}}
+                              "indexes": {"reconcile_label": {}, "reconcile_id": {}}}
+    cfgs.setup_indexes(tmp_path / "indexes")
+    write_index(cfgs, "lcnaf", "reconcile_label", {"smith": ["n1", "Person"]})
     return cfgs
 
 
@@ -618,9 +623,19 @@ def test_a_missing_index_stops_the_run_before_any_worker(harness, tmp_path, opti
     with pytest.raises(ValueError) as info:
         m.process("null")
     msg = str(info.value)
-    assert f"lcnaf: id index {tmp_path / 'indexes' / 'id_to_lcnaf.lmdb'}" in msg
-    assert "lux load-index --source lcnaf" in msg and "--skip-missing-indexes" in msg
+    assert "lcnaf.reconcile_id: never made (lux artifact --type lcnaf.reconcile_id)" in msg
+    assert "lcnaf.reconcile_label" not in msg
+    assert "--skip-missing-indexes" in msg
     assert h.slice_calls == []
+
+
+def test_an_out_of_date_index_stops_it_too(harness, tmp_path):
+    h = harness
+    cfgs = with_lcnaf(h, tmp_path)
+    write_index(cfgs, "lcnaf", "reconcile_id", {"http://x": ["n1", "Person"]})
+    cfgs.artifacts["lcnaf.reconcile_label"]["basis"]["namespace"] = "http://changed/"
+    with pytest.raises(ValueError, match="lcnaf.reconcile_label: its configuration record changed"):
+        h.manager(workers=1).process("null")
 
 
 def test_skip_missing_indexes_runs_and_tells_the_workers(harness, tmp_path, caplog):
@@ -629,5 +644,6 @@ def test_skip_missing_indexes_runs_and_tells_the_workers(harness, tmp_path, capl
     m = h.manager(workers=1, skip_missing_indexes=True)
     with caplog.at_level("WARNING", logger="lux_pipeline"):
         m.process("null")
-    assert "reconciling without the indexes not built yet" in caplog.text and "lcnaf: id index" in caplog.text
+    assert "reconciling without the indexes missing or out of date" in caplog.text
+    assert "lcnaf.reconcile_id: never made" in caplog.text
     assert h.skip_missing_indexes is True and len(h.slice_calls) == 1

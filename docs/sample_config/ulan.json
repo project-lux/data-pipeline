@@ -14,5 +14,5 @@
     "indexLoaderClass": "process.base.index_loader.IndexLoader",
     "reconcilerClass": "sources.getty.reconciler.UlanReconciler",
     
-    "reconcileDbPath": "label_to_ulan.sqlite"    
+    "indexes": {"reconcile_label": {}}
 }

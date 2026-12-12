@@ -14,6 +14,6 @@
     "indexLoaderClass": "process.base.index_loader.IndexLoader",
     "reconcilerClass": "sources.getty.reconciler.AatReconciler",
     
-    "reconcileDbPath": "label_to_aat.sqlite"
+    "indexes": {"reconcile_label": {}}
     
 }

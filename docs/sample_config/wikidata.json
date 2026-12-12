@@ -12,7 +12,7 @@
     "indexLoaderClass": "sources.wikidata.index_loader.WdFileIndexLoader",
     "reconcilerClass": "sources.wikidata.reconciler.WdReconciler",
 
-    "inverseEquivDbPath": "id_to_wikidata.sqlite",
+    "indexes": {"reconcile_id": {}},
     "dumpFilePath": "wikidata/latest-all.json.gz",
     "totalRecords": 100000000
 

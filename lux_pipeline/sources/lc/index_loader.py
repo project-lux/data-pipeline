@@ -1,12 +1,12 @@
 import logging
-from lux_pipeline.process.base.index_loader import LmdbIndexLoader
+from lux_pipeline.process.base.index_loader import IndexLoader
 
 from .equivalents import external_equivalents
 
 logger = logging.getLogger("lux_pipeline")
 
 
-class LCIndexLoader(LmdbIndexLoader):
+class LCIndexLoader(IndexLoader):
     def acquire_record(self, record):
         if "data" in record:
             rec = record["data"]

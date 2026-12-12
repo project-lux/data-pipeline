@@ -9,12 +9,17 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import list as list_cmd
 from lux_pipeline.cli.list import CommandHandler
 
+from index_stubs import IndexConfigs  # noqa: E402
 
-class StubConfigs:
+IDX = "/data/indexes/artifacts"
+
+
+class StubConfigs(IndexConfigs):
     internal = {
         "ycba": {"name": "ycba", "namespace": "https://ycba-lux.yale.edu/data/",
                  "merge_order": 1,
@@ -30,14 +35,13 @@ class StubConfigs:
                 "loaderClass": "sources.getty.loader.AatLoader",
                 "acquirerClass": "process.base.acquirer.Acquirer",
                 "reconcilerClass": "sources.getty.reconciler.AatReconciler",
-                "indexLoaderClass": "process.base.index_loader.LmdbIndexLoader",
-                "reconcileDbPath": "/data/indexes/label_to_aat.lmdb",
-                "inverseEquivDbPath": "/data/indexes/aat_equivs.lmdb"},
+                "indexLoaderClass": "process.base.index_loader.IndexLoader",
+                "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
         "wikidata": {"name": "wikidata",
                      "namespace": "http://www.wikidata.org/entity/this/is/a/very/long/namespace/path/",
                      "merge_order": 20,
                      "mapperClass": "sources.wikidata.mapper.WdMapper",
-                     "reconcileDbPath": "/data/indexes/label_to_wd.lmdb"},
+                     "indexes": {"reconcile_label": {}}},
     }
     results = {
         # acquirerClass: null is how the live merged.json switches the
@@ -55,6 +59,9 @@ class StubConfigs:
         "redirects": {"name": "redirects", "storeClass": "storage.idmap.redis.TransitiveMultiMap",
                       "host": "redis-host"},
     }
+
+    def __init__(self):
+        self.setup_indexes("/data/indexes")
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +100,7 @@ def test_rows_show_namespace_order_and_short_class_names(capsys):
     assert "10" in text and "20" in text
     for cls in ("Mapper: AatMapper", "Downloader: Downloader", "Loader: AatLoader",
                 "Acquirer: Acquirer", "Reconciler: AatReconciler",
-                "IndexLoader: LmdbIndexLoader"):
+                "IndexLoader: IndexLoader"):
         assert cls in text
     # full dotted paths are not shown
     assert "sources.getty.mapper" not in text
@@ -160,9 +167,9 @@ def test_indexes_table_alone_lists_every_path(capsys):
     run(["--indexes"])
     text = out(capsys)
     assert "Indexes" in text and "Internal sources" not in text
-    assert "/data/indexes/label_to_aat.lmdb" in text
-    assert "/data/indexes/aat_equivs.lmdb" in text
-    assert "/data/indexes/label_to_wd.lmdb" in text
+    assert f"{IDX}/aat.reconcile_label.lmdb" in text
+    assert f"{IDX}/aat.reconcile_id.lmdb" in text
+    assert f"{IDX}/wikidata.reconcile_label.lmdb" in text
     assert "ycba" not in text and "merged" not in text
 
 
@@ -171,15 +178,15 @@ def test_indexes_follow_source_selection(capsys):
     text = out(capsys)
     # with --source the sources table is shown too, filtered the same way
     assert "External sources" in text and "WdMapper" in text
-    assert "label_to_wd.lmdb" in text and "label_to_aat.lmdb" not in text
+    assert "wikidata.reconcile_label.lmdb" in text and "aat.reconcile_label.lmdb" not in text
 
 
 def test_index_rows():
     h = CommandHandler(StubConfigs())
     assert h.index_rows("all") == [
-        ("external", "aat", "name", "/data/indexes/label_to_aat.lmdb"),
-        ("external", "aat", "id", "/data/indexes/aat_equivs.lmdb"),
-        ("external", "wikidata", "name", "/data/indexes/label_to_wd.lmdb"),
+        ("external", "aat", "name", f"{IDX}/aat.reconcile_label.lmdb"),
+        ("external", "aat", "id", f"{IDX}/aat.reconcile_id.lmdb"),
+        ("external", "wikidata", "name", f"{IDX}/wikidata.reconcile_label.lmdb"),
     ]
     assert h.index_rows("internal") == []
     assert h.index_rows("aat") == h.index_rows("all")[:2]

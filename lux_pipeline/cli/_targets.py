@@ -5,10 +5,9 @@ named, what no ``--source`` means); the lookups and their errors are here,
 so a typo is the same ``ValueError`` from every command.
 
 Sources come back as ``(group, config)`` pairs, in configuration order;
-indexes as ``(group, source name, index name, path)``.
+indexes as ``(group, source name, index name, path)``, the path the index
+artifact's file (`Config.index_path`).
 """
-
-from lux_pipeline.config import source_indexes
 
 GROUPS = ("internal", "external", "results")
 
@@ -75,8 +74,8 @@ def indexes(cfgs, which):
     index of the sources `which` names (as for `sources`)."""
     out = []
     for group, cfg in sources(cfgs, which):
-        for name, path in source_indexes(cfg).items():
-            out.append((group, cfg["name"], name, path))
+        for index in cfgs.source_index_names(cfg["name"]):
+            out.append((group, cfg["name"], index, cfgs.index_path(cfg["name"], index)))
     return out
 
 

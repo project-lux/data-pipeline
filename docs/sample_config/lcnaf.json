@@ -13,8 +13,7 @@
     "indexLoaderClass": "sources.lc.index_loader.LCIndexLoader",
     "reconcilerClass": "sources.lc.reconciler.LcnafReconciler",
 
-    "reconcileDbPath": "label_to_lcnaf.sqlite",
-    "inverseEquivDbPath": "id_to_lcnaf.sqlite",
+    "indexes": {"reconcile_label": {}, "reconcile_id": {}},
     "dumpFilePath": "lcnaf/names.madsrdf.jsonld.gz",
     "externalLinksPath": "lcsh/external_links.nt",
     

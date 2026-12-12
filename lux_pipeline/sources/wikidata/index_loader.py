@@ -8,17 +8,22 @@ import gzip
 from .loader import WdLoader
 from .fetcher import WdFetcher
 from .base import WdConfigManager
-from lux_pipeline.process.base.index_loader import LmdbIndexLoader
+from lux_pipeline.process.base.index_loader import IndexLoader, new_index
 
 logger = logging.getLogger("lux_pipeline")
 
 
-class WdFileIndexLoader(LmdbIndexLoader):
-	# Load the sames WdLoader wrote to temp_dir/wd_equivs_<slice>.csv into the equivalents index
-	def load(self):
+class WdFileIndexLoader(IndexLoader):
+	# Load the sames WdLoader wrote to temp_dir/wd_equivs_<slice>.csv into the equivalents index,
+	# whole, in one worker
+	builds_in_runs = False
+
+	def build_whole(self, paths, map_size=2**30):
+		if "reconcile_id" not in paths:
+			return
 		n = 0
 		ttl = 23915661 # estimate as of 2024-04
-		(index, eqindex) = self.get_storage()
+		eqindex = new_index(paths["reconcile_id"], map_size)
 		start = time.time()
 
 		files = [x for x in os.listdir(self.configs.temp_dir) if x.startswith('wd_equivs_')]
@@ -38,4 +43,7 @@ class WdFileIndexLoader(LmdbIndexLoader):
 			updates[x] = y
 
 		logger.info("Writing index")
-		eqindex.update(updates)
+		try:
+			eqindex.update(updates)
+		finally:
+			eqindex.close()

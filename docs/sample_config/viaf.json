@@ -13,8 +13,7 @@
 	"indexLoaderClass": "sources.oclc.index_loader.ViafIndexLoader",
 	"reconcilerClass": "sources.oclc.reconciler.ViafReconciler",
 
-    "inverseEquivDbPath": "id_to_viaf.sqlite",        
-	"reconcileDumpPath": "viaf/viaf-links.txt.gz",
+    "indexes": {"reconcile_id": {}},
     "dumpFilePath": "viaf/viaf-clusters.xml.gz",
 
     "downloaderClass": "sources.oclc.downloader.ViafDownloader",

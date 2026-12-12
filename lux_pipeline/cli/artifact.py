@@ -4,6 +4,7 @@
     lux artifact --type getty_replacement_uris
     lux artifact --stale                     # make every stale one again
     lux artifact --all
+    lux artifact --source lcnaf,lcsh         # those sources' reconciliation indexes
     lux artifact --check                     # sizes and md5s against the manifest
     lux artifact --type getty_replacement_uris --from-file <data_dir>/getty_replacement_uris.json
 
@@ -28,6 +29,13 @@ members, and making a member makes the stores compiled from it again.
 Needs no database, except to check the datacaches of the sources an
 artifact names in ``sources``.
 
+A source's reconciliation indexes are artifacts too, derived from its
+``indexes`` block: ``lcnaf.reconcile_label``, ``wikidata.reconcile_id``
+(docs/artifacts.md, "Source indexes"). They are made first, all at once,
+over ``--max-workers`` workers under ``--engine`` (`IndexManager`), with
+their workers' logs in the run's directory (``--prefix``, default
+``<log_dir>/artifact-<time>``); then the other artifacts, one by one.
+
 ``--from-file [FILE=]PATH`` publishes files that exist already as one
 artifact (``--type`` naming just it) when its generator cannot make it, the
 service it asks being down: a stand-in (`ArtifactCache.stand_in`), better
@@ -42,8 +50,9 @@ import logging
 
 from lux_pipeline import runtime
 from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.cache import is_index
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler, default_prefix, ensure_driver_log, refuse_while_building
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -60,6 +69,8 @@ def status_lines(rows):
         age = "" if r["age_days"] is None else f"{r['age_days']:.0f}d"
         max_age = "" if r["max_age_days"] is None else f"{r['max_age_days']}d"
         state = "current" if r["level"] is None else f"{r['level']}: {r['stale']}"
+        if r.get("note"):
+            state += f" ({r['note']})"
         out.append(f"{r['name']:<{width}}  {rows_text:>10}  {made:<20}  {age:>7}  {max_age:>5}  {state}")
     return out
 
@@ -76,6 +87,8 @@ class CommandHandler(BaseHandler):
         which.add_argument("--stale", action="store_true",
                            help="Make every stale artifact again")
         which.add_argument("--all", action="store_true", help="Make every artifact again")
+        which.add_argument("--source", metavar="NAME[,NAME...]",
+                           help="Make these sources' reconciliation indexes again")
         ap.add_argument("--list", action="store_true",
                         help="List the artifacts (the default with nothing else to do)")
         ap.add_argument("--check", action="store_true",
@@ -94,9 +107,12 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         cache = cfgs.artifacts_cache
-        making = bool(args.type or args.stale or args.all or args.from_file)
+        making = bool(args.type or args.stale or args.all or args.source or args.from_file)
         if making:
-            self.make(cfgs, cache, args)
+            try:
+                self.make(cfgs, cache, args)
+            finally:
+                cache.close()
         if args.list or not (making or args.check):
             rows = cache.status()
             print(json.dumps(rows, indent=2) if args.json else "\n".join(status_lines(rows)))
@@ -121,6 +137,16 @@ class CommandHandler(BaseHandler):
             if unknown:
                 raise ArtifactError(f"no artifact record {', '.join(unknown)}; configured: "
                                     f"{', '.join(sorted(cache.records)) or 'none'}")
+        elif args.source:
+            names = []
+            for source in (s.strip() for s in args.source.split(",") if s.strip()):
+                if source not in cfgs.internal and source not in cfgs.external \
+                        and source not in cfgs.results:
+                    raise ValueError(f"Unknown source: {source}")
+                found = list(cfgs.source_index_names(source).values())
+                if not found:
+                    raise ArtifactError(f"source {source} has no indexes block")
+                names += found
         elif args.stale:
             names = [r["name"] for r in cache.status() if r["configured"] and r["level"]]
         else:
@@ -133,7 +159,23 @@ class CommandHandler(BaseHandler):
         added = [n for n in order if n not in names]
         if added:
             logger.info(f"Also making {', '.join(added)}: compiled from what is made")
-        self.make_all(cache, order, args.force)
+        indexes = [n for n in order if is_index(cache.record(n))]
+        failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
+        self.make_all(cache, [n for n in order if n not in indexes], args.force, failed)
+
+    def make_indexes(self, cfgs, cache, names, args):
+        """Make the index artifacts `names` at once, over every worker
+        (`IndexManager`); the names not made."""
+        from lux_pipeline.process.tasks.index_task import IndexManager
+        workers = args.max_workers if getattr(args, "max_workers", 0) > 0 else cfgs.max_workers
+        prefix = args.prefix or default_prefix(cfgs, "artifact")
+        ensure_driver_log(prefix, getattr(args, "log", "INFO"))
+        logger.info(f"index workers' logs: {prefix} (lux watch {prefix})")
+        manager = IndexManager(cfgs, workers, args, names=names, force=args.force)
+        result = manager.process(cache, getattr(args, "engine", None) or "mp", prefix, None)
+        if result["made"]:
+            logger.info(f"indexes made: {', '.join(result['made'])}")
+        return list(result["failed"])
 
     def from_files(self, cfgs, cache, args):
         """``--from-file``: publish the files as the one ``--type`` artifact
@@ -173,10 +215,10 @@ class CommandHandler(BaseHandler):
             logger.info(f"Also making {', '.join(stores)}: compiled from {name}")
             self.make_all(cache, stores, args.force)
 
-    def make_all(self, cache, order, force):
+    def make_all(self, cache, order, force, failed=()):
         """Make each of `order` in turn, a store not when a member failed;
-        raise naming those not made."""
-        failed = []
+        raise naming those not made (and `failed`, made before and not)."""
+        failed = list(failed)
         for name in order:
             blocked = [m for m in cache.members(name) if m in failed]
             if blocked:

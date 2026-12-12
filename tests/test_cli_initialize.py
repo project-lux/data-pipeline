@@ -742,6 +742,30 @@ def stub_build(monkeypatch):
     monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
 
 
+class LoadedDatacache:
+    """Every source's datacache, as the artifact check reads it: loaded
+    long ago (never this machine's own Postgres)."""
+    def latest(self):
+        return "2000-01-01T00:00:00+00:00"
+
+
+def init_with_indexes(root, monkeypatch):
+    """`init` the samples, then make their index artifacts as `lux
+    artifact` would, from datacaches `LoadedDatacache` stands for, so
+    testinstall's last check passes."""
+    from index_stubs import write_index
+    from lux_pipeline.artifacts.cache import ArtifactCache
+
+    monkeypatch.setattr(ArtifactCache, "datacache", lambda self, source: LoadedDatacache())
+    bp = init([str(root)])
+    made = Config(basepath=str(bp))
+    for name in made.derived_artifacts:
+        source, index = name.split(".")
+        write_index(made, source, index, {"x": "1"})
+    made.artifacts_cache.close()
+    return bp
+
+
 def run_testinstall(rest=(), cwd=None, monkeypatch=None):
     if cwd is not None:
         monkeypatch.chdir(cwd)
@@ -819,7 +843,7 @@ def test_testinstall_reports_an_unreachable_idmap_after_the_servers(tmp_path, mo
 
 def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, monkeypatch, capsys):
     root = tmp_path / "inst"
-    init([str(root)])
+    init_with_indexes(root, monkeypatch)
     capsys.readouterr()
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
 
@@ -829,7 +853,6 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     class FakeCache:
         def len_estimate(self):
             return 42
-
     monkeypatch.setattr(Config, "get_idmap", lambda self: FakeIdmap(a=1))
     monkeypatch.setattr(Config, "cache_globals", lambda self, idmap=None: setattr(self, "globals", {"g": 1}))
 
@@ -877,7 +900,7 @@ def test_testinstall_names_every_source_that_fails_to_build(tmp_path, monkeypatc
 
 def test_testinstall_skip_workers(tmp_path, monkeypatch, capsys):
     root = tmp_path / "inst"
-    init([str(root)])
+    init_with_indexes(root, monkeypatch)
     capsys.readouterr()
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
     monkeypatch.setattr(Config, "get_idmap", lambda self: {})
@@ -903,7 +926,7 @@ def test_both_commands_are_listed_and_need_no_config():
 @pytest.fixture
 def installed(tmp_path, monkeypatch, capsys):
     root = tmp_path / "inst"
-    init([str(root)])
+    init_with_indexes(root, monkeypatch)
     capsys.readouterr()
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
     stub_build(monkeypatch)
@@ -919,8 +942,8 @@ def test_testinstall_ends_with_settings_to_change_as_a_warning(installed, monkey
     lines = capsys.readouterr().out.splitlines()
     assert lines[-1] == "All checks passed."
     n = seen["workers"]
-    # the artifacts check comes last; this installation configures none
-    assert lines[-2] == "OK    artifacts made and current: no artifacts configured"
+    # the artifacts check comes last; the samples' only artifacts are their indexes
+    assert lines[-2].startswith("OK    artifacts made and current: 8 current in ")
     assert lines[-3] == ("WARN  postgres tuned for the build: 8 settings differ from the "
                          f"recommendation for {n} workers: max_connections (100 -> 125), "
                          "shared_buffers (128MB -> 44GB), setting_0, setting_1, setting_2, "

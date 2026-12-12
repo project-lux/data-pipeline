@@ -51,11 +51,8 @@
     "log_dir": "data/logs",
     
     "path_types": {
-    	"reconcileDbPath": "indexes_dir",
-    	"reconcileDumpPath": "dumps_dir",
     	"dumpFilePath": "dumps_dir",
-    	"exportPath": "exports_dir",
-    	"inverseEquivDbPath": "indexes_dir"
+    	"exportPath": "exports_dir"
     },
 
     "other_external_matches":[

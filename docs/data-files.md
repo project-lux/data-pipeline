@@ -39,16 +39,23 @@ differently with no warning.
 
 ## 2. Indexes for reconciliation
 
-LMDB stores in `indexes_dir`, read through `TabLmdb`.
+Since 2026-12-11 each source's indexes are artifacts derived from its
+`indexes` block (docs/artifacts.md, "Source indexes"):
+`<source>.<index>.lmdb`, single-file LMDBs in `<indexes_dir>/artifacts`,
+made by `lux artifact` and read through `Config.index_path`. The files
+below, in `indexes_dir` itself, are the old ones: no longer read. Publish
+one as a stand-in (`lux artifact --type lcnaf.reconcile_label --from-file
+<indexes_dir>/label_to_lcnaf.lmdb/data.mdb`) or make it again, then delete
+it.
 
 | Index | Read at | Origin |
 |---|---|---|
-| `label_to_aat.lmdb`, `label_to_ulan.lmdb` | `process/base/reconciler.py:245` (opened on first use) | **Generated** by `lux load-index` with `LmdbIndexLoader`, from the source's datacache (`process/base/index_loader.py`) |
-| `label_to_lcsh.lmdb` / `id_to_lcsh.lmdb`, `label_to_lcnaf.lmdb` / `id_to_lcnaf.lmdb` | same | **Generated** by `lux load-index` (`sources/lc/index_loader.py`) from the datacache |
+| `label_to_aat.lmdb`, `label_to_ulan.lmdb` | nothing (now `aat.reconcile_label`, `ulan.reconcile_label`) | **Generated** by `lux artifact` with `IndexLoader`, from the source's datacache (`process/base/index_loader.py`) |
+| `label_to_lcsh.lmdb` / `id_to_lcsh.lmdb`, `label_to_lcnaf.lmdb` / `id_to_lcnaf.lmdb` | same (`lcsh.*`, `lcnaf.*`) | **Generated** by `lux artifact` (`sources/lc/index_loader.py`) from the datacache |
 | `id_to_wikidata.lmdb` | same | **Generated**. `lux load` for wikidata writes `temp_dir/wd_equivs_<n>.csv` (`sources/wikidata/loader.py:68`), and `WdFileIndexLoader` turns them into the index (`sources/wikidata/index_loader.py:24`). |
 | `id_to_viaf.lmdb` | same | **Generated** the same way: `temp_dir/viaf_equivs_<n>.csv` (`sources/oclc/loader.py:29`), then `ViafIndexLoader` |
-| `global_equivs.lmdb` (merged, `reconcile_id`) | `GlobalReconciler` only with no `pairs` record (a catch-up warning) | **Replaced** (2026-12-03, docs/artifacts.md item 9) by the `pairs` artifact, `<indexes_dir>/artifacts/pairs.lmdb`, compiled from its members: the sheet's Same As tab and a `PairFile` per CSV made outside (`yul_wiki_recon`: `yul-wiki-recon.csv`, YUL nodes matched to Wikidata by hand, kept in the codebase at `lux_pipeline/sources/yale/library/data/`; `llm_matches`: `matches-llm.csv`). Nothing writes this file any more (`GlobalIndexLoader` and `load-csv-map2.py` are gone); delete it once the `pairs` record is configured. |
-| `global_diffs.lmdb` (merged, `differents`) | `GlobalReconciler` and identify only with no `pairs` record | **Replaced** by the `pairs` artifact (its `diffs`): the sheet's Different From tab, `wikidata_differents` (asked of Wikidata's SPARQL endpoint: `artifacts/pairs.SparqlPairs`; `lux build-differents`, which wrote `differentFrom/wikidata.csv`, is removed), `getty_differents` (`aat_`, `tgn_`, `ulan_different_from.csv`, generated from Getty's SPARQL endpoint: `artifacts/getty.DistinguishedFrom`, the `gvp:*_distinguished_from` predicates; the copies in `data_dir` are no longer read). `quick_differents.csv` is in the sheet's Different From tab. Nothing writes this file any more. |
+| `global_equivs.lmdb` (merged, `reconcile_id`) | nothing (2026-12-11: with no `pairs` record there are no pairs) | **Replaced** (2026-12-03, docs/artifacts.md item 9) by the `pairs` artifact, `<indexes_dir>/artifacts/pairs.lmdb`, compiled from its members: the sheet's Same As tab and a `PairFile` per CSV made outside (`yul_wiki_recon`: `yul-wiki-recon.csv`, YUL nodes matched to Wikidata by hand, kept in the codebase at `lux_pipeline/sources/yale/library/data/`; `llm_matches`: `matches-llm.csv`). Nothing writes this file any more (`GlobalIndexLoader` and `load-csv-map2.py` are gone); delete it once the `pairs` record is configured. |
+| `global_diffs.lmdb` (merged, `differents`) | nothing (as above) | **Replaced** by the `pairs` artifact (its `diffs`): the sheet's Different From tab, `wikidata_differents` (asked of Wikidata's SPARQL endpoint: `artifacts/pairs.SparqlPairs`; `lux build-differents`, which wrote `differentFrom/wikidata.csv`, is removed), `getty_differents` (`aat_`, `tgn_`, `ulan_different_from.csv`, generated from Getty's SPARQL endpoint: `artifacts/getty.DistinguishedFrom`, the `gvp:*_distinguished_from` predicates; the copies in `data_dir` are no longer read). `quick_differents.csv` is in the sheet's Different From tab. Nothing writes this file any more. |
 | `yul_headings.lmdb` (ils `headingsPath`) | nothing | **Gone** (2026-12-07): the precoordinated subject headings the ils mapper dropped records for are no longer in the library's Type records, so the LMDB, `YulIndexLoader`, `headingsPath` and `experiments/create_precoordinated_headings.py` were removed. A stale copy in `indexes_dir` can be deleted. |
 
 ## 3. Other files
@@ -61,7 +68,7 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
 | `data_dir/pending_deletes.jsonl` | `process/update_manager.py:20` | **Generated** by the harvesters (`process/base/harvester.py`) |
 | `data_dir/google_sheet_id.txt`, `token.json`, `credentials.json` | `process/sheets.py` (`GoogleSheetImport`) | **Pre-built outside**: the Google API credentials. The sheet's id is `LUX_GOOGLE_SHEET_ID` in the `.env` since 2026-12-02; the file is read only without it, with a warning. With `LUX_GOOGLE_SERVICE_ACCOUNT` (a service account's key file, the sheet shared with it) neither `token.json` nor `credentials.json` is read. The OAuth files belong in `~/.lux` (`google-token.json`, `google-credentials.json`, since 2026-12-03): the ones in `data_dir` are read only when `~/.lux` has none, with a warning to move them, and a new token is always written to `~/.lux` |
 | `lcsh/external_links.nt` (`externalLinksPath`, under `data_dir` else `dumps_dir`; the `.nt` or `.nt.zip`) | `sources/lc/loader.py` `read_external_links` (load time, lcsh and lcnaf) | **Downloaded** (2026-12-03): lcsh's `input_files` fetch `https://id.loc.gov/download/externallinks.nt.zip` to `<dumps_dir>/lcsh/external_links.nt.zip`, read in place. Missing: the records load without the links, with a warning (it used to stop the load). Each load worker reads only its own slice's links (the dump is sliced by identifier). |
-| `temp_dir`: `assertions-<n>.tsv`, `metatypes-<n>.json`, `reference_uris.txt`, `wd_equivs_<n>.csv`, `viaf_equivs_<n>.csv`, `<source>_<kind>_<n>.tsv` | identify, metatypes, merge, `lux load-index` | **Generated**: files the phases hand to each other |
+| `temp_dir`: `assertions-<n>.tsv`, `metatypes-<n>.json`, `reference_uris.txt`, `wd_equivs_<n>.csv`, `viaf_equivs_<n>.csv`, `<source>_<kind>_<n>.tsv` | identify, metatypes, merge, the wikidata and viaf indexes (`lux artifact`) | **Generated**: files the phases hand to each other |
 
 ## Problems found
 
@@ -73,8 +80,8 @@ LMDB stores in `indexes_dir`, read through `TabLmdb`.
    writes `bad-js-lines.jsonl` into the current directory.
 3. **`getty_<prefix>_uris.json` is written but never read.** The Getty
    harvester writes it (`sources/getty/harvester.py:62`), and nothing reads it.
-4. **viaf's `reconcileDumpPath` (`viaf/viaf-links.txt.gz`) is configured but
-   unused.** `ViafIndexLoader` reads the temp CSVs instead.
+4. ~~**viaf's `reconcileDumpPath` is configured but unused.**~~ The key is
+   retired (2026-12-11, with the index artifacts).
 5. **The disaster-recovery gap.** About 17 files are pre-built outside the
    pipeline, mostly mapper data. None can be rebuilt, and a fresh install
    runs without them, with no warning.

@@ -64,14 +64,6 @@ class Target:
         return self._open()
 
 
-def open_index(path, flag="r"):
-    from lux_pipeline.storage.idmap.lmdb import TabLmdb
-    if flag != "r":
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        return TabLmdb.open(path, flag, map_size=2**24)
-    return TabLmdb.open(path, "r", readahead=False)
-
-
 def cache_targets(cfgs, which, caches):
     out = []
     for group, cfg in targets.sources(cfgs, which):
@@ -87,8 +79,16 @@ def map_targets(cfgs, which):
             for m in targets.maps(cfgs, which)]
 
 
-def index_targets(cfgs, which, flag="r"):
-    return [Target("index", source, (lambda path=path: open_index(path, flag)),
+def index_file(cfgs, source, index):
+    """Source `source`'s `index` artifact as backup and restore see it
+    (`artifacts.indexes.IndexFile`)."""
+    from lux_pipeline.artifacts.indexes import IndexFile
+    from lux_pipeline.config import index_artifact_name
+    return IndexFile(cfgs, index_artifact_name(source, index))
+
+
+def index_targets(cfgs, which):
+    return [Target("index", source, (lambda s=source, n=name: index_file(cfgs, s, n)),
                    group=group, index=name, path=path)
             for group, source, name, path in targets.indexes(cfgs, which)]
 

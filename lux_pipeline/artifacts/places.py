@@ -54,7 +54,6 @@ import json
 import logging
 import os
 
-from lux_pipeline.config import index_path
 from lux_pipeline.artifacts.rules.places import candidates, parent_of, parenthetical, primary_name
 
 from .base import ArtifactError, ArtifactGenerator
@@ -205,19 +204,17 @@ class PlaceParentheticals(ArtifactGenerator):
         return uses
 
     def open_labels(self, source):
-        """The `source`'s label index (its reconciler's ``reconcile_label``),
-        opened to read; an `ArtifactError` when it has none or it is not
-        built."""
-        from lux_pipeline.storage.idmap.lmdb import TabLmdb
-        path = index_path(self.sources[source], "reconcile_label")
+        """The `source`'s label index (the index artifact
+        ``<source>.reconcile_label``), opened to read; an `ArtifactError`
+        when it has none or it is not made."""
+        from lux_pipeline.storage.index_build import open_index
+        path = self.configs.index_path(source, "reconcile_label", warn=True)
         if not path:
             raise ArtifactError(f"{self.name}: source {source} has no reconcile_label index")
-        if not os.path.isabs(path):
-            path = os.path.join(self.configs.indexes_dir, path)
         if not os.path.exists(path):
-            raise ArtifactError(f"{self.name}: {source}'s label index {path} is not built "
-                                f"(lux load-index --source {source})")
-        return TabLmdb.open(path, "r", readahead=False)
+            raise ArtifactError(f"{self.name}: {source}'s label index {path} is not made "
+                                f"(lux artifact --type {source}.reconcile_label)")
+        return open_index(path)
 
     def resolver(self):
         """``resolve(piece) -> (URI, how) | (None, why)``, a parent for a

@@ -19,6 +19,7 @@ from lux_pipeline.artifacts.places import PlaceParentheticals, lc_links, read_li
 from lux_pipeline.artifacts.copied import package_path
 from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.places import ParentheticalPlace, ParentheticalPlaceType, parenthetical
+from index_stubs import write_index
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
 from webui_fixtures import make_configs, make_installation
 
@@ -120,8 +121,7 @@ def library_record(n, typ, name):
 def install(tmp_path, records=(GENERATOR, RULE_TABLES, PARENT_RULE, TYPE_RULE), index=True):
     root = make_installation(tmp_path, sources=SOURCES)
     naf = json.loads((root / "config_cache" / "lcnaf.json").read_text())
-    naf["indexes"] = {"reconcile_label": {"indexClass": "lux_pipeline.storage.idmap.lmdb.TabLmdb",
-                                          "path": "label_to_lcnaf.lmdb"}}
+    naf["indexes"] = {"reconcile_label": {}}
     (root / "config_cache" / "lcnaf.json").write_text(json.dumps(naf))
     # TGN configured, so its URIs are canonical (the fixture has no TGN source)
     tgn = dict(naf, name="tgn", namespace=TGN, matches=["vocab.getty.edu/tgn/"],
@@ -130,8 +130,7 @@ def install(tmp_path, records=(GENERATOR, RULE_TABLES, PARENT_RULE, TYPE_RULE), 
     del tgn["indexes"]
     (root / "config_cache" / "tgn.json").write_text(json.dumps(tgn))
     sh = json.loads((root / "config_cache" / "lcsh.json").read_text())
-    sh["indexes"] = {"reconcile_label": {"indexClass": "lux_pipeline.storage.idmap.lmdb.TabLmdb",
-                                         "path": "label_to_lcsh.lmdb"}}
+    sh["indexes"] = {"reconcile_label": {}}
     (root / "config_cache" / "lcsh.json").write_text(json.dumps(sh))
     wd = dict(tgn, name="wikidata", namespace=WD, matches=["www.wikidata.org/entity/"],
               fetch="https://www.wikidata.org/wiki/Special:EntityData/{identifier}.json",
@@ -152,12 +151,8 @@ def install(tmp_path, records=(GENERATOR, RULE_TABLES, PARENT_RULE, TYPE_RULE), 
         cache.datacache("wikidata")[ident] = data
     cache.close()
     if index:
-        for name, labels in (("label_to_lcnaf.lmdb", LABELS), ("label_to_lcsh.lmdb", SH_LABELS)):
-            db = TabLmdb.open(str(root / "data" / "indexes" / name), "c")
-            for k, v in labels.items():
-                db[k] = v
-            db.commit()
-            db.close()
+        for source, labels in (("lcnaf", LABELS), ("lcsh", SH_LABELS)):
+            write_index(cfgs, source, "reconcile_label", labels)
     return root
 
 
@@ -306,7 +301,8 @@ def test_record_problems():
 def test_it_needs_the_label_index(tmp_path):
     root = install(tmp_path, records=(GENERATOR,), index=False)
     cfgs = make_configs(root, sources=SOURCES)
-    with pytest.raises(Exception, match=r"label index .* is not built \(lux load-index --source lcnaf\)"):
+    with pytest.raises(Exception, match=r"label index .* is not made "
+                                        r"\(lux artifact --type lcnaf.reconcile_label\)"):
         cfgs.artifacts_cache.make("place_parentheticals")
 
 
