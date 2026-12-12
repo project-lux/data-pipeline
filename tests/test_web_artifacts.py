@@ -217,3 +217,21 @@ def test_a_stand_in_with_rows_left_out(web, tmp_path):
     html = client.get("/artifacts/never").text
     assert "Left out (250)" in html and "the first 3" in html and "line 2" in html
     assert "published from existing files" in html and str(old) in html
+
+
+def test_an_artifact_lists_its_inputs_and_an_input_its_readers(web, tmp_path):
+    client, state = web
+    inst = Path(tmp_path) / "inst"
+    rec = {"name": "reader", "type": "artifact", "generatorClass": "artifact_fixtures.Reader",
+           "files": ["reader.txt"], "inputs": ["made", "never"]}
+    (inst / "config_cache" / "reader.json").write_text(json.dumps(rec))
+    state.reset()
+    a = client.get("/api/artifacts/reader").json()
+    assert [(m["name"], m["state"]) for m in a["inputs"]] == [("made", "current"),
+                                                              ("never", "error")]
+    assert a["cannot_make"] == [] and a["members"] == []
+    html = client.get("/artifacts/reader").text
+    assert "Reads" in html and 'href="/artifacts/never"' in html
+    made = client.get("/api/artifacts/made").json()
+    assert made["readers"] == ["reader"]
+    assert "Read by" in client.get("/artifacts/made").text

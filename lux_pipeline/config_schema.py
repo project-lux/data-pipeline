@@ -204,6 +204,9 @@ ARTIFACT = {
     "artifacts": _k("list", "A compiled store's members: the artifacts it is compiled from, in "
                             "order (a later one wins); each configured, and made before lux "
                             "artifact makes the store."),
+    "inputs": _k("list", "Artifacts the generator reads but is not compiled from (a source's "
+                         "index, <source>.reconcile_label): each configured, and made before "
+                         "lux artifact makes this one; one made again since makes it stale."),
     "maxAgeDays": _k("int", "Older than this, the artifact is stale (a warning); absent or null: "
                             "never by age.", nullable=True),
     "errorAgeDays": _k("int", "Older than this, the artifact is an error: lux build makes it "

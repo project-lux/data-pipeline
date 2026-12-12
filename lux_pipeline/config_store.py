@@ -417,7 +417,7 @@ def artifact_problems(key, data, cfgs=None):
     (`download_problems`); the keys its generator requires are there, and a
     key neither the catalogue nor the generator knows is a warning (a typo
     would be ignored); each of its ``sources`` configured; a store's
-    ``artifacts`` (`store_problems`)."""
+    ``artifacts`` (`store_problems`); its ``inputs`` (`input_problems`)."""
     from lux_pipeline.artifacts.cache import file_problem, generator_path, source_group, \
         source_names
     from lux_pipeline.artifacts.download import download_problems, is_download
@@ -485,6 +485,7 @@ def artifact_problems(key, data, cfgs=None):
     if cls is None or error:
         return problems     # the *Class check reports it
     problems.extend(store_problems(key, data, cls, cfgs))
+    problems.extend(input_problems(key, data, cfgs))
     required = tuple(getattr(cls, "required_keys", ()) or ())
     known = set(schema.ARTIFACT) | set(required) | set(getattr(cls, "optional_keys", ()) or ())
     for k in required:
@@ -625,6 +626,43 @@ def store_problems(key, data, cls, cfgs=None):
         inner = member_names(records.get(m))
         if key in inner:
             problems.append(f"artifacts: {m} is compiled from {key}: a cycle")
+            break
+        stack.extend(inner)
+    return problems
+
+
+def input_problems(key, data, cfgs=None):
+    """What an artifact record's ``inputs`` (docs/artifacts.md, "`inputs`")
+    gets wrong: not a list of names; one listed twice, or itself; not an
+    artifact of the configuration (a source's derived index is one); one
+    that reads, through its own members and inputs, this artifact."""
+    from lux_pipeline.artifacts.cache import needed_names
+    inputs = data.get("inputs")
+    if inputs is None:
+        return []
+    if not (isinstance(inputs, list) and all(isinstance(i, str) and i for i in inputs)):
+        return [f"inputs should be a list of artifact names, not {inputs!r}"]
+    problems = []
+    twice = sorted({i for i in inputs if inputs.count(i) > 1})
+    if twice:
+        problems.append(f"inputs: {', '.join(twice)} listed more than once")
+    if key in inputs:
+        problems.append("inputs: an artifact cannot read itself")
+    if cfgs is None:
+        return problems
+    records = getattr(cfgs, "artifacts", {}) or {}
+    for i in dict.fromkeys(inputs):
+        if i != key and i not in records:
+            problems.append(f"inputs: {i} is not an artifact of this configuration")
+    seen, stack = set(), [i for i in inputs if i != key]
+    while stack:
+        i = stack.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        inner = needed_names(records.get(i))
+        if key in inner:
+            problems.append(f"inputs: {i} is made from {key}: a cycle")
             break
         stack.extend(inner)
     return problems

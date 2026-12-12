@@ -86,6 +86,33 @@
 </section>
 {% endif %}
 
+{% if a.inputs %}
+<section class="card wide">
+  <h2>Reads</h2>
+  <table class="table">
+    <thead><tr><th>Input</th><th>State</th><th>Why</th><th>Version read</th></tr></thead>
+    <tbody>
+    {% for m in a.inputs %}
+      <tr>
+        <td>{% if m.configured %}<a href="/artifacts/{{ m.name|urlencode }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %}</td>
+        <td>{{ badge(m.state) }}</td>
+        <td class="detail">{{ m.why or "" }}</td>
+        <td>{{ (m.compiled_from or "-")|replace("T", " ") }}{% if m.changed %} <span class="state-warn">made again since</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if a.readers %}
+<section class="card wide">
+  <h2>Read by</h2>
+  <p>{% for s in a.readers %}<a href="/artifacts/{{ s|urlencode }}">{{ s }}</a>{% if not loop.last %}, {% endif %}{% endfor %}:
+  making this artifact makes {{ "it" if a.readers|length == 1 else "them" }} again.</p>
+</section>
+{% endif %}
+
 {% if a.stores %}
 <section class="card wide">
   <h2>Compiled into</h2>

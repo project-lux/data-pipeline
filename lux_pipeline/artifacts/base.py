@@ -60,7 +60,7 @@ class ArtifactGenerator:
     needs_sources = ()
 
     def __init__(self, config, cfgs, progress=null_progress, sources=None, members=None,
-                 params=None):
+                 params=None, inputs=None):
         self.config = config
         self.configs = cfgs
         self.progress = progress
@@ -76,6 +76,10 @@ class ArtifactGenerator:
         # {relative path: absolute path})}, each checked to be made
         # (ArtifactCache.generator); nothing opened
         self.members = members or {}
+        # the artifacts the record's ``inputs`` names, each checked to be
+        # made (ArtifactCache.generator): {name: {relative path: absolute
+        # path}}; nothing opened
+        self.inputs = inputs or {}
         # what the generator read but did not use, for the manifest entry
         # (``left_out``) and a warning until it is made without them:
         # ``[{"origin": where, "problem": why}]`` (a store's bad rows)

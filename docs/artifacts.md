@@ -809,7 +809,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
     several headings start with, `Kent` -> `Kent (England)`; every heading
     checked against the authoritative label of its id.loc.gov record), in
     the label indexes (the index artifacts `<source>.reconcile_label`,
-    made by `lux artifact`) of the `authorities`: LCNAF, then LCSH, which has the
+    made by `lux artifact`, which the record names in its `inputs`) of the `authorities`: LCNAF, then LCSH, which has the
     continents, regions and physical features (`Africa`, `West Bank`). A
     Place heading found exactly, in either, is used; else the one Place
     heading starting with the piece and a qualifier (`Hesse` -> `Hesse
@@ -1525,8 +1525,9 @@ companion PR.
 
 ## Source indexes
 
-Plan, decided with Rob 2026-12-11. PRs 1 and 2 below are built (2026-12-11):
-the indexes are artifacts, made by `lux artifact`; 3 to 5 are not yet. The reconciliation
+Plan, decided with Rob 2026-12-11. PRs 1 to 3 below are built (2026-12-11):
+the indexes are artifacts, made by `lux artifact`, and an artifact names
+the ones it reads in `inputs`; 4 and 5 are not yet. The reconciliation
 indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
 reads that the pipeline generates, so they become artifacts. Each belongs
 to one source's reconciler, so each is *derived* from the source's
@@ -1705,12 +1706,17 @@ the datacache:
   `"inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"]`.
 * **Checks.** `lux config check`: each input must be configured, derived
   ones included.
-* **Order.** `make_order` makes an input before what reads it.
-  `cannot_make`: an input that is an error, and cannot be mended by making
-  it here, stops it.
-* **Staleness.** An input made after the artifact that reads it makes that
-  artifact a warning ("input lcnaf.reconcile_label made since"), as a
-  member does for a store.
+* **Order.** `make_order` makes an input before what reads it, and adds
+  what reads it after it, as it adds a member's stores (as built: making
+  `lcnaf.reconcile_label` makes `place_parentheticals` and so
+  `rule_tables` again, rather than leaving them stale until the next
+  `--stale`). `cannot_make`: an input that is an error, and cannot be
+  mended by making it here, stops it.
+* **Staleness.** An input whose files changed since the artifact that
+  reads it was made makes that artifact a warning ("input
+  lcnaf.reconcile_label made again since it was made"), as a member does
+  for a store: the entry keeps the inputs' md5s (`inputs`), so one made
+  again the same is not a change.
 * **What the generator gets.** `self.inputs`, `{name: {rel: path}}`; the
   generator no longer calls `index_path`.
 
@@ -1781,6 +1787,24 @@ key changes:
   file each; PR 4 replaces that.
 * `place_parentheticals` reads the two label indexes through
   `Config.index_path` until PR 3 gives it `inputs`.
+
+### As built (PR 3)
+
+* `inputs` is read by `ArtifactCache` beside `artifacts`: `inputs(name)`,
+  `input_problems` (a refusal in `generator`, "make its inputs first"),
+  `input_versions` (the entry's `inputs`), `inputs_made_since` (the
+  warning), and `make_order` / `cannot_make` through `needed_names`
+  (members, then inputs). The generator gets `self.inputs`.
+* `lux artifact` does not make a reader when an input failed ("its input
+  ... was not made"); a stand-in input makes its readers, one waiting for
+  another input not made. `lux config check`: `config_store.input_problems`
+  (a list of names, none twice nor itself, each configured, no cycle
+  through members and inputs); `PlaceParentheticals.record_problems`
+  wants each of its `authorities`' label indexes among its inputs.
+* The web artifact page lists an artifact's inputs (*Reads*) and the
+  artifacts reading it (*Read by*).
+* The generator's `changed` (a copied file's source) is now asked by
+  `ArtifactCache.made_from_changed`, so "inputs" means only this key.
 * The merged source's fallback to its old global indexes, with no `pairs`
   record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
 * `lux backup --index` copies an index's file as it is, with its manifest
