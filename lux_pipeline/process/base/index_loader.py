@@ -10,16 +10,25 @@ one, else from those legacy keys. Collisions keep the smallest ``recid`` so the
 index is the same whatever order the records arrive in. Names longer than
 `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited to 511 bytes).
 
-It is a `Sliced` component: the index load manager
-(process/tasks/index_load_task.py) calls ``prepare(my_slice, max_slice,
-progress=...)`` then ``process()``, and the loader reports the datacache's size and each record through
-``self.progress``. LMDB has a single writer, so ``prepare`` refuses more
-than one slice. ``load()`` is the legacy entry point: ``lux load-index``
-runs it instead of ``process()`` for the subclasses that override it
-(`ViafIndexLoader`, `WdFileIndexLoader`, ...).
+It is a `Sliced` component, reporting the datacache's size and each
+record through ``self.progress``. `rows` is the extraction, one
+``(which, key, recid, type)`` per name or URI of each record of the slice
+``prepare(my_slice, max_slice, ...)`` chose, and both ways of building use
+it:
 
-The storage subclass, `LmdbIndexLoader`, opens the two indexes by path
-in `get_storage()`.
+* ``process()`` builds in this process: every row collected in memory and
+  written to the storage `get_storage()` gives (refused for a slice of
+  more than one: the storage has one writer).
+* `LmdbIndexLoader` builds from sorted runs instead
+  (`lux_pipeline.storage.index_build`): `write_runs` writes the rows of
+  its slice, and `merge_runs` merges every slice's runs into a new index
+  moved into place. The index load manager (process/tasks/index_load_task.py)
+  has each worker write one slice of every such source, then merges each
+  index once all have finished; ``process()`` is the same with one slice.
+
+``load()`` is the legacy entry point: ``lux load-index`` runs it, whole and
+in one worker, for the subclasses that override it (`ViafIndexLoader`,
+`WdFileIndexLoader`, ...).
 """
 
 import csv
@@ -28,8 +37,9 @@ import os
 import time
 
 from lux_pipeline.config import index_path
-from lux_pipeline.progress import Sliced, null_progress
+from lux_pipeline.progress import Sliced
 from lux_pipeline.storage.idmap.lmdb import TabLmdb
+from lux_pipeline.storage.index_build import IndexRunWriter, merge_index, runs_dir
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -53,6 +63,7 @@ class IndexLoader(Sliced):
         self.acquirer = config.get("acquirer", None)
         self.mapper = config.get("mapper", None)
         self.overwrite = True
+        self.records = 0
 
     # --- storage ---------------------------------------------------------------
 
@@ -80,26 +91,41 @@ class IndexLoader(Sliced):
 
     # --- managed component API -------------------------------------------------
 
-    def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress):
-        """One writer only: more than one slice is refused."""
-        if max_slice > 1:
-            raise ValueError(f"{self.name}: indexes are built by one worker (LMDB has a "
-                             f"single writer); got max_slice={max_slice}")
-        return super().prepare(my_slice, max_slice, progress)
+    def sliced(self):
+        """Whether `prepare` chose one slice of several."""
+        return self.max_slice is not None and self.max_slice > 1
 
-    def index_records(self, want_names=True, want_uris=True):
-        """Walk the datacache; ``(all_names, all_uris)`` as dicts of
-        ``key -> [recid, type]``, the smallest recid winning a collision."""
-        all_names = {}
-        all_uris = {}
+    def resolve_components(self):
+        """The reconciler, mapper and acquirer, from the config when they
+        were not given (a worker's config has them by the time it runs)."""
+        if self.reconciler is None:
+            self.reconciler = self.config["reconciler"]
+        if self.mapper is None:
+            self.mapper = self.config["mapper"]
+        if self.acquirer is None:
+            self.acquirer = self.config["acquirer"]
+
+    def rows(self, want_names=True, want_uris=True):
+        """Walk the datacache (this loader's slice of it, after `prepare`);
+        ``("names"|"uris", key, recid, type)`` for each name (lower-cased;
+        too long ones dropped) and each equivalent URI of each record that
+        acquires and has a type. ``self.records`` counts the records read."""
         ttl = self.in_cache.len_estimate() if hasattr(self.in_cache, "len_estimate") else -1
+        if self.sliced():
+            if ttl and ttl > 0:
+                ttl = -(-ttl // self.max_slice)
+            records = self.in_cache.iter_records_slice(self.my_slice, self.max_slice)
+        else:
+            records = self.in_cache.iter_records()
         self.progress(total=ttl if ttl and ttl > 0 else None, completed=0,
                       description=f"{self.name} index")
         n = 0
+        self.records = 0
         start = time.time()
         logger.info(f"{self.name}: starting to build indexes")
-        for rec in self.in_cache.iter_records():
+        for rec in records:
             n += 1
+            self.records = n
             self.progress(advance=1)
             res = self.acquire_record(rec)
             if res is None:
@@ -112,50 +138,51 @@ class IndexLoader(Sliced):
                 typ = self.mapper.guess_type(res["data"])
             if not (recid and typ):
                 continue
-            # Collisions (two records sharing a name or claiming the same
-            # equivalent) were last-writer-wins over the unordered record
-            # stream, so the index winner could differ between builds.
-            # Keep the smallest recid so the index is order-independent.
             if want_names:
                 for nm in self.extract_names(res["data"]).keys():
                     if not nm:
                         continue
                     if len(nm.encode("utf-8")) < MAX_KEY_BYTES:
-                        key = nm.lower()
-                        prev = all_names.get(key)
-                        if prev is None or str(recid) < str(prev[0]):
-                            all_names[key] = [recid, typ]
+                        yield "names", nm.lower(), recid, typ
                     else:
                         logger.warning(f"Dropping name as too long ({len(nm)}>500):\n\t{nm}")
             if want_uris:
                 for eq in self.extract_uris(res["data"]):
                     if eq:
-                        prev = all_uris.get(eq)
-                        if prev is None or str(recid) < str(prev[0]):
-                            all_uris[eq] = [recid, typ]
+                        yield "uris", eq, recid, typ
             if not n % LOG_EVERY:
                 durn = time.time() - start
                 rate = n / durn if durn else 0
                 eta = ttl / rate if rate and ttl > 0 else 0
                 logger.info(f"{n} of {ttl} in {int(durn)} = {rate:.0f}/sec -> {eta:.0f} secs")
-        return all_names, all_uris
+
+    def index_records(self, want_names=True, want_uris=True):
+        """``(all_names, all_uris)`` from `rows`, as dicts of
+        ``key -> [recid, type]``. Collisions (two records sharing a name or
+        claiming the same equivalent) keep the smallest recid, so the index
+        does not depend on the order the records arrive in."""
+        tables = {"names": {}, "uris": {}}
+        for which, key, recid, typ in self.rows(want_names, want_uris):
+            table = tables[which]
+            prev = table.get(key)
+            if prev is None or str(recid) < str(prev[0]):
+                table[key] = [recid, typ]
+        return tables["names"], tables["uris"]
 
     def process(self, overwrite=True):
         """Build and write the configured indexes. With ``overwrite`` the
         existing entries are cleared first; without it the new entries are
         merged over them. Returns ``{"records", "names", "uris"}`` or
         ``None`` when the source has no index configured."""
+        if self.sliced():
+            raise ValueError(f"{self.name}: process() builds in one process (the storage has a "
+                             f"single writer); got max_slice={self.max_slice}")
         self.overwrite = overwrite
         index, eqindex = self.get_storage()
         if index is None and eqindex is None:
             logger.warning(f"{self.name} has no indexes configured")
             return None
-        if self.reconciler is None:
-            self.reconciler = self.config["reconciler"]
-        if self.mapper is None:
-            self.mapper = self.config["mapper"]
-        if self.acquirer is None:
-            self.acquirer = self.config["acquirer"]
+        self.resolve_components()
 
         if overwrite:
             logger.info(f"{self.name}: clearing existing indexes")
@@ -228,6 +255,65 @@ class IndexLoader(Sliced):
 
 
 class LmdbIndexLoader(IndexLoader):
+    """Indexes in `TabLmdb` files, built from sorted runs
+    (`lux_pipeline.storage.index_build`): each slice's rows are written by
+    `write_runs`, and `merge_runs` writes each index anew and moves it into
+    place, so a failed build leaves the old index as it was."""
+
+    # the index load manager splits this source across its workers
+    builds_in_runs = True
+
+    def index_paths(self):
+        """``{"names": path, "uris": path}`` for the configured indexes."""
+        return {w: p for w, p in (("names", self.out_path), ("uris", self.inverse_path)) if p}
+
+    def write_runs(self, worker=0):
+        """Write the rows of this loader's slice as sorted runs beside each
+        configured index (`storage.index_build.runs_dir`), as worker
+        `worker`. Returns ``{"records", "names", "uris"}`` (rows written),
+        or None when no index is configured."""
+        paths = self.index_paths()
+        if not paths:
+            logger.warning(f"{self.name} has no indexes configured")
+            return None
+        self.resolve_components()
+        writers = {w: IndexRunWriter(runs_dir(p), worker) for w, p in paths.items()}
+        for which, key, recid, typ in self.rows("names" in writers, "uris" in writers):
+            writers[which].add(key, recid, typ)
+        out = {"records": self.records, "names": 0, "uris": 0}
+        for which, writer in writers.items():
+            out[which] = writer.close()["rows"]
+        return out
+
+    def merge_runs(self, workers=1, overwrite=True):
+        """Merge the runs `workers` workers wrote into each configured
+        index (`storage.index_build.merge_index`); ``{"names", "uris"}``
+        entries."""
+        exp = self.config.get("mapSizeExponent", 30)
+        out = {"names": 0, "uris": 0}
+        for which, path in self.index_paths().items():
+            out[which] = merge_index(path, runs_dir(path), workers, overwrite=overwrite,
+                                     map_size=2**exp)["entries"]
+        return out
+
+    def process(self, overwrite=True):
+        """Build the configured indexes in this process: this loader's rows
+        written as runs, then merged into new indexes moved into place. With
+        ``overwrite`` the new indexes hold only the new entries; without it
+        the existing entries are kept under them. Returns ``{"records",
+        "names", "uris"}`` or ``None`` when the source has no index
+        configured."""
+        if self.sliced():
+            raise ValueError(f"{self.name}: process() builds every slice; a slice of "
+                             f"{self.max_slice} is write_runs, then merge_runs")
+        self.overwrite = overwrite
+        written = self.write_runs(worker=0)
+        if written is None:
+            return None
+        merged = self.merge_runs(1, overwrite)
+        records = getattr(self.in_cache, "len_estimate", lambda: -1)()
+        return {"records": records, **merged}
+
     def get_storage(self):
         mapExp = self.config.get("mapSizeExponent", 30)
         if self.out_path:
