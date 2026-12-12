@@ -7,7 +7,7 @@ as a distribution store's is (`lux_pipeline.storage.distribution`):
 
 1. Each worker reads its slice of the source and writes its rows with an
    `IndexRunWriter`: up to `RUN_ROWS` rows held in memory, sorted by key
-   then recid, and written to ``<runs dir>/w<worker>-<n>.run``; when the
+   then recid (`recid_rank`), and written to ``<runs dir>/w<worker>-<n>.run``; when the
    slice is done, ``w<worker>.done``, so a merge can tell a finished slice
    from one that failed or never ran.
 2. `merge_index` reads every run at once in key order and writes the index
@@ -16,13 +16,16 @@ as a distribution store's is (`lux_pipeline.storage.distribution`):
    after it is written, in the merging process, so the artifact cache does
    not read it again (`ArtifactCache.set`).
 
-Where several records give the same key, the smallest recid wins, as
-`IndexLoader` has always kept it: the runs are sorted by key and then
-recid, so the first row of a key is that one whatever the slicing.
+Where several records give the same key, the smallest recid wins: the
+runs are sorted by key and then recid, so the first row of a key is that
+one whatever the slicing. Recids are compared by their number, not as
+text (Rob, 2026-12-11): ``Q9`` before ``Q10``, ``n79021164`` before
+``n2001012345`` (`recid_rank`: the letters before the number, the number,
+what follows it).
 
 A row with no class (``type`` empty) is written as the recid alone: the
 wikidata and VIAF identifier indexes hold a bare id, which their
-reconcilers compare as a string.
+reconcilers read as it is.
 
 **Rows from a load.** A loader that reads its dump once for the datacache
 and the index (wikidata, VIAF) writes the index's rows while it loads, into
@@ -43,6 +46,7 @@ import heapq
 import json
 import logging
 import os
+import re
 import shutil
 import struct
 
@@ -63,6 +67,19 @@ GROW_ATTEMPTS = 12
 _FRAME = struct.Struct(">HII")
 # what a load's rows directory says of the load that wrote it
 ROWS_FILE = "rows.json"
+# a recid's letters, its number and what follows: n79021164, Q42, 300033618
+_RECID = re.compile(rb"^(\D*)(\d+)(.*)$", re.S)
+
+
+def recid_rank(recid):
+    """How recid `recid` (bytes) sorts among a key's rows, the smallest
+    first: by its letters, then its number as an integer, then what follows
+    the number; a recid with no number after those that have one with the
+    same letters. The recid itself last, so the order is total."""
+    m = _RECID.match(recid)
+    if m is None:
+        return (recid, 1, 0, b"", recid)
+    return (m.group(1), 0, int(m.group(2)), m.group(3), recid)
 
 
 class IndexRunWriter:
@@ -98,7 +115,7 @@ class IndexRunWriter:
     def spill(self):
         if not self.pending:
             return
-        self.pending.sort()
+        self.pending.sort(key=lambda row: (row[0], recid_rank(row[1])))
         fn = os.path.join(self.directory, f"w{self.worker:04d}-{self.runs:05d}.run")
         tmp = fn + ".tmp"
         last = None
@@ -124,7 +141,8 @@ class IndexRunWriter:
 
 
 def read_run(path, buffering=-1):
-    """``(key, 0, recid, type)`` from a run file, in its sorted order."""
+    """``(key, rank, recid, type)`` from a run file, in its sorted order
+    (`recid_rank`)."""
     with open(path, "rb", buffering=buffering) as fh:
         while True:
             head = fh.read(_FRAME.size)
@@ -132,7 +150,8 @@ def read_run(path, buffering=-1):
                 return
             kl, rl, tl = _FRAME.unpack(head)
             body = fh.read(kl + rl + tl)
-            yield body[:kl], 0, body[kl:kl + rl], body[kl + rl:]
+            recid = body[kl:kl + rl]
+            yield body[:kl], recid_rank(recid), recid, body[kl + rl:]
 
 
 def _put(env, chunk):

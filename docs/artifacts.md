@@ -1847,10 +1847,13 @@ key changes:
 * **Values.** These indexes hold the bare id (their reconcilers compare
   strings): a row with no class is written as the recid alone
   (`merge_index`).
-* **Collision rule.** The smallest recid wins, as for every index: compared
-  as text, so `Q10` before `Q9`. Wikidata kept the largest; VIAF compared
-  the ids as numbers, so a key in clusters `99` and `100` now goes to
-  `100`.
+* **Collision rule.** The smallest recid wins, as for every index, compared
+  by its number, not as text (Rob, 2026-12-11): `Q9` before `Q10`,
+  `n79021164` before `n2001012345` (`index_build.recid_rank`: the letters,
+  the number, what follows). Wikidata kept the largest; VIAF already
+  compared numbers. The indexes made from the datacache compared text
+  before this, so an LC key with ids of different lengths can go to
+  another record when they are made again.
 * `lux artifact` lists the rows' run and size; `lux backup --index` takes
   the newest complete set with the index (`<stem>.rows/<run>/`) and
   `lux restore` puts it back, so the index can be made again without the

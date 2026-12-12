@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.storage.index_build import (IndexRunWriter, index_entries, merge_index,
-                                              open_index)
+                                              open_index, recid_rank)
 
 
 def read(path):
@@ -42,6 +42,27 @@ def test_the_smallest_recid_wins_whatever_the_worker(tmp_path):
     assert read(tmp_path / "x.lmdb") == {"acme": ["c", "Group"], "smith": ["a", "Person"],
                                          "zed": ["z", "Type"]}
     assert not d.exists()
+
+
+def test_recids_are_compared_by_their_number():
+    ids = [b"Q10", b"Q9", b"n2001012345", b"n79021164", b"300033618", b"30003361", b"abc",
+           b"a1b", b"no2001000001", b"Q9a"]
+    assert sorted(ids, key=recid_rank) == [
+        b"30003361", b"300033618", b"Q9", b"Q9a", b"Q10", b"a1b", b"abc", b"n79021164",
+        b"n2001012345", b"no2001000001"]
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_the_numerically_smallest_recid_wins(tmp_path, workers):
+    d = tmp_path / "x.lmdb.runs"
+    if workers == 1:
+        rows(d, 0, [("k", "Q10", ""), ("k", "Q9", ""), ("v", "100", ""), ("v", "99", "")])
+    else:
+        rows(d, 0, [("k", "Q10", ""), ("v", "99", "")])
+        rows(d, 1, [("k", "Q9", ""), ("v", "100", "")])
+    merge_index(str(tmp_path / "x.lmdb"), str(d), workers)
+    # bare ids, as the wikidata and VIAF indexes hold them
+    assert read(tmp_path / "x.lmdb") == {"k": "Q9", "v": "99"}
 
 
 def test_many_small_runs_give_the_same_index_as_one(tmp_path):
