@@ -234,8 +234,6 @@ def test_new_index_is_one_file_without_a_lock(tmp_path):
 
 @pytest.mark.parametrize("module, cls, runs", [
     ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader", True),
-    ("lux_pipeline.sources.oclc.index_loader", "ViafIndexLoader", False),
-    ("lux_pipeline.sources.wikidata.index_loader", "WdFileIndexLoader", False),
 ])
 def test_subclasses_import_and_build_from_a_config(module, cls, runs):
     klass = getattr(importlib.import_module(module), cls)

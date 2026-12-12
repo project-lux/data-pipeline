@@ -6,12 +6,13 @@ from .base import WdConfigManager
 import ujson as json
 import gzip
 import bz2
-import time
-import os
 
 logger = logging.getLogger("lux_pipeline")
 
 class WdLoader(WdFetcher, WdConfigManager, Loader):
+    # the identifier index (an authority's identifier -> the Q id with it)
+    # is written as the dump is loaded, not read from the datacache again
+    index_rows = ("reconcile_id",)
 
     def __init__(self, config):
         WdConfigManager.__init__(self, config)
@@ -62,8 +63,7 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
         # Different-from pairs are not written here: the wikidata_differents
         # artifact asks Wikidata's SPARQL endpoint for them
         with opener(self.in_path, "rt") as fh, \
-            open(os.path.join(self.configs.temp_dir, f'wd_equivs_{slicen}.csv'), 'w') as efh:
-
+                self.index_row_writers(slicen, maxSlice) as rows:
 
             fh.readline() # chomp initial [
             x = 0 
@@ -102,10 +102,10 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
                     continue
                 self.out_cache.set(new, identifier=what)
 
-                # Create intermediate files for indexing
+                # the identifier index's rows: <prefix>:<identifier> -> Q id
                 sames, _ = self.process_equivs({'data':new})
-                for sx,sy in sames:
-                    efh.write(f'{sx},{sy}\n')
+                for sx, sy in sames:
+                    rows.add("reconcile_id", sx, sy)
 
                 # Record is done: the cache may commit here, and only here
                 self.out_cache.checkpoint()

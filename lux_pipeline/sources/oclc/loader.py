@@ -1,16 +1,40 @@
 import logging
 from lux_pipeline.process.base.loader import Loader
 import gzip
-import zipfile
-from lxml import etree
-import time
-import re
-import os
 
 logger = logging.getLogger("lux_pipeline")
 
+# VIAF's source codes -> the prefix the identifier index keys a source's
+# identifiers with (the reconciler's ``ext_hash``); others are not indexed
+INDEX_PREFIXES = {
+    "ISNI": "isni",
+    "WKP": "wikidata",
+    "NDL": "japan",
+    "DNB": "dnb",
+    "BNF": "bnf",
+    "LC": "lcnaf",
+    "LCSH": "lcsh",
+    "JPG": "ulan",
+    "FAST": "fast",
+}
+
+
+def index_key(which, ident):
+    """The identifier index's key for VIAF source code `which` and its
+    identifier, or None when that source is not indexed. An LC id starting
+    ``s`` is LCSH's; spaces are dropped (``n  123456``)."""
+    ident = ident.replace(" ", "")
+    if which == "LC" and ident[:1] == "s":
+        which = "LCSH"
+    prefix = INDEX_PREFIXES.get(which)
+    return f"{prefix}:{ident}" if prefix and ident else None
+
 
 class ViafLoader(Loader):
+    # the identifier index (a source's identifier -> its VIAF cluster) is
+    # written as the dump is loaded
+    index_rows = ("reconcile_id",)
+
     def __init__(self, config):
         self.in_url = config.get("remoteDumpFile", "")
         self.in_path = config["dumpFilePath"]
@@ -26,7 +50,12 @@ class ViafLoader(Loader):
 
     def load(self, slicen=None, maxSlice=None):
         with gzip.open(self.in_path, "rt") as fh, \
-            open(os.path.join(self.configs.temp_dir, f"viaf_equivs_{slicen}.csv"), "w") as efh:
+                self.index_row_writers(slicen, maxSlice) as rows:
+
+            def index(which, ident):
+                key = index_key(which, ident)
+                if key:
+                    rows.add("reconcile_id", key, what)
 
             mapper = self.config["mapper"]
             wdm = mapper.wikidata_config["mapper"]
@@ -61,9 +90,9 @@ class ViafLoader(Loader):
                 # DNB and BnF from @nsid, as the mapper reads them
                 for uri in mapper.nsid_equivalents(top):
                     if uri.startswith("http://d-nb.info/gnd/"):
-                        efh.write(f"DNB:{uri.rsplit('/', 1)[1]}\t{what}\n")
+                        index("DNB", uri.rsplit("/", 1)[1])
                     elif "/ark:/12148/" in uri:
-                        efh.write(f"BNF:{uri.split('/ark:/12148/', 1)[1]}\t{what}\n")
+                        index("BNF", uri.split("/ark:/12148/", 1)[1])
                 equivs = top.xpath("./viaf:sources/viaf:source/text()", namespaces=nss)
                 for eq in equivs:
                     (which, val) = eq.split("|")
@@ -83,11 +112,8 @@ class ViafLoader(Loader):
                             topCls = mapper.nameTypeMap.get(nameType, None)
 
                             if wdeq is not None and topCls is not None and wdeq.type == topCls.__name__:
-                                efh.write(f"{which}:{val}\t{what}\n")
+                                index(which, val)
                         else:
-                            efh.write(f"{which}:{val}\t{what}\n")
-
-                if not done_x % 10000:
-                    efh.flush()
+                            index(which, val)
 
         self.out_cache.commit()

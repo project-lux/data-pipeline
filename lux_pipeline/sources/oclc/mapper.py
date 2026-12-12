@@ -101,8 +101,8 @@ class ViafMapper(Mapper):
     def nsid_equivalents(self, top):
         """The DNB and BnF URIs of a cluster, read from each source's
         ``@nsid``: VIAF's ``DNB|...`` / ``BNF|...`` text values are broken.
-        The mapper's equivalents and the loader's ``viaf_equivs`` rows (the
-        reconcile index) both come from here."""
+        The mapper's equivalents and the identifier index rows the loader
+        writes both come from here."""
         out = []
         for eq in top.xpath("./viaf:sources/viaf:source/@nsid", namespaces=self.nss):
             eq = self.to_plain_string(eq)

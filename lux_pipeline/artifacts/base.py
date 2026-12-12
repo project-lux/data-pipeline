@@ -141,6 +141,13 @@ class ArtifactGenerator:
         file it copies); the default says nothing."""
         return None
 
+    def blockers(self):
+        """``[why]`` making the artifact would fail whatever the generator
+        does, beyond its sources and members (`ArtifactCache.cannot_make`):
+        what only something else can make (an index fed by the load with no
+        rows from one). Checked cheaply and offline; the default, none."""
+        return []
+
     @classmethod
     def record_problems(cls, record):
         """What ``lux config check`` should say of this generator's own keys
