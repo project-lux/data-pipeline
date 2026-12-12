@@ -118,3 +118,25 @@ class Tabled(ArtifactGenerator):
             with open(path) as fh:
                 for n, (table, key, value) in enumerate(json.load(fh), 1):
                     yield table, key, value, {"row": n}
+
+
+class Reader(Lines):
+    """Reads its inputs: writes its one file with each input's files'
+    lines, in the record's order, after a line naming the input."""
+
+    required_keys = ()
+
+    def generate(self, out_dir):
+        rel = self.config["files"][0]
+        n = 0
+        with open(self.out_path(out_dir, rel), "w") as fh:
+            for name, files in self.inputs.items():
+                fh.write(f"{name}\n")
+                for path in files.values():
+                    with open(path) as src:
+                        for line in src:
+                            fh.write(line)
+                            n += 1
+        if self.option("fail"):
+            raise RuntimeError("the generator failed")
+        return {rel: n}

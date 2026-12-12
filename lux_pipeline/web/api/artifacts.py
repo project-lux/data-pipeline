@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.cache import (ERROR, WARNING, ArtifactCache, generator_path,
-                                          member_names)
+                                          input_names, member_names)
 from lux_pipeline.web.actions import record
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -33,6 +33,33 @@ def artifact_cache(state):
 def stores_of(cache, name):
     """The configured stores compiled from artifact `name`."""
     return sorted(s for s, rec in cache.records.items() if name in member_names(rec))
+
+
+def readers_of(cache, name):
+    """The configured artifacts whose generators read artifact `name` (it
+    is one of their ``inputs``)."""
+    return sorted(s for s, rec in cache.records.items() if name in input_names(rec))
+
+
+def needed_rows(cache, names, kept, changed):
+    """A row per member or input `names` of an artifact: ``{"name",
+    "configured", "state", "why", "compiled_from", "changed"}``, its version
+    when the artifact was made from `kept` (the entry's ``artifacts`` or
+    ``inputs``)."""
+    kept = kept if isinstance(kept, dict) else {}
+    rows = []
+    for m in names:
+        if m not in cache.records:
+            rows.append({"name": m, "configured": False, "state": ERROR,
+                         "why": "not configured", "compiled_from": None, "changed": False})
+            continue
+        got = cache.stale(m, check_sources=False)
+        rows.append({"name": m, "configured": True,
+                     "state": state_of(got[0] if got else None),
+                     "why": got[1] if got else None,
+                     "compiled_from": (kept.get(m) or {}).get("generated_at"),
+                     "changed": m in changed})
+    return rows
 
 
 def state_of(level):
@@ -94,22 +121,13 @@ def artifact_data(state, name):
             latest, s_level, s_why = cache.source_state(s)
             sources.append({"name": s, "latest": latest.isoformat(timespec="seconds")
                             if latest else None, "level": s_level, "why": s_why})
-        kept = (entry or {}).get("artifacts")
-        kept = kept if isinstance(kept, dict) else {}
-        changed = set(cache.members_changed(name, entry)) if rec is not None and entry else set()
-        members = []
-        for m in (cache.members(name) if rec is not None else []):
-            if m not in cache.records:
-                members.append({"name": m, "configured": False, "state": ERROR,
-                                "why": "not configured", "compiled_from": None,
-                                "changed": False})
-                continue
-            got = cache.stale(m, check_sources=False)
-            members.append({"name": m, "configured": True,
-                            "state": state_of(got[0] if got else None),
-                            "why": got[1] if got else None,
-                            "compiled_from": (kept.get(m) or {}).get("generated_at"),
-                            "changed": m in changed})
+        made = rec is not None and entry
+        members = needed_rows(cache, cache.members(name) if rec is not None else [],
+                              (entry or {}).get("artifacts"),
+                              set(cache.members_changed(name, entry)) if made else set())
+        inputs = needed_rows(cache, cache.inputs(name) if rec is not None else [],
+                             (entry or {}).get("inputs"),
+                             set(cache.inputs_made_since(name, entry)) if made else set())
         origin = (getattr(cfgs, "record_origins", {}) or {}).get(name) or {}
         return {
             "name": name, "configured": rec is not None, "record": rec,
@@ -124,8 +142,8 @@ def artifact_data(state, name):
             "left_out": (entry or {}).get("left_out") or [],
             "left_out_count": (entry or {}).get("left_out_count")
             or len((entry or {}).get("left_out") or []),
-            "files": files, "sources": sources, "members": members,
-            "stores": stores_of(cache, name),
+            "files": files, "sources": sources, "members": members, "inputs": inputs,
+            "stores": stores_of(cache, name), "readers": readers_of(cache, name),
             "max_age_days": (rec or {}).get("maxAgeDays"),
             "error_age_days": (rec or {}).get("errorAgeDays"),
             "max_shrink": (rec or {}).get("maxShrink"),

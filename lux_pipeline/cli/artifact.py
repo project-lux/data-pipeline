@@ -158,7 +158,7 @@ class CommandHandler(BaseHandler):
         order = cache.make_order(names)
         added = [n for n in order if n not in names]
         if added:
-            logger.info(f"Also making {', '.join(added)}: compiled from what is made")
+            logger.info(f"Also making {', '.join(added)}: made from what is made")
         indexes = [n for n in order if is_index(cache.record(n))]
         failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
         self.make_all(cache, [n for n in order if n not in indexes], args.force, failed)
@@ -206,24 +206,26 @@ class CommandHandler(BaseHandler):
         cache.stand_in(name, paths, force=args.force)
         stores = cache.make_order([name])[1:]
         # a store with another member not made yet waits for it, as making
-        # that member makes the store (stand-ins given one after the other)
-        waiting = [s for s in stores if cache.member_problems(s)]
+        # that member makes the store (stand-ins given one after the other);
+        # so does an artifact reading another input not made yet
+        waiting = [s for s in stores if cache.needed_problems(s)]
         for s in waiting:
-            logger.warning(f"artifact {s} not made yet: {'; '.join(cache.member_problems(s))}")
+            logger.warning(f"artifact {s} not made yet: {'; '.join(cache.needed_problems(s))}")
         stores = [s for s in stores if s not in waiting]
         if stores:
-            logger.info(f"Also making {', '.join(stores)}: compiled from {name}")
+            logger.info(f"Also making {', '.join(stores)}: made from {name}")
             self.make_all(cache, stores, args.force)
 
     def make_all(self, cache, order, force, failed=()):
-        """Make each of `order` in turn, a store not when a member failed;
+        """Make each of `order` in turn, not one whose member or input failed;
         raise naming those not made (and `failed`, made before and not)."""
         failed = list(failed)
         for name in order:
-            blocked = [m for m in cache.members(name) if m in failed]
+            blocked = [f"its {kind} {m}" for kind, names in
+                       (("member", cache.members(name)), ("input", cache.inputs(name)))
+                       for m in names if m in failed]
             if blocked:
-                logger.error(f"artifact {name} not made: its member {', '.join(blocked)} "
-                             f"was not made")
+                logger.error(f"artifact {name} not made: {', '.join(blocked)} was not made")
                 failed.append(name)
                 continue
             try:

@@ -41,7 +41,8 @@ def lib(n):
 
 GENERATOR = {"name": "place_parentheticals", "type": "artifact",
              "generatorClass": "lux_pipeline.artifacts.places.PlaceParentheticals",
-             "files": FILES, "sources": ["ils", "lcnaf", "lcsh", "wikidata"], "maxAgeDays": None}
+             "files": FILES, "sources": ["ils", "lcnaf", "lcsh", "wikidata"],
+             "inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"], "maxAgeDays": None}
 RULE_TABLES = {"name": "rule_tables", "type": "artifact",
                "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
                "files": ["rule_tables.lmdb"], "artifacts": ["place_parentheticals"]}
@@ -296,14 +297,38 @@ def test_record_problems():
     assert PlaceParentheticals.record_problems(dict(GENERATOR, files=FILES[:2])) == [
         "files should be one ending parents.json (the parents table), one ending types.json "
         "(the types table) and one .tsv (the report)"]
+    assert PlaceParentheticals.record_problems(
+        dict(GENERATOR, inputs=["lcnaf.reconcile_label"])) == [
+        "inputs should name each authority's label index; it does not name lcsh.reconcile_label"]
+    assert PlaceParentheticals.record_problems(
+        dict(GENERATOR, authorities="lcnaf", inputs=["lcnaf.reconcile_label"])) == []
 
 
-def test_it_needs_the_label_index(tmp_path):
+def test_it_needs_the_label_indexes_made(tmp_path):
     root = install(tmp_path, records=(GENERATOR,), index=False)
     cfgs = make_configs(root, sources=SOURCES)
-    with pytest.raises(Exception, match=r"label index .* is not made "
-                                        r"\(lux artifact --type lcnaf.reconcile_label\)"):
+    with pytest.raises(Exception, match=r"input lcnaf.reconcile_label: never made; .*make its "
+                                        r"inputs first: lux artifact --type "
+                                        r"lcnaf.reconcile_label,lcsh.reconcile_label"):
         cfgs.artifacts_cache.make("place_parentheticals")
+
+
+def test_an_authority_not_among_its_inputs(tmp_path):
+    root = install(tmp_path, records=(dict(GENERATOR, inputs=["lcnaf.reconcile_label"]),))
+    cfgs = make_configs(root, sources=SOURCES)
+    with pytest.raises(Exception, match="lcsh.reconcile_label is not among its inputs"):
+        cfgs.artifacts_cache.make("place_parentheticals")
+
+
+def test_a_label_index_made_again_makes_it_stale(tmp_path):
+    root, cfgs = made(tmp_path)
+    cache = cfgs.artifacts_cache
+    assert cache.stale("place_parentheticals", check_sources=False) is None
+    assert cache.make_order(["lcnaf.reconcile_label"]) == [
+        "lcnaf.reconcile_label", "place_parentheticals", "rule_tables"]
+    write_index(cfgs, "lcnaf", "reconcile_label", dict(LABELS, extra=["n99", "Place"]))
+    assert cache.stale("place_parentheticals", check_sources=False) == (
+        "warning", "input lcnaf.reconcile_label made again since it was made")
 
 
 def test_it_needs_both_datacaches_loaded(tmp_path):

@@ -45,6 +45,14 @@ entry keeps each member's ``generated_at`` and files' md5s). `make`
 refuses to build it while a member is never made or an error, and
 `make_order` puts members before their stores and a member's stores after
 it.
+
+An artifact's ``inputs`` are artifacts its generator reads but is not
+compiled from (``place_parentheticals`` reads LCNAF's and LCSH's label
+indexes): the same, except that the generator gets their files
+(``self.inputs``), not their generators. Not configured is an error; one
+made again since the artifact was (its md5s, kept in the entry's
+``inputs``) a warning; `make` refuses while one is never made or an error;
+`make_order` puts inputs first and adds what reads them after.
 """
 
 import datetime
@@ -132,6 +140,21 @@ def member_names(record):
     if isinstance(names, str):
         names = [names]
     return [n for n in names if isinstance(n, str) and n]
+
+
+def input_names(record):
+    """The artifacts an artifact record's generator reads (its
+    ``inputs``: a name or a list), in order."""
+    names = (record or {}).get("inputs") or []
+    if isinstance(names, str):
+        names = [names]
+    return [n for n in names if isinstance(n, str) and n]
+
+
+def needed_names(record):
+    """What an artifact is made from that must be made first: its members,
+    then its inputs."""
+    return list(dict.fromkeys(member_names(record) + input_names(record)))
 
 
 def source_group(cfgs, name):
@@ -416,28 +439,46 @@ class ArtifactCache:
         not configured, or stale at the error level for what is in
         artifacts_dir (never made, a file missing, too old; the member's
         sources are not checked)."""
+        return self._needed_problems("member", self.members(name))
+
+    def inputs(self, name):
+        """The artifacts artifact `name`'s generator reads (`input_names`)."""
+        return input_names(self.record(name))
+
+    def input_problems(self, name):
+        """``[why]`` for each input of artifact `name` it cannot be made
+        from, as `member_problems` for a member."""
+        return self._needed_problems("input", self.inputs(name))
+
+    def needed_problems(self, name):
+        """`member_problems` and `input_problems`: why artifact `name` must
+        wait for what it is made from."""
+        return self.member_problems(name) + self.input_problems(name)
+
+    def _needed_problems(self, kind, names):
         problems = []
-        for member in self.members(name):
-            if member not in self.records:
-                problems.append(f"member {member} is not configured")
+        for other in names:
+            if other not in self.records:
+                problems.append(f"{kind} {other} is not configured")
                 continue
             # only its files are read: its sources are its own business
-            state = self.stale(member, check_sources=False)
+            state = self.stale(other, check_sources=False)
             if state and state[0] == ERROR:
-                problems.append(f"member {member}: {state[1]}")
+                problems.append(f"{kind} {other}: {state[1]}")
         return problems
 
     def make_order(self, names):
-        """`names` with the members among them before their stores, and every
-        configured store with a member among them added after it: making a
-        member makes its stores again. Members not in `names` are not
+        """`names` with the members and inputs among them before what is made
+        from them, and every configured artifact with a member or input among
+        them added after it: making a member makes its stores again, and an
+        input what reads it. Members and inputs not in `names` are not
         added."""
         wanted = list(dict.fromkeys(names))
         added = True
         while added:
             added = False
             for store in sorted(self.records):
-                if store not in wanted and set(member_names(self.records[store])) & set(wanted):
+                if store not in wanted and set(needed_names(self.records[store])) & set(wanted):
                     wanted.append(store)
                     added = True
         order, visiting = [], set()
@@ -446,7 +487,7 @@ class ArtifactCache:
             if n in order or n in visiting:
                 return
             visiting.add(n)
-            for m in member_names(self.records.get(n)):
+            for m in needed_names(self.records.get(n)):
                 if m in wanted:
                     visit(m)
             order.append(n)
@@ -463,20 +504,21 @@ class ArtifactCache:
     def cannot_make(self, name, _seen=None):
         """``[why]`` making artifact `name` again would fail whatever its
         generator does: a source it is made from not configured or not
-        loaded, a member not configured, or the same of a member's (a
-        store is not made when a member is not). ``lux build`` refuses on
-        these before its first phase, as its artifacts phase cannot mend
-        them."""
+        loaded, a member or input not configured, or the same of a member's
+        or an input's (an artifact is not made when what it is made from is
+        not). ``lux build`` refuses on these before its first phase, as its
+        artifacts phase cannot mend them."""
         seen = set() if _seen is None else _seen
         if name in seen:
             return []
         seen.add(name)
         problems = [why for level, why in self.source_problems(name) if level == ERROR]
-        for member in self.members(name):
-            if member not in self.records:
-                problems.append(f"member {member} is not configured")
-            else:
-                problems += [f"member {member}: {why}" for why in self.cannot_make(member, seen)]
+        for kind, names in (("member", self.members(name)), ("input", self.inputs(name))):
+            for other in names:
+                if other not in self.records:
+                    problems.append(f"{kind} {other} is not configured")
+                else:
+                    problems += [f"{kind} {other}: {why}" for why in self.cannot_make(other, seen)]
         return problems
 
     # --- reading -------------------------------------------------------------------
@@ -530,6 +572,8 @@ class ArtifactCache:
         errors = [why for level, why in source_problems if level == ERROR]
         errors += [f"member {m} is not configured" for m in self.members(name)
                    if m not in self.records]
+        errors += [f"input {m} is not configured" for m in self.inputs(name)
+                   if m not in self.records]
         if errors:
             return (ERROR, "; ".join(errors))
 
@@ -546,8 +590,11 @@ class ArtifactCache:
         changed = self.members_changed(name, entry)
         if changed:
             return (WARNING, f"{', '.join(changed)} changed since it was compiled")
+        changed = self.inputs_made_since(name, entry)
+        if changed:
+            return (WARNING, f"input {', '.join(changed)} made again since it was made")
         if check_sources:
-            why = self.inputs_changed(name, entry)
+            why = self.made_from_changed(name, entry)
             if why:
                 return (WARNING, why)
         left_out = entry.get("left_out")
@@ -586,10 +633,10 @@ class ArtifactCache:
             notes.append(f"{s}'s datacache {days:.0f} days newer")
         return "; ".join(notes) or None
 
-    def inputs_changed(self, name, entry):
+    def made_from_changed(self, name, entry):
         """Its generator's `changed`: why what artifact `name` was made from
-        changed since `entry`, or None (also when the generator cannot be
-        built: the record check says why)."""
+        (a file copied in) changed since `entry`, or None (also when the
+        generator cannot be built: the record check says why)."""
         try:
             gen = self.generator_class(name)(self.record(name), self.configs)
             return gen.changed(entry)
@@ -621,11 +668,24 @@ class ArtifactCache:
         was compiled: their md5s are not the ones the store's `entry` kept
         (in an entry without them, made later than the store). A member made
         again with the same content has not changed."""
-        if not self.members(name):
+        return self._changed_since(self.members(name), entry, "artifacts")
+
+    def input_versions(self, name):
+        """`versions` of artifact `name`'s inputs: what its entry keeps of
+        the inputs it was made from."""
+        return self.versions(self.inputs(name))
+
+    def inputs_made_since(self, name, entry):
+        """The inputs of artifact `name` whose files changed since it was
+        made (as `members_changed`, from the entry's ``inputs``)."""
+        return self._changed_since(self.inputs(name), entry, "inputs")
+
+    def _changed_since(self, names, entry, key):
+        if not names:
             return []
-        kept = entry.get("artifacts") if isinstance(entry.get("artifacts"), dict) else None
+        kept = entry.get(key) if isinstance(entry.get(key), dict) else None
         changed = []
-        for m, now in self.member_versions(name).items():
+        for m, now in self.versions(names).items():
             if now["generated_at"] is None:
                 continue
             if kept is not None:
@@ -662,6 +722,7 @@ class ArtifactCache:
                 "error_age_days": (rec or {}).get("errorAgeDays"),
                 "sources": source_names(rec) if rec is not None else [],
                 "artifacts": member_names(rec),
+                "inputs": input_names(rec),
             }
             if rec is None:
                 state = (WARNING, "no configuration record")
@@ -709,13 +770,14 @@ class ArtifactCache:
     # --- writing -------------------------------------------------------------------
 
     def set(self, name, files, generator=None, seconds=None, force=False, members=None,
-            made_from=None, left_out=None, stand_in=False, md5s=None):
+            made_from=None, left_out=None, stand_in=False, md5s=None, inputs=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink`` unless
         `force`), move each into place and update the artifact's manifest
         entry. A store's `members` (`member_versions`) go into the entry as
-        ``artifacts``; `made_from` (what the generator read, when the run
+        ``artifacts``, and the `inputs` it read (`input_versions`) as
+        ``inputs``; `made_from` (what the generator read, when the run
         chose it: the sheet, or a file instead) as ``from``; `left_out`
         (what the generator read and did not use, and why) as ``left_out``
         (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
@@ -777,6 +839,8 @@ class ArtifactCache:
         }
         if members is not None:
             entry["artifacts"] = members
+        if inputs is not None:
+            entry["inputs"] = inputs
         if made_from is not None:
             entry["from"] = made_from
         if stand_in:
@@ -823,10 +887,11 @@ class ArtifactCache:
     def generator(self, name, progress=null_progress, params=None):
         """Artifact `name`'s generator, built (nothing opened). Refuses
         before anything runs when a source it is made from is not
-        configured or its datacache is empty, or, for a store, a member is
-        not configured, never made or an error; a store's generator gets
-        its members' generators (built the same way, their sources not
-        checked: only their made files are read) and files."""
+        configured or its datacache is empty, or a member or input is not
+        configured, never made or an error; a store's generator gets its
+        members' generators (built the same way, their sources not checked:
+        only their made files are read) and files, and every generator its
+        inputs' files (``{name: {relative path: path}}``)."""
         rec = self.record(name)
         cls = self.generator_class(name)
         names = self.sources(name)
@@ -839,14 +904,20 @@ class ArtifactCache:
             raise ArtifactError(f"store {name} cannot be compiled: {'; '.join(problems)}; make "
                                 f"its members first: lux artifact --type "
                                 f"{','.join(self.members(name))}")
+        problems = self.input_problems(name)
+        if problems:
+            raise ArtifactError(f"artifact {name} cannot be made: {'; '.join(problems)}; make "
+                                f"its inputs first: lux artifact --type "
+                                f"{','.join(self.inputs(name))}")
         sources = {s: getattr(self.configs, source_group(self.configs, s))[s] for s in names}
         members = {}
         for m in self.members(name):
             mcls = self.generator_class(m)
             files = {rel: self.file_path(rel) for rel in self.files(m)}
             members[m] = (mcls(self.record(m), self.configs, progress=progress), files)
+        inputs = {i: {rel: self.file_path(rel) for rel in self.files(i)} for i in self.inputs(name)}
         return cls(rec, self.configs, progress=progress, sources=sources, members=members,
-                   params=params)
+                   params=params, inputs=inputs)
 
     def make(self, name, force=False, progress=null_progress, params=None):
         """Make artifact `name` again: run its generator into a temporary
@@ -856,6 +927,7 @@ class ArtifactCache:
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress, params=params)
         members = self.member_versions(name) if self.members(name) else None
+        inputs = self.input_versions(name) if self.inputs(name) else None
         # beside where the files go, so moving them in is a rename: an
         # artifact all LMDB (a store) under indexes_dir
         homes = {self.home(rel) for rel in self.files(name)}
@@ -869,7 +941,7 @@ class ArtifactCache:
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
             return self.set(name, files, generator=generator_path(self.record(name)),
                             seconds=time.time() - start, force=force, members=members,
-                            made_from=getattr(gen, "made_from", None),
+                            inputs=inputs, made_from=getattr(gen, "made_from", None),
                             left_out=getattr(gen, "left_out", None),
                             md5s=getattr(gen, "md5s", None))
         finally:

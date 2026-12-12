@@ -28,7 +28,8 @@ rules' own reading, so a key is what they look up), and resolves each piece:
   ``Kent (England)``) gives its LC heading, in the label indexes of the
   ``authorities`` sources (``lcnaf``, then ``lcsh`` for continents, regions
   and physical features: ``Africa``, ``West Bank``), the ones their
-  reconcilers use (``reconcile_label``: an authoritative label, lower-cased
+  reconcilers use (the index artifacts ``<source>.reconcile_label``, which
+  the record names in its ``inputs``: an authoritative label, lower-cased
   -> ``[identifier, class]``). A Place heading is found exactly, in any
   authority, else as the one Place heading that starts with it and a
   qualifier (``Hesse`` -> ``Hesse (Germany)``; several, ``Kent (England)``
@@ -74,6 +75,12 @@ LINK_PREFIXES = ("madsrdf:", "http://www.loc.gov/mads/rdf/v1#", "skos:",
                  "http://www.w3.org/2004/02/skos/core#")
 # the record's files, by what ends them
 ROLES = (("parents.json", "parents"), ("types.json", "types"), (".tsv", "report"))
+
+
+def label_index(source):
+    """The name of source `source`'s label index artifact."""
+    from lux_pipeline.config import index_artifact_name
+    return index_artifact_name(source, "reconcile_label")
 
 
 def lc_links(data, uri):
@@ -127,7 +134,8 @@ def read_list(spec, columns):
 class PlaceParentheticals(ArtifactGenerator):
     """``{"files": ["place_parentheticals/parents.json",
     "place_parentheticals/types.json", "place_parentheticals/unresolved.tsv"],
-    "sources": ["ils", "lcnaf", "lcsh", "wikidata"]}``: the parents table,
+    "sources": ["ils", "lcnaf", "lcsh", "wikidata"],
+    "inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"]}``: the parents table,
     the types table and the report (module docstring), from the `library`
     source's datacache and the `authorities` sources' label indexes and
     datacaches (and the `wikidata` source's datacache, when listed);
@@ -162,6 +170,14 @@ class PlaceParentheticals(ArtifactGenerator):
         if cls.roles(record.get("files")) is None:
             problems.append("files should be one ending parents.json (the parents table), one "
                             "ending types.json (the types table) and one .tsv (the report)")
+        inputs = record.get("inputs") or []
+        inputs = [inputs] if isinstance(inputs, str) else inputs
+        authorities = record.get("authorities") or cls.optional_keys["authorities"]
+        authorities = [authorities] if isinstance(authorities, str) else authorities
+        missing = [label_index(a) for a in authorities if label_index(a) not in inputs]
+        if missing:
+            problems.append(f"inputs should name each authority's label index; it does not name "
+                            f"{', '.join(missing)}")
         return problems
 
     def _files(self):
@@ -205,15 +221,17 @@ class PlaceParentheticals(ArtifactGenerator):
 
     def open_labels(self, source):
         """The `source`'s label index (the index artifact
-        ``<source>.reconcile_label``), opened to read; an `ArtifactError`
-        when it has none or it is not made."""
+        ``<source>.reconcile_label``, one of the record's `inputs`), opened
+        to read; an `ArtifactError` when it is not an input or not made."""
         from lux_pipeline.storage.index_build import open_index
-        path = self.configs.index_path(source, "reconcile_label", warn=True)
-        if not path:
-            raise ArtifactError(f"{self.name}: source {source} has no reconcile_label index")
+        name = label_index(source)
+        files = self.inputs.get(name)
+        if not files:
+            raise ArtifactError(f"{self.name}: {name} is not among its inputs")
+        path = next(iter(files.values()))
         if not os.path.exists(path):
-            raise ArtifactError(f"{self.name}: {source}'s label index {path} is not made "
-                                f"(lux artifact --type {source}.reconcile_label)")
+            raise ArtifactError(f"{self.name}: its input {name} is not made ({path}: "
+                                f"lux artifact --type {name})")
         return open_index(path)
 
     def resolver(self):

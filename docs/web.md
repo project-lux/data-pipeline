@@ -194,7 +194,8 @@ HTTP: on a network you do not trust, use the tunnel.
   cannot mend (a source not configured or not loaded), that too; and the
   stores each is compiled into. An artifact's page has its files (rows,
   size, md5, on disk or not), the members a store is compiled from with
-  the version it compiled, the stores compiled from it, its sources' last
+  the version it compiled, the stores compiled from it, the artifacts it
+  reads (its `inputs`) with the version it read and those reading it, its sources' last
   load, what its generator left out, what it was made from, the code and
   configuration commits, and its record and manifest entry. *Make it
   again* and *Make every stale artifact again* start `lux artifact --type
