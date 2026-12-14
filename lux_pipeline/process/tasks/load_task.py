@@ -19,10 +19,16 @@ starts, which is what `manage-data.py --load` did for the simple sources.
 ``--file`` (and ``--file-type``) replace the one selected source's
 configured file for the run; `Loader.override_file` says how each kind of
 loader takes it.
+
+A loader that writes index rows as it loads (``index_rows``: wikidata,
+VIAF) puts every slice's into one load run, `rows_run`, named for the run's
+prefix (docs/artifacts.md, "Read the big files once").
 """
 
+import datetime
 import inspect
 import logging
+import os
 
 from lux_pipeline.process.base.loader import Loader
 from ._task_manager import TaskManager
@@ -49,6 +55,9 @@ class LoadManager(TaskManager):
     `LOAD_TYPES`), ``overwrite`` (``--no-overwrite`` clears it),
     ``clear``, ``file`` / ``file_type`` (a file to load instead of the
     configured one; one source only) and the common ``max_records``."""
+
+    # the load run index rows go in (Loader.rows_run), set in `process`
+    rows_run = None
 
     def __init__(self, configs, max_workers=0, args=None):
         super().__init__(configs, max_workers, args)
@@ -101,7 +110,19 @@ class LoadManager(TaskManager):
                              f"(got {len(self.sources)}: {names})")
         if self.clear:
             self.clear_datacaches()
+        self.rows_run = self.new_rows_run(prefix)
         return super().process(engine, prefix, view)
+
+    @staticmethod
+    def new_rows_run(prefix):
+        """``{"run", "prefix", "started"}``: the load run every slice writes
+        its index rows into, named for the run's directory (one ``--my-worker``
+        slice of a load spread over machines is given the same ``--prefix``
+        on each, so their rows meet)."""
+        started = datetime.datetime.now(datetime.timezone.utc)
+        name = os.path.basename(os.path.normpath(prefix)) if prefix else \
+            f"load-{started:%Y%m%dT%H%M%S}"
+        return {"run": name, "prefix": prefix, "started": started.isoformat(timespec="seconds")}
 
     # ----------------------------------------------------------- workers
 
@@ -110,6 +131,7 @@ class LoadManager(TaskManager):
         used, or ``None`` when this worker had nothing to do."""
         ldr.prepare(n, self.max_workers, self.load_type, self.max_records,
                     progress=progress, path=self.file, path_type=self.file_type)
+        ldr.rows_run = self.rows_run
         if self.load_type == "export" and not (ldr.uses_dsl and ldr.my_files):
             if n != 0:
                 return None

@@ -156,7 +156,7 @@ def test_the_indexes_block_is_checked():
     assert any(p.startswith("indexes: labels is not an index name") for p in problems)
     assert any(p.startswith("indexes.reconcile_id.maxAgeDays should be a number") for p in problems)
     assert any(p.startswith("warning: indexes.reconcile_id.mapExp is not") for p in problems)
-    assert "indexes: no indexLoaderClass to make them" in problems
+    assert any(p.startswith("indexes: no indexLoaderClass to make") for p in problems)
     assert index_problems({"indexes": {"reconcile_id": {}},
                            "indexLoaderClass": "process.base.index_loader.IndexLoader"}) == []
     assert index_problems({"indexes": []}) != []
@@ -213,7 +213,7 @@ def test_the_manager_slices_the_source_and_merges_each_index(tmp_path):
     cache = cfgs.artifacts_cache
     m = IndexManager(cfgs, 2, Namespace(), names=[LABEL, IDS])
     m.plan(cache)
-    assert {n: p["runs"] for n, p in m.plans.items()} == {LABEL: True, IDS: True}
+    assert {n: p["how"] for n, p in m.plans.items()} == {LABEL: "runs", IDS: "runs"}
     for n in range(2):
         assert m._distributed(n, cfgs, lambda **kw: None) == {"made": {}, "failed": {}}
     built = m.merge_all()           # two indexes: a pool of two

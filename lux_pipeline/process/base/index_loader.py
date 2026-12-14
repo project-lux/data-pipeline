@@ -14,7 +14,8 @@ name and equivalent URI (`rows`): the per-record hooks `acquire_record`,
 `extract_names` and `extract_uris` are what a source overrides. `write_runs`
 writes them as sorted runs (`lux_pipeline.storage.index_build`), so every
 worker writes its slice and the index is merged from them; where several
-records give the same key, the smallest recid wins, whatever the order.
+records give the same key, the smallest recid wins, whatever the order
+(compared by its number: `storage.index_build.recid_rank`).
 Names longer than `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited
 to 511 bytes).
 

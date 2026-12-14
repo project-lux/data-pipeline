@@ -58,7 +58,10 @@ def test_wikidata_reports_its_slice_of_the_dump(tmp_path):
         fh.write("[\n" + "\n".join(lines) + "\n")
     ldr = object.__new__(WdLoader)
     ldr.in_path, ldr.total, ldr.out_cache = str(dump), 100, Cache()
-    ldr.configs = SimpleNamespace(temp_dir=str(tmp_path))
+    cfgs = SimpleNamespace(artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
+    ldr.configs = cfgs
+    ldr.config = {"name": "wikidata", "all_configs": cfgs, "indexes": {"reconcile_id": {}}}
+    ldr.rows_run = {"run": "load-test", "prefix": None, "started": "2026-12-11T00:00:00+00:00"}
     ldr.progress = Recorder()
     ldr.post_process_json = lambda js, what: js
     ldr.process_equivs = lambda rec: ([], [])

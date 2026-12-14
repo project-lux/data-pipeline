@@ -71,11 +71,18 @@ def status_lines(rows):
         state = "current" if r["level"] is None else f"{r['level']}: {r['stale']}"
         if r.get("note"):
             state += f" ({r['note']})"
+        if r.get("load_rows"):
+            state += (f" [rows of {r['load_rows']['run']}: "
+                      f"{r['load_rows']['bytes'] / 2**20:,.1f} MB]")
         out.append(f"{r['name']:<{width}}  {rows_text:>10}  {made:<20}  {age:>7}  {max_age:>5}  {state}")
     return out
 
 
 class CommandHandler(BaseHandler):
+    # --stale: the stale artifacts left as they are, errors making again
+    # cannot mend (`mendable`)
+    unmendable = ()
+
     # the configuration is read, not instantiated: no source, cache or idmap
     # is needed to make or list an artifact
     needs_configs = False
@@ -148,10 +155,13 @@ class CommandHandler(BaseHandler):
                     raise ArtifactError(f"source {source} has no indexes block")
                 names += found
         elif args.stale:
-            names = [r["name"] for r in cache.status() if r["configured"] and r["level"]]
+            names = self.mendable(cache)
         else:
             names = sorted(cache.records)
+        unmendable = list(getattr(self, "unmendable", []))
         if not names:
+            if unmendable:
+                raise ArtifactError(f"not made: {', '.join(unmendable)}")
             logger.info("No artifacts to make" + (": none is stale" if args.stale else ""))
             return
         refuse_while_building(cfgs, "artifact", args.force)
@@ -161,7 +171,29 @@ class CommandHandler(BaseHandler):
             logger.info(f"Also making {', '.join(added)}: made from what is made")
         indexes = [n for n in order if is_index(cache.record(n))]
         failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
-        self.make_all(cache, [n for n in order if n not in indexes], args.force, failed)
+        self.make_all(cache, [n for n in order if n not in indexes], args.force,
+                      unmendable + failed)
+
+    def mendable(self, cache):
+        """``--stale``: the stale artifacts making again can mend. One it
+        cannot (`ArtifactCache.cannot_make`: a stand-in index fed by a load
+        that has not written rows yet) is logged and left; one of those that
+        is an error is a failure once the rest are made."""
+        names, unmendable = [], []
+        for r in cache.status():
+            if not (r["configured"] and r["level"]):
+                continue
+            why = cache.cannot_make(r["name"])
+            if not why:
+                names.append(r["name"])
+                continue
+            say = logger.error if r["level"] == "error" else logger.warning
+            say(f"artifact {r['name']} left as it is ({r['level']}: {r['stale']}): making it "
+                f"again cannot mend it: {'; '.join(why)}")
+            if r["level"] == "error":
+                unmendable.append(r["name"])
+        self.unmendable = unmendable
+        return names
 
     def make_indexes(self, cfgs, cache, names, args):
         """Make the index artifacts `names` at once, over every worker

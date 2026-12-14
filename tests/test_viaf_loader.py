@@ -1,5 +1,6 @@
-"""ViafLoader.load: the clusters into the datacache and their links into
-viaf_equivs, which ViafIndexLoader makes the reconcile index.
+"""ViafLoader.load: the clusters into the datacache and their links as the
+identifier index's rows (docs/artifacts.md, "Read the big files once"),
+which the index artifact viaf.reconcile_id is merged from.
 
 It opened the dump "rt" and then called ``.decode("utf-8")`` on each str
 line, so it failed on the first; and it skipped the DNB and BnF links as
@@ -9,11 +10,12 @@ work cluster linked to Wikidata crashed it too.
 """
 
 import gzip
+import os
 from types import SimpleNamespace
 
-from lux_pipeline.sources.oclc.index_loader import ViafIndexLoader
-from lux_pipeline.storage.index_build import open_index
-from lux_pipeline.sources.oclc.loader import ViafLoader
+from lux_pipeline.artifacts.indexes import latest_load_rows, merge_rows
+from lux_pipeline.storage.index_build import open_index, read_run
+from lux_pipeline.sources.oclc.loader import ViafLoader, index_key
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler
 
@@ -51,29 +53,42 @@ def load(tmp_path):
     with gzip.open(dump, "wt") as fh:
         for what, xml in [("102333412", PERSON), ("999", REDIRECT), ("777", WORK)]:
             fh.write(f"{what}\t{xml}\n")
+    cfgs = SimpleNamespace(artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
     loader = object.__new__(ViafLoader)
     loader.in_path = str(dump)
     loader.out_cache = Cache()
-    loader.config = {"mapper": mapper()}
-    loader.configs = SimpleNamespace(temp_dir=str(tmp_path))
+    loader.config = {"mapper": mapper(), "name": "viaf", "all_configs": cfgs,
+                     "indexes": {"reconcile_id": {}}}
+    loader.configs = cfgs
     loader.start_progress = lambda **kw: None
     loader.progress = lambda **kw: None
     loader.load(0, 1)
-    return loader, (tmp_path / "viaf_equivs_0.csv").read_text().splitlines()
+    found = latest_load_rows(cfgs, "viaf", "reconcile_id")
+    rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found[0]))
+            if name.endswith(".run") for k, _, r, _t in read_run(os.path.join(found[0], name))]
+    return loader, found, rows
 
 
 def test_every_line_is_stored_and_the_links_written(tmp_path):
-    loader, rows = load(tmp_path)
+    loader, found, rows = load(tmp_path)
     assert set(loader.out_cache) == {"102333412", "999", "777"}
-    assert sorted(rows) == ["BNF:cb11904052q\t102333412", "DNB:118540238\t102333412",
-                            "LC:n79021164\t102333412", "WKP:Q5879\t102333412"]
+    assert rows == [("bnf:cb11904052q", "102333412"), ("dnb:118540238", "102333412"),
+                    ("lcnaf:n79021164", "102333412"), ("wikidata:Q5879", "102333412")]
+    assert found[1]["slices"] == 1 and found[1]["index"] == "reconcile_id"
+
+
+def test_index_keys():
+    assert index_key("LC", "n  79021164") == "lcnaf:n79021164"
+    assert index_key("LC", "sh85000001") == "lcsh:sh85000001"
+    assert index_key("JPG", "500115493") == "ulan:500115493"
+    assert index_key("ULAN", "500115493") is None       # VIAF's JPG is ULAN's code
+    assert index_key("WKP", "") is None
 
 
 def test_the_index_has_dnb_and_bnf_keys_the_reconciler_finds(tmp_path, monkeypatch):
-    load(tmp_path)
-    il = object.__new__(ViafIndexLoader)
-    il.configs = SimpleNamespace(temp_dir=str(tmp_path))
-    il.build_whole({"reconcile_id": str(tmp_path / "viaf.reconcile_id.lmdb")})
+    _, found, _ = load(tmp_path)
+    result = merge_rows(str(tmp_path / "viaf.reconcile_id.lmdb"), found, 2**20)
+    assert result["entries"] == 4
     idx = open_index(str(tmp_path / "viaf.reconcile_id.lmdb"))
     index = dict(idx.items())
     idx.close()

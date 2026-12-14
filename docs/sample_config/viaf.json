@@ -10,7 +10,6 @@
 	"fetcherClass": "sources.oclc.fetcher.ViafFetcher",
 	"mapperClass": "sources.oclc.mapper.ViafMapper",
 	"loaderClass": "sources.oclc.loader.ViafLoader",
-	"indexLoaderClass": "sources.oclc.index_loader.ViafIndexLoader",
 	"reconcilerClass": "sources.oclc.reconciler.ViafReconciler",
 
     "indexes": {"reconcile_id": {}},

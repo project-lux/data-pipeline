@@ -9,7 +9,6 @@
     "fetcherClass": "sources.wikidata.fetcher.WdFetcher",
     "mapperClass": "sources.wikidata.mapper.WdMapper",
     "loaderClass": "sources.wikidata.loader.WdLoader",
-    "indexLoaderClass": "sources.wikidata.index_loader.WdFileIndexLoader",
     "reconcilerClass": "sources.wikidata.reconciler.WdReconciler",
 
     "indexes": {"reconcile_id": {}},

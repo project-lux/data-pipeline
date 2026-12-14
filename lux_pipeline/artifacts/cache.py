@@ -504,8 +504,10 @@ class ArtifactCache:
     def cannot_make(self, name, _seen=None):
         """``[why]`` making artifact `name` again would fail whatever its
         generator does: a source it is made from not configured or not
-        loaded, a member or input not configured, or the same of a member's
-        or an input's (an artifact is not made when what it is made from is
+        loaded, a member or input not configured, what its generator says
+        only something else can mend (`ArtifactGenerator.blockers`: an index
+        fed by a load with no rows), or the same of a member's or an
+        input's (an artifact is not made when what it is made from is
         not). ``lux build`` refuses on these before its first phase, as its
         artifacts phase cannot mend them."""
         seen = set() if _seen is None else _seen
@@ -513,6 +515,11 @@ class ArtifactCache:
             return []
         seen.add(name)
         problems = [why for level, why in self.source_problems(name) if level == ERROR]
+        try:
+            problems += self.generator_class(name)(self.record(name), self.configs).blockers()
+        except Exception as e:
+            logger.debug(f"artifact {name}: its generator's blockers not read: "
+                         f"{type(e).__name__}: {e}")
         for kind, names in (("member", self.members(name)), ("input", self.inputs(name))):
             for other in names:
                 if other not in self.records:
@@ -733,6 +740,14 @@ class ArtifactCache:
                     state = (ERROR, str(e))
             row["level"], row["stale"] = state if state else (None, None)
             row["derived_from"] = (rec or {}).get("derived_from")
+            row["load_rows"] = None
+            if rec is not None and is_index(rec):
+                from .indexes import load_rows_status
+                try:
+                    row["load_rows"] = load_rows_status(self.configs, rec)
+                except Exception as e:
+                    logger.debug(f"artifact {name}: its load rows not read: "
+                                 f"{type(e).__name__}: {e}")
             row["note"] = None
             if rec is not None and entry and row["level"] is None:
                 try:
