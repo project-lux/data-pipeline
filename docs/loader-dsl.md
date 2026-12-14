@@ -108,6 +108,8 @@ files and overwriting is on, the later file wins (DNB depends on this).
 | `type` | How to read it: a spec in the [type language](#the-type-language) below. |
 | `slice` | `records` (default) or `files`: how the work is shared between workers. See [Slicing](#slicing). |
 | `identifier` | Where each record's identifier comes from. See [Identifiers](#identifiers). |
+| `checksum` | `md5:<hex>` or `sha256:<hex>` (a bare hex is MD5) that `lux download` checks the file against before renaming it into place. |
+| `decompress` | `bz2` or `gz`: `lux download` saves the file decompressed as it arrives, so `path` names the file as it is read, with no compressed copy beside it (the checksum is of the bytes as sent). For a file that is read in place rather than streamed, such as wof's SQLite database (`latest_wof.db`, read by its fetcher, with no load step). |
 | `include` | For a `dir` or `dirs` type: a glob, or a list of them, that a file's name must match to be read (`fnmatch`, case-sensitive; the same patterns as an `rsync` `include`). Other files are left out and not counted for slicing. A downloaded dump directory often holds checksums, indexes or READMEs beside the parts: without `include` they are read as records and the load fails. |
 
 An entry needs a `url` or a `path`; one with neither is skipped with a warning.

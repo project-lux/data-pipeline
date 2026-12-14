@@ -29,7 +29,9 @@ Configuration keys, all per source and all optional:
     Each entry with a ``url`` is downloaded to its ``path``, its
     ``checksum`` (if any) checked; an entry with
     no ``path`` is saved under the file name at the end of the URL. Entries
-    without a ``url`` describe local files and are skipped here.
+    without a ``url`` describe local files and are skipped here. An entry's
+    ``decompress`` (``bz2`` or ``gz``) saves the file decompressed, so its
+    ``path`` is the file as it will be read (`HttpTransfer`).
 
 ``rsync``
     Directories or files to copy from an rsync mirror, one entry or a
@@ -74,7 +76,7 @@ import re
 
 import requests
 
-from lux_pipeline.process.base.transfers import ENTRY_TRANSFERS, HttpTransfer
+from lux_pipeline.process.base.transfers import DECOMPRESS, ENTRY_TRANSFERS, HttpTransfer
 from lux_pipeline.progress import Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -155,6 +157,11 @@ class BaseDownloader(Sliced):
                 item = {"url": url, "path": self.resolve_path(path)}
                 if entry.get("checksum"):
                     item["checksum"] = entry["checksum"]
+                if entry.get("decompress"):
+                    if entry["decompress"] not in DECOMPRESS:
+                        raise ValueError(f"{self.name}: input file {path!r} has decompress "
+                                         f"{entry['decompress']!r}; one of {', '.join(DECOMPRESS)}")
+                    item["decompress"] = entry["decompress"]
                 urls.append(item)
         return urls
 
@@ -261,5 +268,6 @@ class BaseDownloader(Sliced):
         label = f"{self.name}/{filename}" if self.name else filename
         files, _ = self.http_transfer().download(download["url"], dest, self.progress, label,
                                                  overwrite=overwrite,
-                                                 checksum=download.get("checksum"))
+                                                 checksum=download.get("checksum"),
+                                                 decompress=download.get("decompress"))
         return files

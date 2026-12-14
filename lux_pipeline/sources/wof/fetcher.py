@@ -1,10 +1,25 @@
+"""Who's On First: a place's GeoJSON from the SQLite distribution, else
+from data.whosonfirst.org.
+
+``lux download --source wof`` saves the distribution decompressed at
+``dumpFilePath`` (its ``input_files`` entry has ``"decompress": "bz2"``):
+there is no load step, a database is read where it is, by id. Its
+``geojson`` table also holds alternate geometries under a place's id
+(``is_alternate`` 1); only the place's own record is read. With no
+database every place is fetched from the network, a warning once per
+process.
+"""
+
+import logging
 import os
 import sqlite3
-import sys
+import threading
 
 import ujson as json
 
 from lux_pipeline.process.base.fetcher import Fetcher
+
+logger = logging.getLogger("lux_pipeline")
 
 
 class WofFetcher(Fetcher):
@@ -12,6 +27,9 @@ class WofFetcher(Fetcher):
         Fetcher.__init__(self, config)
         self.dumpdb = config["dumpFilePath"]
         self.enabled = True
+        self._db = None  # (pid, connection, query)
+        self._lock = threading.Lock()
+        self.warned = False
 
     def make_fetch_uri(self, identifier):
         identifier = identifier.replace(".geojson", "")
@@ -30,28 +48,39 @@ class WofFetcher(Fetcher):
                     npid = ""
             return f"https://data.whosonfirst.org/{'/'.join(chunks)}/{identifier}.geojson"
 
-    def fetch(self, identifier):
-        # first check if we have the sqlite db
-        fn = self.dumpdb
-        if os.path.exists(fn):
-            conn = sqlite3.connect(f"file:{fn}?mode=ro", uri=True)
-            cursor = conn.cursor()
-            if "/" in identifier:
-                identifier = identifier.rsplit("/", 1)[1]
-            ident = identifier.replace(".geojson", "")
-            cursor.execute("SELECT body FROM geojson WHERE id=?", (ident,))
-            res = cursor.fetchall()
-            try:
-                jstr = res[0][0]
-            except:
-                # Asked for something we don't have...
-                # pass to network
-                return Fetcher.fetch(self, identifier)
-            if type(jstr) == str:
-                js = json.loads(jstr)
-            else:
-                js = jstr
-            return {"data": js, "source": self.name, "identifier": identifier}
+    def database(self):
+        """``(connection, query)`` opened once per process, or None when
+        there is no database at ``dumpFilePath`` (a warning, once)."""
+        pid = os.getpid()
+        if self._db and self._db[0] == pid:
+            return self._db[1:]
+        if not os.path.exists(self.dumpdb):
+            if not self.warned:
+                logger.warning(f"{self.name}: no database at {self.dumpdb}, so every place is fetched "
+                               f"from the network; lux download --source {self.name} saves it")
+                self.warned = True
+            return None
+        conn = sqlite3.connect(f"file:{self.dumpdb}?mode=ro", uri=True, check_same_thread=False)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(geojson)")}
+        query = "SELECT body FROM geojson WHERE id=?"
+        if "is_alternate" in columns:
+            query += " AND is_alternate=0"
+        self._db = (pid, conn, query)
+        return conn, query
 
-        else:
+    def fetch(self, identifier):
+        db = self.database()
+        if db is None:
             return Fetcher.fetch(self, identifier)
+        conn, query = db
+        if "/" in identifier:
+            identifier = identifier.rsplit("/", 1)[1]
+        ident = identifier.replace(".geojson", "")
+        with self._lock:
+            row = conn.execute(query, (ident,)).fetchone()
+        if row is None or row[0] is None:
+            # not in the distribution (not an admin place): ask the network
+            return Fetcher.fetch(self, identifier)
+        jstr = row[0]
+        js = json.loads(jstr) if isinstance(jstr, (str, bytes)) else jstr
+        return {"data": js, "source": self.name, "identifier": identifier}
