@@ -24,6 +24,11 @@ from lux_pipeline.cli._introspect import command_spec  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
 
 
+# what the unloaded artifact cannot be made for, with its step
+UNLOADED = ("source nonesuch is not configured: configure source nonesuch, or take it out of "
+            "the artifact's sources (lux config edit unloaded)")
+
+
 def record(name, files=(), **extra):
     return {"name": name, "type": "artifact", "generatorClass": "artifact_fixtures.Lines",
             "files": list(files) or [f"{name}.txt"], "rows": 3, **extra}
@@ -94,7 +99,11 @@ def test_the_list_as_json(web):
     assert by["never"]["state"] == "error" and by["never"]["stale"] == "never made"
     assert by["made"]["stores"] == ["store"] and by["store"]["artifacts"] == ["made", "never"]
     # never made, and making it would not help: what stops a build
-    assert by["unloaded"]["cannot_make"] == ["source nonesuch is not configured"]
+    assert by["unloaded"]["cannot_make"] == [UNLOADED]
+    # each row says what mends it: making it again, or what has to happen first
+    assert by["never"]["do"] == "lux artifact --type never" and by["made"]["do"] is None
+    assert by["unloaded"]["blocked"] == [{"why": "source nonesuch is not configured",
+                                          "do": UNLOADED.split(": ", 1)[1], "via": None}]
     assert by["never"]["cannot_make"] == [] and by["made"]["cannot_make"] == []
     assert data["counts"] == {"current": 1, "warning": 0, "error": 3}
 
@@ -129,9 +138,9 @@ def test_a_store_lists_its_members(web):
 def test_what_making_again_cannot_mend_is_said(web):
     client, _ = web
     a = client.get("/api/artifacts/unloaded").json()
-    assert a["cannot_make"] == ["source nonesuch is not configured"]
+    assert a["cannot_make"] == [UNLOADED]
     assert a["sources"] == [{"name": "nonesuch", "latest": None, "level": "error",
-                             "why": "source nonesuch is not configured"}]
+                             "why": UNLOADED}]
     assert "Making it again cannot mend this" in client.get("/artifacts/unloaded").text
 
 

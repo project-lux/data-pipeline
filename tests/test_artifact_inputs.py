@@ -120,8 +120,16 @@ def test_make_order_puts_inputs_first_and_adds_their_readers(tmp_path):
 def test_cannot_make_follows_an_input(tmp_path):
     cache = cache_for(tmp_path, lines("a", sources=["nonesuch"]), reader(["a"]),
                       reader(["gone"], name="orphan"))
-    assert cache.cannot_make("reader") == ["input a: source nonesuch is not configured"]
-    assert cache.cannot_make("orphan") == ["input gone is not configured"]
+    assert cache.cannot_make("reader") == [
+        "input a: source nonesuch is not configured: configure source nonesuch, or take it out "
+        "of the artifact's sources (lux config edit a)"]
+    assert cache.cannot_make("orphan") == [
+        "input gone is not configured: configure gone, or take it out of orphan's inputs "
+        "(lux config edit orphan)"]
+    # the same as (why, do): lux artifact shows the step on its own
+    assert cache.cannot_make_steps("orphan") == [
+        ("input gone is not configured", "configure gone, or take it out of orphan's inputs "
+                                         "(lux config edit orphan)")]
 
 
 # --- lux artifact --------------------------------------------------------------------------------

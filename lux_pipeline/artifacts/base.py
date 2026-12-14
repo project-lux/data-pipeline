@@ -50,6 +50,17 @@ class ArtifactError(Exception):
     """An artifact could not be made, published or found."""
 
 
+class ShrinkError(ArtifactError):
+    """An artifact's new file has fewer rows than its ``maxShrink`` allows
+    (`ArtifactCache.set`): ``--force`` replaces it anyway."""
+
+
+def said(why, do=None):
+    """A reason and the step that mends it as one line of text: ``why: do``,
+    or `why` alone (`ArtifactCache.cannot_make`, `source_problems`)."""
+    return f"{why}: {do}" if do else why
+
+
 class ArtifactGenerator:
     # the record keys the generator cannot work without
     required_keys = ()
@@ -150,7 +161,13 @@ class ArtifactGenerator:
         """``[why]`` making the artifact would fail whatever the generator
         does, beyond its sources and members (`ArtifactCache.cannot_make`):
         what only something else can make (an index fed by the load with no
-        rows from one). Checked cheaply and offline; the default, none."""
+        rows from one). Checked cheaply and offline; `blocker_steps` as
+        text."""
+        return [said(why, do) for why, do in self.blocker_steps()]
+
+    def blocker_steps(self):
+        """`blockers` as ``[(why, do)]``: `do` the command or step that
+        mends it (``lux artifact`` shows it), or None. The default, none."""
         return []
 
     @classmethod

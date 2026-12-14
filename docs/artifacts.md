@@ -366,12 +366,61 @@ Where the levels count:
 
 | Where | A warning | An error |
 |---|---|---|
-| `lux artifact` (`--list`), `lux list --artifacts` | `warning: why` | `error: why` |
+| `lux artifact` (`--list`), `lux list --artifacts` | `warning: why`, and the step that mends it | `error: why`, and the step that mends it |
 | `lux artifact --stale` | made again | made again |
 | `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
 | `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `ArtifactCache.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
 | `lux build`'s artifacts phase (`lux artifact --stale`, after sheets) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
 | `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
+
+### What `lux artifact` shows
+
+The listing is ordered by what the operator has to do, not by name. Each
+artifact is marked by what it needs:
+
+* `✓`: current.
+* `↻`: `lux artifact --stale` makes it again.
+* `✗`: a step first. Making it again cannot mend it (`cannot_make`), so
+  `--stale` leaves it and `lux build` refuses to start on one that is an
+  error.
+* `·`: a manifest entry with no record.
+
+The listing is a tree: each store, or artifact with inputs, that nothing
+else is made from, with its members and inputs under it, then every artifact
+that is neither. A member in several stores is listed in full the first
+time and as `(above)` after that. Under an artifact marked `✗` come the
+reason and the step that mends it (`→ lux load --source aat`,
+`→ configure source …`). A store blocked by a member says only that it
+waits for it: the reason and step are under the member. The last lines say
+what to run next. `--no-ui` prints the same lines without colour, which is
+what `lux build`'s artifacts phase logs; `--json` gives the rows.
+
+The step is data. `ArtifactCache.stale_step` is `stale` with a third item,
+`do`: mostly `lux artifact --type NAME`, which `--stale` does. Other values:
+
+* a left-out row: mend it at its origin, then make it again;
+* a member or input not configured: `lux config edit`.
+
+`cannot_make_steps` gives `[(why, do)]`. Its sources' steps come from
+`source_step`: `lux load --source S` for an empty datacache, or configuring
+the source (or taking it out of `sources`). A generator's own come from
+`blocker_steps`: an index fed by a load with no rows gives
+`lux load --source S`. `cannot_make`, `source_problems` and `blockers` are
+the same as text (`base.said`: `why: do`). Every `status` row has `do` and
+`blocked` (`[{"why", "do", "via"}]`, `via` the member or input a reason
+comes from).
+
+After making (`--stale`, `--type`, `--all`, `--source`, `--from-file`),
+`lux artifact` ends with a summary:
+
+* counts of what it made, what failed and what it left;
+* one line per artifact (rows, time, any stand-in or rows left out), with
+  the reason and step under each one that failed or was left (a shrink past
+  `maxShrink` names `--force`);
+* what is still an error, which stops `lux build`, and what is still a
+  warning.
+
+A store `--stale` left is not made again because one of its members was.
 
 A worker never stops for an artifact: by the time it reads one the build is
 under way, and the place to refuse is before it starts. Reading one not
