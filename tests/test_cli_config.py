@@ -181,3 +181,48 @@ def test_writes_are_refused_while_a_build_runs(root, capsys):
 
 def test_not_run_from_a_form():
     assert "config" in NOT_RUNNABLE and command_spec("config")["runnable"] is False
+
+
+def test_show_a_sources_index_derived_from_its_record(root, capsys, monkeypatch):
+    """docs/artifacts.md, "Source indexes": an index is no record of its
+    own; ``show`` prints the artifact record derived from the source's
+    indexes block and says where it comes from."""
+    rec = json.loads(aat_file(root).read_text())
+    rec["indexes"] = {"reconcile_label": {"maxAgeDays": 30}}
+    aat_file(root).write_text(json.dumps(rec, indent=2))
+    code, out, err = lux(capsys, "show", "aat.reconcile_label")
+    assert code == 0
+    shown = json.loads(out)
+    assert (shown["name"], shown["derived_from"], shown["index"], shown["maxAgeDays"]) == \
+        ("aat.reconcile_label", "aat", "reconcile_label", 30)
+    assert shown["files"] == ["aat.reconcile_label.lmdb"]
+    assert shown["basis"]["index"] == {"maxAgeDays": 30}
+    assert f"derived from source aat's indexes.reconcile_label entry in {aat_file(root)}" in err
+    code, out, _ = lux(capsys, "show", "aat.reconcile_label", "--path")
+    assert out.strip() == str(aat_file(root))
+
+    # what lux reads here: a local override of the source
+    (root / "local").mkdir()
+    (root / "local" / "aat.json").write_text(json.dumps(
+        {"indexes": {"reconcile_label": {"maxAgeDays": 7}, "reconcile_id": {}}}))
+    monkeypatch.setenv("LUX_LOCAL_CONFIG", str(root / "local"))
+    code, out, err = lux(capsys, "show", "aat.reconcile_label")
+    assert json.loads(out)["maxAgeDays"] == 30 and "--effective shows the index" in err
+    code, out, _ = lux(capsys, "show", "aat.reconcile_label", "--effective")
+    assert json.loads(out)["maxAgeDays"] == 7
+    code, _, err = lux(capsys, "show", "aat.reconcile_id")         # only the override adds it
+    assert code == 1 and "source aat's file has no indexes.reconcile_id entry" in err
+    code, out, _ = lux(capsys, "show", "aat.reconcile_id", "--effective")
+    assert code == 0 and json.loads(out)["maxAgeDays"] == 90
+
+    # checking it checks its source; writing it says where to change it
+    code, out, _ = lux(capsys, "check", "aat.reconcile_label")
+    assert code == 1 and out.splitlines() == [
+        "aat.reconcile_label: indexes: no indexLoaderClass to make reconcile_label (the loader "
+        "does not write its rows as it loads)",                 # aat's record, which has none
+        "1 record(s) checked: 1 error(s), 0 warning(s)"]
+    code, _, err = lux(capsys, "set", "aat.reconcile_label", "maxAgeDays", "3")
+    assert code == 1 and "aat.reconcile_label is not a record of its own" in err
+    assert "lux config set aat indexes.reconcile_label.<key> <value>" in err
+    code, _, err = lux(capsys, "show", "aat.reconcile_labl")
+    assert code == 1 and "did you mean aat.reconcile_label" in err

@@ -3,6 +3,7 @@
     lux config list                          # every record: key, type, name, store, file
     lux config show aat                      # the record's file as it is
     lux config show aat --path               # only where it is
+    lux config show aat.reconcile_label      # a source's index, the artifact record derived from it
     lux config check                         # every record; exit 1 if any has an error
     lux config check aat ycba
     lux config set aat merge_order 12        # a JSON value, or bare text for a string
@@ -177,6 +178,8 @@ class CommandHandler(BaseHandler):
 
     def do_show(self, cfgs, args):
         (key,) = self.one_key(args, "show")
+        if store.derived_from(cfgs, key) is not None:
+            return self.show_derived(cfgs, args, key)
         if args.only_path:
             print(store.find(cfgs, key).path(key))
             return store.find(cfgs, key).path(key)
@@ -192,13 +195,45 @@ class CommandHandler(BaseHandler):
                   f"reads it", file=sys.stderr)
         return text
 
+    def show_derived(self, cfgs, args, key):
+        """A source's index (``aat.reconcile_label``): no record of its own,
+        but an artifact record derived from the source's ``indexes`` block
+        (docs/artifacts.md, "Source indexes"). Printed as `Config` derives
+        it, from the source's file, or with --effective from the source as
+        lux reads it here; --path prints the source's file. Where it comes
+        from goes to stderr."""
+        source, index = store.derived_from(cfgs, key)
+        cache = store.find(cfgs, source)
+        path = cache.path(source)
+        if args.only_path:
+            print(path)
+            return path
+        text = cache.dumps(store.derived_record(cfgs, key, local=args.effective))
+        sys.stdout.write(text if text.endswith("\n") else text + "\n")
+        print(f"# derived from source {source}'s indexes.{index} entry in {path}: change it "
+              f"there (lux config set {source} indexes.{index}.maxAgeDays 30)", file=sys.stderr)
+        local = (cfgs.record_origins.get(source) or {}).get("local")
+        if local and not args.effective:
+            print(f"# {source} is changed here by {', '.join(local)}: --effective shows the "
+                  f"index as lux reads it", file=sys.stderr)
+        if key in cfgs.record_origins:
+            print(f"# the record {key} in {cfgs.record_origins[key].get('path')} has the same "
+                  f"name, and is replaced by it (an error: lux config check)", file=sys.stderr)
+        return text
+
     def do_check(self, cfgs, args):
         keys = args.items or list(cfgs.record_origins)
         errors = warnings = 0
         found = {}
         for key in keys:
-            problems = store.find(cfgs, key).check(key) if key in cfgs.record_origins else \
-                [str(store.unknown(cfgs, key))]
+            derived = store.derived_from(cfgs, key) if args.items else None
+            if derived is not None and key not in cfgs.record_origins:
+                # a source's index: its source's record is what is checked
+                problems = store.find(cfgs, derived[0]).check(derived[0])
+            elif key in cfgs.record_origins:
+                problems = store.find(cfgs, key).check(key)
+            else:
+                problems = [str(store.unknown(cfgs, key))]
             found[key] = problems
         # the local overrides: each record as changed, and any that changes nothing
         for key, problem in store.local_problems(cfgs):

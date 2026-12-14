@@ -278,3 +278,15 @@ def test_the_page_passes_data_to_scripts_safely(web):
     for tag in re.findall(r"<script[^>]*>", html):
         assert 'src="/static/' in tag or 'type="application/json"' in tag
     assert " style=" not in html and " onclick=" not in html
+
+
+def test_a_sources_index_is_not_found_and_says_where_it_comes_from(web):
+    client, state, root = web
+    rec = json.loads(aat(root).read_text())
+    rec["indexes"] = {"reconcile_label": {}}
+    aat(root).write_text(json.dumps(rec, indent=2))
+    state.reset()
+    r = client.get("/api/config/aat.reconcile_label")
+    assert r.status_code == 404
+    assert "aat.reconcile_label is not a record of its own: it is source aat's reconcile_label " \
+           "index" in r.json()["error"]

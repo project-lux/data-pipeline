@@ -729,9 +729,48 @@ def locations(cfgs, key):
 
 
 def unknown(cfgs, key):
-    near = difflib.get_close_matches(key, list(cfgs.record_origins), n=3)
+    """The ConfigError for `key`, which is no record Config read: a
+    derived index's name says where it comes from, any other name the
+    records (and derived indexes) it is close to."""
+    derived = derived_from(cfgs, key)
+    if derived is not None:
+        source, index = derived
+        return ConfigError(f"{key} is not a record of its own: it is source {source}'s {index} "
+                           f"index, derived from its indexes block (lux config show {key}); "
+                           f"change it there: lux config set {source} indexes.{index}.<key> "
+                           f"<value>")
+    names = list(cfgs.record_origins) + list(getattr(cfgs, "derived_artifacts", None) or {})
+    near = difflib.get_close_matches(key, names, n=3)
     hint = f" (did you mean {', '.join(near)}?)" if near else ""
     return ConfigError(f"no configuration record {key!r}{hint}")
+
+
+def derived_from(cfgs, key):
+    """``(source, index)`` when `key` names an index artifact derived from
+    a source's ``indexes`` block (`Config.derive_index_artifacts`,
+    docs/artifacts.md "Source indexes"), else None."""
+    source = (getattr(cfgs, "derived_artifacts", None) or {}).get(key)
+    if source is None:
+        return None
+    return source, cfgs.artifacts[key]["index"]
+
+
+def derived_record(cfgs, key, local=False):
+    """The artifact record of derived index `key`, as `Config` derives it
+    (`config.index_record`) from its source's record: the source's file as
+    it is, or with `local` the record as lux reads it here (`effective`,
+    which is what ``cfgs.artifacts`` holds). ConfigError when `key` is not
+    a derived index, or the source's record (so read) has no such entry."""
+    derived = derived_from(cfgs, key)
+    if derived is None:
+        raise unknown(cfgs, key)
+    source, index = derived
+    data = effective(cfgs, source) if local else find(cfgs, source).read(source)
+    entry = _config.source_index_entries(data).get(index)
+    if entry is None:
+        raise ConfigError(f"{key}: source {source}'s file has no indexes.{index} entry; a local "
+                          f"override adds it (--effective shows the index as lux reads it here)")
+    return _config.index_record(data, index, entry)
 
 
 def find(cfgs, key):
