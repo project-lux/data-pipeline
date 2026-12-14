@@ -315,8 +315,10 @@ class AbstractCache(object):
         return self.get(what)
 
     def __setitem__(self, what, value):
-        if "data" in value:
-            # given a full record; DO NOT MUTATE IT
+        if isinstance(value.get("data"), dict):
+            # given a full record; DO NOT MUTATE IT. A record's data is a
+            # dict, so {"data": "<text>"} (the loader's `other` format) is
+            # the json itself, stored as it is
             d = value["data"]
             params = {}
             if "identifier" in value and what != value["identifier"]:

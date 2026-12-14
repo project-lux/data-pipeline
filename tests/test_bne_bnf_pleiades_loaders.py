@@ -154,6 +154,19 @@ def test_pleiades_types_and_places(tmp_path):
     assert ldr.out_cache["579885"]["title"] == "Athenae"
 
 
+def test_pleiades_types_are_stored_in_a_real_cache(tmp_path):
+    # the `other` format's {"data": "<text>"} once read as a whole record
+    # (no identifier) by the cache's __setitem__: every type failed to store
+    from lux_pipeline.storage.cache.filesystem import FsCache
+    d = tmp_path / "pleiades"
+    d.mkdir()
+    (d / "place-types.ttl").write_text(TTL)
+    ldr = make(PleiadesLoader, tmp_path, "pleiades", [{"path": "place-types.ttl", "type": "ttl/other"}])
+    ldr.out_cache = FsCache({"name": "pleiades", "tabletype": "datacache", "base_dir": str(tmp_path)})
+    assert ldr.process() == 2
+    assert ldr.out_cache["abbey"]["data"]["data"].startswith("<https://pleiades.stoa.org/vocabularies/abbey>")
+
+
 def test_graph_is_a_base_container():
     assert "graph" in CONTAINERS
     ldr = Loader({"name": "g", "datacache": {}}).prepare(0, 1)
