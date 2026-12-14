@@ -303,6 +303,35 @@ def test_unknown_load_type_loads_nothing_but_is_still_dsl(caplog):
     assert ldr.uses_dsl is True and ldr.my_files == []
 
 
+def test_a_records_load_of_a_source_with_only_an_export_reads_the_export(caplog):
+    # aat, tgn and ulan: a LUX export, harvested after; `lux load --source
+    # aat` loads it without --type export
+    ldr = make_loader(MULTI, "lines/json")
+    ldr.config["input_files"] = {"export": ldr.config["input_files"]["records"]}
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        ldr.prepare(0, 1)
+    assert ldr.load_type == "export" and [f["path"] for f in ldr.my_files] == [str(MULTI)]
+    assert "test: no records files configured; loading its export (1 file(s))" in caplog.text
+    assert "No configured file" not in caplog.text
+    assert ldr.process() == len(ldr.out_cache) > 0
+
+
+def test_records_are_read_when_there_are_any():
+    ldr = make_loader(MULTI, "lines/json")
+    ldr.config["input_files"]["export"] = [{"path": "elsewhere.jsonl", "type": "lines/json"}]
+    ldr.prepare(0, 1)
+    assert ldr.load_type == "records" and [f["path"] for f in ldr.my_files] == [str(MULTI)]
+    # a dumpFilePath is records too; --file replaces whatever is configured
+    only_export = {"export": [{"path": "elsewhere.jsonl", "type": "lines/json"}]}
+    ldr = make_loader(MULTI, "lines/json", dumpFilePath=str(MULTI), dumpFileType="lines/json")
+    ldr.config["input_files"] = dict(only_export)
+    assert ldr.effective_load_type("records") == "records"
+    ldr = make_loader(MULTI, "lines/json")
+    ldr.config["input_files"] = dict(only_export)
+    assert ldr.effective_load_type("records", path=str(MULTI)) == "records"
+    assert ldr.effective_load_type("lmdb") == "lmdb"
+
+
 class OldStyleLoader(Loader):
     """A source loader as several on main are written: its own __init__
     that never calls the base, and its own load()."""

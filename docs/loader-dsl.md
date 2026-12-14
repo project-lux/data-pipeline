@@ -91,7 +91,7 @@ picks which ones to download (`all` by default).
 | Key | Loaded by | What it is |
 |---|---|---|
 | `records` | `lux load` (the default) | The source's own dump, as the publisher releases it |
-| `export` | `lux load --type export` | A LUX export of the datacache: `lux export --source S --cache datacache --used --format tabjson` output (`lines.gz/tabjson`), or an older datacache export (`zip.bz2/json`) |
+| `export` | `lux load --type export`, and `lux load` for a source with no records to read (no `records` entry, no `dumpFilePath`: aat, tgn, ulan) | A LUX export of the datacache: `lux export --source S --cache datacache --used --format tabjson` output (`lines.gz/tabjson`), or an older datacache export (`zip.bz2/json`) |
 | `lmdb` | `lux load --type lmdb` | An LMDB distribution store from `lux export --format lmdb` (`lmdb/json.z`) |
 | anything else | not loaded | Downloaded with `lux download --type <key>` for a source's own code to read (DNB's `mappings`) |
 
@@ -434,6 +434,7 @@ lux load --source example                         # load the records
 lux load --source example --clear                 # empty the datacache first
 lux load --source example --no-overwrite          # keep records already loaded
 lux load --source all --type export               # every source's LUX export
+lux load --source aat                             # its export: it has no records files
 lux load --source example --type lmdb             # from an LMDB distribution store
 lux load --source example --max-workers 1 --max-records 100
 lux load --source example --file /tmp/extra.jsonl.gz --file-type lines.gz/json
