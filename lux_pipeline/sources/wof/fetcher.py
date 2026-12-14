@@ -5,7 +5,9 @@ from data.whosonfirst.org.
 ``dumpFilePath`` (its ``input_files`` entry has ``"decompress": "bz2"``):
 there is no load step, a database is read where it is, by id. Its
 ``geojson`` table also holds alternate geometries under a place's id
-(``is_alternate`` 1); only the place's own record is read. With no
+(``is_alt`` 1, with a ``source`` and ``alt_label`` such as naturalearth or
+quattroshapes: 700,663 beside 5,757,042 places in the admin distribution
+of 2026-12); only the place's own record (``is_alt`` 0) is read. With no
 database every place is fetched from the network, a warning once per
 process.
 """
@@ -63,8 +65,8 @@ class WofFetcher(Fetcher):
         conn = sqlite3.connect(f"file:{self.dumpdb}?mode=ro", uri=True, check_same_thread=False)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(geojson)")}
         query = "SELECT body FROM geojson WHERE id=?"
-        if "is_alternate" in columns:
-            query += " AND is_alternate=0"
+        if "is_alt" in columns:
+            query += " AND is_alt=0"
         self._db = (pid, conn, query)
         return conn, query
 
