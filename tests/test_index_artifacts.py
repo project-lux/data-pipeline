@@ -350,3 +350,52 @@ def test_targets_counts_and_clear_use_the_index_artifacts(tmp_path):
     assert [r[3] for r in rows] == [3, None] and total == 3
     Clear(cfgs).clear_indexes([("aat", p) for _, _, _, p in found])
     assert not Path(found[0][3]).exists()
+
+
+def test_old_index_files_are_listed_with_what_to_do_first(tmp_path):
+    """docs/artifacts.md, "Moving the files": the files the indexes were,
+    left in indexes_dir, are listed by testinstall (a warning) with what
+    to do before deleting each; nothing else there is."""
+    from lux_pipeline.artifacts.indexes import old_index_files
+    from lux_pipeline.cli import testinstall
+    from lux_pipeline.storage.idmap.lmdb import TabLmdb
+    cfgs = seeded(tmp_path)
+    h = testinstall.CommandHandler(None)
+    h.cfgs = cfgs
+    assert h.check_old_indexes() == f"none in {cfgs.indexes_dir}"
+
+    top = Path(cfgs.indexes_dir)
+    for name in ("label_to_aat.lmdb", "id_to_aat.lmdb", "id_to_viaf.lmdb"):
+        idx = TabLmdb.open(str(top / name), "c", map_size=2**20)
+        idx.update({"gold": ["300011021", "Material"]})
+        idx.close()
+    (top / "global_diffs.lmdb").mkdir()
+    (top / "global_diffs.lmdb" / "data.mdb").write_bytes(b"x" * 10)
+    (top / "yuid_personname.lmdb").mkdir()                 # still read by the merged mapper
+    (top / "label_to_aat.json").write_text("{}")            # not an index
+    cfgs.artifacts_cache.stand_in(LABEL, {"aat.reconcile_label.lmdb":
+                                          str(top / "label_to_aat.lmdb" / "data.mdb")})
+
+    found = {Path(f["path"]).name: f for f in old_index_files(cfgs)}
+    assert list(found) == ["global_diffs.lmdb", "id_to_aat.lmdb", "id_to_viaf.lmdb",
+                           "label_to_aat.lmdb"]
+    assert (found["label_to_aat.lmdb"]["artifact"], found["label_to_aat.lmdb"]["published"]) == \
+        (LABEL, True)
+    assert (found["id_to_aat.lmdb"]["artifact"], found["id_to_aat.lmdb"]["made"]) == (IDS, False)
+    assert found["id_to_aat.lmdb"]["from_file"] == str(top / "id_to_aat.lmdb" / "data.mdb")
+    assert found["id_to_viaf.lmdb"]["artifact"] is None     # viaf is not configured here
+    assert found["global_diffs.lmdb"]["artifact"] is None
+    assert all(f["bytes"] > 0 for f in found.values())
+
+    with pytest.raises(testinstall.Advice) as advice:
+        h.check_old_indexes()
+    text = str(advice.value)
+    assert text.startswith(f"4 old index files in {cfgs.indexes_dir}, ")
+    assert "global_diffs.lmdb (" in text and "; nothing reads it)" in text
+    assert f"{LABEL} was published from it" in text
+    assert (f"{IDS} is not made: make it, or publish this as it is with lux artifact --type "
+            f"{IDS} --from-file {top / 'id_to_aat.lmdb' / 'data.mdb'}") in text
+    assert text.endswith("Delete each once its index is made or published")
+
+    cfgs.artifacts_cache.make(IDS)
+    assert f"{IDS} is made)" in str(pytest.raises(testinstall.Advice, h.check_old_indexes).value)

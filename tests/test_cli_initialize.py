@@ -869,9 +869,10 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     assert all(l.startswith("OK    ") for l in lines[:-1]) and lines[-1] == "All checks passed."
     assert lines[4].startswith("OK    postgres reachable") and lines[5].startswith("OK    redis reachable")
     assert "1 entries" in lines[6] and "1 globals" in lines[7] and "sources built; " in lines[8] and "~42 records" in lines[8]
-    assert lines[10].startswith("OK    validator schemas present: 11 schemas")
-    assert "2 workers spawned and reported" in lines[11]
-    assert lines[12] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
+    assert lines[10].startswith("OK    no old index files: none in ")
+    assert lines[11].startswith("OK    validator schemas present: 11 schemas")
+    assert "2 workers spawned and reported" in lines[12]
+    assert lines[13] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
                          "recommended for 2 workers")
     assert len(list((root / "tmp").glob("testinstall-*/spawn/w*.status"))) == 2
 

@@ -27,7 +27,7 @@ The rest of the code is divided according to function:
 The sources each contain:
 
 * fetcher: retrieve a record over the network
-* index_loader: load an index for reconcilers to work with from local data
+* index_loader: what the source's reconciliation indexes hold, read from its datacache records; the indexes are artifacts `lux artifact` makes (docs/artifacts.md, "Source indexes")
 * loader: load a cache with records from a dataset dump file
 * mapper: transform from raw data into linked art
 * reconciler: dataset specific reconciliation details, called from higher level reconciler
@@ -70,7 +70,7 @@ The function continues to attempt to find new equivalents iteratively until no n
 
 Start with lux_pipeline/process/base/reconciler.py and look at LmdbReconciler.
 
-The LMDB indexes interact like dictionaries. The keys are either external URIs (e.g. an LC uri in the wikidata identifier index) or lowercase, strip()ed labels. The values are the identifier of the source's record that matches, and its class. 
+The LMDB indexes interact like dictionaries. The keys are either external URIs (e.g. an LC uri in the wikidata identifier index) or lowercase, strip()ed labels. The values are the identifier of the source's record that matches, and its class (wikidata's and VIAF's identifier indexes, made from their loads' rows, hold the identifier alone). The indexes are artifacts, `<source>.<index>.lmdb` under `<indexes_dir>/artifacts`, read through `Config.index_path`. 
 
 The reconcile() function takes a record and the type of reconciliation to attempt. For either identifier or name it finds the value from the record (primary name in identified_by or id in equivalent) and then looks in the LMDB index for that value. It returns None if there are no matches, or the identifier if there is one.
 

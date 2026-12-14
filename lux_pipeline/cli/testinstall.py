@@ -10,7 +10,10 @@ configuration directory exists; the Config builds; Postgres answers with
 the cache defaults' settings; Redis answers wherever a map record still
 names it (a WARN only: the pipeline no longer needs Redis); the idmap is
 reachable; the globals load; every source's components build and the first
-datacache answers; every data directory exists and is writable; the
+datacache answers; every data directory exists and is writable; no old
+index files (``label_to_aat.lmdb``, ...) are left in ``indexes_dir``, which
+nothing reads since the indexes became artifacts (a WARN naming each, with
+what to do first: publish it, make its index, or nothing); the
 validator's schema files are present; ``max_workers`` worker processes can
 be spawned and report back (``--skip-workers`` leaves it out); Postgres's
 settings match what ``lux pg-tune`` recommends for this machine and
@@ -39,6 +42,12 @@ logger = logging.getLogger("lux_pipeline")
 # not backup_dir: `lux backup` creates it, and its default (under data_dir)
 # need not exist before the first backup
 DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "indexes_dir", "log_dir", "temp_dir")
+
+
+def size_text(n):
+    """`n` bytes as GB from 1e9, else MB (as ``lux pg-maintain --bloat``)."""
+    n = float(n or 0)
+    return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
 
 
 def schema_names(validator):
@@ -213,6 +222,32 @@ class CommandHandler(BaseHandler):
             raise FileNotFoundError("missing: " + ", ".join(missing) + ("; not writable: " + ", ".join(unwritable) if unwritable else ""))
         return ", ".join(k for k in DIR_KEYS if getattr(self.cfgs, k, None))
 
+    def check_old_indexes(self):
+        """The index files left in ``indexes_dir`` from before the indexes
+        were artifacts (`artifacts.indexes.old_index_files`): an `Advice`
+        naming each and what to do before deleting it."""
+        from lux_pipeline.artifacts.indexes import old_index_files
+        found = old_index_files(self.cfgs)
+        if not found:
+            return f"none in {self.cfgs.indexes_dir}"
+        shown = []
+        for f in found:
+            name = os.path.basename(f["path"])
+            if f["artifact"] is None:
+                why = "nothing reads it"
+            elif f["published"]:
+                why = f"{f['artifact']} was published from it"
+            elif f["made"]:
+                why = f"{f['artifact']} is made"
+            else:
+                why = (f"{f['artifact']} is not made: make it, or publish this as it is with "
+                       f"lux artifact --type {f['artifact']} --from-file {f['from_file']}")
+            shown.append(f"{name} ({size_text(f['bytes'])}; {why})")
+        total = size_text(sum(f["bytes"] for f in found))
+        raise Advice(f"{len(found)} old index file{'s' if len(found) != 1 else ''} in "
+                     f"{self.cfgs.indexes_dir}, {total}, no longer read: {'; '.join(shown)}. "
+                     f"Delete each once its index is made or published")
+
     def check_schemas(self):
         v = getattr(self.cfgs, "validator", None)
         if v is None:
@@ -304,6 +339,7 @@ class CommandHandler(BaseHandler):
             ("globals load", self.check_globals, True, "configs"),
             ("source components build, caches reachable", self.check_components, True, "configs"),
             ("data directories exist and are writable", self.check_directories, True, "configs"),
+            ("no old index files", self.check_old_indexes, False, "configs"),
             ("validator schemas present", self.check_schemas, True, "configs"),
         ]
         if not getattr(args, "skip_workers", False):

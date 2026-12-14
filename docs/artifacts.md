@@ -1525,10 +1525,11 @@ companion PR.
 
 ## Source indexes
 
-Plan, decided with Rob 2026-12-11. PRs 1 to 4 below are built (2026-12-11):
-the indexes are artifacts, made by `lux artifact`, an artifact names the
-ones it reads in `inputs`, and wikidata's and VIAF's identifier indexes
-are merged from rows their loads write; 5 is not yet. The reconciliation
+Plan, decided with Rob 2026-12-11. PRs 1 to 4 below are built (2026-12-11),
+and 5 (2026-12-14): the indexes are artifacts, made by `lux artifact`, an
+artifact names the ones it reads in `inputs`, wikidata's and VIAF's
+identifier indexes are merged from rows their loads write, and
+`lux testinstall` lists the old index files left. The reconciliation
 indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
 reads that the pipeline generates, so they become artifacts. Each belongs
 to one source's reconciler, so each is *derived* from the source's
@@ -1811,8 +1812,8 @@ key changes:
   record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
 * `lux backup --index` copies an index's file as it is, with its manifest
   entry, and `lux restore` writes both back (`artifacts.indexes.IndexFile`).
-* Not done yet: `lux config show <source>.<index>`; testinstall listing
-  the old files in `indexes_dir`.
+* Not done yet: `lux config show <source>.<index>` (still not done after
+  PR 5).
 
 ### As built (PR 4)
 
@@ -1869,6 +1870,24 @@ key changes:
   (`cannot_make`), with a warning, so such a stand-in does not fail every
   build's artifacts phase until the load; one that is an error still
   fails the command, after the rest are made.
+
+### As built (PR 5)
+
+* `lux testinstall` has a check, *no old index files*, after the data
+  directories: a warning (never a failure) naming each old index file
+  left in `indexes_dir` (`artifacts.indexes.old_index_files`: the names
+  pipeline-configs gave them, `OLD_INDEX_FILES`: `label_to_*.lmdb`,
+  `id_to_*.lmdb`, `global_equivs.lmdb`, `global_diffs.lmdb`,
+  `yul_headings.lmdb`), its size on disk, and what to do before deleting
+  it: nothing (no index replaces it, or the one that does is made, or
+  was published from it), else the `lux artifact --from-file` command
+  that publishes it. The web *Health* page shows it as it shows every
+  check. Nothing deletes them: `indexes_dir` defaults to `data_dir`, and
+  on the build server they are the only copy until the indexes are made.
+  `yuid_personname.lmdb` is not one of them: the merged mapper still
+  reads it.
+* rebuild.md 1.3, install.md (sections 3 and 4) and data-files.md 2
+  describe the indexes as artifacts, the load rows, and the old files.
 
 ### Decided since
 

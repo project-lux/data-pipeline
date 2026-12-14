@@ -161,7 +161,7 @@ lux artifact                    # list them: made when, how many rows, stale or 
 ```
 
 `lux testinstall` lists them too, and `lux serve` has an *Artifacts*
-page. pipeline-configs has eighteen:
+page. pipeline-configs has eighteen, and the sources' eight indexes:
 
 | Kind | Artifacts | Needs |
 |---|---|---|
@@ -171,6 +171,7 @@ page. pipeline-configs has eighteen:
 | The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux sheets --file` |
 | Copied files made outside the pipeline | `yul_wiki_recon` (in the package), `llm_matches` | `llm_matches`: `<data_dir>/sameAs/matches-llm.csv`, copied from an existing installation |
 | Stores compiled from the others | `entity_judgments`, `record_fixes`, `rule_tables`, `pairs` | their members made |
+| Source indexes, one for each entry of a source's `indexes` block (not records of their own) | `aat.reconcile_label`, `ulan.reconcile_label`, `lcnaf.reconcile_label` / `reconcile_id`, `lcsh.reconcile_label` / `reconcile_id`, `wikidata.reconcile_id`, `viaf.reconcile_id` | the source loaded (section 4); wikidata's and VIAF's from the rows `lux load` writes as it reads their dumps |
 
 A store cannot be made while one of its members cannot, so an
 installation with no copy of the spreadsheet, or without
@@ -301,12 +302,20 @@ command exits non-zero at the end, and running it again with
 `--no-overwrite` fetches only what is missing.
 
 To load a source's own dump instead (`--type records`, the default), and
-to make the reconciliation indexes from the datacaches:
+to make the source's reconciliation indexes (artifacts: from its
+datacache, or for wikidata and VIAF from the rows the load wrote):
 
 ```
 lux load --source wikidata --max-workers 24
 lux artifact --source wikidata
 ```
+
+`lux artifact --stale` makes every index not made yet, as a build's
+`artifacts` phase does. An installation moved from an older pipeline has
+its indexes' old files in `indexes_dir` (`label_to_aat.lmdb`, ...), which
+are no longer read: `lux testinstall` lists them, with the `lux artifact
+--from-file` command that publishes each as it is until it is made
+([rebuild.md](rebuild.md) 1.3).
 
 Then see what is there:
 

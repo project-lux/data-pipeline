@@ -50,9 +50,22 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * A source made from its datacache is split across every worker
   (`--max-workers 24`): each writes sorted runs of its slice, then each
   index is merged from them into a new file moved into place, several at
-  once. A build that fails leaves the old index as it was. Viaf and
-  wikidata are made whole, one worker each, from the files their `lux
-  load` left in `temp_dir`.
+  once. A build that fails leaves the old index as it was.
+* Wikidata's and VIAF's identifier indexes are not read from their
+  datacaches: `lux load` writes their rows as it reads the dump (1.2),
+  into `<indexes_dir>/artifacts/.rows/`, and `lux artifact` only merges
+  the newest complete set. A load with newer rows makes the index stale,
+  so the next `lux artifact --stale` merges them; until a source is
+  loaded once there are no rows and its index cannot be made. The rows are
+  kept, and `lux backup --index` takes them with the index, so it can be
+  made again without the dump.
+* The files the indexes were before they were artifacts
+  (`label_to_aat.lmdb`, `id_to_wikidata.lmdb`, `global_equivs.lmdb`, ...,
+  directly in `indexes_dir`) are not read. `lux testinstall` lists any
+  left, with what to do before deleting each: an index not made yet can
+  be published from its old file as it is, `lux artifact --type
+  wikidata.reconcile_id --from-file <indexes_dir>/id_to_wikidata.lmdb/data.mdb`
+  (a stand-in: a warning until the index is made or merged from load rows).
 * `lux reconcile` refuses to start while an index is missing or out of
   date; `--skip-missing-indexes` reconciles without it.
 * `lux counts --index <name>` shows their sizes.
