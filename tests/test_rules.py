@@ -19,13 +19,13 @@ from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.rule_tables import TableStore
-from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.process import sheets
 from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.base import Rule, rule_class, table_rules
 from lux_pipeline.artifacts.rules.places import (ParentheticalPlace, candidates, parent_of, parenthetical,
                                        primary_name)
 from webui_fixtures import make_configs, make_installation
+from sheet_fixtures import make_sheet  # noqa: E402
 
 LCNAF = "http://id.loc.gov/authorities/names/"
 AAT = "http://vocab.getty.edu/aat/"
@@ -283,13 +283,13 @@ def test_parse_places_keeps_the_good_rows_and_says_why_not(tmp_path):
 def test_the_tab_is_the_places_table(tmp_path):
     root = install(tmp_path, SHEET, rule_record(), store_record(["google_sheets"]))
     cfgs = make_configs(root, sources=SOURCES)
-    counts = sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t", [
+    counts = make_sheet(cfgs, str(tabs_dir(tmp_path / "t", [
         ["France", FRANCE, "country"], ["Atlantis", "nowhere"]])))
     assert counts["places"] == 1
     cache = cfgs.artifacts_cache
     assert cache.entry("google_sheets")["left_out"] == [
         {"origin": "Parenthetical Places row 3", "problem": "'nowhere' in B is not a URI"}]
-    # lux sheets made the store after the sheet (make_order)
+    # making the sheet made the store after it (make_order)
     s = TableStore(cache.path("rule_tables"))
     assert s.get(f"{PLACES}:France") == {"value": FRANCE,
                                          "origin": {"artifact": "google_sheets", "row": 2}}
@@ -299,14 +299,14 @@ def test_the_tab_is_the_places_table(tmp_path):
 def test_no_tab_keeps_the_previous_file(tmp_path):
     root = install(tmp_path, SHEET)
     cfgs = make_configs(root, sources=SOURCES)
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "first", [["France", FRANCE]])))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "first", [["France", FRANCE]])))
     path = cfgs.artifacts_cache.path("google_sheets", "parenthetical_places.json")
     before = Path(path).read_text()
     second = tmp_path / "second"
     tabs_dir(second, [])
     (second / f"{sheets.PLACES_SHEET}.csv").unlink()
     # the rows of the file kept
-    assert sheets_cli.make_artifact(cfgs, str(second))["places"] == 1
+    assert make_sheet(cfgs, str(second))["places"] == 1
     assert Path(cfgs.artifacts_cache.path("google_sheets", "parenthetical_places.json")
                 ).read_text() == before
 

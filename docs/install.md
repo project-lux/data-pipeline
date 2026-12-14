@@ -168,7 +168,7 @@ page. pipeline-configs has eighteen, and the sources' eight indexes:
 | Asked of a public service (SPARQL) | `getty_replacement_uris`, `getty_differents`, `unidentified_people_ulan`, `type_overrides`, `wikidata_differents`, `wikidata_source_differents` | the network |
 | Downloaded | `bnf_links`, `dnb_mappings`, `ils_ycba_links` | the network |
 | Made from the datacaches | `periods_by_name` (ils, lcsh), `place_parentheticals` (ils, lcnaf, lcsh, wikidata) | those sources loaded (section 4) |
-| The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux sheets --file` |
+| The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux artifact --type google_sheets --read PATH` |
 | Copied files made outside the pipeline | `yul_wiki_recon` (in the package), `llm_matches` | `llm_matches`: `<data_dir>/sameAs/matches-llm.csv`, copied from an existing installation |
 | Stores compiled from the others | `entity_judgments`, `record_fixes`, `rule_tables`, `pairs` | their members made |
 | Source indexes, one for each entry of a source's `indexes` block (not records of their own) | `aat.reconcile_label`, `ulan.reconcile_label`, `lcnaf.reconcile_label` / `reconcile_id`, `lcsh.reconcile_label` / `reconcile_id`, `wikidata.reconcile_id`, `viaf.reconcile_id` | the source loaded (section 4); wikidata's and VIAF's from the rows `lux load` writes as it reads their dumps |
@@ -226,7 +226,8 @@ one at the keyboard, yes). No puts it in the installation directory,
 directory still wins over `~/.lux/.env`. A rerun uses the file it wrote,
 and an installation that already has `<dir>/.env` keeps it. Every new
 `.env` has `LUX_GOOGLE_SHEET_ID=` with no value: the curators' sheet,
-filled in on the machine that runs `lux sheets`.
+filled in on the machine that makes the `google_sheets` artifact (a build's
+sheets phase).
 
 To switch between installations, give each one a named file in `~/.lux/`
 and pick it with the global `--env` option, which wins over the shell's
@@ -349,8 +350,8 @@ order, each a `lux` command of its own: `sheets`, `artifacts`,
 --dry-run` prints the steps without running any, and
 `--skip-missing-indexes` reconciles without the indexes not built yet.
 With no access to the Google Sheet, read an export of it once with `lux
-sheets --file <workbook.xlsx or directory>` and build with `--skip
-sheets`. A first build needs no `--clear`: there is
+artifact --type google_sheets --read <workbook.xlsx or directory>` and
+build with `--skip sheets`. A first build needs no `--clear`: there is
 nothing to clear yet.
 
 `lux watch --latest` shows a running build from any terminal, and `lux

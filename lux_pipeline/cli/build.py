@@ -17,7 +17,9 @@ What `run-all.sh` did, as one command. The phases, in order:
 
     clear      only with --clear: lux clear --source <S> --force (the build's
                --source, default all), lux clear --refs --force, lux new-token [--force]
-    sheets     lux sheets: make the google_sheets artifact and the stores compiled from it
+    sheets     lux artifact --type google_sheets: the curators' sheet, fetched every build
+               (they change it between builds), and the stores compiled from it; left out
+               when the configuration has no google_sheets record
     artifacts  lux artifact --stale: make every stale artifact again
     reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
     identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:
@@ -88,6 +90,8 @@ PHASES = ("clear", "sheets", "artifacts", "reconcile", "identify", "merge", "por
 # artifacts phase (`lux artifact --stale`) makes every stale one
 PHASE_ARTIFACTS = {"sheets": ("google_sheets",)}
 ALL_ARTIFACTS = "artifacts"
+# the sheets phase's artifact: with no record of it, there is no phase
+SHEET_ARTIFACT = PHASE_ARTIFACTS["sheets"][0]
 
 
 def made_by_phases(cfgs, phases):
@@ -211,10 +215,18 @@ class CommandHandler(BaseHandler):
         for p in PHASES[start:stop + 1]:
             if p in skip or (p == "clear" and not args.clear):
                 continue
+            if p == "sheets" and not self.sheet_configured():
+                continue
             out.append(p)
         if args.clear and "clear" not in out:
             raise ValueError("--clear, but the clear phase is outside --from / --to / --skip")
         return out
+
+    def sheet_configured(self):
+        """Whether the configuration has the sheets phase's artifact record
+        (``google_sheets``): none, no sheet, so no sheets phase."""
+        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        return SHEET_ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
 
     def lux(self, args, command, *opts, phase=None, workers=True, prefix=None, name=None):
         """argv for one ``lux`` step, with the global options passed on:
@@ -255,7 +267,7 @@ class CommandHandler(BaseHandler):
         status/log prefix (default ``--prefix``)."""
         source = args.source or "all"
         # --force goes only where it means nothing but "even though a build
-        # looks to be running": sheets', metatypes' and write-refs' also
+        # looks to be running": artifact's, metatypes' and write-refs' also
         # override checks of their own output
         force = ["--force"] if getattr(args, "force", False) else []
         out = []
@@ -269,7 +281,10 @@ class CommandHandler(BaseHandler):
                     (phase, self.lux(args, "new-token", *force, workers=False, prefix=prefix)),
                 ]
             elif phase == "sheets":
-                out.append((phase, self.lux(args, "sheets", workers=False, prefix=prefix)))
+                # made whether or not it is stale: the curators change the sheet
+                # between builds. Not --force, as for the artifacts phase
+                out.append((phase, self.lux(args, "artifact", "--type", SHEET_ARTIFACT,
+                                            workers=False, prefix=prefix, name="sheets")))
             elif phase == "artifacts":
                 # not --force: lux artifact's also replaces a file that shrank
                 # by more than its maxShrink. A refusal is judged by the build
@@ -376,6 +391,9 @@ class CommandHandler(BaseHandler):
             for n in (s.strip() for s in args.source.split(",")):
                 if n and n not in known:
                     raise ValueError(f"Unknown source: {n}")
+        if not self.sheet_configured() and "sheets" not in (args.skip or ""):
+            logger.info(f"no {SHEET_ARTIFACT} record in the configuration: no sheet, so no "
+                        f"sheets phase")
         prefix = args.prefix or default_prefix(cfgs, "build")
         steps = self.steps(args, prefix)
         status_file = args.status_file

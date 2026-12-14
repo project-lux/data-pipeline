@@ -1,8 +1,8 @@
 """The curators' spreadsheet as the ``google_sheets`` artifact
-(docs/artifacts.md, item 4): `artifacts/sheets.SheetArtifact`, `lux sheets`
-making it from the Google Sheet or ``--file``, the manifest's ``from``, a
-tab missing keeping the previous file, the shrink check, `lux sheets`
-making the stores it is a member of (its pairs are read through the
+(docs/artifacts.md, item 4): `artifacts/sheets.SheetArtifact`, ``lux
+artifact --type google_sheets`` making it from the Google Sheet or
+``--read``, the manifest's ``from``, a tab missing keeping the previous
+file, the shrink check, making the stores it is a member of (its pairs are read through the
 ``pairs`` store, tests/test_pairs.py; its fixes through ``record_fixes``,
 tests/test_record_fixes.py) and `lux build`'s artifact check. On the W00 installation; no database, no network (the Sheets API is
 stubbed)."""
@@ -22,9 +22,10 @@ from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build as build_cli
-from lux_pipeline.cli import sheets as sheets_cli
+from lux_pipeline.cli import entry
 from lux_pipeline.process import sheets
-from webui_fixtures import make_configs, make_installation
+from webui_fixtures import make_configs, make_installation, use_installation
+from sheet_fixtures import make_sheet  # noqa: E402
 
 AAT = "http://vocab.getty.edu/aat/"
 OTHER = AAT + "900"  # a second AAT id: the W00 installation has no ULAN
@@ -98,7 +99,7 @@ def google(monkeypatch, tabs=TABS, sheet_id="SHEET-ID", env=True):
 def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     google(monkeypatch)
     cfgs = make_configs(install(tmp_path))
-    counts = sheets_cli.make_artifact(cfgs)
+    counts = make_sheet(cfgs)
     assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     # each pair with its row in the sheet: the pairs store's origin
@@ -119,7 +120,7 @@ def test_the_env_wins_over_an_id_file_left_in_data_dir(tmp_path, monkeypatch):
     cfgs = make_configs(install(tmp_path))
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("OLD\n")
     assert cfgs.google_sheet_id == "SHEET-ID"
-    sheets_cli.make_artifact(cfgs)
+    make_sheet(cfgs)
     assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "SHEET-ID"}
 
 
@@ -128,7 +129,7 @@ def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatc
     cfgs = make_configs(install(tmp_path))
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("FROM-FILE\n")
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        sheets_cli.make_artifact(cfgs)
+        make_sheet(cfgs)
     assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "FROM-FILE"}
     assert "put it in the .env as LUX_GOOGLE_SHEET_ID" in caplog.text
 
@@ -136,20 +137,20 @@ def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatc
 def test_no_sheet_id_anywhere_says_where_to_put_it(tmp_path):
     cfgs = make_configs(install(tmp_path))
     with pytest.raises(RuntimeError, match="set LUX_GOOGLE_SHEET_ID in the .env"):
-        sheets_cli.make_artifact(cfgs)
+        make_sheet(cfgs)
 
 
 def test_a_file_makes_the_same_artifact_and_says_so(tmp_path, monkeypatch):
     google(monkeypatch)
     cfgs = make_configs(install(tmp_path))
     exported = tabs_dir(tmp_path / "exported")
-    sheets_cli.make_artifact(cfgs, str(exported))
+    make_sheet(cfgs, str(exported))
     entry = cfgs.artifacts_cache.entry("google_sheets")
     assert entry["from"]["directory"] == str(exported)
     assert set(entry["from"]["md5"]) == {"Same As.csv", "Different From.csv", "Fixes.csv"}
     # made from the sheet again, it replaces the file's
     google(monkeypatch, {**TABS, "Same As": [[AAT + "9", OTHER + "9"]] * 2})
-    sheets_cli.make_artifact(cfgs)
+    make_sheet(cfgs)
     entry = cfgs.artifacts_cache.entry("google_sheets")
     assert entry["from"] == {"sheet": "SHEET-ID"}
     assert read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))[0][:2] == \
@@ -165,10 +166,10 @@ def test_a_workbook_records_its_path_and_md5(tmp_path, monkeypatch):
 
 def test_a_missing_tab_keeps_the_previous_file(tmp_path, monkeypatch):
     cfgs = make_configs(install(tmp_path))
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "full")))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "full")))
     before = Path(cfgs.artifacts_cache.path("google_sheets", "xpath_fixes.json")).read_text()
     # no Fixes tab, and an empty Same As
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "part", {
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "part", {
         "Same As": [], "Different From": [[AAT + "4", OTHER + "4"]]})), force=True)
     cache = cfgs.artifacts_cache
     assert Path(cache.path("google_sheets", "xpath_fixes.json")).read_text() == before
@@ -180,7 +181,7 @@ def test_a_missing_tab_keeps_the_previous_file(tmp_path, monkeypatch):
 def test_a_first_make_keeps_what_data_dir_had_or_writes_empty(tmp_path):
     cfgs = make_configs(install(tmp_path))
     Path(cfgs.data_dir, "xpath_fixes.json").write_text('[{"source": "old"}]')
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t", {"Same As": TABS["Same As"]})))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "t", {"Same As": TABS["Same As"]})))
     cache = cfgs.artifacts_cache
     assert json.loads(Path(cache.path("google_sheets", "xpath_fixes.json")).read_text()) == \
         [{"source": "old"}]
@@ -190,11 +191,11 @@ def test_a_first_make_keeps_what_data_dir_had_or_writes_empty(tmp_path):
 def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
     cfgs = make_configs(install(tmp_path))
     many = {**TABS, "Same As": [[AAT + str(n), OTHER + str(n)] for n in range(10)]}
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "many", many)))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "many", many)))
     with pytest.raises(ArtifactError, match="maxShrink"):
-        sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "few")))
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "few")))
     assert len(read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))) == 10
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "few")), force=True)
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "few")), force=True)
     assert len(read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))) == 2
 
 
@@ -203,13 +204,13 @@ def test_the_record_lists_only_files_the_sheet_writes(tmp_path):
     with pytest.raises(ArtifactError, match="SheetArtifact writes sameAs/google.csv, "
                                             "differentFrom/google.csv, xpath_fixes.json, "
                                             "replacements.json, parenthetical_places.json, not "):
-        sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t")))
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "t")))
 
 
 def test_a_record_listing_some_files_keeps_only_those_tabs(tmp_path, caplog):
     # the configuration before it lists parenthetical_places.json
     cfgs = make_configs(install(tmp_path, {**RECORD, "files": FILES[:4]}))
-    counts = sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "t")))
+    counts = make_sheet(cfgs, str(tabs_dir(tmp_path / "t")))
     assert counts["places"] is None and counts["equivs"] == 2
     assert "does not list parenthetical_places.json" in caplog.text
     assert [f["path"] for f in cfgs.artifacts_cache.entry("google_sheets")["files"]] == FILES[:4]
@@ -222,55 +223,84 @@ def test_the_record_checks_clean(tmp_path):
     assert config_store.errors_only(problems) == [], problems
 
 
-# --- the command -------------------------------------------------------------------------------
+# --- the command: lux artifact --type google_sheets [--read PATH] -----------------------------
 
 
-def run_sheets(cfgs, *opts):
-    return sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), list(opts))
+def run_artifact(monkeypatch, root, *opts):
+    use_installation(monkeypatch, root)
+    return entry.run(["artifact", "--no-ui", *opts])
 
 
 STORES = {"record_fixes": "lux_pipeline.artifacts.stores.record_fixes.RecordFixes",
           "pairs": "lux_pipeline.artifacts.stores.pairs.Pairs"}
 
 
-def test_lux_sheets_makes_the_artifact_then_its_stores(tmp_path, capsys):
+def test_lux_artifact_reads_a_file_then_makes_the_stores(tmp_path, monkeypatch, caplog):
+    """``--read``: the sheet's generator reads an export instead of the
+    sheet; what it makes is the artifact, not a stand-in, and the stores
+    compiled from it are made again."""
+    monkeypatch.setattr(sheets.GoogleSheetImport, "client",
+                        lambda self: pytest.fail("the sheet was asked for"))
     root = install(tmp_path)
     for name, cls in STORES.items():
         (root / "config_cache" / f"{name}.json").write_text(json.dumps(
             {"name": name, "type": "artifact", "generatorClass": cls,
              "files": [f"{name}.lmdb"], "artifacts": ["google_sheets"]}))
+    exported = tabs_dir(tmp_path / "t")
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert run_artifact(monkeypatch, root, "--type", "google_sheets",
+                            "--read", str(exported)) == 0
     cfgs = make_configs(root)
-    # an old copy of the sheet's pairs in data_dir is not read
-    old = Path(cfgs.data_dir, "sameAs", "google.csv")
-    old.parent.mkdir(parents=True)
-    old.write_text(f"{AAT}6,{OTHER}6\n")
-    counts = run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
-    assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
+    entry_ = cache.entry("google_sheets")
+    assert entry_["from"]["directory"] == str(exported) and not entry_.get("stand_in")
+    assert [f["rows"] for f in entry_["files"]][:3] == [2, 1, 1]
     from lux_pipeline.artifacts.stores.pairs import PairsStore
     store = PairsStore(cache.path("pairs"))
     canon = cfgs.canonicalize
-    assert store.partners("equivs", [canon(AAT + "1"), canon(AAT + "6")]) == {
-        canon(AAT + "1"): [canon(OTHER + "1")]}
+    assert store.partners("equivs", [canon(AAT + "1")]) == {canon(AAT + "1"): [canon(OTHER + "1")]}
     assert store.origins("diffs", canon(AAT + "3"), canon(OTHER + "3")) == [
         {"artifact": "google_sheets", "row": 2}]
-    out = capsys.readouterr().out
-    assert "artifact google_sheets in" in out and "made again: pairs, record_fixes" in out
+    assert "Also making pairs, record_fixes" in caplog.text
 
 
-def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("opts,why", [
+    (["--read", "{t}"], "--read needs --type naming the one artifact"),
+    (["--type", "google_sheets,other", "--read", "{t}"], "--read needs --type naming the one"),
+    (["--type", "other", "--read", "{t}"], "artifact other's generator reads no file"),
+    (["--type", "google_sheets", "--read", "{t}/nothing"], "no such file or directory"),
+    (["--type", "google_sheets", "--read", "{t}", "--from-file", "{t}"], "give one"),
+])
+def test_read_is_refused_where_it_does_not_apply(tmp_path, monkeypatch, capsys, opts, why):
+    root = install(tmp_path)
+    (root / "config_cache" / "other.json").write_text(json.dumps(
+        {"name": "other", "type": "artifact", "files": ["other.json"],
+         "generatorClass": "lux_pipeline.artifacts.getty.ReplacementUris"}))
+    t = str(tabs_dir(tmp_path / "t"))
+    assert run_artifact(monkeypatch, root, *[o.format(t=t) for o in opts]) == 1
+    assert why in capsys.readouterr().err
+    assert not make_configs(root).artifacts_cache.entries()
+
+
+def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, capsys):
     """A new installation without the curators' sheet, or access to it:
     nothing is fetched (not even a google_sheet_id.txt left in data_dir is
-    tried), and nothing made."""
+    tried), nothing made, and a build has no sheets phase."""
     monkeypatch.setattr(sheets.GoogleSheetImport, "client",
                         lambda self: pytest.fail("the sheet was asked for"))
-    cfgs = make_configs(install(tmp_path, record=None))
+    root = install(tmp_path, record=None)
+    cfgs = make_configs(root)
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("SHEET-ID\n")
-    assert run_sheets(cfgs) is None
+    assert run_artifact(monkeypatch, root, "--type", "google_sheets") == 1
+    assert "no artifact record google_sheets" in capsys.readouterr().err
+    assert run_artifact(monkeypatch, root, "--type", "google_sheets",
+                        "--read", str(tabs_dir(tmp_path / "t"))) == 1
     assert not Path(cfgs.artifacts_dir).exists()
-    with pytest.raises(SystemExit, match="no google_sheets record"):
-        run_sheets(cfgs, "--file", str(tabs_dir(tmp_path / "t")))
+    hdlr = build_cli.CommandHandler(cfgs)
+    args = Namespace(skip="", start=None, stop=None, clear=False)
+    assert hdlr.phases(args) == ["artifacts", "reconcile", "identify", "merge", "portal",
+                                 "export"]
 
 
 # --- the readers -------------------------------------------------------------------------------
@@ -340,7 +370,7 @@ def test_the_replacements_tab_is_an_entity_judgments_member(tmp_path):
     (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(store))
     cfgs = make_configs(root)
     d = tabs_dir(tmp_path / "export", {**TABS, "Replacements": REPLACEMENTS})
-    counts = sheets_cli.make_artifact(cfgs, str(d))
+    counts = make_sheet(cfgs, str(d))
     assert counts["judgments"] == 4
     cache = cfgs.artifacts_cache
     entry = cache.entry("google_sheets")
@@ -359,9 +389,9 @@ def test_the_replacements_tab_is_an_entity_judgments_member(tmp_path):
 def test_no_replacements_tab_keeps_the_previous_file(tmp_path):
     cfgs = make_configs(install(tmp_path))
     d = tabs_dir(tmp_path / "first", {**TABS, "Replacements": REPLACEMENTS[:2]})
-    sheets_cli.make_artifact(cfgs, str(d))
+    make_sheet(cfgs, str(d))
     path = cfgs.artifacts_cache.path("google_sheets", "replacements.json")
     before = Path(path).read_text()
     assert len(json.loads(before)) == 2
-    sheets_cli.make_artifact(cfgs, str(tabs_dir(tmp_path / "second")))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "second")))
     assert Path(cfgs.artifacts_cache.path("google_sheets", "replacements.json")).read_text() == before

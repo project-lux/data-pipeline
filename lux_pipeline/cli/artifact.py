@@ -7,6 +7,8 @@
     lux artifact --source lcnaf,lcsh         # those sources' reconciliation indexes
     lux artifact --check                     # sizes and md5s against the manifest
     lux artifact --type getty_replacement_uris --from-file <data_dir>/getty_replacement_uris.json
+    lux artifact --type google_sheets        # the curators' sheet, then the stores made from it
+    lux artifact --type google_sheets --read curation.xlsx    # or an export of it
 
 An artifact is a file a build reads that a generator makes, or a download
 fetches, from a configuration record (``"type": "artifact"``): the Getty
@@ -43,10 +45,20 @@ old data than none. ``FILE=`` says which of the record's files `PATH` is,
 needed only when it has more than one; give one for each. The stores
 compiled from it are made again. It is a warning until its generator makes
 it, so ``lux artifact --stale`` tries again.
+
+``--read PATH`` hands the one ``--type`` artifact's generator a file to read
+instead of what it reads by default, for a generator that takes one
+(`ArtifactGenerator.reads_file`): the ``google_sheets`` artifact from an
+``.xlsx`` workbook or a directory of ``<tab name>.csv`` files, exported
+from the sheet, on a machine with no access to it. Unlike ``--from-file``
+the generator runs: the artifact is made, not a stand-in, and its manifest
+entry's ``from`` names the file and its md5. (``lux sheets --file`` before
+2026-12-14.)
 """
 
 import json
 import logging
+import os
 
 from lux_pipeline import runtime
 from lux_pipeline.artifacts.base import ArtifactError
@@ -109,12 +121,17 @@ class CommandHandler(BaseHandler):
                         help="Publish this existing file as the --type artifact's file FILE "
                              "instead of running its generator (a stand-in, when what it asks "
                              "is down); once for each of its files")
+        ap.add_argument("--read", metavar="PATH",
+                        help="Make the --type artifact with its generator reading this file "
+                             "instead of what it reads by default (google_sheets: an .xlsx "
+                             "workbook or a directory of <tab name>.csv files)")
 
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         cache = cfgs.artifacts_cache
-        making = bool(args.type or args.stale or args.all or args.source or args.from_file)
+        making = bool(args.type or args.stale or args.all or args.source or args.from_file
+                      or args.read)
         if making:
             try:
                 self.make(cfgs, cache, args)
@@ -137,7 +154,11 @@ class CommandHandler(BaseHandler):
 
     def make(self, cfgs, cache, args):
         if args.from_file:
+            if args.read:
+                raise ArtifactError("--read makes the artifact from a file; --from-file "
+                                    "publishes its files as they are: give one")
             return self.from_files(cfgs, cache, args)
+        params = self.read_params(cache, args) if args.read else {}
         if args.type:
             names = [n.strip() for n in args.type.split(",") if n.strip()]
             unknown = [n for n in names if n not in cache.records]
@@ -172,7 +193,25 @@ class CommandHandler(BaseHandler):
         indexes = [n for n in order if is_index(cache.record(n))]
         failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
         self.make_all(cache, [n for n in order if n not in indexes], args.force,
-                      unmendable + failed)
+                      unmendable + failed, params)
+
+    @staticmethod
+    def read_params(cache, args):
+        """``--read PATH``: ``{name: {"file": path}}`` for the one ``--type``
+        artifact, whose generator must take a file (`reads_file`)."""
+        names = [n.strip() for n in (args.type or "").split(",") if n.strip()]
+        if len(names) != 1:
+            raise ArtifactError("--read needs --type naming the one artifact to make from it")
+        name = names[0]
+        if name not in cache.records:
+            raise ArtifactError(f"no artifact record {name}; configured: "
+                                f"{', '.join(sorted(cache.records)) or 'none'}")
+        if not getattr(cache.generator_class(name), "reads_file", None):
+            raise ArtifactError(f"artifact {name}'s generator reads no file it is given: "
+                                f"--read does not apply")
+        if not os.path.exists(args.read):
+            raise ArtifactError(f"--read {args.read}: no such file or directory")
+        return {name: {"file": os.path.abspath(args.read)}}
 
     def mendable(self, cache):
         """``--stale``: the stale artifacts making again can mend. One it
@@ -248,9 +287,10 @@ class CommandHandler(BaseHandler):
             logger.info(f"Also making {', '.join(stores)}: made from {name}")
             self.make_all(cache, stores, args.force)
 
-    def make_all(self, cache, order, force, failed=()):
+    def make_all(self, cache, order, force, failed=(), params=None):
         """Make each of `order` in turn, not one whose member or input failed;
-        raise naming those not made (and `failed`, made before and not)."""
+        raise naming those not made (and `failed`, made before and not).
+        `params` is ``{name: generator params}`` (``--read``)."""
         failed = list(failed)
         for name in order:
             blocked = [f"its {kind} {m}" for kind, names in
@@ -261,7 +301,7 @@ class CommandHandler(BaseHandler):
                 failed.append(name)
                 continue
             try:
-                cache.make(name, force=force)
+                cache.make(name, force=force, params=(params or {}).get(name))
             except Exception as e:
                 logger.error(f"artifact {name} not made: {type(e).__name__}: {e}")
                 failed.append(name)

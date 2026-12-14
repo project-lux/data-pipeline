@@ -44,10 +44,13 @@ line is still reported at once, with its exit status.
 The phases are `clear` (only with `--clear`), `sheets`, `artifacts` (`lux
 artifact --stale`: every stale artifact made again), `reconcile`, `identify` (with
 metatypes, write-refs), `merge`, `portal` and `export`, and each
-is a command of its own: `lux sheets` reads the curators' spreadsheet and
-makes its same-as / different-from pairs and fixes into the stores the
-pipeline reads (`pairs`, `record_fixes`). By default that is the Google Sheet (`pip install -e
-'.[google]'`); `--file` reads the same tabs from an `.xlsx` workbook
+is a command of its own: the sheets phase is `lux artifact --type
+google_sheets`, which reads the curators' spreadsheet every build and makes
+its same-as / different-from pairs, fixes, replacements and parenthetical
+places into the stores the pipeline reads (`pairs`, `record_fixes`,
+`entity_judgments`, `rule_tables`); a configuration with no `google_sheets`
+record has no sheets phase. By default that is the Google Sheet (`pip install -e
+'.[google]'`); `--read` reads the same tabs from an `.xlsx` workbook
 (`.[xlsx]`) or a directory of `<tab name>.csv` files instead. And `lux portal` tags
 the merged records the portals need: a portal is an internal source with
 `"portal": true` in its configuration (tagged with its name) or `"portal":

@@ -256,7 +256,8 @@ def test_the_build_command_stops_before_its_first_step(tmp_path, monkeypatch):
     # without the artifacts phase nothing makes it
     assert entry.run(["build", "--no-ui", "--skip", "artifacts"]) == 1
     assert ran == []
-    assert entry.run(["build", "--no-ui", "--force", "--to", "sheets"]) == 0
+    # (no google_sheets record here: no sheets phase)
+    assert entry.run(["build", "--no-ui", "--force", "--to", "artifacts"]) == 0
     assert ran
 
 
@@ -281,13 +282,14 @@ def stub_steps(monkeypatch, artifact_exit=0, make=None):
     return ran
 
 
-def test_the_artifacts_phase_makes_them_after_the_sheets(tmp_path, monkeypatch, caplog):
+def test_the_artifacts_phase_makes_them_before_they_are_read(tmp_path, monkeypatch, caplog):
     use_installation(monkeypatch, install(tmp_path, record()))
     ran = stub_steps(monkeypatch)
     # never made, but the artifacts phase makes it before anything reads it
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
         assert entry.run(["build", "--no-ui", "--to", "reconcile"]) == 0
-    assert ran == ["sheets", "artifact", "reconcile"]
+    # no google_sheets record here: no sheets phase
+    assert ran == ["artifact", "reconcile"]
     assert "artifact lines (never made) is made by this build before it is read" in caplog.text
 
 
@@ -318,13 +320,13 @@ def test_an_artifact_left_unusable_stops_the_build(tmp_path, monkeypatch, caplog
     ran = stub_steps(monkeypatch, artifact_exit=1)
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert entry.run(["build", "--no-ui", "--to", "reconcile"]) == 1
-    assert ran == ["sheets", "artifact"]
+    assert ran == ["artifact"]
     assert "artifacts not usable: lines (never made)" in caplog.text
     assert "artifacts/driver.log says why" in caplog.text
     # --force carries on with what there is
     ran.clear()
     assert entry.run(["build", "--no-ui", "--to", "reconcile", "--force"]) == 0
-    assert ran == ["sheets", "artifact", "reconcile"]
+    assert ran == ["artifact", "reconcile"]
 
 
 def test_an_artifact_not_made_again_but_usable_does_not(tmp_path, monkeypatch, caplog):
@@ -335,7 +337,7 @@ def test_an_artifact_not_made_again_but_usable_does_not(tmp_path, monkeypatch, c
     ran = stub_steps(monkeypatch, artifact_exit=1)
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert entry.run(["build", "--no-ui", "--to", "reconcile"]) == 0
-    assert ran == ["sheets", "artifact", "reconcile"]
+    assert ran == ["artifact", "reconcile"]
     assert "artifact lines is stale: made 0 days ago" in caplog.text
     assert "none is unusable, so the build carries on" in caplog.text
     run = json.loads(next(Path(tmp_path).rglob("build-*/run.json")).read_text())

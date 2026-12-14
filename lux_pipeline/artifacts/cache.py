@@ -938,7 +938,7 @@ class ArtifactCache:
         """Make artifact `name` again: run its generator into a temporary
         directory beside its files (``artifacts_dir``, or for one whose files
         are all LMDB, ``lmdb_directory``) and `set` what it wrote. `params` go
-        to the generator for this run (``lux sheets --file``). Returns the
+        to the generator for this run (``lux artifact --read``). Returns the
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress, params=params)
         members = self.member_versions(name) if self.members(name) else None

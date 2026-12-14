@@ -1,6 +1,8 @@
-"""`lux sheets` and `lux portal`: google-sames-diffs.py and
-post-build-portal.py as commands (nothing is loaded any more: the sheet's
-pairs are a member of the pairs store, tests/test_pairs.py). The spreadsheet process against an
+"""The curators' spreadsheet process (`process.sheets`, google-sames-diffs.py's
+reading; the command is ``lux artifact --type google_sheets``,
+tests/test_artifact_sheets.py) and `lux portal` (post-build-portal.py).
+Nothing is loaded any more: the sheet's pairs are a member of the pairs
+store, tests/test_pairs.py. The spreadsheet process against an
 in-memory format, then each format: Google through a stub of the Sheets
 API, xlsx through a stub of openpyxl, and a real CSV directory. The caches
 are dicts and the process pools run in this process, so nothing is
@@ -18,7 +20,6 @@ import pytest
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.cli import portal as portal_cli
 from lux_pipeline.process import sheets
 from lux_pipeline.process.phases import portal
@@ -461,53 +462,6 @@ def test_sheet_import_rejects(tmp_path, name, match):
 
 def test_sheet_import_defaults_to_google(tmp_path):
     assert isinstance(sheets.sheet_import(Cfgs(tmp_path)), sheets.GoogleSheetImport)
-
-
-# --- the command -------------------------------------------------------------
-
-
-def command_calls(monkeypatch):
-    """`lux sheets`'s steps recorded: the guard, making the artifact (with
-    --file's path) and its stores."""
-    calls = []
-    monkeypatch.setattr(sheets_cli, "refuse_while_building", lambda *a: calls.append("guard"))
-    monkeypatch.setattr(sheets_cli, "make_artifact", lambda cfgs, path, force: calls.append(
-        ("make", path)) or {"equivs": 1, "diffs": None, "fixes": 3})
-    return calls
-
-
-def test_sheets_command(tmp_path, monkeypatch, capsys):
-    calls = command_calls(monkeypatch)
-    cfgs = Cfgs(tmp_path)
-    cfgs.artifacts_cache = Namespace(directory="artifacts",
-                                     make_order=lambda names: names + ["record_fixes", "pairs"])
-    book = tmp_path / "x.xlsx"
-    book.write_bytes(b"")
-    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--file", str(book)])
-    assert calls == ["guard", ("make", str(book))]
-    out = capsys.readouterr().out
-    assert "1 same-as, no tab different-from, 3 fixes" in out
-    assert "made again: record_fixes, pairs" in out
-
-
-@pytest.mark.parametrize("opt", ["--load-only", "--fetch-only", "--clear"])
-def test_sheets_no_longer_loads(tmp_path, opt):
-    # the sheet's pairs are the pairs store's member: nothing to load
-    with pytest.raises(SystemExit):
-        sheets_cli.CommandHandler(Cfgs(tmp_path)).process(Namespace(command="sheets"), [opt])
-
-
-def test_without_the_record_the_command_fetches_nothing(tmp_path, monkeypatch, capsys):
-    """A new installation without the curators' sheet (or access to it)
-    never tries to read one; --file has no artifact to make."""
-    calls = command_calls(monkeypatch)
-    cfgs = Cfgs(tmp_path, sheet=False)
-    sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), [])
-    assert calls == []
-    assert "No sheet: the configuration has no google_sheets record" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="--file makes the google_sheets artifact, and the "
-                                         "configuration has no google_sheets record"):
-        sheets_cli.CommandHandler(cfgs).process(Namespace(command="sheets"), ["--file", "x.xlsx"])
 
 
 # --- portal ------------------------------------------------------------------
