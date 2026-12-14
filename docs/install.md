@@ -118,6 +118,23 @@ The `.env`'s machine settings still win over a patch of the system record.
 Without `--local`, `lux config set` edits the record's file: in a checkout,
 a change to commit and share.
 
+`"disabled": true` switches a record off (a source, map, MarkLogic store,
+sub-config store, artifact or rule; `config.DISABLEABLE`): it is read but
+treated as not there, so a source is not loaded, downloaded, reconciled or
+built, and its index artifacts are not derived. Unlike removing the
+record, `lux config` still shows it (`list` marks it `(disabled)`), so
+switching it back on is one command:
+
+```
+lux config set pleiades disabled true --local   # off on this machine
+lux config revert pleiades disabled             # on again
+lux config set pleiades disabled true           # off everywhere (in the checkout)
+```
+
+Something else that names a disabled record (an artifact's `sources` or
+members) finds it missing, as it would a record that was never there:
+`lux config check` says which.
+
 Until 2026-12-02 pipeline-configs had both under a `configs/` directory,
 so an older installation's `.env` names `.../pipeline-configs/configs/system`.
 After a `git pull` past that change, run `lux initialize` in the

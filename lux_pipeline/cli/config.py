@@ -171,6 +171,7 @@ class CommandHandler(BaseHandler):
             cells = [str(r[k] or "-").ljust(w) for (_, k), w in zip(cols, widths)]
             local = f"  (local: {', '.join(os.path.basename(p) for p in r['local'])})" if r["local"] else ""
             print("  ".join(cells) + "  " + (r["path"] or "-") + local
+                  + ("  (disabled)" if r["disabled"] else "")
                   + (f"  ({r['error']})" if r["error"] else ""))
         for key, paths in getattr(cfgs, "local_removed", {}).items():
             print(f"{key}: removed here by {', '.join(paths)}")

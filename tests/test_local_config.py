@@ -224,3 +224,53 @@ def test_local_overrides_write_removes_an_empty_patch(tmp_path):
     local.write("@external", {"b": 2})
     assert local.type_patches["external"][1] == {"b": 2}
     assert store.local_overrides(type("C", (), {"local": local})()) is local
+
+
+# --- "disabled": true: read, then treated as not there --------------------------
+
+
+def test_a_disabled_record_is_not_there(root, capsys):
+    index = {"indexLoaderClass": "lux_pipeline.process.base.index_loader.IndexLoader",
+             "indexes": {"reconcile_label": {}}}
+    patch(root, "aat", index)
+    assert "aat" in configs(root).external and "aat.reconcile_label" in configs(root).artifacts
+    code, out, _ = lux(capsys, "set", "aat", "disabled", "true", "--local")
+    assert code == 0 and json.loads((root / "local" / "aat.json").read_text()) == {**index, "disabled": True}
+    cfgs = configs(root)
+    assert "aat" not in cfgs.external and cfgs.disabled == {"aat": "external"}
+    # nothing derived from it either: its index artifacts are gone
+    assert not [k for k in cfgs.artifacts if k.startswith("aat.")]
+    # lux config still finds it, so it can be shown and switched back on
+    assert cfgs.record_origins["aat"]["disabled"] is True
+    code, out, _ = lux(capsys, "list")
+    assert "(disabled)" in next(line for line in out.splitlines() if line.startswith("aat "))
+    code, out, _ = lux(capsys, "show", "aat", "--effective")
+    assert code == 0 and '"disabled": true' in out
+    code, _, _ = lux(capsys, "revert", "aat")
+    assert code == 0 and "aat" in configs(root).external and configs(root).disabled == {}
+
+
+def test_disabled_in_the_record_itself_and_replacing_an_earlier_one(root):
+    path = root / "subs" / "sources" / "aat.json"
+    if not path.exists():
+        path = next(root.rglob("aat.json"))
+    rec = json.loads(path.read_text())
+    path.write_text(json.dumps({**rec, "disabled": True}))
+    assert "aat" not in configs(root).external
+    # a disabled record read after an enabled one of the same key takes it out
+    path.write_text(json.dumps(rec))
+    cfgs = configs(root)
+    cfgs.handle_config_record("aat", {**rec, "disabled": True}, {"store": "sources", "path": str(path)})
+    assert "aat" not in cfgs.external and cfgs.disabled == {"aat": "external"}
+    # and an enabled one read after a disabled one is there again
+    cfgs.handle_config_record("aat", rec, {"store": "sources", "path": str(path)})
+    assert "aat" in cfgs.external and cfgs.disabled == {}
+    # disabled false is not disabled
+    cfgs.handle_config_record("aat", {**rec, "disabled": False}, None)
+    assert "aat" in cfgs.external
+
+
+def test_the_installation_records_cannot_be_disabled(root):
+    patch(root, "base", {"disabled": True})
+    with pytest.raises(ValueError, match="base record, which cannot be disabled"):
+        configs(root)

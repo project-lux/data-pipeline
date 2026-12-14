@@ -783,14 +783,16 @@ def find(cfgs, key):
 
 
 def records(cfgs):
-    """``[{"key", "type", "name", "store", "path", "local", "error"}]`` for
-    every record, in the order Config read them (a later one with the same
-    key replaced an earlier one, and only it is listed); ``local`` is the
-    local override files that change it."""
+    """``[{"key", "type", "name", "store", "path", "local", "error",
+    "disabled"}]`` for every record, in the order Config read them (a later
+    one with the same key replaced an earlier one, and only it is listed);
+    ``local`` is the local override files that change it, ``disabled``
+    whether it says ``"disabled": true`` (read, then treated as not there)."""
     out = []
     for key, origin in cfgs.record_origins.items():
         row = {"key": key, "type": None, "name": None, "store": origin.get("store"),
-               "path": origin.get("path"), "local": origin.get("local") or [], "error": None}
+               "path": origin.get("path"), "local": origin.get("local") or [], "error": None,
+               "disabled": bool(origin.get("disabled"))}
         try:
             data = find(cfgs, key).read(key)
             row["type"], row["name"] = data.get("type"), data.get("name")
