@@ -1812,8 +1812,15 @@ key changes:
   record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
 * `lux backup --index` copies an index's file as it is, with its manifest
   entry, and `lux restore` writes both back (`artifacts.indexes.IndexFile`).
-* Not done yet: `lux config show <source>.<index>` (still not done after
-  PR 5).
+* `lux config show <source>.<index>` came after PR 5 (2026-12-14):
+  `config_store.derived_record`, the record `Config` derives from the
+  source's file (`--effective`: the source with its local overrides, which
+  is what `cfgs.artifacts` holds); stderr names the source's file and the
+  `lux config set <source> indexes.<index>.<key>` that changes it, and
+  `--path` prints that file. `lux config check <source>.<index>` checks
+  the source's record. Any other action on the name, and the web
+  configuration page, say it is no record of its own and where to change
+  it (`config_store.unknown`, `derived_from`).
 
 ### As built (PR 4)
 
