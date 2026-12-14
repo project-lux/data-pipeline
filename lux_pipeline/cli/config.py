@@ -6,7 +6,7 @@
     lux config check                         # every record; exit 1 if any has an error
     lux config check aat ycba
     lux config set aat merge_order 12        # a JSON value, or bare text for a string
-    lux config set aat indexes.reconcile_label.path label_to_aat.lmdb
+    lux config set aat indexes.reconcile_label.maxAgeDays 30
     lux config unset aat merge_order
     lux config edit aat                      # $VISUAL / $EDITOR on the file, checked before it is saved
     lux config diff aat --file new.json      # what writing new.json would change (or on stdin)

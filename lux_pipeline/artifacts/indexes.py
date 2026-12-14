@@ -33,8 +33,13 @@ was merged from makes it stale (`SourceIndex.changed`, a warning: Rob,
 `SourceIndex.generate` is these in one process. `IndexFile` is an index
 artifact as ``lux backup`` and ``lux restore`` see it: the file copied as
 it is, with its manifest entry.
+
+`old_index_files` lists the files the indexes were before they were
+artifacts, left in ``indexes_dir`` and read by nothing (``lux
+testinstall`` warns of them).
 """
 
+import fnmatch
 import logging
 import os
 import shutil
@@ -430,3 +435,72 @@ class IndexFile:
 
     def close(self):
         pass
+
+
+# The index files ``indexes_dir`` held before the indexes were artifacts
+# (2026-12-11), as pipeline-configs' index entries named them, with the
+# artifact each became: ``(pattern, index)``, None for one nothing replaces
+# with an index (the merged source's, now the ``pairs`` store; the
+# library's headings, gone).
+OLD_INDEX_FILES = (
+    ("label_to_*.lmdb", "reconcile_label"),
+    ("id_to_*.lmdb", "reconcile_id"),
+    ("global_equivs.lmdb", None),
+    ("global_diffs.lmdb", None),
+    ("yul_headings.lmdb", None),
+)
+
+
+def _disk_bytes(path):
+    """The bytes `path` (a file, or an LMDB directory) takes on disk."""
+    paths = [path]
+    if os.path.isdir(path):
+        paths = [os.path.join(path, name) for name in os.listdir(path)]
+    total = 0
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        blocks = getattr(st, "st_blocks", None)
+        total += blocks * 512 if blocks is not None else st.st_size
+    return total
+
+
+def old_index_files(cfgs):
+    """The old index files left in ``indexes_dir`` (`OLD_INDEX_FILES`),
+    which nothing reads (docs/artifacts.md, "Moving the files"), sorted by
+    name: ``[{"path", "bytes", "artifact", "made", "published",
+    "from_file"}]``.
+    `artifact` is the index artifact it was (``aat.reconcile_label``) when
+    the source still configures that index, else None; `made` whether
+    that artifact has a manifest entry; `published` whether that entry is
+    a stand-in published from this file (``--from-file``, which copies
+    it). `from_file` is the path to give ``--from-file``: an LMDB
+    directory's ``data.mdb``."""
+    directory = getattr(cfgs, "indexes_dir", None)
+    if not directory or not os.path.isdir(directory):
+        return []
+    entries = cfgs.artifacts_cache.entries()
+    found = []
+    for name in sorted(os.listdir(directory)):
+        index = next((ix for pattern, ix in OLD_INDEX_FILES if fnmatch.fnmatchcase(name, pattern)),
+                     False)
+        if index is False:
+            continue
+        path = os.path.join(directory, name)
+        data = os.path.join(path, "data.mdb") if os.path.isdir(path) else path
+        artifact = None
+        if index is not None:
+            source = name[:-len(".lmdb")].split("_to_", 1)[1]
+            candidate = index_artifact_name(source, index)
+            if getattr(cfgs, "derived_artifacts", {}).get(candidate) == source:
+                artifact = candidate
+        entry = entries.get(artifact) if artifact else None
+        sources = {os.path.abspath(f.get("path") or "")
+                   for f in ((entry or {}).get("from") or {}).get("files", {}).values()}
+        found.append({"path": path, "bytes": _disk_bytes(path), "artifact": artifact,
+                      "made": entry is not None, "from_file": data,
+                      "published": bool(entry and entry.get("stand_in")
+                                        and os.path.abspath(data) in sources)})
+    return found

@@ -46,7 +46,8 @@ made by `lux artifact` and read through `Config.index_path`. The files
 below, in `indexes_dir` itself, are the old ones: no longer read. Publish
 one as a stand-in (`lux artifact --type lcnaf.reconcile_label --from-file
 <indexes_dir>/label_to_lcnaf.lmdb/data.mdb`) or make it again, then delete
-it.
+it. `lux testinstall` lists those left (`artifacts.indexes.old_index_files`,
+the names below) with what to do before deleting each.
 
 | Index | Read at | Origin |
 |---|---|---|
