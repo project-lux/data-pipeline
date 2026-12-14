@@ -168,7 +168,7 @@ A downloaded artifact uses a source's download keys and code, not new ones:
 
 | Key | As for a source, except |
 |---|---|
-| `input_files` | `{type: [{"url", "path", "checksum"}]}`; each `path` is relative to `artifacts_dir` and must be one of `files`; the type (`records`, …) is not used |
+| `input_files` | `{type: [{"url", "path", "checksum", "decompress"}]}`; each `path` is relative to `artifacts_dir` and must be one of `files`; the type (`records`, …) is not used |
 | `remoteDumpFile` + `dumpFilePath` | one URL and the file it is saved to, `dumpFilePath` being one of `files` |
 | `rsync`, `s3` | the same entries; see below |
 | `download_verify_ssl` | the same, and the base configuration's applies too |

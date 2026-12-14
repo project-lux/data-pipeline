@@ -393,3 +393,55 @@ def test_process_passes_verify_and_timeout_to_requests(monkeypatch, tmp_path):
 def test_pleiades_downloader_imports():
     mod = importlib.import_module("lux_pipeline.sources.pleiades.downloader")
     assert issubclass(mod.PleiadesDownloader, BaseDownloader)
+
+
+# --- decompress: saved as it will be read --------------------------------
+
+
+def test_input_files_decompress_is_passed_and_checked():
+    dl = make_downloader("/dumps", input_files={"records": [
+        {"url": "https://x.org/a.db.bz2", "path": "a.db", "decompress": "bz2"}]})
+    assert dl.get_urls() == [{"url": "https://x.org/a.db.bz2", "path": "/dumps/a.db", "decompress": "bz2"}]
+    bad = make_downloader("/dumps", input_files={"records": [
+        {"url": "https://x.org/a.db.xz", "path": "a.db", "decompress": "xz"}]})
+    with pytest.raises(ValueError, match="decompress 'xz'; one of bz2, gz"):
+        bad.get_urls()
+
+
+@pytest.mark.parametrize("kind", ["bz2", "gz"])
+def test_process_decompresses_as_it_streams(served, tmp_path, kind):
+    import bz2
+    import gzip
+    import hashlib
+    compress = bz2.compress if kind == "bz2" else gzip.compress
+    base_url, srv_dir = served
+    plain = os.urandom(200_000) * 3
+    # two streams one after the other, as pbzip2 and pigz write
+    body = compress(plain[:250_000]) + compress(plain[250_000:])
+    (srv_dir / f"data.{kind}").write_bytes(body)
+    target = tmp_path / "out" / "data.db"
+    rec = Recorder()
+    dl = make_downloader(str(tmp_path)).prepare(0, 1, progress=rec)
+    item = {"url": f"{base_url}/data.{kind}", "path": str(target), "decompress": kind,
+            "checksum": "md5:" + hashlib.md5(body).hexdigest()}   # of the bytes sent
+    assert dl.process(item) == 1
+    assert target.read_bytes() == plain
+    assert not target.with_name("data.db.part").exists()
+    assert rec.totals() == [len(body)] and rec.advanced() == len(body)
+
+
+def test_process_refuses_a_stream_cut_short(served, tmp_path):
+    import bz2
+    base_url, srv_dir = served
+    (srv_dir / "cut.bz2").write_bytes(bz2.compress(os.urandom(100_000))[:-100])
+    target = tmp_path / "cut.db"
+    dl = make_downloader(str(tmp_path))
+    with pytest.raises(IOError, match="bz2 data ended inside a stream"):
+        dl.process({"url": f"{base_url}/cut.bz2", "path": str(target), "decompress": "bz2"})
+    assert not target.exists() and not target.with_name("cut.db.part").exists()
+
+
+def test_decompressor_refuses_an_unknown_kind():
+    from lux_pipeline.process.base.transfers import Decompressor
+    with pytest.raises(ValueError, match="cannot decompress 'xz'"):
+        Decompressor("xz")

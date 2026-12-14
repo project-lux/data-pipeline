@@ -306,8 +306,10 @@ SOURCE = {
                     "s3://bucket/prefix/ (or one object) or {source, path, include, exclude, "
                     "delete, unsigned, region, type}, or a list of them; see "
                     "process/base/transfers.py (S3Transfer; boto3, the .[s3] extra)."),
-    "input_files": _k("dict", "Dump files by load type: [{url, path, type, slice, identifier, include}] "
-                              "(the loader DSL; identifier: \"name\", \"record\" or {from, "
+    "input_files": _k("dict", "Dump files by load type: [{url, path, type, slice, identifier, include, "
+                              "checksum, decompress}] "
+                              "(the loader DSL; decompress: bz2 or gz, lux download saves the "
+                              "file decompressed; identifier: \"name\", \"record\" or {from, "
                               "fields, form}, see process/base/loader.py)."),
     "dumps_dir": _k("path", "The source's directory under dumps_dir (lux guess-dump-type)."),
     "totalRecords": _k("int", "How many records the dump holds (for progress)."),

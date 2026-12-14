@@ -28,7 +28,13 @@ HTTP
 The body is streamed to ``<path>.part``. An entry may carry a
 ``checksum`` (``"md5:<hex>"`` or ``"sha256:<hex>"``; a bare hex is MD5),
 verified over the stream before the rename; a short body or a mismatch
-raises after removing the part.
+raises after removing the part. An entry's ``"decompress": "bz2"`` or
+``"gz"`` writes the body decompressed as it arrives (`Decompressor`;
+several concatenated streams, as pbzip2 and pigz write, are read in
+turn), so ``path`` names the file as it will be read, with no compressed
+copy beside it: a SQLite database is read in place, never streamed (the
+wof source's ``latest_wof.db``). The checksum and the progress bar are
+of the bytes as sent; a body that ends inside a stream raises.
 
 rsync
 -----
@@ -131,6 +137,7 @@ Needs boto3 (``pip install -e '.[s3]'``), imported only when an ``s3``
 entry is fetched.
 """
 
+import bz2
 import fnmatch
 import hashlib
 import logging
@@ -138,6 +145,7 @@ import os
 import re
 import subprocess
 import threading
+import zlib
 from pathlib import Path
 
 import requests
@@ -194,6 +202,43 @@ class Transfer:
 
 # --- HTTP --------------------------------------------------------------------------------------
 
+DECOMPRESS = ("bz2", "gz")
+
+
+class Decompressor:
+    """Decompress a stream of one compression (`DECOMPRESS`) chunk by
+    chunk: `feed(chunk)` returns the bytes it makes, `finish()` raises
+    IOError when the data ended inside a stream. A stream's end may be
+    followed by another stream, read in turn."""
+
+    def __init__(self, kind):
+        if kind not in DECOMPRESS:
+            raise ValueError(f"cannot decompress {kind!r}; one of {', '.join(DECOMPRESS)}")
+        self.kind = kind
+        self.current = None
+
+    def new(self):
+        if self.kind == "bz2":
+            return bz2.BZ2Decompressor()
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+
+    def feed(self, data):
+        out = []
+        while data:
+            if self.current is None:
+                self.current = self.new()
+            out.append(self.current.decompress(data))
+            if not self.current.eof:
+                break
+            data = self.current.unused_data
+            self.current = None
+        return b"".join(out)
+
+    def finish(self):
+        if self.current is not None:
+            raise IOError(f"the {self.kind} data ended inside a stream")
+
+
 class HttpTransfer(Transfer):
     """One URL streamed to one file. `timeout`, `chunk_size`, `verify`
     (TLS certificates) and `headers` are the requests settings."""
@@ -219,13 +264,16 @@ class HttpTransfer(Transfer):
             return None
         return algo, digest.strip().lower()
 
-    def download(self, url, path, progress, label, overwrite=True, checksum=None):
-        """Stream `url` to `path`: ``(1, bytes)`` when the file was
-        written, ``(0, 0)`` when an existing file was kept because
-        `overwrite` is false. Raises on any HTTP or transfer error, or a
-        `checksum` mismatch, after removing the partial file."""
+    def download(self, url, path, progress, label, overwrite=True, checksum=None, decompress=None):
+        """Stream `url` to `path`: ``(1, bytes)`` (the bytes received)
+        when the file was written, ``(0, 0)`` when an existing file was
+        kept because `overwrite` is false. `decompress` (``bz2``, ``gz``)
+        writes the body decompressed. Raises on any HTTP or transfer error,
+        a `checksum` mismatch or a stream cut short, after removing the
+        partial file."""
         checksum = self.parse_checksum(checksum)
         hasher = hashlib.new(checksum[0]) if checksum else None
+        unpack = Decompressor(decompress) if decompress else None
 
         if not overwrite and os.path.exists(path):
             logger.info(f"{label}: exists, not overwriting")
@@ -247,11 +295,14 @@ class HttpTransfer(Transfer):
                 with open(part, "wb") as fh:
                     for chunk in response.iter_content(chunk_size=self.chunk_size):
                         if chunk:
-                            size = fh.write(chunk)
-                            written += size
+                            fh.write(unpack.feed(chunk) if unpack else chunk)
+                            written += len(chunk)
                             if hasher is not None:
                                 hasher.update(chunk)
-                            progress(advance=size)
+                            progress(advance=len(chunk))
+                    if unpack:
+                        unpack.finish()
+                    size = fh.tell()
             if total and written != total:
                 raise IOError(f"{label}: short download, {written:,} of {total:,} bytes")
             if hasher is not None and hasher.hexdigest() != checksum[1]:
@@ -265,7 +316,8 @@ class HttpTransfer(Transfer):
             raise
         os.replace(part, path)
         progress(completed=written)
-        logger.info(f"Finished downloading {label} ({written:,} bytes)")
+        unpacked = f", {size:,} decompressed" if unpack else ""
+        logger.info(f"Finished downloading {label} ({written:,} bytes{unpacked})")
         return 1, written
 
 
