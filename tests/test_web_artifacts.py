@@ -20,7 +20,7 @@ from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import make_configs, write_fake_run  # noqa: E402
 
 from lux_pipeline.artifacts import cache as artifact_cache  # noqa: E402
-from lux_pipeline.cli.introspect import command_spec  # noqa: E402
+from lux_pipeline.cli._introspect import command_spec  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
 
 

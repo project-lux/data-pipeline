@@ -14,7 +14,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import BaseHandler, CommandHandler, default_prefix
 from lux_pipeline.cli.help import list_commands
 
@@ -126,10 +126,10 @@ def test_help_log_debug_sets_the_logger_level(monkeypatch, capsys):
     assert "listing the command modules" in capsys.readouterr().out
 
 
-def test_list_commands_skips_private_modules_and_entry():
+def test_list_commands_skips_private_modules():
     names = [n for n, _ in list_commands()]
     assert "help" in names
-    assert "entry" not in names
+    assert "entry" not in names and "introspect" not in names
     assert not any(n.startswith("_") for n in names)
 
 
@@ -385,7 +385,7 @@ def test_requirements_and_pyproject_agree():
         proj = tomllib.load(fh)
     deps = set(proj["project"]["dependencies"])
     assert deps == reqs
-    assert proj["project"]["scripts"]["lux"] == "lux_pipeline.cli.entry:main"
+    assert proj["project"]["scripts"]["lux"] == "lux_pipeline.cli._entry:main"
     assert "ray" in proj["project"]["optional-dependencies"]
 
 
@@ -480,7 +480,7 @@ def test_an_env_sets_only_lux_variables(two_envs, monkeypatch, fake_command):
 
 def test_lux_children_do_not_import_from_the_current_directory():
     from lux_pipeline.cli._handler import lux_argv
-    assert lux_argv("/py") == ["/py", "-P", "-m", "lux_pipeline.cli.entry"]
+    assert lux_argv("/py") == ["/py", "-P", "-m", "lux_pipeline.cli._entry"]
 
 
 def test_an_env_without_basepath_exits_2(two_envs, monkeypatch, capsys, fake_command):

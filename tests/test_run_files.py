@@ -18,7 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import progress, runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import CommandHandler as CH
 from lux_pipeline.process.tasks._task_manager import TaskManager
 from lux_pipeline.progress import (

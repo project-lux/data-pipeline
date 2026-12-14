@@ -1,7 +1,7 @@
 """Base classes for `lux` commands.
 
 A command is a module in `lux_pipeline.cli` with a `CommandHandler` class.
-`entry.main` builds it with the process's `Config` (or ``None`` for the few
+`_entry.main` builds it with the process's `Config` (or ``None`` for the few
 commands that run before an installation exists) and calls
 ``process(args, rest)``.
 
@@ -81,7 +81,7 @@ def lux_argv(python=None):
     ``sys.path`` does not begin with the current directory, as ``python -m``
     alone would make it, so an ``argparse.py`` (or any module name) another
     user left in a directory the operator runs `lux` from is never imported."""
-    return [python or sys.executable, "-P", "-m", "lux_pipeline.cli.entry"]
+    return [python or sys.executable, "-P", "-m", "lux_pipeline.cli._entry"]
 
 
 def start_detached(argv, out, env=None, cwd=None):
@@ -172,7 +172,7 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
 
 
 def command_argv(args):
-    """The command line as typed, ``["lux", ...]``: what `entry.run` was
+    """The command line as typed, ``["lux", ...]``: what `_entry.run` was
     given (it keeps it as ``args.cli_argv``), else this process's
     arguments."""
     argv = getattr(args, "cli_argv", None)

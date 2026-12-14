@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_store as store
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.config import Config, LocalOverrides, merge_patch, patch_between
 from webui_fixtures import add_subconfig_store, make_installation, use_installation
 

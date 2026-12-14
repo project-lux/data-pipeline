@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.process.utils import host_cpu, timing_report
 from lux_pipeline.process.utils.timing import PhaseTimer
 

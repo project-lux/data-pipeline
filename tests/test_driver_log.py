@@ -31,7 +31,7 @@ from rich.console import Console
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import BaseHandler, CommandHandler, ensure_driver_log
 from lux_pipeline.cli._view import BuildView
 from lux_pipeline.process.tasks._task_manager import TaskManager, attach_worker_log_handler

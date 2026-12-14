@@ -11,7 +11,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.cli import entry, serve
+from lux_pipeline.cli import _entry as entry
+from lux_pipeline.cli import serve
 
 
 def test_importing_and_help_need_no_web_extra(monkeypatch, capsys):

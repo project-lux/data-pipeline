@@ -172,7 +172,7 @@ def test_record_checks_for_downloads(tmp_path):
 
 
 def test_lux_config_check_knows_the_download_keys(tmp_path, monkeypatch, capsys):
-    from lux_pipeline.cli import entry
+    from lux_pipeline.cli import _entry as entry
     from webui_fixtures import use_installation
     rec = download_record("https://example.org/macs.nt")
     rec["input_files"]["records"][0]["checksum"] = "md5:" + "0" * 32

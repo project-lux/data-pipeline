@@ -232,7 +232,7 @@ A form's values are turned into a command line by the command's own
 parser, and the command runs as a process of its own:
 
 ```
-python -m lux_pipeline.cli.entry <command> <options> --no-ui --prefix <log_dir>/<command>-<timestamp>
+python -m lux_pipeline.cli._entry <command> <options> --no-ui --prefix <log_dir>/<command>-<timestamp>
 ```
 
 in a new session (so cancelling it reaches its workers), with

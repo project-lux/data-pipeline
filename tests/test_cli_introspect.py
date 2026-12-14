@@ -1,5 +1,5 @@
 """Item W02: every lux command and its options as data, read from the real
-parsers (lux_pipeline.cli.introspect), and a form's values turned back
+parsers (lux_pipeline.cli._introspect), and a form's values turned back
 into a command line the parsers accept. No configuration is loaded."""
 
 import json
@@ -11,9 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli.help import list_commands
-from lux_pipeline.cli.introspect import (
+from lux_pipeline.cli._introspect import (
     CONFIRM, GROUPS, NOT_RUNNABLE, all_command_specs, argv_from_values, coerce, command_parser,
     HIDDEN, command_spec, confirm_needed, confirm_reason, option_name, values_from_argv,
 )

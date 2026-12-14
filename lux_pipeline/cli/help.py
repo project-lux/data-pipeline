@@ -2,7 +2,7 @@
 
     lux help              # every command
     lux help harvest      # harvest's options (as lux harvest --help)
-    lux help --json       # every command and its options as JSON (lux_pipeline.cli.introspect)
+    lux help --json       # every command and its options as JSON (lux_pipeline.cli._introspect)
     lux help harvest --json
 """
 
@@ -73,13 +73,13 @@ class CommandHandler(BaseHandler):
         if getattr(args, "json", False):
             import json
 
-            from lux_pipeline.cli.introspect import all_command_specs, command_spec
+            from lux_pipeline.cli._introspect import all_command_specs, command_spec
             topic = getattr(args, "topic", None)
             data = command_spec(topic) if topic else all_command_specs()
             print(json.dumps(data, indent=1))
             return data
         if getattr(args, "topic", None):
-            from lux_pipeline.cli.entry import command_help
+            from lux_pipeline.cli._entry import command_help
             text, err = command_help(args.topic)
             if text is None:
                 raise ValueError(err)
@@ -88,7 +88,7 @@ class CommandHandler(BaseHandler):
         logger.debug("listing the command modules in lux_pipeline.cli")
         print("Usage: lux <command> [options]\n")
         print("Commands:")
-        from lux_pipeline.cli.entry import ALIASES
+        from lux_pipeline.cli._entry import ALIASES
         for name, doc in list_commands():
             also = sorted(a for a, target in ALIASES.items() if target == name)
             print(f"  {name:<18} {doc}" + (f" (also: lux {', lux '.join(also)})" if also else ""))
