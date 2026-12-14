@@ -8,19 +8,29 @@ judgment ``{"id": replacement}`` (`ReplacementUris.judgments`), and every
 reference to it names the replacement from the moment it is mapped
 (`Mapper.apply_judgments`).
 
+Getty's endpoint no longer says which ids were replaced (December 2026: no
+``dct:isReplacedBy``, and the replaced ids have no triples at all), so the
+last answer is kept in the codebase, ``sources/getty/data/``, and copied in by
+`ReplacementFile`. `ReplacementUris` stays for when the endpoint says it again.
+
 `SparqlUriJudgments` makes a list of URIs a query selects (``?uri``), one a
 line, each given the record's ``judgment`` as a member of the entity
 judgments store: ``unidentified_people_ulan``, the members of ULAN's
 "Unidentified Named People and Firms" (``gvp:broaderPreferred
 ulan:500355043``) and of its "Unidentified Named Non-Artists"
-(``500780113``), less the group nodes, each ``{"id": null}``. Its file is what `copied.UriJudgments` reads, so a list
-saved while the endpoint answers can be published with ``lux artifact
---from-file`` when it does not.
+(``500780113``), less the group nodes, each ``{"id": null}``. Its file is
+what `copied.UriJudgments` reads. The endpoint no longer has ULAN's hierarchy
+(no ``gvp:broaderPreferred``; December 2026), so the last list is kept in
+``sources/getty/data/`` and copied in by `copied.UriJudgments`; the query is in
+docs/artifacts.md for when it can be asked again.
 
 `DistinguishedFrom` makes the AAT, TGN and ULAN different-from pairs from
 Getty's "distinguished from" predicates (``gvp:aat2100_distinguished_from``,
 ``gvp:tgn3001_distinguished_from``, ``gvp:ulan1007_distinguished_from``):
 one CSV per predicate, a member of the pairs store (`DistinguishedFrom.pairs`).
+Getty's endpoint gives each as an attribute assignment rather than a triple:
+``?from crm:P140i_was_attributed_by [ crm:P177_assigned_property_of_type
+<predicate> ; crm:P141_assigned ?to ]``.
 """
 
 import csv
@@ -28,14 +38,18 @@ import json
 import logging
 
 from .base import ArtifactError, ArtifactGenerator, sparql_json
-from .copied import judgment_record_problems, uri_judgments
+from .copied import CopiedFile, judgment_record_problems, uri_judgments
 
 logger = logging.getLogger("lux_pipeline")
 
-ENDPOINT = "https://vocab.getty.edu/sparql.json"
+# Getty's endpoint since December 2026 (vocab.getty.edu/sparql.json is gone). It serves the
+# vocabularies as Linked Art / CIDOC-CRM rather than GVP, and has no replaced ids (no
+# dct:isReplacedBy) and no ULAN hierarchy (no gvp:broaderPreferred).
+ENDPOINT = "https://data.getty.edu/vocab/sparql"
 QUERY = "SELECT ?from ?to WHERE { ?from <http://purl.org/dc/terms/isReplacedBy> ?to }"
 
 GVP = "http://vocab.getty.edu/ontology#"
+CRM = "http://www.cidoc-crm.org/cidoc-crm/"
 # Getty's predicates for two of its records that are not the same, per vocabulary
 DISTINGUISHED_FROM = {"aat": GVP + "aat2100_distinguished_from",
                       "tgn": GVP + "tgn3001_distinguished_from",
@@ -66,11 +80,53 @@ class ReplacementUris(ArtifactGenerator):
 
     def judgments(self, files):
         """``(replaced id, {"id": replacement})`` for every row."""
-        for path in files.values():
-            with open(path, encoding="utf-8") as fh:
-                js = json.load(fh)
-            for b in js["results"]["bindings"]:
-                yield b["from"]["value"], {"id": b["to"]["value"]}
+        return replacement_judgments(files)
+
+
+def replacement_bindings(path):
+    """The rows of a ``getty_replacement_uris`` file (a SPARQL JSON result
+    of ``from`` and ``to``); an `ArtifactError` when it is not one."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            bindings = json.load(fh)["results"]["bindings"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ArtifactError(f"{path} is not a SPARQL JSON result: {e}")
+    if not isinstance(bindings, list) or not all(
+            isinstance(b, dict) and "from" in b and "to" in b for b in bindings):
+        raise ArtifactError(f"{path}: every row should have from and to")
+    return bindings
+
+
+def replacement_judgments(files):
+    """``(replaced id, {"id": replacement})`` for every row of the
+    ``getty_replacement_uris`` files `files` (``{rel: path}``)."""
+    for path in files.values():
+        for b in replacement_bindings(path):
+            yield b["from"]["value"], {"id": b["to"]["value"]}
+
+
+class ReplacementFile(CopiedFile):
+    """``getty_replacement_uris.json`` copied in rather than asked for
+    (`CopiedFile`: ``files`` and ``from``): the last answer Getty's endpoint
+    gave, kept in the codebase since it stopped giving one (module
+    docstring)::
+
+        {"name": "getty_replacement_uris", "type": "artifact",
+         "generatorClass": "lux_pipeline.artifacts.getty.ReplacementFile",
+         "files": ["getty_replacement_uris.json"],
+         "from": {"getty_replacement_uris.json":
+                  "package:lux_pipeline.sources.getty/data/getty_replacement_uris.json"}}
+
+    The same file and judgments as `ReplacementUris`."""
+
+    suffixes = (".json",)
+    kind = "SPARQL JSON results of from and to"
+
+    def rows(self, path):
+        return len(replacement_bindings(path))
+
+    def judgments(self, files):
+        return replacement_judgments(files)
 
 
 class SparqlUriJudgments(ArtifactGenerator):
@@ -127,7 +183,8 @@ class SparqlUriJudgments(ArtifactGenerator):
 class DistinguishedFrom(ArtifactGenerator):
     """``{"files": [...], "predicates": {file: predicate URI}}``: for each
     file, every pair of Getty ids the predicate joins (`DISTINGUISHED_FROM`),
-    asked of `endpoint` (`ENDPOINT`) as ``SELECT ?from ?to``, written as a CSV
+    asked of `endpoint` (`ENDPOINT`) as ``SELECT ?from ?to`` over the
+    attribute assignments that name it (`query`), written as a CSV
     with a ``from,to`` header, sorted, each pair once. A predicate that gives
     no pair, or a row that is not two URIs, is an error: a typo in a
     predicate would otherwise make an empty file. Members of the pairs store
@@ -156,7 +213,11 @@ class DistinguishedFrom(ArtifactGenerator):
 
     @staticmethod
     def query(predicate):
-        return f"SELECT ?from ?to WHERE {{ ?from <{predicate}> ?to }}"
+        """The pairs `predicate` joins: Getty states each as an attribute
+        assignment (E13) of that property type, not as a triple."""
+        return (f"SELECT ?from ?to WHERE {{ ?from <{CRM}P140i_was_attributed_by> ?a . "
+                f"?a <{CRM}P177_assigned_property_of_type> <{predicate}> ; "
+                f"<{CRM}P141_assigned> ?to }}")
 
     def generate(self, out_dir):
         problems = self.record_problems(self.config)

@@ -217,3 +217,66 @@ def test_sparql_uri_judgments_record_problems(tmp_path, change, problem):
     assert any(problem in p for p in SparqlUriJudgments.record_problems(asked(**change)))
     cfgs = installed(tmp_path, asked(), text=None)
     assert config_store.artifact_problems("unidentified", asked(), cfgs) == []
+
+
+# --- the Getty answers kept in the codebase (Getty's endpoint no longer gives them) ------------
+
+from lux_pipeline.artifacts.copied import package_path
+from lux_pipeline.artifacts.getty import ReplacementFile
+
+KEPT = "package:lux_pipeline.sources.getty/data/"
+AAT = "http://vocab.getty.edu/aat/"
+
+
+def kept_replacements(**extra):
+    return {"name": "getty_replacement_uris", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.getty.ReplacementFile",
+            "files": ["getty_replacement_uris.json"],
+            "from": {"getty_replacement_uris.json": KEPT + "getty_replacement_uris.json"},
+            "maxAgeDays": None, "errorAgeDays": None, **extra}
+
+
+def kept_unidentified():
+    return listed(**{"name": "unidentified_people_ulan",
+                     "from": {LIST: KEPT + "unidentified_people_ulan.csv"},
+                     "maxAgeDays": None, "errorAgeDays": None})
+
+
+def test_the_kept_getty_files_are_in_the_codebase():
+    rep = json.loads(Path(package_path(KEPT + "getty_replacement_uris.json")).read_text())
+    rows = rep["results"]["bindings"]
+    assert len(rows) > 30_000 and all("from" in b and "to" in b for b in rows)
+    ids = [u for _, u in uri_lines(package_path(KEPT + "unidentified_people_ulan.csv"))]
+    assert len(ids) > 30_000 and all(u.startswith(ULAN) for u in ids)
+    # the group nodes are not themselves unidentified people
+    assert not {ULAN + g for g in ("500355043", "500780113", "500476273", "500514400")} & set(ids)
+
+
+def test_kept_getty_files_are_copied_judged_and_compiled(tmp_path):
+    cfgs = installed(tmp_path, kept_replacements(), kept_unidentified(),
+                     store(["getty_replacement_uris", "unidentified_people_ulan"]), text=None)
+    cache = cfgs.artifacts_cache
+    for name in cache.make_order(["getty_replacement_uris", "unidentified_people_ulan"]):
+        cache.make(name)
+    rep = json.loads(Path(package_path(KEPT + "getty_replacement_uris.json")).read_text())
+    first = rep["results"]["bindings"][0]
+    assert cache.entry("getty_replacement_uris")["files"][0]["rows"] == len(rep["results"]["bindings"])
+    s = JudgmentStore(cache.path("entity_judgments"))
+    assert s.get(first["from"]["value"])["id"] == first["to"]["value"]
+    some = next(u for _, u in uri_lines(package_path(KEPT + "unidentified_people_ulan.csv")))
+    assert s.get(some)["id"] is None
+    assert cache.stale("getty_replacement_uris") is None
+    assert cache.stale("unidentified_people_ulan") is None
+    for name, rec in (("getty_replacement_uris", kept_replacements()),
+                      ("unidentified_people_ulan", kept_unidentified())):
+        assert config_store.artifact_problems(name, rec, cfgs) == []
+
+
+def test_a_kept_replacements_file_that_is_not_a_sparql_result_makes_nothing(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"results": {"bindings": [{"from": {"value": AAT + "1"}}]}}))
+    cfgs = installed(tmp_path, kept_replacements(**{"from": {"getty_replacement_uris.json": str(bad)}}),
+                     text=None)
+    with pytest.raises(ArtifactError, match="every row should have from and to"):
+        cfgs.artifacts_cache.make("getty_replacement_uris")
+    assert issubclass(ReplacementFile, CopiedFile)

@@ -59,7 +59,7 @@ def test_the_index_lists_every_record_by_type_with_its_file(web):
 ARTIFACT = {"name": "getty_replacement_uris", "type": "artifact",
             "generatorClass": "lux_pipeline.artifacts.getty.ReplacementUris",
             "files": ["getty_replacement_uris.json"],
-            "endpoint": "https://vocab.getty.edu/sparql.json",
+            "endpoint": "https://data.getty.edu/vocab/sparql",
             "query": "SELECT ?from ?to WHERE { ?from <http://purl.org/dc/terms/isReplacedBy> ?to }"}
 RULE = {"name": "ycba_links", "type": "rule",
         "ruleClass": "lux_pipeline.artifacts.rules.identifiers.IdentifierLookup",

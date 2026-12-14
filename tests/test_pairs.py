@@ -398,7 +398,7 @@ def getty_answers(monkeypatch, answers):
 
     def get(url, params=None, timeout=None, headers=None):
         asked.append(params["query"])
-        pred = params["query"].split("<", 1)[1].split(">", 1)[0]
+        pred = next((p for p in answers if f"<{p}>" in params["query"]), None)
         rows = [r if isinstance(r, dict) else {"from": {"type": "uri", "value": r[0]},
                                                "to": {"type": "uri", "value": r[1]}}
                 for r in answers.get(pred, [])]
@@ -418,9 +418,12 @@ def test_getty_distinguished_from_pairs_are_asked_for_and_compiled(tmp_path, mon
     asked = getty_answers(monkeypatch, {getty.DISTINGUISHED_FROM["aat"]: AAT_PAIRS,
                                         getty.DISTINGUISHED_FROM["ulan"]: ULAN_PAIRS})
     cfgs = made(tmp_path, GETTY_RECORD)
-    assert asked == [
-        f"SELECT ?from ?to WHERE {{ ?from <{getty.GVP}aat2100_distinguished_from> ?to }}",
-        f"SELECT ?from ?to WHERE {{ ?from <{getty.GVP}ulan1007_distinguished_from> ?to }}"]
+    assert asked == [getty.DistinguishedFrom.query(f"{getty.GVP}aat2100_distinguished_from"),
+                     getty.DistinguishedFrom.query(f"{getty.GVP}ulan1007_distinguished_from")]
+    assert asked[0] == (
+        "SELECT ?from ?to WHERE { ?from <http://www.cidoc-crm.org/cidoc-crm/P140i_was_attributed_by> "
+        "?a . ?a <http://www.cidoc-crm.org/cidoc-crm/P177_assigned_property_of_type> "
+        f"<{getty.GVP}aat2100_distinguished_from> ; <http://www.cidoc-crm.org/cidoc-crm/P141_assigned> ?to }}")
     cache = cfgs.artifacts_cache
     # sorted, each pair once (both ways round kept: the store makes them one)
     assert Path(cache.path("getty_differents", GETTY_FILES[0])).read_text().splitlines() == [

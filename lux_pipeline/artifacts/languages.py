@@ -23,17 +23,29 @@ Wikidata as a source still has it:
   AAT id from Wikidata is kept only when it is one of those: Wikidata
   editors put the AAT concept of a people or a culture on many language
   items. A replaced id is kept along with its replacement.
+
+Getty's new endpoint (December 2026) cannot give the AAT part: its AAT
+hierarchy has gaps (``skos:broader`` only; no ``gvp:broaderExtended``) and it
+has no replaced ids. With ``aatFrom`` (a list of URIs, one a line: a path
+relative to ``data_dir``, absolute, or ``package:<package>/<path>``) the AAT
+part is that list instead, and Getty is not asked; Wikidata and LC are still
+asked. LUX's record names the AAT ids of the 2023-03 file, kept in the
+codebase (``package:lux_pipeline.sources.getty/data/aat_languages.csv``).
+A change to the list since the artifact was made is a warning (`changed`).
 """
 
 import json
 import logging
+import os
 
 from .base import ArtifactError, ArtifactGenerator, sparql_json
+from .cache import md5_file
+from .copied import PACKAGE, is_uri, package_path, uri_lines
 
 logger = logging.getLogger("lux_pipeline")
 
 WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql"
-GETTY_ENDPOINT = "https://vocab.getty.edu/sparql.json"
+GETTY_ENDPOINT = "https://data.getty.edu/vocab/sparql"
 WD = "http://www.wikidata.org/entity/"
 AAT = "http://vocab.getty.edu/aat/"
 LCSH = "http://id.loc.gov/authorities/subjects/"
@@ -76,7 +88,69 @@ class LanguageTypes(ArtifactGenerator):
         "aatRoot": "300389739",
         "lcVocabularies": ["languages"],
         "timeout": 300,
+        "aatFrom": None,
+        "note": None,
     }
+
+    @classmethod
+    def record_problems(cls, record):
+        frm = record.get("aatFrom")
+        if frm is None:
+            return []
+        if not isinstance(frm, str) or not frm:
+            return ["aatFrom should be a path: relative to data_dir, absolute, or "
+                    "package:<package>/<path>"]
+        if frm.startswith(PACKAGE):
+            try:
+                if not os.path.isfile(package_path(frm)):
+                    return [f"aatFrom: {frm} is not in the codebase"]
+            except ArtifactError as e:
+                return [f"aatFrom: {e}"]
+        return []
+
+    def aat_path(self):
+        """Where the kept AAT list ``aatFrom`` is, or None."""
+        frm = self.option("aatFrom")
+        if not frm:
+            return None
+        if frm.startswith(PACKAGE):
+            return package_path(frm)
+        return frm if os.path.isabs(frm) else os.path.join(self.configs.data_dir, frm)
+
+    def kept_aat(self):
+        """The AAT URIs of the kept list (`aat_path`); an `ArtifactError` when
+        it is missing, empty, or names anything but AAT URIs."""
+        path = self.aat_path()
+        if not os.path.isfile(path):
+            raise ArtifactError(f"{self.name}: aatFrom: {path} does not exist")
+        uris, bad = set(), []
+        for n, u in uri_lines(path):
+            if is_uri(u) and u.startswith(AAT):
+                uris.add(u)
+            else:
+                bad.append(n)
+        if bad:
+            raise ArtifactError(f"{self.name}: aatFrom: {path}: lines that are not AAT URIs "
+                                f"({', '.join(map(str, bad[:10]))})")
+        if not uris:
+            raise ArtifactError(f"{self.name}: aatFrom: {path} names no AAT URI")
+        self.made_from = {"aatFrom": {"path": path, "md5": md5_file(path)}}
+        if self.option("note"):
+            self.made_from["note"] = self.option("note")
+        return uris
+
+    def changed(self, entry):
+        """The kept AAT list gone, or different (by md5), since the artifact
+        was made from it."""
+        made = ((entry or {}).get("from") or {}).get("aatFrom") or {}
+        if not made.get("md5") or not self.option("aatFrom"):
+            return None
+        path = self.aat_path()
+        if not os.path.isfile(path):
+            return f"{path}, its aatFrom, is gone"
+        if md5_file(path) != made["md5"]:
+            return f"{path}, its aatFrom, changed since it was made"
+        return None
 
     def ask(self, endpoint, query):
         return sparql_json(endpoint, query, timeout=self.option("timeout"))[1]
@@ -113,12 +187,20 @@ class LanguageTypes(ArtifactGenerator):
         """``({uri: "Language"}, counts)``: what the file holds, and how many
         of each kind were kept or dropped, for the log."""
         items = self.language_items()
-        concepts, replaced = self.aat_languages()
         vocabularies = tuple(f"{v}/" for v in self.option("lcVocabularies"))
         keep = set(items)
         counts = {"wikidata": len(items), "aat": 0, "aat replaced": 0, "aat not a language": 0,
                   "lcsh": 0, "lc not a subject": 0, "lc vocabulary": 0, "lc vocabulary other": 0}
-        for item, value in self.identifiers(AAT_PROP):
+        if self.option("aatFrom"):
+            kept = self.kept_aat()
+            keep.update(kept)
+            counts = {"wikidata": len(items), "aat kept": len(kept),
+                      **{k: v for k, v in counts.items() if not k.startswith(("wikidata", "aat"))}}
+            concepts, replaced, aat_rows = set(), {}, []
+        else:
+            concepts, replaced = self.aat_languages()
+            aat_rows = self.identifiers(AAT_PROP)
+        for item, value in aat_rows:
             uri = AAT + value.strip()
             if uri in concepts:
                 keep.add(uri)

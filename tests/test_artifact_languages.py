@@ -79,7 +79,7 @@ def endpoints(monkeypatch, items=ITEMS, identifiers=IDENTIFIERS, aat=AAT_LANGUAG
             prop = query.rsplit("wdt:", 1)[1].split()[0]
             return Answer(bindings([{"item": uri(i), "value": literal(v)}
                                     for i, v in identifiers.get(prop, [])]))
-        if host == "vocab.getty.edu":
+        if host == "data.getty.edu":
             if "isReplacedBy" in query:
                 return Answer(bindings([{"old": uri(o), "new": uri(n)} for o, n in replaced]))
             return Answer(bindings([{"s": uri(s)} for s in aat]))
@@ -116,7 +116,7 @@ def test_the_overrides_are_the_languages_and_their_identifiers(tmp_path, monkeyp
     assert list(data) == sorted(data)
     assert entry["files"][0]["rows"] == 11
     # no source needed: only the two endpoints were asked, the items first
-    assert [h for h, _ in asked] == ["query.wikidata.org", "vocab.getty.edu", "vocab.getty.edu",
+    assert [h for h, _ in asked] == ["query.wikidata.org", "data.getty.edu", "data.getty.edu",
                                      "query.wikidata.org", "query.wikidata.org",
                                      "query.wikidata.org"]
     assert "?item wdt:P218|wdt:P219|wdt:P220 []" in asked[0][1]
@@ -277,3 +277,71 @@ def test_the_record_checks_clean(tmp_path):
     assert config_store.artifact_problems(
         "type_overrides", {**RECORD, "aatroot": "1"}, cfgs) == [
         "warning: aatroot is not a key of LanguageTypes or of every artifact: a typo is ignored"]
+
+
+# --- the AAT part from a kept list (Getty's endpoint cannot give it), Wikidata and LC live ----
+
+KEPT_AAT = [AAT + "300388282", AAT + "300389334", AAT + "300000009"]
+
+
+def with_kept_aat(tmp_path, lines=None):
+    kept = tmp_path / "aat_languages.csv"
+    kept.write_text("uri\n" + "\n".join(KEPT_AAT if lines is None else lines) + "\n")
+    return {**RECORD, "aatFrom": str(kept)}, kept
+
+
+def test_a_kept_aat_list_stands_for_getty_and_the_rest_is_asked(tmp_path, monkeypatch, caplog):
+    record, kept = with_kept_aat(tmp_path)
+    cfgs = install(tmp_path, record)
+    asked = endpoints(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        entry = cfgs.artifacts_cache.make("type_overrides")
+    data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
+    assert data == {u: "Language" for u in [
+        ESPERANTO, FRENCH, JIBU, *KEPT_AAT,             # the kept AAT list, as it is
+        "http://id.loc.gov/authorities/subjects/sh85044883",
+        "http://id.loc.gov/authorities/subjects/sh85051829",
+        "http://id.loc.gov/vocabulary/languages/epo",
+        "http://id.loc.gov/vocabulary/languages/fre"]}
+    # Getty is not asked, nor Wikidata for AAT ids
+    assert [h for h, _ in asked] == ["query.wikidata.org"] * 3
+    assert not any("P1014" in q for _, q in asked)
+    assert "wikidata 3, aat kept 3, lcsh 2" in caplog.text
+    assert entry["from"]["aatFrom"]["path"] == str(kept)
+    cache = cfgs.artifacts_cache
+    assert cache.stale("type_overrides") is None
+    kept.write_text(kept.read_text() + AAT + "300000010\n")
+    level, why = cache.stale("type_overrides")
+    assert level == "warning" and "its aatFrom, changed" in why
+
+
+def test_the_kept_aat_list_in_the_codebase_is_aat_ids(tmp_path, monkeypatch):
+    record = {**RECORD, "aatFrom": "package:lux_pipeline.sources.getty/data/aat_languages.csv"}
+    cfgs = install(tmp_path, record)
+    endpoints(monkeypatch)
+    cfgs.artifacts_cache.make("type_overrides")
+    data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
+    aat = [u for u in data if u.startswith(AAT)]
+    assert len(aat) > 1000 and AAT + "300388282" in aat
+
+
+@pytest.mark.parametrize("lines,message", [
+    ([AAT + "1", "http://www.wikidata.org/entity/Q1"], "lines that are not AAT URIs"),
+    ([], "names no AAT URI"),
+])
+def test_a_bad_kept_aat_list_makes_nothing(tmp_path, monkeypatch, lines, message):
+    record, _ = with_kept_aat(tmp_path, lines)
+    cfgs = install(tmp_path, record)
+    endpoints(monkeypatch)
+    with pytest.raises(ArtifactError, match=message):
+        cfgs.artifacts_cache.make("type_overrides")
+
+
+def test_aat_from_record_problems():
+    from lux_pipeline.artifacts.languages import LanguageTypes
+    assert LanguageTypes.record_problems(RECORD) == []
+    assert LanguageTypes.record_problems(
+        {**RECORD, "aatFrom": "package:lux_pipeline.sources.getty/data/aat_languages.csv"}) == []
+    assert "is not in the codebase" in LanguageTypes.record_problems(
+        {**RECORD, "aatFrom": "package:lux_pipeline.sources.getty/data/nothing.csv"})[0]
+    assert "aatFrom should be a path" in LanguageTypes.record_problems({**RECORD, "aatFrom": 3})[0]

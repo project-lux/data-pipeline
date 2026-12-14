@@ -75,7 +75,7 @@ record, `system/config_cache/artifacts.json`, the same shape as
   "files": ["getty_replacement_uris.json"],
   "maxAgeDays": 90,
   "maxShrink": 0.5,
-  "endpoint": "https://vocab.getty.edu/sparql.json",
+  "endpoint": "https://data.getty.edu/vocab/sparql",
   "query": "SELECT ?from ?to WHERE { ?from <http://purl.org/dc/terms/isReplacedBy> ?to }"
 }
 ```
@@ -1087,6 +1087,40 @@ As built (item 9, 2026-12-03):
   changed or is gone since the copy was made (by md5) is a warning
   (`ArtifactGenerator.changed`, which `ArtifactCache.stale` asks when it
   checks inputs) until it is made again.
+  Two Getty artifacts are kept the same way since 2026-12-14, when Getty
+  moved its SPARQL endpoint to `https://data.getty.edu/vocab/sparql`, which
+  serves the vocabularies as Linked Art / CIDOC-CRM and has neither
+  replaced ids (no `dct:isReplacedBy`; a replaced id has no triples at all)
+  nor ULAN's hierarchy (no `gvp:broaderPreferred`). Their last answers are
+  `lux_pipeline/sources/getty/data/` (package data):
+  `getty_replacement_uris.json` (37,172 replaced ids, 2023-03), copied in by
+  `artifacts/getty.py` `ReplacementFile` (the same file and judgments as
+  `ReplacementUris`), and `unidentified_people_ulan.csv` (34,356 ULAN ids,
+  2024-07, less the group nodes), copied in by `copied.UriJudgments`. Both
+  records have `maxAgeDays: null`. `type_overrides` is half and half: the
+  endpoint cannot give its AAT part either (its AAT hierarchy has gaps,
+  `skos:broader` only, and no replaced ids), so `LanguageTypes` takes
+  `aatFrom`, a list of AAT URIs that stands for the Getty queries (Getty is
+  not asked, nor Wikidata for AAT ids), while Wikidata and LC are asked as
+  before. LUX's record names
+  `package:lux_pipeline.sources.getty/data/aat_languages.csv`, the 1,478
+  AAT ids of the 2023-03 file; the list changed since the artifact was made
+  is a warning. The generators stay: when the endpoint says these again,
+  drop `aatFrom`, or set the record back to `ReplacementUris` (`endpoint`,
+  `query`) or to `SparqlUriJudgments` with this query:
+
+  ```sparql
+  PREFIX gvp: <http://vocab.getty.edu/ontology#>
+  PREFIX ulan: <http://vocab.getty.edu/ulan/>
+  SELECT DISTINCT ?uri WHERE {
+    { ?uri gvp:broaderPreferred ulan:500355043 } UNION { ?uri gvp:broaderPreferred ulan:500780113 }
+    FILTER (?uri NOT IN (ulan:500780113, ulan:500476273, ulan:500514400))
+  }
+  ```
+
+  `getty_differents` still comes from the endpoint, where each pair is an
+  attribute assignment (`?from crm:P140i_was_attributed_by [
+  crm:P177_assigned_property_of_type <predicate> ; crm:P141_assigned ?to ]`).
   `getty_differents` has a generator of its own (2026-12-03):
   `artifacts/getty.py` `DistinguishedFrom` asks Getty's SPARQL endpoint
   for each file's predicate (`predicates`: `{file: predicate URI}`;
@@ -1156,7 +1190,7 @@ companion PR.
      `P4801` (LC vocabularies);
    * LC ids kept only when they are subject headings (`sh…`), LC vocabulary
      ids only under `languages/`;
-   * Getty (`gettyEndpoint`, default `https://vocab.getty.edu/sparql.json`):
+   * Getty (`gettyEndpoint`, default `https://data.getty.edu/vocab/sparql`):
      every concept under `aatRoot` (default `300389739`, "languages and
      writing systems": 2,327 concepts, the "by specific type" hierarchy and
      the alphabetical list `300411913` that `AatMapper.guess_type` tests).
@@ -1933,7 +1967,7 @@ names the family each belongs to ("Applied changes").
 | `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03), copied in as the `periods_by_name` artifact (`TableFile`); since 2026-12-04 generated from the library's and LCSH's datacaches (`PeriodsByName`, "Record rules"), with equivalent pairs for periods of one span |
 | `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. Downloaded since 2026-12-07 (`TableDownload`) from YCBA's S3 bucket, keyed by Alma MMS id |
 | `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
-| `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Its file is what `UriJudgments` reads, so an answer saved while Getty works is published with `lux artifact --from-file` when it does not |
+| `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Since 2026-12-14 kept in the codebase (`lux_pipeline/sources/getty/data/`, 34,356 ids) and copied in by `UriJudgments`: Getty's new endpoint has no ULAN hierarchy |
 | `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
 | `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
 | `macs.nt` (DNB) | downloaded by hand | `dnb_mappings` (2026-12-03): downloaded from DNB's open data under its new name, with the GND-to-BNE mapping, a pairs member (`NtPairs`); the file in `data_dir` is no longer read |
