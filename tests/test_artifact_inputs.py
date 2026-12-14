@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from webui_fixtures import make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")

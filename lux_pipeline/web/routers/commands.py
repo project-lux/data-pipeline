@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from lux_pipeline.cli.build import PHASES as BUILD_PHASES
-from lux_pipeline.cli.introspect import listed_command_spec
+from lux_pipeline.cli._introspect import listed_command_spec
 from lux_pipeline.web.api.commands import (build_values, catalogue, command_line, form_values,
                                            preview, shown)
 from lux_pipeline.web.api.runs import full_prefix, rel_prefix

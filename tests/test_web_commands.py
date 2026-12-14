@@ -26,7 +26,7 @@ from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import write_fake_run  # noqa: E402
 
 from lux_pipeline.cli.help import list_commands  # noqa: E402
-from lux_pipeline.cli.introspect import (HIDDEN, all_command_specs, argv_from_values,  # noqa: E402
+from lux_pipeline.cli._introspect import (HIDDEN, all_command_specs, argv_from_values,  # noqa: E402
                                          command_spec)
 from lux_pipeline.progress import read_run  # noqa: E402
 from lux_pipeline.web.api.commands import build_values, form_values, run_again_url  # noqa: E402

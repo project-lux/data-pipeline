@@ -1,11 +1,11 @@
 """The `lux` commands as forms: the catalogue, a command's options as
-fields (from its real parser, `cli/introspect.py`, W02), the command line a
+fields (from its real parser, `cli/_introspect.py`, W02), the command line a
 form makes, and starting it (`web/runner.py`).
 
 A submitted form is read the same way for the live preview and for the
 real start (`form_values`), and turned into a command line by
-`introspect.argv_from_values`, which checks it as the command's parser
-would. Options a form never shows (`introspect.HIDDEN`: the prefix, the
+`_introspect.argv_from_values`, which checks it as the command's parser
+would. Options a form never shows (`_introspect.HIDDEN`: the prefix, the
 console view, one worker of many, ...) are the runner's.
 """
 
@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli.build import PHASES as BUILD_PHASES
-from lux_pipeline.cli.introspect import (GROUPS, HIDDEN, all_command_specs, argv_from_values,
+from lux_pipeline.cli._introspect import (GROUPS, HIDDEN, all_command_specs, argv_from_values,
                                          confirm_reason, listed_command_spec, option_name,
                                          values_from_argv)
 

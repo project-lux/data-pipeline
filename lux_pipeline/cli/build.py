@@ -339,7 +339,7 @@ class CommandHandler(BaseHandler):
 
     def record_step(self, phase, argv):
         """Add a step to the build's record as it starts; returns its entry."""
-        n = len(lux_argv())            # python -P -m lux_pipeline.cli.entry
+        n = len(lux_argv())            # python -P -m lux_pipeline.cli._entry
         entry = {"phase": phase, "command": argv[n] if len(argv) > n else None,
                  "argv": ["lux", *argv[n:]], "prefix": self.step_prefix(argv),
                  "started": time.time(), "finished": None, "exit": None}

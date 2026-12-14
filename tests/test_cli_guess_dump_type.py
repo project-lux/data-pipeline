@@ -16,7 +16,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli.guess_dump_type import CommandHandler
 from lux_pipeline.process.base.loader import Loader, Pointer
 

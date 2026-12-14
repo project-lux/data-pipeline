@@ -2,7 +2,7 @@
 
 What ``nohup lux ... &`` did, done by `lux` itself, and the way the web UI
 starts a run (`web.runner`): the same command line, less the flag, plus
-``--no-ui`` and ``--prefix P``, run as ``python -m lux_pipeline.cli.entry``
+``--no-ui`` and ``--prefix P``, run as ``python -m lux_pipeline.cli._entry``
 in a session of its own (`_handler.start_detached`), its output appended
 to ``P/stdout.log``. The run is then what any other run is, the directory
 ``P`` with ``run.json``, ``driver.log`` and the workers' files, which

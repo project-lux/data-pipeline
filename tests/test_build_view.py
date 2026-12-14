@@ -14,7 +14,7 @@ from rich.console import Console
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._view import BuildView, LogPanel, LogTailer, clamp_level
 from lux_pipeline.cli.watch import count_workers, latest_prefix
 from lux_pipeline.progress import DRIVER, StatusWriter, log_path, status_path

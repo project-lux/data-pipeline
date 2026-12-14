@@ -15,8 +15,8 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.cli import _background, entry  # noqa: E402
-from lux_pipeline.cli.introspect import HIDDEN  # noqa: E402
+from lux_pipeline.cli import _background, _entry as entry  # noqa: E402
+from lux_pipeline.cli._introspect import HIDDEN  # noqa: E402
 from lux_pipeline.progress import pid_alive, read_build, read_run, run_state  # noqa: E402
 from webui_fixtures import use_installation  # noqa: E402
 
@@ -179,7 +179,7 @@ def test_a_slice_writes_no_record_of_its_own(install, capsys):
     assert wait_until(lambda: "sleeper done" in Path(os.path.join(prefix, "w1.out")).read_text()
                       if os.path.exists(os.path.join(prefix, "w1.out")) else False)
     rec = read_run(prefix)
-    # the one-shot command's own record (entry.start_record), not a provisional one
+    # the one-shot command's own record (_entry.start_record), not a provisional one
     assert rec is None or not rec.get("provisional")
 
 

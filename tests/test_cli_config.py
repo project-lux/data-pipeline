@@ -13,8 +13,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry
-from lux_pipeline.cli.introspect import NOT_RUNNABLE, command_spec
+from lux_pipeline.cli import _entry as entry
+from lux_pipeline.cli._introspect import NOT_RUNNABLE, command_spec
 from webui_fixtures import add_subconfig_store, make_installation, use_installation, write_fake_run
 
 LOGGER = logging.getLogger("lux_pipeline")
