@@ -71,7 +71,7 @@ import time
 from lux_pipeline.config import importObject
 from lux_pipeline.progress import null_progress
 
-from .base import ArtifactError, file_rows
+from .base import ArtifactError, ShrinkError, file_rows, said
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -422,10 +422,24 @@ class ArtifactCache:
                                             f"{type(e).__name__}: {e}")
                 else:
                     state = (latest, None, None) if latest else \
-                        (None, ERROR, f"source {source}'s datacache is empty: "
-                                      f"lux load --source {source}")
+                        (None, ERROR, f"source {source}'s datacache is empty")
             self._source_states[source] = state
         return self._source_states[source]
+
+    def source_step(self, source, name=None):
+        """What mends `source_state`'s problem for artifact `name`: loading
+        an empty datacache, configuring a source (or taking it out of the
+        record's ``sources``), checking one that cannot be read; None when
+        there is none."""
+        latest, level, why = self.source_state(source)
+        if not why:
+            return None
+        if source_group(self.configs, source) is None:
+            edit = f" (lux config edit {name})" if name else ""
+            return f"configure source {source}, or take it out of the artifact's sources{edit}"
+        if level == ERROR:
+            return f"lux load --source {source}"
+        return f"check source {source}'s datacache: lux testinstall"
 
     # --- the members a store is compiled from ------------------------------------------
 
@@ -497,35 +511,53 @@ class ArtifactCache:
 
     def source_problems(self, name):
         """``[(level, why)]`` for artifact `name`'s sources that it cannot be
-        made from (`source_state`)."""
-        return [(level, why) for _, level, why in map(self.source_state, self.sources(name))
-                if why]
+        made from (`source_state`), each with what mends it (`said`)."""
+        return [(level, said(why, do)) for level, why, do in self.source_steps(name)]
 
-    def cannot_make(self, name, _seen=None):
-        """``[why]`` making artifact `name` again would fail whatever its
+    def source_steps(self, name):
+        """`source_problems` as ``[(level, why, do)]`` (`source_step`)."""
+        out = []
+        for s in self.sources(name):
+            _, level, why = self.source_state(s)
+            if why:
+                out.append((level, why, self.source_step(s, name)))
+        return out
+
+    def cannot_make(self, name):
+        """`cannot_make_steps` as text: ``[why]``, each with what mends it
+        (`said`)."""
+        return [said(why, do) for why, do in self.cannot_make_steps(name)]
+
+    def cannot_make_steps(self, name, _seen=None):
+        """``[(why, do)]`` making artifact `name` again would fail whatever its
         generator does: a source it is made from not configured or not
         loaded, a member or input not configured, what its generator says
         only something else can mend (`ArtifactGenerator.blockers`: an index
         fed by a load with no rows), or the same of a member's or an
         input's (an artifact is not made when what it is made from is
         not). ``lux build`` refuses on these before its first phase, as its
-        artifacts phase cannot mend them."""
+        artifacts phase cannot mend them. `do` is the command or step that
+        mends it (`lux artifact` shows it), or None."""
         seen = set() if _seen is None else _seen
         if name in seen:
             return []
         seen.add(name)
-        problems = [why for level, why in self.source_problems(name) if level == ERROR]
+        problems = [(why, do) for level, why, do in self.source_steps(name) if level == ERROR]
         try:
-            problems += self.generator_class(name)(self.record(name), self.configs).blockers()
+            problems += self.generator_class(name)(self.record(name),
+                                                   self.configs).blocker_steps()
         except Exception as e:
             logger.debug(f"artifact {name}: its generator's blockers not read: "
                          f"{type(e).__name__}: {e}")
         for kind, names in (("member", self.members(name)), ("input", self.inputs(name))):
             for other in names:
                 if other not in self.records:
-                    problems.append(f"{kind} {other} is not configured")
+                    problems.append((f"{kind} {other} is not configured",
+                                     f"configure {other}, or take it out of {name}'s {kind}s "
+                                     f"(lux config edit {name})"))
                 else:
-                    problems += [f"{kind} {other}: {why}" for why in self.cannot_make(other, seen)]
+                    problems += [(f"{kind} {other}: {why}", do)
+                                 for why, do in self.cannot_make_steps(other, seen)]
         return problems
 
     # --- reading -------------------------------------------------------------------
@@ -549,17 +581,26 @@ class ArtifactCache:
         return path if os.path.isfile(path) else None
 
     def stale(self, name, entry=None, now=None, check_sources=True):
-        """None when artifact `name` is current, else ``(level, why)``,
+        """`stale_step` without its step: None when artifact `name` is
+        current, else ``(level, why)``."""
+        state = self.stale_step(name, entry=entry, now=now, check_sources=check_sources)
+        return state[:2] if state else None
+
+    def stale_step(self, name, entry=None, now=None, check_sources=True):
+        """None when artifact `name` is current, else ``(level, why, do)``,
         `level` ``error`` or ``warning`` (docs/artifacts.md, "Stale:
         warnings and errors"); an error when there is one. Rows its
         generator left out (the manifest's ``left_out``) are a warning. Without
         `check_sources` its sources' datacaches are not read (a worker
-        reading the artifact: the build checked them before it started)."""
+        reading the artifact: the build checked them before it started).
+        `do` is what mends it: mostly making it again (``lux artifact --type
+        NAME``, what ``--stale`` does), else what has to happen first."""
         rec = self.record(name)
         entry = self.entry(name) if entry is None else entry
         now = now or _now()
+        remake = f"lux artifact --type {name}"
         if not entry:
-            return (ERROR, "never made")
+            return (ERROR, "never made", remake)
         missing = [f for f in self.files(name) if not os.path.isfile(self.file_path(f))]
         if missing:
             moved = [f for f in missing if self.old_copy(f)]
@@ -567,58 +608,66 @@ class ArtifactCache:
             if moved:
                 why += (f" ({', '.join(moved)} is still in {self.directory}: LMDB files are made in "
                         f"{self.lmdb_directory} now, so make it again)")
-            return (ERROR, why)
+            return (ERROR, why, remake)
         made = _parse_time(entry.get("generated_at"))
         if made is None:
-            return (ERROR, "the manifest does not say when it was made")
+            return (ERROR, "the manifest does not say when it was made", remake)
         age = (now - made).total_seconds() / 86400
         error_age = rec.get("errorAgeDays")
         if error_age is not None and age > error_age:
-            return (ERROR, f"made {age:.0f} days ago, more than its errorAgeDays of {error_age}")
-        source_problems = self.source_problems(name) if check_sources else []
-        errors = [why for level, why in source_problems if level == ERROR]
-        errors += [f"member {m} is not configured" for m in self.members(name)
-                   if m not in self.records]
-        errors += [f"input {m} is not configured" for m in self.inputs(name)
-                   if m not in self.records]
+            return (ERROR, f"made {age:.0f} days ago, more than its errorAgeDays of {error_age}",
+                    remake)
+        source_steps = self.source_steps(name) if check_sources else []
+        errors = [(why, do) for level, why, do in source_steps if level == ERROR]
+        errors += [(f"{kind} {m} is not configured",
+                    f"configure {m}, or take it out of {name}'s {kind}s (lux config edit {name})")
+                   for kind, names in (("member", self.members(name)),
+                                       ("input", self.inputs(name)))
+                   for m in names if m not in self.records]
         if errors:
-            return (ERROR, "; ".join(errors))
+            return (ERROR, "; ".join(why for why, _ in errors),
+                    "; ".join(dict.fromkeys(do for _, do in errors if do)) or None)
 
         if entry.get("stand_in"):
-            return (WARNING, stand_in_why(entry))
+            return (WARNING, stand_in_why(entry), f"{remake}, once its generator can run")
         max_age = rec.get("maxAgeDays")
         if max_age is not None and age > max_age:
-            return (WARNING, f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}")
+            return (WARNING, f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}",
+                    remake)
         generator = generator_path(rec)
         if generator != entry.get("generator"):
-            return (WARNING, f"its generator is now {generator}, not {entry.get('generator')}")
+            return (WARNING, f"its generator is now {generator}, not {entry.get('generator')}",
+                    remake)
         if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
-            return (WARNING, "its configuration record changed since it was made")
+            return (WARNING, "its configuration record changed since it was made", remake)
         changed = self.members_changed(name, entry)
         if changed:
-            return (WARNING, f"{', '.join(changed)} changed since it was compiled")
+            return (WARNING, f"{', '.join(changed)} changed since it was compiled", remake)
         changed = self.inputs_made_since(name, entry)
         if changed:
-            return (WARNING, f"input {', '.join(changed)} made again since it was made")
+            return (WARNING, f"input {', '.join(changed)} made again since it was made",
+                    remake)
         if check_sources:
             why = self.made_from_changed(name, entry)
             if why:
-                return (WARNING, why)
+                return (WARNING, why, remake)
         left_out = entry.get("left_out")
         if left_out:
             first = left_out[0]
             count = entry.get("left_out_count") or len(left_out)
             return (WARNING, f"{count:,} left out when it was made, the first "
-                             f"{first.get('origin')}: {first.get('problem')}")
-        if source_problems:
-            return source_problems[0]
+                             f"{first.get('origin')}: {first.get('problem')}",
+                    f"mend them where they come from (left_out in {self.manifest_path}), "
+                    f"then {remake}")
+        if source_steps:
+            return source_steps[0]
         # a source's index is not stale for newer records: every harvest
         # would make every index again, hours each (Rob, 2026-12-11); `note`
         # says so instead
         if check_sources and not is_index(rec):
             newer = self.newer_sources(name, made)
             if newer:
-                return (WARNING, f"{', '.join(newer)} loaded since it was made")
+                return (WARNING, f"{', '.join(newer)} loaded since it was made", remake)
         return None
 
     def newer_sources(self, name, made):
@@ -707,8 +756,11 @@ class ArtifactCache:
         """A row per configured artifact, then per manifest entry with no
         record: ``{"name", "configured", "files", "rows", "generated_at",
         "age_days", "max_age_days", "error_age_days", "sources", "level",
-        "stale"}``; `level` is ``error``, ``warning`` or None (current) and
-        `stale` why."""
+        "stale", "do", "blocked"}``; `level` is ``error``, ``warning`` or None
+        (current), `stale` why and `do` what mends it (`stale_step`);
+        `blocked` is ``[{"why", "do", "via"}]``, why making a stale one again
+        cannot mend it (`cannot_make_steps`; ``[]`` when it can, or it is
+        current), `via` the member or input it comes from, or None."""
         entries = self.entries()
         now = now or _now()
         rows = []
@@ -732,13 +784,18 @@ class ArtifactCache:
                 "inputs": input_names(rec),
             }
             if rec is None:
-                state = (WARNING, "no configuration record")
+                state = (WARNING, "no configuration record",
+                         f"configure it, or take its entry out of {self.manifest_path}")
             else:
                 try:
-                    state = self.stale(name, entry=entry or {}, now=now)
+                    state = self.stale_step(name, entry=entry or {}, now=now)
                 except ArtifactError as e:
-                    state = (ERROR, str(e))
-            row["level"], row["stale"] = state if state else (None, None)
+                    state = (ERROR, str(e), f"lux config check {name}")
+            row["level"], row["stale"], row["do"] = state if state else (None, None, None)
+            row["blocked"] = []
+            if rec is not None and row["level"]:
+                row["blocked"] = [{"why": why, "do": do, "via": self._via(name, why)}
+                                  for why, do in self.cannot_make_steps(name)]
             row["derived_from"] = (rec or {}).get("derived_from")
             row["load_rows"] = None
             if rec is not None and is_index(rec):
@@ -756,6 +813,15 @@ class ArtifactCache:
                     logger.debug(f"artifact {name}: no note: {type(e).__name__}: {e}")
             rows.append(row)
         return rows
+
+    def _via(self, name, why):
+        """The member or input of artifact `name` a `cannot_make_steps`
+        reason comes from (``member <m>: ...``), or None for its own."""
+        for kind, names in (("member", self.members(name)), ("input", self.inputs(name))):
+            for other in names:
+                if why.startswith(f"{kind} {other}: "):
+                    return other
+        return None
 
     def check(self, name=None):
         """``[{"artifact", "path", "problem"}]``: every file of the manifest's
@@ -822,7 +888,7 @@ class ArtifactCache:
             rows = files[rel][1]
             before = old.get(rel, {}).get("rows")
             if not force and rows is not None and before and rows < before * (1 - shrink):
-                raise ArtifactError(
+                raise ShrinkError(
                     f"artifact {name}: {rel} has {rows:,} rows, down from {before:,}, more than "
                     f"its maxShrink of {shrink:.0%}; --force replaces it anyway")
 

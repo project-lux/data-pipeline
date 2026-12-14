@@ -292,10 +292,10 @@ class SourceIndex(ArtifactGenerator):
         or None."""
         return latest_load_rows(self.configs, self.source, self.index)
 
-    def blockers(self):
+    def blocker_steps(self):
         if self.load_fed() and self.rows() is None:
-            return [f"no complete {self.index} rows from a load of {self.source}: "
-                    f"lux load --source {self.source}"]
+            return [(f"no complete {self.index} rows from a load of {self.source}",
+                     f"lux load --source {self.source}")]
         return []
 
     def changed(self, entry):

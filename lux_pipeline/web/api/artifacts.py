@@ -17,7 +17,7 @@ never share one.
 
 from fastapi import APIRouter, HTTPException, Request
 
-from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.base import ArtifactError, said
 from lux_pipeline.artifacts.cache import (ERROR, WARNING, ArtifactCache, generator_path,
                                           input_names, member_names)
 from lux_pipeline.web.actions import record
@@ -120,7 +120,8 @@ def artifact_data(state, name):
         for s in (cache.sources(name) if rec is not None else []):
             latest, s_level, s_why = cache.source_state(s)
             sources.append({"name": s, "latest": latest.isoformat(timespec="seconds")
-                            if latest else None, "level": s_level, "why": s_why})
+                            if latest else None, "level": s_level,
+                            "why": said(s_why, cache.source_step(s, name)) if s_why else None})
         made = rec is not None and entry
         members = needed_rows(cache, cache.members(name) if rec is not None else [],
                               (entry or {}).get("artifacts"),

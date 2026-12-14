@@ -1,6 +1,6 @@
 """Make artifacts again, or list and check them.
 
-    lux artifact                             # every artifact: age, rows, stale or not
+    lux artifact                             # every artifact as a tree of stores, with its step
     lux artifact --type getty_replacement_uris
     lux artifact --stale                     # make every stale one again
     lux artifact --all
@@ -22,6 +22,13 @@ source it is made from loaded since) or an error (never made, older than
 artifacts phase makes the stale ones again; the build refuses to start only
 on an error that making it again cannot mend (`ArtifactCache.cannot_make`),
 and stops after that phase if one is still an error (docs/artifacts.md).
+
+The listing (docs/artifacts.md, "What lux artifact shows") marks each
+artifact by what it needs (current, made again by ``--stale``, or a step
+first: `cannot_make`) in a tree of the stores and what they are made from,
+with the step that mends each under it; making ends with a summary of what
+was made, failed and left, and what is still stale. Drawn with Rich
+(`_artifact_view`) unless ``--no-ui``, which prints the same lines plain.
 
 Making one refuses while a build runs (mappers read these files as they
 start), and refuses to replace a file whose row count drops by more than
@@ -61,7 +68,7 @@ import logging
 import os
 
 from lux_pipeline import runtime
-from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.base import ArtifactError, ShrinkError
 from lux_pipeline.artifacts.cache import is_index
 
 from ._handler import BaseHandler, default_prefix, ensure_driver_log, refuse_while_building
@@ -69,31 +76,312 @@ from ._handler import BaseHandler, default_prefix, ensure_driver_log, refuse_whi
 logger = logging.getLogger("lux_pipeline")
 
 
+# --- what `lux artifact` shows ----------------------------------------------------------------
+#
+# The listing is a tree: each store (or artifact with inputs) that nothing else
+# is made from, with what it is made from under it, then every artifact that
+# is neither. Each artifact is marked by what it needs: ✓ current, ↻
+# `--stale` makes it again, ✗ a step first (its `blocked`), · a manifest entry
+# with no record; under one that needs a step, why and the step. The nodes
+# are data (`status_sections`, `make_summary`), printed plain (`status_lines`,
+# `summary_lines`) or by `_artifact_view` with Rich.
+
+CURRENT, REMAKE, BLOCKED, UNKNOWN = "✓", "↻", "✗", "·"
+COLUMNS = ("ARTIFACT", "ROWS", "AGE", "MAX", "STATE")
+GUIDE = 4      # the width of one level of the tree ("├── ")
+
+
+def mark(row):
+    """What `row` needs, as its mark."""
+    if not row.get("configured", True):
+        return UNKNOWN
+    if not row["level"]:
+        return CURRENT
+    return BLOCKED if row.get("blocked") else REMAKE
+
+
+def remakes_only(row):
+    """Whether making `row` again is all its step says (`--stale` does it;
+    a stand-in's "once its generator can run" too)."""
+    remake, do = f"lux artifact --type {row['name']}", row.get("do") or ""
+    return do == remake or do.startswith(remake + ",")
+
+
+def row_text(row):
+    """The STATE column of `row`."""
+    text = f"{row['level']}: {row['stale']}" if row["level"] else (row.get("note") or "")
+    if row.get("load_rows"):
+        text += (" " if text else "") + (f"[rows of {row['load_rows']['run']}: "
+                                         f"{row['load_rows']['bytes'] / 2**20:,.1f} MB]")
+    return text
+
+
+def row_steps(row):
+    """``[(why, do)]`` under `row`: why making it again cannot mend it and
+    what does (a member's or input's reason once, as waiting for it: the
+    reason and step are under it), or a step beyond making it again."""
+    if row.get("blocked"):
+        steps, waits = [], []
+        for b in row["blocked"]:
+            if b.get("via"):
+                if b["via"] not in waits:
+                    waits.append(b["via"])
+            else:
+                steps.append((b["why"], b.get("do")))
+        return steps + [(f"waits for {w}, which needs a step first", None) for w in waits]
+    if row["level"] and row.get("do") and not remakes_only(row):
+        return [(None, row["do"])]
+    return []
+
+
+def step_lines(steps):
+    """`row_steps` as text lines: the reason, then ``→ step``."""
+    out = []
+    for why, do in steps:
+        if why:
+            out.append(why)
+        if do:
+            out.append(f"→ {do}")
+    return out
+
+
+def _children(row):
+    return [(m, None) for m in row.get("artifacts") or []] + \
+        [(i, "input") for i in row.get("inputs") or []]
+
+
+def _cells(row):
+    return {"rows": "" if row.get("rows") is None else f"{row['rows']:,}",
+            "age": "never" if row.get("age_days") is None else f"{row['age_days']:.0f}d",
+            "max": "" if row.get("max_age_days") is None else f"{row['max_age_days']}d"}
+
+
+def status_sections(rows):
+    """`ArtifactCache.status` rows as ``[(heading, [node])]``: the stores
+    and what they are made from as trees, then the rest. A node is
+    ``{"kind", "name", "tag", "mark", "level", "rows", "age", "max", "text",
+    "steps", "children"}``, `kind` ``row``, ``seen`` (shown above: its
+    children not again) or ``missing`` (a member or input with no row);
+    `steps` is `row_steps`."""
+    by = {r["name"]: r for r in rows}
+    used = {c for r in rows for c, _ in _children(r)}
+    roots = sorted((r for r in rows if r["name"] not in used and _children(r)),
+                   key=lambda r: r["name"])
+    rest = sorted((r for r in rows if r["name"] not in used and not _children(r)),
+                  key=lambda r: r["name"])
+    shown = set()
+
+    def node(name, tag, path):
+        row = by.get(name)
+        base = {"name": name, "tag": tag, "rows": "", "age": "", "max": "", "steps": [],
+                "children": []}
+        if row is None:
+            return {**base, "kind": "missing", "mark": BLOCKED, "level": "error",
+                    "text": "error: not configured"}
+        if name in shown or name in path:
+            return {**base, "kind": "seen", "mark": mark(row), "level": row["level"],
+                    "text": "(above)"}
+        shown.add(name)
+        out = {**base, **_cells(row), "kind": "row", "mark": mark(row), "level": row["level"],
+               "text": row_text(row), "steps": row_steps(row)}
+        out["children"] = [node(c, t, path | {name}) for c, t in _children(row)]
+        return out
+
+    sections = []
+    if roots:
+        sections.append(("Stores, and what they are made from",
+                         [node(r["name"], None, frozenset()) for r in roots]))
+    if rest:
+        sections.append(("Made from nothing else here" if roots else "Artifacts",
+                         [node(r["name"], None, frozenset()) for r in rest]))
+    return sections
+
+
+def walk(nodes, depth=0):
+    """``(node, depth, lead, last)`` for every node in `nodes` and below,
+    in order: `lead` the guides of its ancestors."""
+    def go(nodes, depth, lead):
+        for n, nd in enumerate(nodes):
+            last = n == len(nodes) - 1
+            yield nd, depth, lead, last
+            below = "" if depth == 0 else lead + ("    " if last else "│   ")
+            yield from go(nd["children"], depth + 1, below)
+    yield from go(nodes, depth, "")
+
+
+def name_label(nd):
+    """The ARTIFACT cell of node `nd`, without its guide: mark, name, tag."""
+    tag = f" ({nd['tag']})" if nd.get("tag") else ""
+    return f"{nd['mark']} {nd['name']}{tag}"
+
+
+def name_width(sections):
+    """The width of the ARTIFACT column, guides included."""
+    return max([len(COLUMNS[0])] + [GUIDE * depth + len(name_label(nd))
+                                    for _, nodes in sections
+                                    for nd, depth, _, _ in walk(nodes)])
+
+
+def status_counts(rows):
+    """``{mark: count}`` of `rows`."""
+    counts = {CURRENT: 0, REMAKE: 0, BLOCKED: 0, UNKNOWN: 0}
+    for r in rows:
+        counts[mark(r)] += 1
+    return counts
+
+
+def status_header(rows):
+    c = status_counts(rows)
+    parts = [f"{BLOCKED} {c[BLOCKED]} need a step first", f"{REMAKE} {c[REMAKE]} to make again",
+             f"{CURRENT} {c[CURRENT]} current"]
+    if c[UNKNOWN]:
+        parts.append(f"{UNKNOWN} {c[UNKNOWN]} with no record")
+    return "   ".join(parts)
+
+
+def status_footer(rows):
+    """What to run next, as lines."""
+    c = status_counts(rows)
+    out = []
+    if c[BLOCKED]:
+        out.append(f"{BLOCKED} {c[BLOCKED]}: do the step under each first; lux artifact --stale "
+                   f"leaves them, and lux build refuses to start on one that is an error")
+    if c[REMAKE]:
+        out.append(f"{REMAKE} {c[REMAKE]}: lux artifact --stale makes them again")
+    if c[UNKNOWN]:
+        out.append(f"{UNKNOWN} {c[UNKNOWN]}: in the manifest with no configuration record")
+    if not (c[BLOCKED] or c[REMAKE]):
+        out.append("Every artifact is current.")
+    return out
+
+
 def status_lines(rows):
-    """`ArtifactCache.status` rows as a plain table."""
+    """`ArtifactCache.status` rows as plain text: a count, each section's
+    tree (`status_sections`), then what to run next."""
     if not rows:
         return ["No artifacts configured."]
-    width = max(len(r["name"]) for r in rows)
-    out = [f"{'ARTIFACT':<{width}}  {'ROWS':>10}  {'MADE':<20}  {'AGE':>7}  {'MAX':>5}  STATE"]
-    for r in rows:
-        rows_text = "" if r["rows"] is None else f"{r['rows']:,}"
-        made = (r["generated_at"] or "never")[:19].replace("T", " ")
-        age = "" if r["age_days"] is None else f"{r['age_days']:.0f}d"
-        max_age = "" if r["max_age_days"] is None else f"{r['max_age_days']}d"
-        state = "current" if r["level"] is None else f"{r['level']}: {r['stale']}"
-        if r.get("note"):
-            state += f" ({r['note']})"
-        if r.get("load_rows"):
-            state += (f" [rows of {r['load_rows']['run']}: "
-                      f"{r['load_rows']['bytes'] / 2**20:,.1f} MB]")
-        out.append(f"{r['name']:<{width}}  {rows_text:>10}  {made:<20}  {age:>7}  {max_age:>5}  {state}")
+    sections = status_sections(rows)
+    width = name_width(sections)
+    rw = max([len(COLUMNS[1])] + [len(nd["rows"]) for _, nodes in sections
+                                  for nd, _, _, _ in walk(nodes)])
+    out = [status_header(rows)]
+    for heading, nodes in sections:
+        out += ["", heading,
+                f"{COLUMNS[0]:<{width}}  {COLUMNS[1]:>{rw}}  {COLUMNS[2]:>5}  {COLUMNS[3]:>4}  "
+                f"{COLUMNS[4]}"]
+        for nd, depth, lead, last in walk(nodes):
+            guide = "" if depth == 0 else lead + ("└── " if last else "├── ")
+            out.append(f"{guide + name_label(nd):<{width}}  {nd['rows']:>{rw}}  "
+                       f"{nd['age']:>5}  {nd['max']:>4}  {nd['text']}".rstrip())
+            below = "" if depth == 0 else lead + ("    " if last else "│   ")
+            hang = below + ("│   " if nd["children"] else "    ")
+            out += [f"{hang}{line}" for line in step_lines(nd["steps"])]
+    return out + [""] + status_footer(rows)
+
+
+# --- after making -----------------------------------------------------------------------------
+
+MADE, FAILED, LEFT = "made", "failed", "left"
+
+
+def made_result(cache, name):
+    """A `MADE` result for artifact `name`, from its manifest entry."""
+    entry = cache.entry(name) or {}
+    counts = [f.get("rows") for f in entry.get("files", []) if f.get("rows") is not None]
+    notes = []
+    if entry.get("stand_in"):
+        notes.append("a stand-in")
+    if entry.get("left_out"):
+        notes.append(f"{entry.get('left_out_count') or len(entry['left_out']):,} left out")
+    return {"name": name, "outcome": MADE, "rows": sum(counts) if counts else None,
+            "seconds": entry.get("seconds"), "text": ", ".join(notes), "steps": []}
+
+
+def failed_result(name, error, do=None):
+    return {"name": name, "outcome": FAILED, "rows": None, "seconds": None,
+            "text": error, "steps": [(None, do)] if do else []}
+
+
+def left_result(row):
+    """A `LEFT` result: a stale artifact `--stale` cannot mend (`mendable`)."""
+    return {"name": row["name"], "outcome": LEFT, "rows": row["rows"], "seconds": None,
+            "text": f"left as it is, {row['level']}: {row['stale']}",
+            "steps": row_steps(row)}
+
+
+def make_summary(results, rows):
+    """What a run that made artifacts did and what is left: ``{"results",
+    "counts", "errors", "warnings", "seconds"}``, `errors` / `warnings` the
+    configured artifacts still stale afterwards (`rows`,
+    `ArtifactCache.status` read after making), by level."""
+    counts = {MADE: 0, FAILED: 0, LEFT: 0}
+    for r in results:
+        counts[r["outcome"]] += 1
+    stale = [r for r in rows if r["configured"] and r["level"]]
+    order = (MADE, FAILED, LEFT)
+    return {"results": sorted(results, key=lambda r: order.index(r["outcome"])),
+            "counts": counts,
+            "errors": [r["name"] for r in stale if r["level"] == "error"],
+            "warnings": [r["name"] for r in stale if r["level"] == "warning"],
+            "seconds": sum(r["seconds"] or 0 for r in results)}
+
+
+def result_mark(result):
+    return CURRENT if result["outcome"] == MADE else BLOCKED
+
+
+def duration(seconds):
+    if seconds is None:
+        return ""
+    seconds = int(round(seconds))
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}" if seconds >= 3600 \
+        else f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def summary_head(summary):
+    c = summary["counts"]
+    return (f"{c[MADE]} made   {c[FAILED]} failed   {c[LEFT]} left as they were   "
+            f"{duration(summary['seconds'])}")
+
+
+def summary_verdict(summary):
+    """The last lines: what is still stale, and what that means for a build."""
+    out = []
+    if summary["errors"]:
+        out.append(f"Still an error: {', '.join(summary['errors'])}. lux build stops on these "
+                   f"(before it starts when making them again cannot mend them, else after its "
+                   f"artifacts phase).")
+    if summary["warnings"]:
+        out.append(f"Still stale, warnings a build runs with: {', '.join(summary['warnings'])}.")
+    if not out:
+        out.append("Every artifact is current.")
     return out
+
+
+def summary_lines(summary):
+    """`make_summary` as plain text."""
+    results = summary["results"]
+    out = ["", summary_head(summary)]
+    if results:
+        width = max(len(r["name"]) for r in results)
+        rw = max(len("" if r["rows"] is None else f"{r['rows']:,}") for r in results)
+        for r in results:
+            rows = "" if r["rows"] is None else f"{r['rows']:,}"
+            out.append(f"  {result_mark(r)} {r['name']:<{width}}  {rows:>{rw}}  "
+                       f"{duration(r['seconds']):>7}  {r['text']}".rstrip())
+            out += [f"      {line}" for line in step_lines(r["steps"])]
+    return out + [""] + summary_verdict(summary)
 
 
 class CommandHandler(BaseHandler):
     # --stale: the stale artifacts left as they are, errors making again
     # cannot mend (`mendable`)
     unmendable = ()
+    # --stale: every stale artifact left as it is, warnings too
+    left = ()
+    # what making did, one result per artifact (`made_result`,
+    # `failed_result`, `mendable`'s `LEFT`): the summary after it
+    results = ()
 
     # the configuration is read, not instantiated: no source, cache or idmap
     # is needed to make or list an artifact
@@ -132,14 +420,26 @@ class CommandHandler(BaseHandler):
         cache = cfgs.artifacts_cache
         making = bool(args.type or args.stale or args.all or args.source or args.from_file
                       or args.read)
+        rich = not (getattr(args, "no_ui", False) or args.json)
         if making:
+            self.results = []
             try:
                 self.make(cfgs, cache, args)
             finally:
-                cache.close()
+                try:
+                    if self.results:
+                        self.show_summary(make_summary(self.results, cache.status()), rich)
+                finally:
+                    cache.close()
         if args.list or not (making or args.check):
             rows = cache.status()
-            print(json.dumps(rows, indent=2) if args.json else "\n".join(status_lines(rows)))
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            elif rich:
+                from ._artifact_view import make_console, render_status
+                render_status(make_console(), rows)
+            else:
+                print("\n".join(status_lines(rows)))
         if args.check:
             problems = cache.check()
             if args.json:
@@ -151,6 +451,14 @@ class CommandHandler(BaseHandler):
                 print(f"Every file matches {cache.manifest_path}.")
             if problems:
                 raise SystemExit(1)
+
+    @staticmethod
+    def show_summary(summary, rich):
+        if rich:
+            from ._artifact_view import make_console, render_summary
+            render_summary(make_console(), summary)
+        else:
+            print("\n".join(summary_lines(summary)))
 
     def make(self, cfgs, cache, args):
         if args.from_file:
@@ -186,7 +494,10 @@ class CommandHandler(BaseHandler):
             logger.info("No artifacts to make" + (": none is stale" if args.stale else ""))
             return
         refuse_while_building(cfgs, "artifact", args.force)
-        order = cache.make_order(names)
+        # a store of what is made is made again, but not one --stale left:
+        # making it cannot mend it (`mendable`)
+        left = set(getattr(self, "left", ()))
+        order = [n for n in cache.make_order(names) if n not in left]
         added = [n for n in order if n not in names]
         if added:
             logger.info(f"Also making {', '.join(added)}: made from what is made")
@@ -218,7 +529,7 @@ class CommandHandler(BaseHandler):
         cannot (`ArtifactCache.cannot_make`: a stand-in index fed by a load
         that has not written rows yet) is logged and left; one of those that
         is an error is a failure once the rest are made."""
-        names, unmendable = [], []
+        names, unmendable, self.left = [], [], []
         for r in cache.status():
             if not (r["configured"] and r["level"]):
                 continue
@@ -229,6 +540,8 @@ class CommandHandler(BaseHandler):
             say = logger.error if r["level"] == "error" else logger.warning
             say(f"artifact {r['name']} left as it is ({r['level']}: {r['stale']}): making it "
                 f"again cannot mend it: {'; '.join(why)}")
+            self.left.append(r["name"])
+            self.record_results([left_result(r)])
             if r["level"] == "error":
                 unmendable.append(r["name"])
         self.unmendable = unmendable
@@ -246,7 +559,13 @@ class CommandHandler(BaseHandler):
         result = manager.process(cache, getattr(args, "engine", None) or "mp", prefix, None)
         if result["made"]:
             logger.info(f"indexes made: {', '.join(result['made'])}")
+        self.record_results([made_result(cache, n) for n in result["made"]] +
+                            [failed_result(n, why) for n, why in result["failed"].items()])
         return list(result["failed"])
+
+    def record_results(self, results):
+        if isinstance(getattr(self, "results", None), list):
+            self.results += results
 
     def from_files(self, cfgs, cache, args):
         """``--from-file``: publish the files as the one ``--type`` artifact
@@ -275,6 +594,7 @@ class CommandHandler(BaseHandler):
             paths[rel] = path
         refuse_while_building(cfgs, "artifact", args.force)
         cache.stand_in(name, paths, force=args.force)
+        self.record_results([made_result(cache, name)])
         stores = cache.make_order([name])[1:]
         # a store with another member not made yet waits for it, as making
         # that member makes the store (stand-ins given one after the other);
@@ -299,11 +619,17 @@ class CommandHandler(BaseHandler):
             if blocked:
                 logger.error(f"artifact {name} not made: {', '.join(blocked)} was not made")
                 failed.append(name)
+                self.record_results([failed_result(name, f"{', '.join(blocked)} was not made")])
                 continue
             try:
                 cache.make(name, force=force, params=(params or {}).get(name))
             except Exception as e:
                 logger.error(f"artifact {name} not made: {type(e).__name__}: {e}")
                 failed.append(name)
+                do = (f"check why it shrank; if that is right: lux artifact --type {name} --force"
+                      if isinstance(e, ShrinkError) else None)
+                self.record_results([failed_result(name, f"{type(e).__name__}: {e}", do)])
+            else:
+                self.record_results([made_result(cache, name)])
         if failed:
             raise ArtifactError(f"not made: {', '.join(failed)}")
