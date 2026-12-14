@@ -17,7 +17,7 @@ can be run from a form (`NOT_RUNNABLE`), and whether a run of it needs a
 typed confirmation (`confirm_reason`): the commands that delete, replace
 or rewrite something a build depends on, or start a whole build from
 scratch. The phases that produce a build's data (reconcile, merge,
-export, sheets, portal) do not ask; the steps that rewrite what they
+export, portal) do not ask; the steps that rewrite what they
 leave behind do.
 
 Reads ``ArgumentParser._actions``, which is private but has kept its shape
@@ -36,7 +36,7 @@ logger = logging.getLogger("lux_pipeline")
 
 GROUPS = {
     "phases": ("download", "harvest", "load", "reconcile", "merge", "export",
-               "portal", "sheets", "build"),
+               "portal", "build"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report"),

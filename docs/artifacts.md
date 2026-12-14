@@ -282,9 +282,10 @@ written normalized (2-space, sorted, `/` unescaped) so it diffs well.
 4. removes the temporary directory, on failure too. A failed run leaves the
    previous files and entry as they were.
 
-`make` is what `lux artifact` calls. A command that is a generator in its
-own right (`lux sheets`) calls `set` with
-what it wrote, and gets the same checks and manifest entry.
+`make` is what `lux artifact` calls; `params` hands the generator what the
+command adds for one run (`--read`: the sheet from an export). Code that
+writes an artifact's files itself calls `set` with what it wrote, and gets
+the same checks and manifest entry.
 
 `Config.artifacts_cache` is built on first use, not at construction, like
 the other lazily opened stores.
@@ -419,10 +420,17 @@ A `BaseHandler` (sequential, one-shot; gets a run record from
 | `--force` | past the shrink check and the build guard |
 | `--json` | `--list` / `--check` as JSON (for the web UI) |
 | `--type NAME --from-file [FILE=]PATH` | publish existing files as artifact NAME instead of running its generator: a stand-in (below) |
+| `--type NAME --read PATH` | make artifact NAME with its generator reading PATH instead of what it reads by default, for a generator that takes one (`ArtifactGenerator.reads_file`): `google_sheets` from an `.xlsx` workbook or a directory of `<tab name>.csv` files. The generator runs, so it is made, not a stand-in; its entry's `from` names the file |
 
 Making an artifact refuses while a build runs (`refuse_while_building`):
 mappers read these files as they start, so workers would see different
 versions. Listing and checking never refuse.
+
+The curators' sheet is made this way too: `lux sheets`, a command of its
+own until 2026-12-14, is `lux artifact --type google_sheets` (`--file` is
+`--read`). `lux build`'s sheets phase runs that every build, stale or not,
+since the curators change the sheet between builds; a configuration with
+no `google_sheets` record has no sheets phase (`build.sheet_configured`).
 
 ### Stand-ins
 
@@ -1098,7 +1106,8 @@ As built (item 9, 2026-12-03):
   warning; nothing writes them any more.
 * **Removed:** `GlobalIndexLoader`, `SheetImport.load`, `pair_files`,
   `csv_files`, `sheet_file`, `lux sheets --load-only / --fetch-only /
-  --clear`, and the root `load-csv-map2.py`. `lux sheets` makes the sheet
+  --clear`, and the root `load-csv-map2.py`. `lux sheets` (since 2026-12-14
+  `lux artifact --type google_sheets`) makes the sheet
   and then its stores (`record_fixes`, `pairs`). `lux build-differents`
   (and `copying_artifacts`) was removed on 2026-12-03, once
   `wikidata_differents` asked Wikidata's SPARQL endpoint instead.
@@ -1252,7 +1261,7 @@ companion PR.
      pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
      without it, with a warning to move it.
    * No `google_sheets` record means no sheet (Rob, 2026-12-02): nothing is
-     fetched, `--file` refuses, no sheet file is read (no fixes; a
+     fetched, `--file` (now `lux artifact --read`) refuses, no sheet file is read (no fixes; a
      `google.csv` in `data_dir` is not loaded), and the other CSVs still
      load. A new installation without the sheet, or access to it, never
      tries to read one.
@@ -1355,8 +1364,8 @@ companion PR.
      `xpath_fixes.json` and opened the idmap in every mapper.
    * `process/sheets.parse_fixes` keeps each fix's sheet `row`;
      `SheetArtifact.fix_rows` gives it as the origin (a file made before:
-     `entry n`). `lux sheets` and `lux build`'s sheets phase make the
-     store again after the sheet (`make_order`).
+     `entry n`). `lux artifact --type google_sheets` (and so `lux build`'s
+     sheets phase) makes the store again after the sheet (`make_order`).
    * `records.journey` has `fixes`, `{source or "merged": rows}`, for
      the record as stored (a fix that removed an equivalent no longer finds
      the rows filed under it). `lux show` prints the rows, and so does the
@@ -1368,7 +1377,7 @@ companion PR.
      * a row's class now limits identifier rows too.
    * Tried on the July copy of the sheet against pipeline-configs: 98
      rows, 97 kept under 79 keys in 0.4 s, one left out (source `lux`).
-   * Needs `lux artifact --type record_fixes` (or `lux sheets`). Without
+   * Needs `lux artifact --type record_fixes` (or `--type google_sheets`). Without
      it, no fixes are applied, with one warning per process.
 8. **The stores' framework, and entity judgments.** Done first (order
    decided 2026-12-02: 6, 8, 4, 7, 9, 10), in two PRs:
@@ -1479,7 +1488,7 @@ companion PR.
      before keep the old references, and the acquirer returns stored
      records without mapping them again.
 9. **Pairs.** The `pairs` store from the members' pairs, with each pair's
-   origin; `lux sheets` makes the sheet artifact, then the store. This
+   origin; making the sheet artifact makes the store after it. This
    replaces loading every CSV in the two directories. pipeline-configs:
    the record and its members. As built: "Pairs" above.
 10. **Rules.** Rule records (`cfgs.rules`, catalogue, `lux config

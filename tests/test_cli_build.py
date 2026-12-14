@@ -47,6 +47,9 @@ def make(tmp_path, results=None):
     command name to its exit status."""
     hdlr = build.CommandHandler(Cfgs(tmp_path))
     hdlr.ran = []
+    # the plan with the curators' sheet (test_artifact_sheets: without one,
+    # no sheets phase); its record is not needed for that
+    hdlr.sheet_configured = lambda: True
 
     def run_step(argv):
         hdlr.ran.append(argv)
@@ -74,11 +77,14 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     run(hdlr, [])
-    assert [name_of(a) for a in hdlr.ran] == ["sheets", "artifact", "reconcile", "identify",
+    assert [name_of(a) for a in hdlr.ran] == ["artifact", "artifact", "reconcile", "identify",
                                               "metatypes", "write-refs", "merge", "portal",
                                               "export"]
-    artifact = next(a for a in hdlr.ran if name_of(a) == "artifact")
-    assert artifact[5:] == ["--stale", "--prefix", os.path.join(hdlr.build_prefix, "artifacts")]
+    sheet, stale = hdlr.ran[:2]
+    # the sheet every build, whether or not it is stale; then every stale one
+    assert sheet[5:] == ["--type", "google_sheets", "--prefix",
+                         os.path.join(hdlr.build_prefix, "sheets")]
+    assert stale[5:] == ["--stale", "--prefix", os.path.join(hdlr.build_prefix, "artifacts")]
     reconcile = next(a for a in hdlr.ran if name_of(a) == "reconcile")
     assert reconcile[5:7] == ["--source", "all"]
     # identify, metatypes and write-refs are the identify phase's, not
@@ -281,9 +287,12 @@ def test_every_worker_phase_gets_a_prefix_without_one_given(tmp_path, monkeypatc
     by = {}
     for a in hdlr.ran:
         by.setdefault(name_of(a), a)
-    for phase in ("reconcile", "merge", "export", "sheets", "portal"):
+    for phase in ("reconcile", "merge", "export", "portal"):
         assert by[phase][by[phase].index("--prefix") + 1] == os.path.join(base, phase)
-    assert by["artifact"][by["artifact"].index("--prefix") + 1] == os.path.join(base, "artifacts")
+    # the sheets phase and the artifacts phase are both lux artifact
+    sheet, stale = [a for a in hdlr.ran if name_of(a) == "artifact"]
+    assert sheet[sheet.index("--prefix") + 1] == os.path.join(base, "sheets")
+    assert stale[stale.index("--prefix") + 1] == os.path.join(base, "artifacts")
     # every step has a prefix, so `lux watch <build>` can follow each in
     # turn; the clear phase's three steps each get their own
     clears = [s for s in read_run(base)["steps"] if s["phase"] == "clear"]

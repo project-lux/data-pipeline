@@ -22,13 +22,13 @@ from lux_pipeline import records
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.record_fixes import FixesStore, fix_row_problem, typed_argument
-from lux_pipeline.cli import sheets as sheets_cli
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.artifacts.stores import record_fixes
 from lux_pipeline.artifacts.stores.record_fixes import apply, lookup_keys, rows_for
 from lux_pipeline.sources.lux.final.mapper import Cleaner
 from webui_fixtures import make_configs, make_installation, seed_records
+from sheet_fixtures import make_sheet  # noqa: E402
 
 AAT = "http://vocab.getty.edu/aat/"
 ULAN = "http://vocab.getty.edu/ulan/"
@@ -389,8 +389,8 @@ def test_the_sheets_fixes_tab_makes_the_store(tmp_path):
         with open(tabs / f"{name}.csv", "w", newline="") as fh:
             csv.writer(fh).writerows([["A", "B"], *rows])
     cfgs = make_configs(root, sources=SOURCES)
-    sheets_cli.make_artifact(cfgs, str(tabs))
-    # lux sheets made the store after the sheet (make_order)
+    make_sheet(cfgs, str(tabs))
+    # making the sheet made the store after it (make_order)
     s = FixesStore(cfgs.artifacts_cache.path("record_fixes"))
     assert s.get("ycba:obj/1")[0]["origin"] == {"artifact": "google_sheets", "row": 2}
     assert s.get("ycba:obj/1")[0]["operation"] == "UPDATE"

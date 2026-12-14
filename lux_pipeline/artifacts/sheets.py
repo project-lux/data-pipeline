@@ -24,9 +24,12 @@ names, else as a person with ``~/.lux/google-token.json`` /
 ``~/.lux`` has none, with a warning). Secrets are not configuration. No
 record, no sheet: nothing is fetched.
 
-``lux sheets --file`` (an ``.xlsx`` workbook or a directory of
+``lux artifact --type google_sheets`` makes it from the sheet, then the
+stores compiled from it; ``lux build``'s sheets phase runs that every
+build, since the curators change the sheet between builds.
+``--read PATH`` (an ``.xlsx`` workbook or a directory of
 ``<tab name>.csv``) makes the same artifact from the file instead
-(`params` ``{"file": path}``). The manifest entry's ``from`` says which: the
+(`params` ``{"file": path}``: `reads_file`). The manifest entry's ``from`` says which: the
 sheet id, or the file's path and md5. Made from the sheet again later, it
 replaces it. A tab the spreadsheet lacks (or a pairs tab with no rows) keeps
 the artifact's previous file.
@@ -59,6 +62,7 @@ TAB_FILES = {sheets.REPLACEMENTS_SHEET: "judgments", sheets.PLACES_SHEET: "place
 
 
 class SheetArtifact(ArtifactGenerator):
+    reads_file = "an .xlsx workbook or a directory of <tab name>.csv files, instead of the sheet"
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)

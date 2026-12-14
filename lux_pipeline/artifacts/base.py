@@ -58,6 +58,11 @@ class ArtifactGenerator:
     # the sources it reads, for an artifact derived from a source's data:
     # the default for a record with no "sources" of its own
     needs_sources = ()
+    # what ``lux artifact --type NAME --read PATH`` may hand it, as
+    # ``params["file"]``, to read for this run instead of what it reads by
+    # default (the sheet: a workbook, or a directory of CSVs); None for a
+    # generator that reads no file so given
+    reads_file = None
 
     def __init__(self, config, cfgs, progress=null_progress, sources=None, members=None,
                  params=None, inputs=None):
@@ -66,7 +71,7 @@ class ArtifactGenerator:
         self.progress = progress
         self.name = config.get("name")
         # what the command making it adds for this run only, not configuration
-        # (``lux sheets --file``); the generator says in `made_from` what it
+        # (``lux artifact --read``); the generator says in `made_from` what it
         # made the artifact from, for the manifest entry
         self.params = params or {}
         # {name: source configuration} of the record's sources, checked to be

@@ -94,10 +94,13 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
    endpoint for its different-from pairs (`P1889`, and every pair of items on a
    disambiguation page) and remakes the `pairs` store after it; no datacache
    needed
- * YALE: `lux sheets` makes the `google_sheets` artifact from the curators'
-   Google Spreadsheet (its same-as and different-from pairs and its fixes),
-   then the `record_fixes` and `pairs` stores (`lux build` does this in its
-   sheets phase)
+ * YALE: `lux artifact --type google_sheets` makes the `google_sheets`
+   artifact from the curators' Google Spreadsheet (its same-as and
+   different-from pairs, fixes, replacements and parenthetical places), then
+   the stores made from it (`record_fixes`, `pairs`, `entity_judgments`,
+   `rule_tables`). `lux build` does this in its sheets phase, every build;
+   `--read <workbook.xlsx or directory>` reads an export of the sheet
+   instead
 
 ### 1.7. Remake the pairs that changed
 
@@ -137,7 +140,9 @@ the first that fails:
   build's sources (`--source`, every source by default) and the reference
   queues, and mints a new update token: `lux clear --source all --force`,
   `lux clear --refs --force`, `lux new-token`
-* `sheets`: `lux sheets`, the curators' spreadsheet (1.6)
+* `sheets`: `lux artifact --type google_sheets`, the curators' spreadsheet,
+  made every build whether or not it is stale (1.6); no phase without a
+  `google_sheets` record
 * `artifacts`: `lux artifact --stale`, every stale artifact made again
 * `reconcile`, then `identify` (with metatypes and write-refs), `merge`,
   `portal` and `export`: the steps 2.3 to 2.6 describe
