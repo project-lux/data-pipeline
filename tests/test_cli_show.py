@@ -11,7 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import entry, show
+from lux_pipeline.cli import _entry as entry
+from lux_pipeline.cli import show
 from lux_pipeline.config import Config
 from webui_fixtures import make_configs, seed_records, use_installation
 

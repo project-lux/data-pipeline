@@ -408,7 +408,7 @@ The readers changed:
 ## `lux artifact`
 
 A `BaseHandler` (sequential, one-shot; gets a run record from
-`entry.start_record` like the other one-shot commands):
+`_entry.start_record` like the other one-shot commands):
 
 | Option | Does |
 |---|---|

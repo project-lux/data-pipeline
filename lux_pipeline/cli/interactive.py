@@ -80,7 +80,7 @@ class CommandHandler(BaseHandler):
         ``load``) with `sources` added; `options` set the command's
         options, e.g. ``setup_for("load", "ycba", type="export")``.
         Returns ``None`` after printing why when the command has no manager."""
-        from lux_pipeline.cli import entry
+        from lux_pipeline.cli import _entry as entry
 
         mod, err = entry.resolve_command(task)
         if mod is None:

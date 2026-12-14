@@ -43,7 +43,7 @@ s3 = ["boto3"]
 web = ["fastapi", "uvicorn", "jinja2", "python-multipart"]
 
 [project.scripts]
-lux = "lux_pipeline.cli.entry:main"
+lux = "lux_pipeline.cli._entry:main"
 
 [tool.setuptools.packages.find]
 include = ["lux_pipeline*"]

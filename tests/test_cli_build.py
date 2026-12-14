@@ -14,7 +14,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.artifacts.cache import ArtifactCache
-from lux_pipeline.cli import build, entry
+from lux_pipeline.cli import build, _entry as entry
 from lux_pipeline.progress import read_run
 from lux_pipeline.cli._handler import BaseHandler
 
@@ -35,7 +35,7 @@ class Cfgs:
 
 
 def parse(argv):
-    """The args `entry.run` hands the handler, and the handler's rest."""
+    """The args `_entry.run` hands the handler, and the handler's rest."""
     args, rest = entry.build_parser().parse_known_args(["build", *argv])
     if args.my_worker > -1:
         args.engine = "null"
@@ -61,7 +61,7 @@ def make(tmp_path, results=None):
 
 def name_of(argv):
     # -P: the step's sys.path does not begin with the current directory
-    assert argv[1:4] == ["-P", "-m", "lux_pipeline.cli.entry"], "every step is a lux command"
+    assert argv[1:4] == ["-P", "-m", "lux_pipeline.cli._entry"], "every step is a lux command"
     return argv[4]
 
 

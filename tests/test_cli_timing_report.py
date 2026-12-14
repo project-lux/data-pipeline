@@ -18,7 +18,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import _timing_view, entry
+from lux_pipeline.cli import _timing_view, _entry as entry
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.process.utils import timing_report
 from lux_pipeline.process.utils.timing import PhaseTimer

@@ -29,7 +29,7 @@ import functools
 import json
 import logging
 
-from lux_pipeline.cli import _handler, entry
+from lux_pipeline.cli import _handler, _entry as entry
 from lux_pipeline.cli.help import list_commands
 
 logger = logging.getLogger("lux_pipeline")

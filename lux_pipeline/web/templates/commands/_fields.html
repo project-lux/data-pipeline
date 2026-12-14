@@ -1,4 +1,4 @@
-{# One form field per option, from its spec (cli/introspect.command_spec). #}
+{# One form field per option, from its spec (cli/_introspect.command_spec). #}
 {% macro field(o, values, sources) -%}
 {% set long = o.name %}
 {% set v = values.get(o.dest) %}

@@ -22,7 +22,7 @@ from lux_pipeline import config_store
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build as build_cli
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.process import sheets
 from webui_fixtures import make_configs, make_installation, use_installation
 from sheet_fixtures import make_sheet  # noqa: E402

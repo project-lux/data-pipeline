@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.indexes import LoadRows, latest_load_rows, rows_root
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from lux_pipeline.config_store import index_problems
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.tasks.index_task import IndexManager

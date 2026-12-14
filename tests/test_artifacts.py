@@ -24,7 +24,7 @@ from lux_pipeline.artifacts import getty
 from lux_pipeline.artifacts.base import ArtifactError, json_rows, line_rows
 from lux_pipeline.artifacts.cache import (code_version, config_version, file_problem,
                                           record_sha256)
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from webui_fixtures import add_subconfig_store, make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")

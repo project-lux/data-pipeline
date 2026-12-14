@@ -1102,7 +1102,7 @@ def test_an_answer_at_enter_is_yes(tmp_path, monkeypatch):
 
 def test_install_is_initialize(tmp_path, capsys):
     """An alias: the same module, listed once, with the alias beside it."""
-    from lux_pipeline.cli import entry
+    from lux_pipeline.cli import _entry as entry
     mod, err = entry.resolve_command("install")
     assert mod is initialize and err is None
     root = tmp_path / "inst"

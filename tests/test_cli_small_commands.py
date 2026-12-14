@@ -19,7 +19,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import _handler, entry, identify, metatypes, new_token, write_refs
+from lux_pipeline.cli import _handler, _entry as entry, identify, metatypes, new_token, write_refs
 from lux_pipeline.cli._handler import refuse_while_building
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.process.phases import identify as identify_phase

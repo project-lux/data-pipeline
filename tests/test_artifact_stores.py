@@ -22,7 +22,7 @@ from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.languages import LanguageTypes
 from lux_pipeline.artifacts.stores.base import write_store
 from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore, judgment_problem, resolve_chains
-from lux_pipeline.cli import entry
+from lux_pipeline.cli import _entry as entry
 from webui_fixtures import make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")

@@ -109,7 +109,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 
 ### cli/
 
-* `entry.py` is the `lux` script: it parses the global options (`--source`, `--max-workers`, `--my-worker`, `--engine`, `--no-ui`, `--prefix`, ...), finds the command module (`lux foo-bar` is `cli/foo_bar.py`; a dotted name is an extension module), loads the configuration and calls the module's `CommandHandler.process`. The exit status is non-zero on any failure.
+* `_entry.py` is the `lux` script (`_`-prefixed like `_introspect.py`, `_handler.py` and the rest: not a command): it parses the global options (`--source`, `--max-workers`, `--my-worker`, `--engine`, `--no-ui`, `--prefix`, ...), finds the command module (`lux foo-bar` is `cli/foo_bar.py`; a dotted name is an extension module), loads the configuration and calls the module's `CommandHandler.process`. The exit status is non-zero on any failure.
 * `_handler.py`: `BaseHandler` for commands that do one thing in this process (`counts`, `clear`, `identify`, ...), and `CommandHandler` for the parallel phases, which resolves the sources, builds a manager from `process/tasks/` and runs it on an engine with the console view (`_view.py`, the only user of Rich) watching.
 * `help.py` lists every module with a `CommandHandler`, using the first line of its docstring.
 

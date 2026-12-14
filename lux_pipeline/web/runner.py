@@ -1,7 +1,7 @@
 """Starting, watching and cancelling `lux` commands from the web UI.
 
 A command is a process of its own, as `lux build` runs its phases:
-``python -m lux_pipeline.cli.entry <command> ... --no-ui --prefix <P>``,
+``python -m lux_pipeline.cli._entry <command> ... --no-ui --prefix <P>``,
 in a new session (so cancelling it stops its workers too), with its
 output in ``<P>/stdout.log``. The server never runs a phase itself, and does not
 wait for one: the run page reads the run's files (W09). So the server can
@@ -37,7 +37,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file,  # noqa: F401
                                        free_prefix, last_line, lux_argv, out_path,
                                        refuse_while_building, start_detached)
-from lux_pipeline.cli.introspect import GROUPS, listed_command_spec
+from lux_pipeline.cli._introspect import GROUPS, listed_command_spec
 from lux_pipeline.progress import RunRecord, list_runs, pid_alive, read_run
 
 logger = logging.getLogger("lux_pipeline")
@@ -76,7 +76,7 @@ class Runner:
 
     def argv_for(self, command, tail, prefix):
         """The process's command line. `tail` is what a form produced
-        (`introspect.argv_from_values` without the command); the runner adds
+        (`_introspect.argv_from_values` without the command); the runner adds
         ``--no-ui`` and the prefix, and refuses what it must set itself."""
         for a in tail:
             if a.split("=", 1)[0] in FORBIDDEN:
