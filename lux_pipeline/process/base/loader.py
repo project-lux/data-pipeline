@@ -1186,6 +1186,23 @@ class Loader(Sliced):
         self.my_files = [info]
         logger.info(f"{self.name}: loading {path} as {fmt} ({why}) instead of the configured file")
 
+    def effective_load_type(self, load_type, path=None):
+        """`load_type`, except that a records load of a source with no
+        records to read (no ``records`` entry in ``input_files``, no
+        ``dumpFilePath``) but an ``export`` entry reads the export: aat,
+        tgn and ulan start from a LUX export and are harvested after, so
+        ``lux load --source aat`` (or ``--source all``) loads it without
+        ``--type export``. Not with a `path` (``--file``) or a loader that
+        reads its own files."""
+        if load_type != "records" or path is not None or self.reads_own_files:
+            return load_type
+        ifs = self.config.get("input_files") or {}
+        if ifs.get("records") or self.config.get("dumpFilePath") or not ifs.get("export"):
+            return load_type
+        logger.info(f"{self.name}: no records files configured; loading its export "
+                    f"({len(ifs['export'])} file(s))")
+        return "export"
+
     def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
                 progress=null_progress, path=None, path_type=None):
         """Work out which files this loader reads, as ``my_files``:
@@ -1195,6 +1212,7 @@ class Loader(Sliced):
         replace the configured file: see `override_file`."""
         self._ensure_dsl()
         Sliced.prepare(self, my_slice, max_slice, progress)
+        load_type = self.effective_load_type(load_type, path)
         self.load_type = load_type
         if max_records != -1:
             self.max_records = max_records

@@ -3,6 +3,7 @@
     lux load --source ror                          # one process
     lux load --source wikidata --max-workers 24    # 24 workers, one slice each
     lux load --source all --type export            # LUX exports into datacaches
+    lux load --source aat                          # its export: aat has no records files
     lux load --source ycba --no-overwrite --clear
     lux load --source wikidata --max-workers 24 --file /data/dumps/latest-all.json.bz2
     lux load --source ycba --file extra.jsonl.gz --file-type lines.gz/json
@@ -34,7 +35,8 @@ class CommandHandler(CH):
     def add_args(self, ap):
         ap.add_argument("--type", choices=LOAD_TYPES, default="records",
                         help="What to load: the source's records dump, a LUX "
-                             "export, or an LMDB distribution (default records)")
+                             "export, or an LMDB distribution (default records; a "
+                             "source with no records files but an export loads that)")
         ap.add_argument("--no-overwrite", dest="overwrite", action="store_false",
                         help="Keep records already in the datacache")
         ap.add_argument("--clear", action="store_true",

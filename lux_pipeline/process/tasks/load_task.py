@@ -5,6 +5,8 @@ one slice per worker. The manager behind `lux load`; replaces
 Which loader entry point a worker calls depends on the loader (decided
 per source in `_distributed`):
 
+* a records load of a source with no records files but an ``export``
+  entry (aat, tgn, ulan) reads the export (`Loader.effective_load_type`);
 * ``--type export``: ``load_export2()`` on worker 0 (the export loader
   is not sliced) unless the config's ``input_files`` describes the export
   file, in which case the DSL loads it like anything else;
