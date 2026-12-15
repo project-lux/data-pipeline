@@ -1,5 +1,7 @@
 import logging
 
+from lux_pipeline import events
+
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -244,7 +246,9 @@ class Reidentifier(object):
                 # it, and a reference typed differently from the record
                 # identify registered misses even though the URI has a YUID.
                 # The equivalents were looked up with the same class.
-                logger.error(f"!!! reidentifier couldn't find YUID for {qrecid} --> {equivs}")
+                events.event("identity", f"!!! reidentifier couldn't find YUID for {qrecid} --> {equivs}",
+                             level=logging.ERROR, failure="no_yuid", key=qrecid,
+                             equivalents=sorted(equivs) if equivs else None)
                 return result
             else:
                 # The record's OWN assignment wins. min() over the whole
@@ -282,8 +286,9 @@ class Reidentifier(object):
                     # writing here from 24 racing merge workers would
                     # reintroduce nondeterministic identity mutations. Use the resolved YUID for output and log
                     # the gap durably so identify can be fixed instead.
-                    logger.warning(f"IDMAP-GAP: {qrecid} resolved to {uu} only via "
-                          f"equivalents; identify phase did not register it")
+                    events.event("identity", f"IDMAP-GAP: {qrecid} resolved to {uu} only via "
+                                 f"equivalents; identify phase did not register it",
+                                 failure="idmap_gap", key=qrecid, yuid=uu)
 
             # And set up the URI on the way out
             result["id"] = uu
@@ -291,7 +296,9 @@ class Reidentifier(object):
             if top:
                 all_equivs = self._lookup(uu)
                 if not all_equivs:
-                    logger.error(f"!!! Found missing yuid: {uu} from: {recid} / {equivs}")
+                    events.event("identity", f"!!! Found missing yuid: {uu} from: {recid} / {equivs}",
+                                 level=logging.ERROR, failure="yuid_without_members", yuid=uu,
+                                 uri=recid, equivalents=sorted(equivs) if equivs else None)
                     all_equivs = []
                     return result
                 # all_equivs is the whole cluster, which for the largest
@@ -387,7 +394,8 @@ class Reidentifier(object):
         try:
             new_id = res["id"]
         except:
-            logger.error(f"Couldn't find YUID for record {recid}")
+            events.event("identity", f"Couldn't find YUID for record {recid}",
+                         level=logging.ERROR, failure="no_yuid", uri=recid)
             return None
         uu = new_id[new_id.rfind("/") + 1 :]
         record2 = {

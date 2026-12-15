@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import ujson
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -452,6 +453,21 @@ def test_a_record_that_cannot_be_reidentified_is_logged_and_left(harness, caplog
     assert not h.only("recordcache2", "merge", "write_merged", "checkpoint")
     # as the script: not counted as a skip
     assert (result["records"]["records"], result["records"]["skipped"]) == (1, 0)
+
+
+def test_in_a_run_a_cluster_escape_is_an_identity_event(harness, tmp_path):
+    from lux_pipeline import events
+    prefix = str(tmp_path / "merge-run")
+    events.send_events_to(prefix, "w0")
+    h = harness
+    h.configure(clusters={"YU1": [qua(YCBA + "1")]}, ycba=[rec(YCBA, "1")])
+    h.escapes["1"] = "YU9"
+    h.run()
+    (got,) = [ujson.loads(line) for line in
+              Path(prefix, "errors", "identity-w0.jsonl").read_text().splitlines()]
+    assert (got["failure"], got["source"], got["record"]) == ("cluster_escape", "ycba", "1")
+    assert (got["yuid"], got["reidentified_as"]) == ("YU1", "YU9")
+    assert got["outcome"] == "record skipped"
 
 
 def test_cluster_escape_in_the_records_pass_is_skipped(harness, caplog):

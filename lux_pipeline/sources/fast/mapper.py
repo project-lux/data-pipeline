@@ -6,6 +6,7 @@ runnable as is.
 """
 
 import logging
+from lux_pipeline import events
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death, get_wikidata_qid
@@ -699,7 +700,8 @@ class FastMapper(Mapper):
         try:
             root = safe_xml.fromstring(record["data"]['xml'])
         except Exception as e:
-            logger.warning(f"Error parsing XML: {e}")
+            events.event("maps", f"Error parsing XML of {record.get('identifier')}: {e}",
+                         failure="unparseable", error=str(e))
             return None  # Return None if XML parsing fails
 
         identifier = record["identifier"]

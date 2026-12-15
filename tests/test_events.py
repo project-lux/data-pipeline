@@ -185,3 +185,25 @@ def test_an_equivalent_different_from_the_record_itself_is_a_diffs_event(tmp_pat
     (got,) = lines(Path(prefix, "errors", "diffs-w0.jsonl"))
     assert (got["conflict"], got["uri"], got["equivalent"]) == ("own_id", "https://ycba/obj/1",
                                                                  "http://b/2")
+
+
+def test_a_record_the_mapper_raises_on_is_a_maps_event_naming_it(tmp_path):
+    from lux_pipeline.process.base.acquirer import Acquirer
+
+    class Raises:
+        def transform(self, rec, rectype, reference=False):
+            raise KeyError("xml")
+
+    prefix = str(tmp_path / "reconcile-5")
+    events.send_events_to(prefix, "w0")
+    a = object.__new__(Acquirer)
+    a.name, a.fetcher, a.debug, a.mapper = "orcid", None, False, Raises()
+    a.recordcache = type("Cache", (dict,), {"__missing__": lambda self, key: None})()
+    a.configs = type("C", (), {"ok_record_types": {"Person": "person"}})()
+    a.config = {"type": "external"}
+    a.do_fetch = lambda *args, **kw: {"identifier": "0000-1", "data": {"type": "Person"}}
+    assert a.acquire("0000-1") is None
+    (got,) = lines(Path(prefix, "errors", "maps-w0.jsonl"))
+    assert (got["source"], got["record"], got["failure"]) == ("orcid", "0000-1", "exception")
+    assert got["error"] == "KeyError: 'xml'" and got["at"].startswith("test_events.py:")
+    assert got["outcome"] == "record dropped" and got["level"] == "ERROR"
