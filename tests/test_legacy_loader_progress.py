@@ -84,3 +84,24 @@ def test_the_base_load_counts_every_line_read_skipped_or_stored(tmp_path):
     ldr.load()
     assert ldr.progress.total == [3] and ldr.progress.advanced == 3
     assert ldr.out_cache == {"a": {"id": "a"}, "b": "already", "c": {"id": "c"}}
+
+
+def test_wikidata_skips_the_line_closing_the_dump(tmp_path):
+    # the dump is one JSON array, "[" and "]" on lines of their own; the
+    # slice that reads the last line must not try to load it
+    lines = ['{"type":"item","id":"Q1"},', '{"type":"item","id":"Q2"}', ']', '']
+    dump = tmp_path / "latest-all.json.gz"
+    with gzip.open(dump, "wt") as fh:
+        fh.write("[\n" + "\n".join(lines) + "\n")
+    for slicen in (0, 1):
+        ldr = object.__new__(WdLoader)
+        ldr.in_path, ldr.total, ldr.out_cache = str(dump), 4, Cache()
+        cfgs = SimpleNamespace(artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
+        ldr.configs = cfgs
+        ldr.config = {"name": "wikidata", "all_configs": cfgs, "indexes": {"reconcile_id": {}}}
+        ldr.rows_run = {"run": f"load-test-{slicen}", "prefix": None, "started": "2026-12-15T00:00:00+00:00"}
+        ldr.progress = Recorder()
+        ldr.post_process_json = lambda js, what: js
+        ldr.process_equivs = lambda rec: ([], [])
+        ldr._load_dump(slicen, 2)
+        assert sorted(ldr.out_cache) == [["Q1"], ["Q2"]][slicen]
