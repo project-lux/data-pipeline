@@ -13,9 +13,13 @@ from lux_pipeline.sources.wof.fetcher import WofFetcher
 def make_db(path, rows, alternates=True):
     conn = sqlite3.connect(path)
     if alternates:
+        # the table as the admin distribution has it (2026-12)
         conn.execute("CREATE TABLE geojson (id INTEGER NOT NULL, body TEXT, source TEXT, "
-                     "is_alternate BOOLEAN, alt_label TEXT, lastmodified INTEGER)")
-        conn.executemany("INSERT INTO geojson (id, body, is_alternate) VALUES (?, ?, ?)", rows)
+                     "alt_label TEXT, is_alt BOOLEAN, lastmodified INTEGER)")
+        conn.execute("CREATE UNIQUE INDEX geojson_by_id ON geojson (id, source, alt_label)")
+        conn.executemany("INSERT INTO geojson (id, body, is_alt, source, alt_label) VALUES (?, ?, ?, ?, ?)",
+                         [(i, b, alt, "naturalearth" if alt else "whosonfirst", "naturalearth" if alt else None)
+                          for i, b, alt in rows])
     else:
         conn.execute("CREATE TABLE geojson (id INTEGER NOT NULL, body TEXT)")
         conn.executemany("INSERT INTO geojson (id, body) VALUES (?, ?)", [r[:2] for r in rows])
