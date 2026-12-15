@@ -35,14 +35,14 @@ class Cleaner(Mapper):
                 data = fh.read()
             self.metatypes = json.loads(data)
 
-        # Look for LLM Parsed Person names
+        # Look for LLM Parsed Person names: optional, and most installations
+        # have none, so its absence is not logged
         fn = os.path.join(self.configs.indexes_dir, "yuid_personname.lmdb")
         if os.path.exists(fn):
             self.llm_person_names = JsonLmdb.open(
                 fn, "r", readahead=False, writemap=True
             )
         else:
-            logger.warning("Couldn't find LLM yuid->name lmdb")
             self.llm_person_names = None
 
     def get_commons_license(self, img):
