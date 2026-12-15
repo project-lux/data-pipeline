@@ -25,8 +25,9 @@ names, else as a person with ``~/.lux/google-token.json`` /
 record, no sheet: nothing is fetched.
 
 ``lux artifact --type google_sheets`` makes it from the sheet, then the
-stores compiled from it; ``lux build``'s sheets phase runs that every
-build, since the curators change the sheet between builds.
+stores compiled from it; ``lux build``'s artifacts phase makes it every
+build (``lux artifact --stale --type google_sheets``), stale or not, since
+the curators change the sheet between builds.
 ``--read PATH`` (an ``.xlsx`` workbook or a directory of
 ``<tab name>.csv``) makes the same artifact from the file instead
 (`params` ``{"file": path}``: `reads_file`). The manifest entry's ``from`` says which: the

@@ -271,6 +271,9 @@ def test_lux_artifact_reads_a_file_then_makes_the_stores(tmp_path, monkeypatch, 
     (["--type", "other", "--read", "{t}"], "artifact other's generator reads no file"),
     (["--type", "google_sheets", "--read", "{t}/nothing"], "no such file or directory"),
     (["--type", "google_sheets", "--read", "{t}", "--from-file", "{t}"], "give one"),
+    (["--stale", "--type", "google_sheets", "--read", "{t}"], "not --stale"),
+    (["--stale", "--type", "google_sheets", "--from-file", "{t}"], "not --stale"),
+    (["--all", "--type", "google_sheets"], "--type goes with --stale, not with --all"),
 ])
 def test_read_is_refused_where_it_does_not_apply(tmp_path, monkeypatch, capsys, opts, why):
     root = install(tmp_path)
@@ -283,10 +286,36 @@ def test_read_is_refused_where_it_does_not_apply(tmp_path, monkeypatch, capsys, 
     assert not make_configs(root).artifacts_cache.entries()
 
 
+def test_stale_and_type_make_both_and_each_store_once(tmp_path, monkeypatch):
+    """``--stale --type google_sheets`` (lux build's artifacts phase): every
+    stale artifact and the sheet, whether or not it is stale, in one make
+    order, so a store compiled from the sheet is compiled once."""
+    google(monkeypatch)
+    root = install(tmp_path)
+    for name, cls in STORES.items():
+        (root / "config_cache" / f"{name}.json").write_text(json.dumps(
+            {"name": name, "type": "artifact", "generatorClass": cls,
+             "files": [f"{name}.lmdb"], "artifacts": ["google_sheets"]}))
+    made = []
+    real = artifact_cache.ArtifactCache.make
+    monkeypatch.setattr(artifact_cache.ArtifactCache, "make",
+                        lambda self, name, **kw: made.append(name) or real(self, name, **kw))
+    # never made: all three are stale, and the sheet is named too
+    assert run_artifact(monkeypatch, root, "--stale", "--type", "google_sheets") == 0
+    assert sorted(made) == ["google_sheets", "pairs", "record_fixes"]
+    assert made[0] == "google_sheets"
+    # all current: the sheet is made again anyway, and the stores after it
+    made.clear()
+    assert run_artifact(monkeypatch, root, "--stale") == 0
+    assert made == []
+    assert run_artifact(monkeypatch, root, "--stale", "--type", "google_sheets") == 0
+    assert sorted(made) == ["google_sheets", "pairs", "record_fixes"]
+
+
 def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, capsys):
     """A new installation without the curators' sheet, or access to it:
     nothing is fetched (not even a google_sheet_id.txt left in data_dir is
-    tried), nothing made, and a build has no sheets phase."""
+    tried), nothing made, and a build's artifacts phase does not ask for it."""
     monkeypatch.setattr(sheets.GoogleSheetImport, "client",
                         lambda self: pytest.fail("the sheet was asked for"))
     root = install(tmp_path, record=None)
@@ -298,9 +327,7 @@ def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, capsys):
                         "--read", str(tabs_dir(tmp_path / "t"))) == 1
     assert not Path(cfgs.artifacts_dir).exists()
     hdlr = build_cli.CommandHandler(cfgs)
-    args = Namespace(skip="", start=None, stop=None, clear=False)
-    assert hdlr.phases(args) == ["artifacts", "reconcile", "identify", "merge", "portal",
-                                 "export"]
+    assert not hdlr.sheet_configured()
 
 
 # --- the readers -------------------------------------------------------------------------------
@@ -309,9 +336,9 @@ def test_without_the_record_there_is_no_sheet(tmp_path, monkeypatch, capsys):
 # --- lux build -----------------------------------------------------------------------------------
 
 
-def test_a_build_with_the_sheets_phase_does_not_need_it_made_first(tmp_path):
+def test_a_build_with_the_artifacts_phase_does_not_need_it_made_first(tmp_path):
     cfgs = make_configs(install(tmp_path))
-    made = build_cli.made_by_phases(cfgs, ["sheets", "reconcile"])
+    made = build_cli.made_by_phases(cfgs, ["artifacts", "reconcile"])
     assert made == ["google_sheets"]
     build_cli.check_artifacts(cfgs, made_here=made)
     # a build without that phase reads what is there: never made is an error
@@ -322,7 +349,7 @@ def test_a_build_with_the_sheets_phase_does_not_need_it_made_first(tmp_path):
 
 def test_without_the_record_no_phase_makes_it(tmp_path):
     cfgs = make_configs(install(tmp_path, record=None))
-    assert build_cli.made_by_phases(cfgs, ["sheets"]) == []
+    assert build_cli.made_by_phases(cfgs, ["artifacts"]) == []
 
 
 # --- the Replacements tab: entity judgments -----------------------------------------------------

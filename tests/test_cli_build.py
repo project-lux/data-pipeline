@@ -48,7 +48,8 @@ def make(tmp_path, results=None):
     hdlr = build.CommandHandler(Cfgs(tmp_path))
     hdlr.ran = []
     # the plan with the curators' sheet (test_artifact_sheets: without one,
-    # no sheets phase); its record is not needed for that
+    # the artifacts phase makes only what is stale); its record is not
+    # needed for that
     hdlr.sheet_configured = lambda: True
 
     def run_step(argv):
@@ -77,14 +78,13 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     run(hdlr, [])
-    assert [name_of(a) for a in hdlr.ran] == ["artifact", "artifact", "reconcile", "identify",
+    assert [name_of(a) for a in hdlr.ran] == ["artifact", "reconcile", "identify",
                                               "metatypes", "write-refs", "merge", "portal",
                                               "export"]
-    sheet, stale = hdlr.ran[:2]
-    # the sheet every build, whether or not it is stale; then every stale one
-    assert sheet[5:] == ["--type", "google_sheets", "--prefix",
-                         os.path.join(hdlr.build_prefix, "sheets")]
-    assert stale[5:] == ["--stale", "--prefix", os.path.join(hdlr.build_prefix, "artifacts")]
+    # every stale artifact and the sheet, whether or not it is stale, in one
+    # lux artifact: a store compiled from both is compiled once
+    assert hdlr.ran[0][5:] == ["--stale", "--type", "google_sheets", "--prefix",
+                               os.path.join(hdlr.build_prefix, "artifacts")]
     reconcile = next(a for a in hdlr.ran if name_of(a) == "reconcile")
     assert reconcile[5:7] == ["--source", "all"]
     # identify, metatypes and write-refs are the identify phase's, not
@@ -99,7 +99,7 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
 def test_clear_runs_first(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
-    run(hdlr, ["--clear", "--to", "reconcile", "--skip", "sheets,artifacts"])
+    run(hdlr, ["--clear", "--to", "reconcile", "--skip", "artifacts"])
     base = hdlr.build_prefix
     assert [a[4:] for a in hdlr.ran[:3]] == [
         ["clear", "--source", "all", "--force", "--prefix", os.path.join(base, "clear")],
@@ -124,11 +124,11 @@ def test_clear_clears_only_the_builds_sources(tmp_path, monkeypatch, given, clea
 
 @pytest.mark.parametrize("argv,phases", [
     (["--from", "merge"], ["merge", "portal", "export"]),
-    (["--to", "reconcile"], ["sheets", "artifacts", "reconcile"]),
+    (["--to", "reconcile"], ["artifacts", "reconcile"]),
     (["--from", "identify"], ["identify", "merge", "portal", "export"]),
     (["--from", "merge", "--to", "merge"], ["merge"]),
-    (["--skip", "sheets,portal"], ["artifacts", "reconcile", "identify", "merge", "export"]),
-    (["--skip", "artifacts"], ["sheets", "reconcile", "identify", "merge", "portal", "export"]),
+    (["--skip", "portal"], ["artifacts", "reconcile", "identify", "merge", "export"]),
+    (["--skip", "artifacts"], ["reconcile", "identify", "merge", "portal", "export"]),
     (["--clear"], list(build.PHASES)),
 ])
 def test_phase_selection(tmp_path, argv, phases):
@@ -157,7 +157,7 @@ def test_global_options_go_to_the_phases(tmp_path, monkeypatch):
     hdlr = make(tmp_path)
     run(hdlr, ["--clear", "--source", "ycba,aat", "--max-workers", "8", "--engine", "ray",
                "--no-ui", "--prefix", "/logs/b1", "--log", "DEBUG", "--profile",
-               "--skip", "sheets,artifacts"])
+               "--skip", "artifacts"])
     by = {}
     for a in hdlr.ran:
         by.setdefault(name_of(a), a)
@@ -209,7 +209,7 @@ def test_force_goes_only_where_it_means_a_running_build(tmp_path, monkeypatch):
     hdlr = make(tmp_path)
     run(hdlr, ["--clear", "--force"])
     forced = {name_of(a) for a in hdlr.ran if "--force" in a}
-    # clear always has it; sheets', metatypes' and write-refs' --force also
+    # clear always has it; artifact's, metatypes' and write-refs' --force also
     # override checks on their own output, so they never get it
     assert forced == {"clear", "new-token", "identify", "portal"}
     (tmp_path / "again").mkdir()
@@ -222,7 +222,7 @@ def test_failure_stops_and_is_recorded(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path, {"merge": 3})
     with pytest.raises(RuntimeError, match=r"build stopped in merge: .* exited with 3"):
-        run(hdlr, ["--skip", "sheets,artifacts"])
+        run(hdlr, ["--skip", "artifacts"])
     assert [name_of(a) for a in hdlr.ran] == ["reconcile", "identify", "metatypes", "write-refs",
                                               "merge"]
     status = Path(hdlr.configs.log_dir, "pipeline_process_status.txt").read_text()
@@ -233,7 +233,7 @@ def test_success_is_recorded_in_given_status_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     status = tmp_path / "status.txt"
-    run(hdlr, ["--skip", "sheets,artifacts", "--status-file", str(status)])
+    run(hdlr, ["--skip", "artifacts", "--status-file", str(status)])
     assert status.read_text().strip().endswith("[Success] Build was successful")
 
 
@@ -253,7 +253,7 @@ def test_dry_run_runs_nothing(tmp_path, monkeypatch, capsys):
 def test_the_build_records_its_phases_and_steps(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
-    run(hdlr, ["--skip", "sheets,artifacts,portal", "--prefix", str(tmp_path / "logs" / "b1")])
+    run(hdlr, ["--skip", "artifacts,portal", "--prefix", str(tmp_path / "logs" / "b1")])
     rec = read_run(str(tmp_path / "logs" / "b1"))
     assert rec["command"] == "build" and rec["exit"] == 0 and rec["workers"] == 0
     assert rec["phases"] == ["reconcile", "identify", "merge", "export"] and rec["current"] == "export"
@@ -269,7 +269,7 @@ def test_a_failed_step_is_in_the_record(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path, {"merge": 3})
     with pytest.raises(RuntimeError):
-        run(hdlr, ["--skip", "sheets,artifacts", "--prefix", str(tmp_path / "logs" / "b2")])
+        run(hdlr, ["--skip", "artifacts", "--prefix", str(tmp_path / "logs" / "b2")])
     rec = read_run(str(tmp_path / "logs" / "b2"))
     assert rec["exit"] == 1 and "build stopped in merge" in rec["error"]
     assert [(s["phase"], s["exit"]) for s in rec["steps"]] == [
@@ -289,9 +289,7 @@ def test_every_worker_phase_gets_a_prefix_without_one_given(tmp_path, monkeypatc
         by.setdefault(name_of(a), a)
     for phase in ("reconcile", "merge", "export", "portal"):
         assert by[phase][by[phase].index("--prefix") + 1] == os.path.join(base, phase)
-    # the sheets phase and the artifacts phase are both lux artifact
-    sheet, stale = [a for a in hdlr.ran if name_of(a) == "artifact"]
-    assert sheet[sheet.index("--prefix") + 1] == os.path.join(base, "sheets")
+    [stale] = [a for a in hdlr.ran if name_of(a) == "artifact"]
     assert stale[stale.index("--prefix") + 1] == os.path.join(base, "artifacts")
     # every step has a prefix, so `lux watch <build>` can follow each in
     # turn; the clear phase's three steps each get their own
@@ -316,7 +314,7 @@ def test_each_step_is_told_its_parent(tmp_path, monkeypatch):
     seen = []
     hdlr.run_step = lambda argv: seen.append(hdlr.step_env().get("LUX_PARENT_RUN")) or 0
     run(hdlr, ["--to", "reconcile", "--prefix", str(tmp_path / "logs" / "b3")])
-    assert seen == [str(tmp_path / "logs" / "b3")] * 3
+    assert seen == [str(tmp_path / "logs" / "b3")] * 2
 
 
 def test_the_web_tags_the_build_not_its_phases(tmp_path, monkeypatch):
@@ -329,9 +327,8 @@ def test_the_web_tags_the_build_not_its_phases(tmp_path, monkeypatch):
     hdlr.run_step = lambda argv: seen.append(hdlr.step_env().get("LUX_RUN_EXTRA")) or 0
     run(hdlr, ["--to", "reconcile", "--prefix", str(tmp_path / "logs" / "b4")])
     rec = read_run(str(tmp_path / "logs" / "b4"))
-    assert rec["web"] is True and rec["stdout"] == "x.out" and rec["phases"] == ["sheets", "artifacts",
-                                                                             "reconcile"]
-    assert seen == [None, None, None]
+    assert rec["web"] is True and rec["stdout"] == "x.out" and rec["phases"] == ["artifacts", "reconcile"]
+    assert seen == [None, None]
 
 
 def test_a_dry_run_writes_no_record(tmp_path, monkeypatch):
@@ -373,5 +370,5 @@ def test_a_failed_identify_stops_before_metatypes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path, {"identify": 1})
     with pytest.raises(RuntimeError, match=r"build stopped in identify"):
-        run(hdlr, ["--skip", "sheets,artifacts"])
+        run(hdlr, ["--skip", "artifacts"])
     assert [name_of(a) for a in hdlr.ran] == ["reconcile", "identify"]

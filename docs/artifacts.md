@@ -370,7 +370,7 @@ Where the levels count:
 | `lux artifact --stale` | made again | made again |
 | `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
 | `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `ArtifactCache.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
-| `lux build`'s artifacts phase (`lux artifact --stale`, after sheets) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
+| `lux build`'s artifacts phase (`lux artifact --stale --type google_sheets`) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
 | `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
 
 ### What `lux artifact` shows
@@ -477,9 +477,16 @@ versions. Listing and checking never refuse.
 
 The curators' sheet is made this way too: `lux sheets`, a command of its
 own until 2026-12-14, is `lux artifact --type google_sheets` (`--file` is
-`--read`). `lux build`'s sheets phase runs that every build, stale or not,
-since the curators change the sheet between builds; a configuration with
-no `google_sheets` record has no sheets phase (`build.sheet_configured`).
+`--read`). `lux build`'s artifacts phase makes it every build, stale or
+not, since the curators change the sheet between builds: `lux artifact
+--stale --type google_sheets`, every stale artifact and the sheet in one
+make order, so a store compiled from the sheet and from something else
+stale is compiled once (there was a sheets phase before it until
+2026-12-15, which compiled such a store twice). A configuration with no
+`google_sheets` record leaves out the `--type` (`build.sheet_configured`).
+The sheet failing to come (Google down, no token) is the artifacts
+phase's failure like any other: the build carries on with the copy there
+is, and stops only when there is none.
 
 ### Stand-ins
 
@@ -1335,10 +1342,10 @@ companion PR.
      else `data_dir`'s with a warning). Once the artifact is made, a
      `google.csv` left in `data_dir/sameAs/` or `differentFrom/` is not
      loaded (a warning to delete it); the other CSVs there are, as before.
-   * `lux build`: never made is an error, but not for an artifact one of
-     the build's phases makes before anything reads it
-     (`build.PHASE_ARTIFACTS`: sheets makes `google_sheets`), and the
-     build's record takes the artifact versions again after that phase.
+   * `lux build`: never made is an error, but not for an artifact the
+     build's artifacts phase makes before anything reads it
+     (`build.made_by_phases`), and the build's record takes the artifact
+     versions again after that phase.
    * The sheet's id is a machine setting, `LUX_GOOGLE_SHEET_ID` in the
      `.env` (`Config.google_sheet_id`), not the record's `sheet` as planned:
      pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
@@ -1448,7 +1455,7 @@ companion PR.
    * `process/sheets.parse_fixes` keeps each fix's sheet `row`;
      `SheetArtifact.fix_rows` gives it as the origin (a file made before:
      `entry n`). `lux artifact --type google_sheets` (and so `lux build`'s
-     sheets phase) makes the store again after the sheet (`make_order`).
+     artifacts phase) makes the store again after the sheet (`make_order`).
    * `records.journey` has `fixes`, `{source or "merged": rows}`, for
      the record as stored (a fix that removed an equivalent no longer finds
      the rows filed under it). `lux show` prints the rows, and so does the
@@ -2054,8 +2061,8 @@ Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
   when a cluster mixes them.
 * ~~The web UI artifacts page.~~ Done: `/artifacts` (docs/web.md).
 * ~~`lux build` running `lux artifact --stale` as a first step.~~ Done: the
-  build's `artifacts` phase, after `sheets` (which makes the sheet and its
-  stores, so they are not compiled twice) and before `reconcile`. The step
+  build's `artifacts` phase, before `reconcile`, which also makes the
+  sheet every build (`--type google_sheets`). The step
   is not given `--force` (`lux artifact`'s would also replace a file that
   shrank past its `maxShrink`); when it fails, the build checks the
   artifacts again and stops only on one still an error.

@@ -98,7 +98,7 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
    artifact from the curators' Google Spreadsheet (its same-as and
    different-from pairs, fixes, replacements and parenthetical places), then
    the stores made from it (`record_fixes`, `pairs`, `entity_judgments`,
-   `rule_tables`). `lux build` does this in its sheets phase, every build;
+   `rule_tables`). `lux build` does this in its artifacts phase, every build;
    `--read <workbook.xlsx or directory>` reads an export of the sheet
    instead
 
@@ -151,7 +151,7 @@ the first that fails:
 the terminal closing, and returns at once with the `lux watch` command
 that follows it. `lux build --dry-run` prints the steps without running
 any; `--from merge` picks up again at a phase, `--to` stops after one and
-`--skip sheets,portal` leaves phases out. On an error it exits non-zero
+`--skip portal,export` leaves phases out. On an error it exits non-zero
 and appends a line to `<log_dir>/pipeline_process_status.txt`
 (`--status-file`). `lux build --help` lists the step options it passes
 on (`--skip-missing-indexes`, `--no-vacuum`, `--resume`, `--force`).

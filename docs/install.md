@@ -244,7 +244,7 @@ directory still wins over `~/.lux/.env`. A rerun uses the file it wrote,
 and an installation that already has `<dir>/.env` keeps it. Every new
 `.env` has `LUX_GOOGLE_SHEET_ID=` with no value: the curators' sheet,
 filled in on the machine that makes the `google_sheets` artifact (a build's
-sheets phase).
+artifacts phase).
 
 To switch between installations, give each one a named file in `~/.lux/`
 and pick it with the global `--env` option, which wins over the shell's
@@ -367,8 +367,9 @@ order, each a `lux` command of its own: `sheets`, `artifacts`,
 --dry-run` prints the steps without running any, and
 `--skip-missing-indexes` reconciles without the indexes not built yet.
 With no access to the Google Sheet, read an export of it once with `lux
-artifact --type google_sheets --read <workbook.xlsx or directory>` and
-build with `--skip sheets`. A first build needs no `--clear`: there is
+artifact --type google_sheets --read <workbook.xlsx or directory>`; the
+build's artifacts phase then cannot fetch the sheet, says so, and carries
+on with that copy. A first build needs no `--clear`: there is
 nothing to clear yet.
 
 `lux watch --latest` shows a running build from any terminal, and `lux

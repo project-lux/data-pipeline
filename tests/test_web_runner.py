@@ -283,10 +283,10 @@ def test_the_real_lux_list_runs_and_is_finished(runner):
 
 def test_the_real_dry_run_lists_the_build_steps(runner):
     real = Runner(runner.state)
-    steps = real.dry_run(["--skip", "sheets,portal", "--source", "ycba"])
+    steps = real.dry_run(["--skip", "portal", "--source", "ycba"])
     assert steps and all(s.startswith("[") for s in steps)
     text = "\n".join(steps)
-    assert "lux reconcile" in text and "lux merge" in text and "lux sheets" not in text
+    assert "lux reconcile" in text and "lux merge" in text and "lux portal" not in text
     assert sys.executable not in text
     with pytest.raises(RuntimeError):
         real.dry_run(["--from", "nowhere"])

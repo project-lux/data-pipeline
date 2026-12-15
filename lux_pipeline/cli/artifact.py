@@ -389,8 +389,11 @@ class CommandHandler(BaseHandler):
 
     def add_args(self, ap):
         which = ap.add_mutually_exclusive_group()
-        which.add_argument("--type", metavar="NAME[,NAME...]",
-                           help="Make these artifacts again")
+        # --type is outside the group: with --stale it is "the stale ones and
+        # these" (lux build's artifacts phase: every stale one and the sheet)
+        ap.add_argument("--type", metavar="NAME[,NAME...]",
+                        help="Make these artifacts again (with --stale: these and every "
+                             "stale one)")
         which.add_argument("--stale", action="store_true",
                            help="Make every stale artifact again")
         which.add_argument("--all", action="store_true", help="Make every artifact again")
@@ -461,6 +464,12 @@ class CommandHandler(BaseHandler):
             print("\n".join(summary_lines(summary)))
 
     def make(self, cfgs, cache, args):
+        if args.type and (args.all or args.source):
+            raise ArtifactError(f"--type goes with --stale, not with "
+                                f"{'--all' if args.all else '--source'}")
+        if args.stale and (args.from_file or args.read):
+            raise ArtifactError(f"{'--from-file' if args.from_file else '--read'} makes the "
+                                f"one --type artifact, not --stale")
         if args.from_file:
             if args.read:
                 raise ArtifactError("--read makes the artifact from a file; --from-file "
@@ -473,6 +482,10 @@ class CommandHandler(BaseHandler):
             if unknown:
                 raise ArtifactError(f"no artifact record {', '.join(unknown)}; configured: "
                                     f"{', '.join(sorted(cache.records)) or 'none'}")
+            if args.stale:
+                # one make order, so a store of both is compiled once
+                names = [n for n in self.mendable(cache) if n not in names] + names
+                self.left = [n for n in self.left if n not in names]
         elif args.source:
             names = []
             for source in (s.strip() for s in args.source.split(",") if s.strip()):
