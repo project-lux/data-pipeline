@@ -146,8 +146,10 @@ class MergeHandler(object):
                 rows.append((ext_src, ext_rec))
 
         if len(rows) > self.MAX_CLUSTER_MEMBERS:
-            logger.warning(f"OVERSIZED-CLUSTER: {my_yuid} has {len(rows):,} members; "
-                  f"merging the {self.MAX_CLUSTER_MEMBERS} largest")
+            events.event("identity", f"OVERSIZED-CLUSTER: {my_yuid} has {len(rows):,} members; "
+                         f"merging the {self.MAX_CLUSTER_MEMBERS} largest",
+                         failure="oversized_cluster", yuid=my_yuid, members=len(rows),
+                         merged=self.MAX_CLUSTER_MEMBERS)
             # Biggest first -- a longer record carries more information --
             # and then the same key the merge order below uses, so records
             # of equal size break the tie identically in every worker.
@@ -183,11 +185,15 @@ class MergeHandler(object):
                         # its rewritten row is another worker's to write.
                         # Merge the content -- the data is still ours to use
                         # -- but don't reach into their table.
-                        logger.warning(f"CLUSTER-ESCAPE: {ext_src['name']} "
-                              f"{ext_rec.get('identifier', '?')} is in "
-                              f"{my_yuid} but reidentifies to "
-                              f"{ext_rec2['yuid']}; not writing its "
-                              f"recordcache2 row")
+                        events.event("identity", f"CLUSTER-ESCAPE: {ext_src['name']} "
+                                     f"{ext_rec.get('identifier', '?')} is in "
+                                     f"{my_yuid} but reidentifies to "
+                                     f"{ext_rec2['yuid']}; not writing its "
+                                     f"recordcache2 row",
+                                     failure="cluster_escape", member_source=ext_src["name"],
+                                     member=ext_rec.get("identifier"), yuid=my_yuid,
+                                     reidentified_as=ext_rec2["yuid"],
+                                     outcome="merged, its rewritten row not written")
                     else:
                         ext_src["recordcache2"][ext_rec2["yuid"]] = ext_rec2["data"]
                     try:

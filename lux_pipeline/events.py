@@ -12,7 +12,18 @@ through, each kind in its own file, one JSON object a line.
   record itself (``own_id``);
 * ``merges``: a merge that failed: properties the merger could not
   combine, the final transform raising or dropping a record, a reference
-  that could not be built.
+  that could not be built;
+* ``identity``: a record merge cannot place: no YUID, a YUID with no
+  members, one found only through its equivalents (``idmap_gap``), a
+  member that reidentifies out of its cluster (``cluster_escape``), a
+  cluster too big to merge whole (``oversized_cluster``);
+* ``maps``: a record, or part of one, dropped while it was mapped: the
+  mapper raising (with the file and line), a record that fails the
+  schema, the merged mapper dropping one with no sane names, an image
+  whose licence cannot be found, a link or geometry a mapper could not
+  build;
+* ``exports``: a merged record the MarkLogic or QLever mapper failed on
+  (``record``: not exported), or a field it could not build (``field``).
 
 `event(kind, message, **fields)` reports one. In a run with a prefix each
 worker writes ``<prefix>/errors/<kind>-w<n>.jsonl`` (the driver
@@ -40,6 +51,9 @@ KINDS = {
     "dates": "unparseable dates",
     "diffs": "different-from conflicts",
     "merges": "failed merges",
+    "identity": "records without a usable YUID",
+    "maps": "records or parts dropped in mapping",
+    "exports": "records or fields not exported",
 }
 
 _loggers = {kind: logging.getLogger(f"lux_pipeline.{kind}") for kind in KINDS}

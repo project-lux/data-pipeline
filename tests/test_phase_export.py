@@ -302,6 +302,19 @@ def test_a_record_the_cache_has_never_seen_is_transformed(harness):
     assert result["written"] == 1
 
 
+def test_in_a_run_a_record_the_mapper_cannot_transform_is_an_exports_event(harness, tmp_path):
+    from lux_pipeline import events
+    prefix = str(tmp_path / "export-run")
+    events.send_events_to(prefix, "w0")
+    h = harness
+    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], ml=[], fail=["Y1"])
+    h.export()
+    (got,) = [ujson.loads(line) for line in
+              Path(prefix, "errors", "exports-w0.jsonl").read_text().splitlines()]
+    assert (got["failure"], got["mapper"], got["yuid"]) == ("record", "marklogic", "Y1")
+    assert "cannot map Y1" in got["error"]
+
+
 def test_a_record_the_mapper_cannot_transform_is_logged_and_left_out(harness, caplog):
     h = harness
     h.configure(merged=[merged_row("Y1"), merged_row("Y2")], ml=[], fail=["Y1"])

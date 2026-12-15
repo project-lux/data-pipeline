@@ -77,9 +77,15 @@ class Acquirer(object):
             if self.validate:
                 errs = self.validator.validate(rec3)
                 if errs:
-                    # err... now what?
-                    for error in errs:
-                        logger.error(f"/{'/'.join([str(x) for x in error.absolute_path])} --> {error.message} ")
+                    # err... now what? One event naming the record and every error
+                    found = [{"path": "/" + "/".join(str(x) for x in error.absolute_path),
+                              "message": error.message} for error in errs]
+                    events.event("maps", f"{identifier} in {self.name} fails the schema: "
+                                 + "; ".join(f"{f['path']} --> {f['message']}" for f in found[:5])
+                                 + (f" (and {len(found) - 5} more)" if len(found) > 5 else ""),
+                                 level=logging.ERROR, failure="invalid", errors=found[:50],
+                                 error_count=len(found),
+                                 outcome="raised" if self.raise_on_error else "record dropped")
                     if self.raise_on_error:
                         raise ValueError(errs)
                     else:
@@ -181,7 +187,9 @@ class Acquirer(object):
             # field and answers it outright.
             tb = traceback.extract_tb(e.__traceback__)
             where = f" [{os.path.basename(tb[-1].filename)}:{tb[-1].lineno}]" if tb else ""
-            logger.error(f"Failed to map record {identifier} for {self.name}: {e}{where}")
+            events.event("maps", f"Failed to map record {identifier} for {self.name}: {e}{where}",
+                         level=logging.ERROR, failure="exception", error=f"{type(e).__name__}: {e}",
+                         at=where.strip(" []") or None, rectype=rectype, outcome="record dropped")
             return None
 
         if rec2 is None:

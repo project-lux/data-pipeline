@@ -5,6 +5,7 @@ import sys
 import ujson as json
 from cromulent import model, vocab
 
+from lux_pipeline import events
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from lux_pipeline.artifacts.rules.periods import drop_unresolved
@@ -664,7 +665,9 @@ class LcnafMapper(LcMapper):
                         src, ident = self.config["all_configs"].split_uri(bpid)
                         where = src["mapper"].get_reference(ident)
                     except:
-                        logger.warning(f"Failed to split URI: {bpid}")
+                        events.event("maps", f"Failed to split birthPlace URI: {bpid}",
+                                     failure="link", property="born.took_place_at",
+                                     uri=str(top.id), value=bpid)
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "born"):
@@ -738,9 +741,9 @@ class LcnafMapper(LcMapper):
                         src, ident = self.config["all_configs"].split_uri(dpid)
                         where = src["mapper"].get_reference(ident)
                     except:
-                        logger.warning(f"In record: {top.id}")
-                        logger.warning(f"Failed to split deathPlace URI: {dpid}")
-                        logger.warning(f"txt is: {txt}")
+                        events.event("maps", f"Failed to split deathPlace URI: {dpid} in {top.id}",
+                                     failure="link", property="died.took_place_at",
+                                     uri=str(top.id), value=dpid, text=str(txt)[:500])
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "died"):

@@ -295,7 +295,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 records, src, cfgs, idmap, merged_cache, timer, resume, MERGE_BATCH):
             distance = 0
             if not full_yuid:
-                logger.warning(f" !!! Couldn't find YUID for internal record: {qrecid}")
+                events.event("identity", f" !!! Couldn't find YUID for internal record: {qrecid}",
+                             failure="no_yuid", source=src["name"], record=recid, key=qrecid)
                 timer.skip()
                 continue
             if already_built:
@@ -312,7 +313,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
             with timer.stage("idmap_cluster"):
                 (full_yuid, cluster) = idmap.get_cluster(qrecid)
             if not full_yuid:
-                logger.warning(f" !!! Couldn't find YUID for internal record: {qrecid}")
+                events.event("identity", f" !!! Couldn't find YUID for internal record: {qrecid}",
+                             failure="no_yuid", source=src["name"], record=recid, key=qrecid)
                 timer.skip()
                 continue
             # Derived from what is actually in hand rather than trusting the
@@ -343,15 +345,19 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
             if rec2 is None:
                 # reidentify already reported why; indexing it would just turn
                 # that into a TypeError mid-build
-                logger.warning(f" *** Could not reidentify {src['name']}/{recid}")
+                events.event("identity", f" *** Could not reidentify {src['name']}/{recid}",
+                             failure="not_reidentified", source=src["name"], record=recid,
+                             yuid=yuid)
                 continue
             if rec2["yuid"] != yuid:
                 # This worker owns `yuid`, not whatever the reidentifier came
                 # back with; writing there would collide with the worker that
                 # does own it. Means the idmap disagrees with itself about this
                 # record, so leave it for identify to fix rather than guessing.
-                logger.warning(f"CLUSTER-ESCAPE: {src['name']}/{recid} is in {yuid} but "
-                               f"reidentifies to {rec2['yuid']}; skipping")
+                events.event("identity", f"CLUSTER-ESCAPE: {src['name']}/{recid} is in {yuid} but "
+                             f"reidentifies to {rec2['yuid']}; skipping",
+                             failure="cluster_escape", source=src["name"], record=recid,
+                             yuid=yuid, reidentified_as=rec2["yuid"], outcome="record skipped")
                 continue
             with timer.stage("write_rewritten"):
                 src["recordcache2"][rec2["yuid"]] = rec2["data"]
@@ -470,9 +476,13 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                                     # record AND its rewritten row into a YUID
                                     # another worker owns -- while this cluster
                                     # went unbuilt. Try the next candidate.
-                                    logger.warning(f"CLUSTER-ESCAPE: {src['name']}/{recid} is in "
-                                                   f"{yuid} but reidentifies to {rec2['yuid']}; "
-                                                   f"not using it as the base record")
+                                    events.event("identity", f"CLUSTER-ESCAPE: {src['name']}/{recid} is in "
+                                                 f"{yuid} but reidentifies to {rec2['yuid']}; "
+                                                 f"not using it as the base record",
+                                                 failure="cluster_escape", source=src["name"],
+                                                 record=recid, yuid=yuid,
+                                                 reidentified_as=rec2["yuid"],
+                                                 outcome="not the base record")
                                     rec2 = None
                                 elif rec2:
                                     equivs.remove(baseUri)
@@ -481,7 +491,9 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                                     stop = True
                                     break
                                 else:
-                                    logger.warning(f" *** Could not reidentify {src['name']} {recid}")
+                                    events.event("identity", f" *** Could not reidentify {src['name']} {recid}",
+                                                 failure="not_reidentified", source=src["name"],
+                                                 record=recid, yuid=yuid)
                 if stop:
                     break
 

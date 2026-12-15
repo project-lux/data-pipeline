@@ -111,9 +111,9 @@ class Cleaner(Mapper):
                         try:
                             do = self.get_commons_license(fn)
                         except:
-                            logger.warning(
-                                f"Failed to get WM license for {data.get('id', '????')}"
-                            )
+                            events.event(
+                                "maps", f"Failed to get WM license for {data.get('id', '????')}",
+                                failure="image_license", uri=data.get("id"), image=fn)
                             do = None
                         del rep["digitally_shown_by"]
                         if do:
@@ -819,7 +819,9 @@ class Cleaner(Mapper):
         ### Check names are sane
         okay = self.process_names(data)
         if not okay:
-            logger.warning(f"Final mapper failed to find sane names in {data['id']}, dropping")
+            events.event("maps", f"Final mapper failed to find sane names in {data['id']}, dropping",
+                         failure="no_names", uri=data["id"], type=data.get("type"),
+                         outcome="record dropped")
             return None
         self.process_images(data)
         self.check_for_metatypes(data)
