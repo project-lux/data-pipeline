@@ -257,20 +257,21 @@ def test_a_real_run_from_the_form(web):
 def test_the_build_page(web, monkeypatch):
     client, _ = web
     html = client.get("/commands/build").text
-    for p in ("sheets", "artifacts", "reconcile", "identify", "merge", "portal", "export"):
+    for p in ("artifacts", "reconcile", "identify", "merge", "portal", "export"):
         assert f'name="phase" value="{p}" checked' in html
+    assert 'value="sheets"' not in html
     assert 'name="clear"' in html and 'name="start"' in html and 'name="stop"' in html
     assert 'name="skip"' not in html and 'name="dry_run"' not in html
     seen = []
     monkeypatch.setattr(client.app.state.runner, "dry_run",
-                        lambda tail: seen.append(tail) or ["[1] lux sheets", "[2] lux merge", "[3] lux export"])
+                        lambda tail: seen.append(tail) or ["[1] lux artifact", "[2] lux merge", "[3] lux export"])
     html = client.get("/commands/build?phases_shown=1&phase=merge&phase=export&preview_steps=1").text
-    assert "<code>[2] lux merge</code>" in html and seen == [["--skip", "sheets,artifacts,reconcile,identify,portal"]]
+    assert "<code>[2] lux merge</code>" in html and seen == [["--skip", "artifacts,reconcile,identify,portal"]]
     assert 'value="reconcile" checked' not in html and 'value="merge" checked' in html
     r = client.post("/api/commands/build/dry-run", headers={"X-CSRF-Token": csrf(client)},
                     data={"phases_shown": "1", "phase": ["reconcile", "identify", "merge"]})
-    assert r.json()["steps"][0] == "[1] lux sheets"
-    assert seen[-1] == ["--skip", "sheets,artifacts,portal,export"]
+    assert r.json()["steps"][0] == "[1] lux artifact"
+    assert seen[-1] == ["--skip", "artifacts,portal,export"]
 
 
 def test_starting_a_build(web, started):
@@ -280,7 +281,7 @@ def test_starting_a_build(web, started):
     r = post(client, "/commands/build", form)
     assert r.status_code == 303
     assert started[0]["command"] == "build" and started[0]["tail"] == ["--from", "merge", "--skip",
-                                                                          "sheets,artifacts"]
+                                                                          "artifacts"]
     r = post(client, "/commands/build", {**form, "clear": "1"})
     assert r.status_code == 400 and "type build to confirm" in r.text and len(started) == 1
     r = post(client, "/commands/build", {**form, "clear": "1", "confirm": "build"})
@@ -290,9 +291,9 @@ def test_starting_a_build(web, started):
 def test_build_values_from_the_phase_boxes():
     form = FormData([("phases_shown", "1"), ("phase", "reconcile"), ("phase", "merge"),
                      ("skip", "ignored"), ("dry_run", "1")])
-    assert build_values(form) == {"skip": "sheets,artifacts,identify,portal,export"}
+    assert build_values(form) == {"skip": "artifacts,identify,portal,export"}
     every = FormData([("phases_shown", "1")] + [("phase", p) for p in
-                                                ("sheets", "artifacts", "reconcile", "identify",
+                                                ("artifacts", "reconcile", "identify",
                                                  "merge", "portal", "export")])
     assert build_values(every) == {}
 

@@ -1,4 +1,4 @@
-"""Run a whole build: sheets, artifacts, reconcile, identify, merge, portal, export.
+"""Run a whole build: artifacts, reconcile, identify, merge, portal, export.
 
     lux build                                  # every phase, in order
     lux build --clear                          # clear the caches and refs, new token, then build
@@ -6,7 +6,7 @@
     lux build --max-workers 24 --no-ui         # global options go to every phase
     lux build --from merge                     # pick up again at a phase
     lux build --from identify                  # after a reconcile whose identify failed
-    lux build --skip sheets,portal             # leave phases out
+    lux build --skip portal,export             # leave phases out
     lux build --skip artifacts                 # build with the artifacts as they are
     lux build --dry-run                        # print the steps, run nothing
     lux build --skip-missing-indexes           # reconcile without indexes missing or out of date
@@ -17,10 +17,10 @@ What `run-all.sh` did, as one command. The phases, in order:
 
     clear      only with --clear: lux clear --source <S> --force (the build's
                --source, default all), lux clear --refs --force, lux new-token [--force]
-    sheets     lux artifact --type google_sheets: the curators' sheet, fetched every build
-               (they change it between builds), and the stores compiled from it; left out
-               when the configuration has no google_sheets record
-    artifacts  lux artifact --stale: make every stale artifact again
+    artifacts  lux artifact --stale --type google_sheets: make every stale artifact
+               again, and the curators' sheet whether or not it is stale (they change it
+               between builds; no --type when the configuration has no google_sheets
+               record), each store compiled from them once
     reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
     identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:
                resolve the identity map from reconcile's assertions (and vacuum it),
@@ -54,8 +54,7 @@ one stale enough to be an error (never made, older than its
 starting, unless ``--force``; a warning is logged. With the artifacts phase
 in the build, only an error making it again cannot mend stops it there (a
 source it is made from not configured or not loaded: `ArtifactCache.cannot_make`);
-the rest are left to that phase. It comes after sheets, which makes the
-sheet and the stores compiled from it, so those are not compiled twice. An
+the rest are left to that phase. An
 artifact the phase could not make (a service down, a file shrinking by
 more than its ``maxShrink``, another build looking to be running) does not
 stop the build while what is there is usable: the build checks again, and
@@ -83,45 +82,36 @@ logger = logging.getLogger("lux_pipeline")
 # and `lux watch` and the run page should say identify while it does. Run
 # alone, `lux build --from identify` is also how a build carries on after
 # an identify that failed: the assertions are kept for exactly that.
-PHASES = ("clear", "sheets", "artifacts", "reconcile", "identify", "merge", "portal", "export")
+PHASES = ("clear", "artifacts", "reconcile", "identify", "merge", "portal", "export")
 
 
-# the artifacts a phase makes before anything in the build reads them; the
-# artifacts phase (`lux artifact --stale`) makes every stale one
-PHASE_ARTIFACTS = {"sheets": ("google_sheets",)}
+# the phase that makes the artifacts (`lux artifact --stale`) before anything
+# in the build reads them
 ALL_ARTIFACTS = "artifacts"
-# the sheets phase's artifact: with no record of it, there is no phase
-SHEET_ARTIFACT = PHASE_ARTIFACTS["sheets"][0]
+# the curators' sheet, which that phase makes every build, stale or not
+SHEET_ARTIFACT = "google_sheets"
 
 
 def made_by_phases(cfgs, phases):
-    """The configured artifacts the build's `phases` make (`PHASE_ARTIFACTS`),
-    with the compiled stores made again after them. With the artifacts
-    phase, every configured artifact but those making cannot mend
-    (`ArtifactCache.cannot_make`)."""
-    names = [a for p in phases for a in PHASE_ARTIFACTS.get(p, ()) if a in cfgs.artifacts]
-    if ALL_ARTIFACTS in phases:
-        names += list(cfgs.artifacts)
-    if not names:
+    """The configured artifacts the build's `phases` make: with the
+    artifacts phase, every one but those making cannot mend
+    (`ArtifactCache.cannot_make`), in the order they are made."""
+    if ALL_ARTIFACTS not in phases or not cfgs.artifacts:
         return []
     cache = cfgs.artifacts_cache
-    order = cache.make_order(names)
-    if ALL_ARTIFACTS in phases:
-        order = [a for a in order if not cache.cannot_make(a)]
-    return order
+    return [a for a in cache.make_order(list(cfgs.artifacts)) if not cache.cannot_make(a)]
 
 
 def check_artifacts(cfgs, force=False, made_here=(), skip_indexes=False):
     """Log every configured artifact that is stale, and refuse (ValueError)
     when one is an error, unless `force`. An artifact in `made_here` is made
-    by one of the build's phases first (the sheets phase makes
-    ``google_sheets``), so is only noted. With `skip_indexes`
+    by the build's artifacts phase first, so is only noted. With `skip_indexes`
     (``--skip-missing-indexes``) a source's index that is an error is only
     a warning: reconcile runs without it. Returns the stale rows. The
     datacaches opened to check the artifacts' sources are closed again.
     Making an artifact refuses while a build runs, so every record of the
     build reads the versions the build's record names (`artifact_versions`;
-    the sheets phase's are recorded again after it)."""
+    recorded again after the artifacts phase)."""
     cache = cfgs.artifacts_cache
     try:
         rows = [r for r in cache.status() if r["configured"] and r["level"]]
@@ -215,16 +205,15 @@ class CommandHandler(BaseHandler):
         for p in PHASES[start:stop + 1]:
             if p in skip or (p == "clear" and not args.clear):
                 continue
-            if p == "sheets" and not self.sheet_configured():
-                continue
             out.append(p)
         if args.clear and "clear" not in out:
             raise ValueError("--clear, but the clear phase is outside --from / --to / --skip")
         return out
 
     def sheet_configured(self):
-        """Whether the configuration has the sheets phase's artifact record
-        (``google_sheets``): none, no sheet, so no sheets phase."""
+        """Whether the configuration has the sheet's artifact record
+        (``google_sheets``): none, no sheet, so the artifacts phase makes
+        only what is stale."""
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         return SHEET_ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
 
@@ -280,16 +269,15 @@ class CommandHandler(BaseHandler):
                                      prefix=prefix, name="clear-refs")),
                     (phase, self.lux(args, "new-token", *force, workers=False, prefix=prefix)),
                 ]
-            elif phase == "sheets":
-                # made whether or not it is stale: the curators change the sheet
-                # between builds. Not --force, as for the artifacts phase
-                out.append((phase, self.lux(args, "artifact", "--type", SHEET_ARTIFACT,
-                                            workers=False, prefix=prefix, name="sheets")))
             elif phase == "artifacts":
-                # not --force: lux artifact's also replaces a file that shrank
+                # the sheet whether or not it is stale: the curators change it
+                # between builds. One lux artifact, so a store compiled from the
+                # sheet and from something stale is compiled once.
+                # Not --force: lux artifact's also replaces a file that shrank
                 # by more than its maxShrink. A refusal is judged by the build
                 # (artifacts_usable), which --force carries past
-                out.append((phase, self.lux(args, "artifact", "--stale", workers=False,
+                sheet = ["--type", SHEET_ARTIFACT] if self.sheet_configured() else []
+                out.append((phase, self.lux(args, "artifact", "--stale", *sheet, workers=False,
                                             prefix=prefix, name="artifacts")))
             elif phase == "reconcile":
                 opts = ["--source", source, "--no-finish"]
@@ -391,9 +379,8 @@ class CommandHandler(BaseHandler):
             for n in (s.strip() for s in args.source.split(",")):
                 if n and n not in known:
                     raise ValueError(f"Unknown source: {n}")
-        if not self.sheet_configured() and "sheets" not in (args.skip or ""):
-            logger.info(f"no {SHEET_ARTIFACT} record in the configuration: no sheet, so no "
-                        f"sheets phase")
+        if not self.sheet_configured() and ALL_ARTIFACTS in self.phases(args):
+            logger.info(f"no {SHEET_ARTIFACT} record in the configuration: no sheet to fetch")
         prefix = args.prefix or default_prefix(cfgs, "build")
         steps = self.steps(args, prefix)
         status_file = args.status_file
@@ -427,8 +414,7 @@ class CommandHandler(BaseHandler):
                 logger.info(f"running: {shlex.join(step)}")
                 entry = self.record_step(phase, step)
                 code = self.run_step(step)
-                if self.run_record is not None and (
-                        phase == ALL_ARTIFACTS or (code == 0 and phase in PHASE_ARTIFACTS)):
+                if self.run_record is not None and phase == ALL_ARTIFACTS:
                     # the versions this phase made are the ones the build reads
                     self.run_record.data["artifacts"] = artifact_versions(cfgs)
                 self.end_step(entry, code)

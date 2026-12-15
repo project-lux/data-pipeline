@@ -28,7 +28,7 @@ stopping at the first failure:
 lux build --clear --max-workers 24     # clear caches and refs, new token, then build
 lux build --clear --source ycba        # clear only ycba's caches, then build it
 lux build --from merge                 # pick up again at a phase
-lux build --skip sheets,portal         # leave phases out
+lux build --skip portal,export         # leave phases out
 lux build --skip artifacts             # build with the artifacts as they are
 lux build --dry-run                    # print the steps, run nothing
 lux build --clear --background         # start it, return, and leave it running
@@ -41,15 +41,17 @@ lux build --clear --background         # start it, return, and leave it running
 `kill -- -<pid>` that stops it with its workers. A mistake on the command
 line is still reported at once, with its exit status.
 
-The phases are `clear` (only with `--clear`), `sheets`, `artifacts` (`lux
-artifact --stale`: every stale artifact made again), `reconcile`, `identify` (with
+The phases are `clear` (only with `--clear`), `artifacts` (`lux
+artifact --stale --type google_sheets`: every stale artifact made again, and the
+curators' sheet), `reconcile`, `identify` (with
 metatypes, write-refs), `merge`, `portal` and `export`, and each
-is a command of its own: the sheets phase is `lux artifact --type
-google_sheets`, which reads the curators' spreadsheet every build and makes
+is a command of its own: the artifacts phase reads the curators' spreadsheet
+every build, stale or not, and makes
 its same-as / different-from pairs, fixes, replacements and parenthetical
 places into the stores the pipeline reads (`pairs`, `record_fixes`,
-`entity_judgments`, `rule_tables`); a configuration with no `google_sheets`
-record has no sheets phase. By default that is the Google Sheet (`pip install -e
+`entity_judgments`, `rule_tables`), each store compiled once with whatever
+else of it was stale; a configuration with no `google_sheets`
+record fetches no sheet. By default that is the Google Sheet (`pip install -e
 '.[google]'`); `--read` reads the same tabs from an `.xlsx` workbook
 (`.[xlsx]`) or a directory of `<tab name>.csv` files instead. And `lux portal` tags
 the merged records the portals need: a portal is an internal source with
