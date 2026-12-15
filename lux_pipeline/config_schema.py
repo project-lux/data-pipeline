@@ -339,6 +339,12 @@ SOURCE = {
                         "(e.g. \"ypm\" for a renamed source).", roles=("internal",)),
 }
 
+_DISABLED = _k("bool", "true: the record is read but treated as not there (config.DISABLEABLE): "
+                       "lux config set <key> disabled true switches it off (--local on this "
+                       "machine only), unset brings it back.")
+for _keys in (SOURCE, MAP, MARKLOGIC, CONFIG, ARTIFACT, RULE):
+    _keys["disabled"] = _DISABLED
+
 KEYS = {"base": BASE, "system": BASE, "caches": CACHES, "map": MAP, "marklogic": MARKLOGIC,
         "config": CONFIG, "globals": GLOBALS, "internal": SOURCE, "external": SOURCE,
         "results": SOURCE, "artifact": ARTIFACT, "rule": RULE}

@@ -297,6 +297,13 @@ def env_values(names, environ=None):
     return out
 
 
+# The record types a "disabled": true takes out of the configuration: the
+# record is read but treated as not there (Config.handle_config_record),
+# so ``lux config set <key> disabled true`` (or a local override) switches
+# a source, map, store, artifact or rule off and ``unset`` brings it back.
+DISABLEABLE = ("internal", "external", "results", "map", "marklogic", "config", "artifact", "rule")
+
+
 # --- local overrides ---------------------------------------------------------------
 
 # a local override file named "@<type>.json" changes every record of that type
@@ -495,6 +502,10 @@ class Config(object):
         # records they removed ({key: [patch files]})
         self.local = None
         self.local_removed = {}
+        # records with "disabled": true ({key: type}): read, kept in
+        # record_origins (so lux config still shows and edits them), and
+        # otherwise treated as not there (DISABLEABLE)
+        self.disabled = {}
         # {key: variable} of the settings the environment gave (ENV_SETTINGS,
         # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
         self.settings_from_env = {}
@@ -689,6 +700,16 @@ class Config(object):
         if "type" not in rec:
             raise ValueError(f"Config record {k} has no 'type': {rec}")
         typ = rec["type"]
+        if rec.get("disabled") is True:
+            if typ not in DISABLEABLE:
+                raise ValueError(f"Config record {k} is a {typ} record, which cannot be disabled "
+                                 f"(only {', '.join(DISABLEABLE)})")
+            self.forget(k, rec)
+            self.disabled[k] = typ
+            if origin is not None:
+                self.record_origins[k] = {**origin, "disabled": True}
+            return
+        self.disabled.pop(k, None)
         if typ in ("internal", "external", "results", "map"):
             problems = [store_name_problem(rec.get("name", k))]
             if typ == "map" and "tableName" in rec:
@@ -734,6 +755,19 @@ class Config(object):
             self.rules[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
+
+    def forget(self, k, rec):
+        """Drop an earlier record of key `k` (or, for a map or MarkLogic
+        store, of `rec`'s name) from where it was filed: a disabled record
+        replaces it with nothing."""
+        for where in (self.internal, self.external, self.results, self.artifacts, self.rules,
+                      self.subconfig_stores):
+            where.pop(k, None)
+        name = rec.get("name", k)
+        if self.map_stores.get(name) is not None and rec.get("type") == "map":
+            del self.map_stores[name]
+        if self.marklogic_stores.get(name) is not None and rec.get("type") == "marklogic":
+            del self.marklogic_stores[name]
 
     @property
     def artifacts_cache(self):
