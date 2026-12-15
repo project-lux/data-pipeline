@@ -23,6 +23,7 @@ from datetime import datetime
 # this recently is taken to be running; an older one was killed without
 # reporting. Defined with the other readers of a run's files.
 from lux_pipeline.log import send_timing_to, timing_logger
+from lux_pipeline import events
 from lux_pipeline.progress import (RUNNING_WINDOW, RunRecord, count_workers, driver_log_path,
                                    driver_timing_path, ensure_run_dir, read_run, run_exists,
                                    status_file_run, stdout_path, unfinished_workers)
@@ -233,13 +234,16 @@ def ensure_driver_log(prefix, log_level="INFO"):
     well as wherever it goes already: the driver's side of a run, which
     `lux watch` and the web UI tail beside the workers' files; and
     PhaseTimer's reports (identify's, in the driver) to ``driver.timing``
-    only. Idempotent per prefix. Returns the handler, or ``None`` without
+    only, and the event logs to ``errors/<kind>-driver.jsonl``
+    (`events.send_events_to`). Idempotent per prefix. Returns the handler, or ``None`` without
     a prefix."""
     if not prefix:
         return None
     timing = driver_timing_path(prefix)
     if not any(getattr(h, "lux_timing_file", None) == timing for h in timing_logger.handlers):
         send_timing_to(timing)
+    if not events.events_target(prefix, "driver"):
+        events.send_events_to(prefix, "driver")
     lg = logging.getLogger("lux_pipeline")
     for h in lg.handlers:
         if getattr(h, "lux_driver_log", None) == prefix:

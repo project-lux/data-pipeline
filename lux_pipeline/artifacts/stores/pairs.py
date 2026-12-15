@@ -240,6 +240,19 @@ def pairs_for(store, uris):
     return out
 
 
+def origin_text(configs, which, a, b):
+    """Where the pair `a`, `b` in `which` came from, as text
+    (``google_sheets row 12; wikidata_differents line 4``); None without a
+    store or with no origin recorded. Never raises: for a log line."""
+    try:
+        store = pairs_store(configs)
+        if store is None:
+            return None
+        return "; ".join(where(o) for o in store.origins(which, a, b)) or None
+    except Exception:
+        return None
+
+
 def describe(pair):
     """A pair as one line: what it says and where it came from."""
     origins = ", ".join(where(o) for o in pair.get("origin") or []) or "origin not recorded"

@@ -2,6 +2,7 @@ import logging
 import os
 import traceback
 
+from lux_pipeline import events
 from lux_pipeline.process.utils import timing
 
 logger = logging.getLogger("lux_pipeline")
@@ -116,6 +117,8 @@ class Acquirer(object):
             result.append(self.do_post_map(rec, rec["data"]["type"], store))
         return result
 
+    # the events mapping it reports (a date no parser reads) name the record
+    @events.about_record(lambda self, identifier, *a, **kw: (self.name, identifier))
     def acquire(self, identifier, rectype=None, dataonly=False, store=True, reference=False, refetch=False,
                 data=None):
         # Given an identifier, ensure that datacache and recordcache are populated

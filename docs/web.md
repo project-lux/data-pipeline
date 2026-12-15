@@ -268,6 +268,7 @@ named in a URL by its path under `log_dir`; in it:
 | `driver.log` | the driver's own log |
 | `w<n>.timing`, `driver.timing` | `PhaseTimer`'s reports (rates, cpu, each stage's share), kept out of the logs; `/api/runs/<run>/timing` |
 | `timing-<phase>-<slice>.json`, `profile-<phase>-<slice>.prof` | `PhaseTimer`'s timings and (with `--profile`) profiles; the Timing page reads each phase's latest run, or one run's (its page links to it) |
+| `errors/<kind>-w<n>.jsonl`, `errors/<kind>-driver.jsonl` | the event logs (`lux_pipeline/events.py`): `dates` (a date no parser reads), `diffs` (different-from against a match: a prediction refused, two equivalents that are different, an equivalent different from the record), `merges` (a merge that failed); one JSON object a line naming the record, kept out of the logs, which get one count a kind at the end; no file when there was none |
 | `w<n>.distance` | reconcile only: one `dist<TAB>uri##qua<Class>` line per reference dropped for being beyond `max_distance`, for grepping; no file when none was |
 | `run.json` | the run: command line, host, pid, workers, sources, parent build, start, finish, exit |
 | `stdout.log` | a web-started (or `--background`) run's own output |
