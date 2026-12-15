@@ -88,6 +88,9 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
                     l = l.decode('utf-8').strip()
                 except:
                     l = l.strip()
+                if not l or l == "]":
+                    # the dump is one JSON array: its last line closes it
+                    continue
                 what = self.get_identifier_raw(l)
                 if l.endswith(','):
                     js = json.loads(l[:-1])
