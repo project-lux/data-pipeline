@@ -5,9 +5,21 @@ import ujson as json
 from shapely import wkt
 from shapely.geometry import shape
 
+from lux_pipeline import events
 from lux_pipeline.process.reidentifier import Reidentifier
 
 logger = logging.getLogger("lux_pipeline")
+
+
+def _merged_record(record):
+    """``("merged", YUID)`` of the record being merged into, for its events."""
+    return ("merged", record.get("yuid") or record["data"]["id"].rsplit("/", 1)[-1])
+
+
+def _short(value, limit=500):
+    """`value` as text for an event, cut to `limit` characters."""
+    text = str(value)
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
 class MergeHandler(object):
@@ -82,6 +94,7 @@ class MergeHandler(object):
 
         return to_do
 
+    @events.about_record(lambda self, record, to_merge: _merged_record(record))
     def merge(self, record, to_merge):
         record["sources"] = [record["source"]]
 
@@ -302,7 +315,9 @@ class RecordMerger(object):
                         try:
                             shapes.append(wkt.loads(x))
                         except:
-                            logger.error(f"Invalid WKT in {rec['id']}: {x}")
+                            events.event("merges", f"Invalid WKT in {rec['id']}: {x}",
+                                         level=logging.ERROR, failure="invalid_wkt",
+                                         uri=rec.get("id"), value=_short(x))
                             shapes.append(None)
                     else:
                         logger.warning(f"Unknown place.defined_by value: {x}")
@@ -345,7 +360,9 @@ class RecordMerger(object):
                     # Nope
                     pass
                 else:
-                    logger.error(f"Failed to compare {awkt} and {bwkt}")
+                    events.event("merges", f"Failed to compare {awkt} and {bwkt}",
+                                 level=logging.ERROR, failure="geometry_compare",
+                                 uri=rec.get("id"), values=[_short(awkt), _short(bwkt)])
 
         for rp in ["part_of", "approximated_by"]:
             if rp in merge and not rp in skip:
@@ -401,7 +418,9 @@ class RecordMerger(object):
         # born, died, carried_out, contact_point, residence
         if "born" in merge and not "born" in skip:
             if type(rec["born"]) is not dict or type(merge["born"]) is not dict:
-                logger.error(f"Can't merge born on {rec['id']} / {merge['id']}; not dicts")
+                events.event("merges", f"Can't merge born on {rec['id']} / {merge['id']}; not dicts",
+                             level=logging.ERROR, failure="born_not_dicts", uri=rec.get("id"),
+                             merging=merge.get("id"))
             self.merge_common(rec["born"], merge["born"], msource)
 
         if "died" in merge and not "died" in skip:
@@ -507,7 +526,9 @@ class RecordMerger(object):
         values = ["content", "format"]
         for vp in values:
             if vp in merge and not vp in skip and rec[vp].strip() != merge[vp].strip():
-                logger.error(f"Can't merge {rec[vp]} and {merge[vp]} in {rec['id']}")
+                events.event("merges", f"Can't merge {rec[vp]} and {merge[vp]} in {rec['id']}",
+                             level=logging.ERROR, failure="conflicting_value", property=vp,
+                             uri=rec.get("id"), values=[_short(rec[vp]), _short(merge[vp])])
 
         # Single Event - created_by
         part_skips = ["carried_out_by", "took_place_at", "influenced_by", "caused_by"]
@@ -791,7 +812,9 @@ class RecordMerger(object):
             del merge["id"]
 
         if type(rec) is not dict or type(merge) is not dict:
-            logger.error(f"FAILED to merge {rec} and {merge}, not actual records")
+            events.event("merges", f"FAILED to merge {rec} and {merge}, not actual records",
+                         level=logging.ERROR, failure="not_records",
+                         types=[type(rec).__name__, type(merge).__name__])
             if type(rec) is dict:
                 return rec
             elif type(merge) is dict:
@@ -1089,6 +1112,7 @@ class RecordMerger(object):
 
     ### API ###
 
+    @events.about_record(lambda self, base, to_merge: _merged_record(base))
     def merge(self, base, to_merge):
         # Merge data from `to_merge` into `base`
 
@@ -1126,9 +1150,10 @@ class RecordMerger(object):
                     # Still good
                     merge["id"] = rec["id"]
                 else:
-                    logger.error("Failed to detect identifier merge:")
-                    logger.error(f"Main record: {rec['id']} = {reqs}")
-                    logger.error(f"Merging: {merge['id']} = {eqid}")
+                    events.event("merges", f"Failed to detect identifier merge: main record "
+                                 f"{rec['id']} = {reqs}; merging {merge['id']} = {eqid}",
+                                 level=logging.ERROR, failure="identifier_merge", uri=rec["id"],
+                                 equivalents=reqs, merging=merge["id"], merging_equivalent=eqid)
                     return rec
 
         if self.should_merge(base, to_merge):

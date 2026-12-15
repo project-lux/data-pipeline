@@ -39,6 +39,7 @@ from concurrent.futures import ProcessPoolExecutor, wait as wait_futures
 
 from lux_pipeline import runtime
 from lux_pipeline.log import restore_timing, send_timing_to, timing_state
+from lux_pipeline import events
 from lux_pipeline.progress import (StatusWriter, ensure_run_dir, log_path, null_progress, status_path,
                                    timing_log_path)
 
@@ -93,8 +94,10 @@ def attach_worker_log_handler(prefix, n, log_level="INFO"):
     """Make the worker's file its only log destination. The file is the log
     of record; the parent tails it for the live display, so a slow or
     stalled UI cannot block a worker. PhaseTimer's reports go to
-    ``<prefix>/w<n>.timing`` instead (`send_timing_to`). No prefix: a
-    NullHandler, and the reports go with everything else."""
+    ``<prefix>/w<n>.timing`` instead (`send_timing_to`), and the event
+    logs to ``<prefix>/errors/<kind>-w<n>.jsonl`` (`events.send_events_to`).
+    No prefix: a NullHandler, and the reports and events go with everything
+    else."""
     lg = logging.getLogger("lux_pipeline")
     while lg.handlers:
         lg.removeHandler(lg.handlers[0])
@@ -103,9 +106,11 @@ def attach_worker_log_handler(prefix, n, log_level="INFO"):
         lg.addHandler(handler)
         lg.setLevel(handler.level)
         send_timing_to(timing_log_path(prefix, n))
+        events.send_events_to(prefix, f"w{n}")
     else:
         lg.addHandler(logging.NullHandler())
         send_timing_to(None)
+        events.send_events_to(None)
     return lg
 
 
@@ -169,7 +174,8 @@ def _run_worker(manager, n, prefix, log_level="INFO", capture_output=False):
             # the null engine: this is the driver's process, whose own
             # handlers (its console, its <prefix>/driver.log) come back after
             # the worker so the driver's tail is logged like the rest
-            handlers = (list(logger.handlers), logger.level, timing_state())
+            handlers = (list(logger.handlers), logger.level, timing_state(),
+                        events.events_state())
         attach_worker_log_handler(prefix, n, log_level)
         status = StatusWriter(status_path(prefix, n), n)
         progress = status
@@ -184,6 +190,10 @@ def _run_worker(manager, n, prefix, log_level="INFO", capture_output=False):
         logger.error(f"worker {n} failed: {type(e).__name__}: {e}", exc_info=True)
         raise
     finally:
+        if prefix:
+            # the events this worker wrote to its own files: a count each
+            for line in events.summary_lines(prefix):
+                logger.warning(line)
         if saved is not None:
             for stream in (sys.stdout, sys.stderr):
                 try:
@@ -203,6 +213,7 @@ def _run_worker(manager, n, prefix, log_level="INFO", capture_output=False):
                 logger.addHandler(h)
             logger.setLevel(handlers[1])
             restore_timing(handlers[2])
+            events.restore_events(handlers[3])
 
 
 # --------------------------------------------------------------- the manager

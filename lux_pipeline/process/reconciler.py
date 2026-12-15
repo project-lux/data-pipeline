@@ -1,7 +1,14 @@
 import logging
+from lux_pipeline import events
 from .collector import Collector
 
 logger = logging.getLogger("lux_pipeline")
+
+
+def _named(record):
+    """``(source, identifier)`` of a record being reconciled, for its events."""
+    data = record.get("data") or {}
+    return (record.get("source"), record.get("identifier") or data.get("id"))
 
 
 class Reconciler(object):
@@ -39,6 +46,16 @@ class Reconciler(object):
         # source-rec-uri: [(added-rec-uri, 'eq|uri|nm')]
         self.debug_graph = {}
 
+    def diff_origin(self, a, b):
+        """Where the different-from pair `a`, `b` came from (the pairs
+        store's origins as text), or None."""
+        find = getattr(self.global_reconciler, "diff_origin", None)
+        try:
+            return find(a, b) if find else None
+        except Exception:
+            return None
+
+    @events.about_record(lambda self, record: _named(record))
     def reconcile(self, record):
         if self.global_reconciler is None:
             self.global_reconciler = self.config.results["merged"]["reconciler"]
@@ -148,9 +165,12 @@ class Reconciler(object):
             if diffs:
                 for d in sorted(diffs):
                     if d in ids and eq in ids and d != eq:
-                        logger.warning(
-                            f"UHOH... Found two distinct entities already in equivalents: {d} and {eq} in {record['data']['id']}"
-                        )
+                        events.event(
+                            "diffs",
+                            f"UHOH... Found two distinct entities already in equivalents: {d} and {eq} in {record['data']['id']}",
+                            conflict="both_equivalent", uri=record["data"].get("id"),
+                            equivalents=sorted((d, eq)), dropped=max(d, eq),
+                            origin=self.diff_origin(d, eq))
                         loser = max(d, eq)
                         ids.remove(loser)
                         dropped.append(loser)
@@ -200,10 +220,13 @@ class Reconciler(object):
                             okay_to_add = True
                             for d in diffs:
                                 if d in ids:
-                                    if self.debug:
-                                        logger.debug(
-                                            f"Found two distinct entities: {d} and {nid} in {record['data']['id']}"
-                                        )
+                                    events.event(
+                                        "diffs",
+                                        f"Found two distinct entities: {d} and {nid} in {record['data']['id']}",
+                                        conflict="blocked", uri=record["data"].get("id"),
+                                        reconciler=getattr(r, "name", None) or type(r).__name__,
+                                        match_type=reconcileType, predicted=nid, different_from=d,
+                                        origin=self.diff_origin(d, nid))
                                     okay_to_add = False
                             if okay_to_add:
                                 ids.append(nid)

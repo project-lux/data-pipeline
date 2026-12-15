@@ -4,6 +4,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import ujson as json
 
+from lux_pipeline import events
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.mapper_utils import test_birth_death
@@ -774,6 +775,8 @@ class Cleaner(Mapper):
         except Exception:
             return None
 
+    @events.about_record(lambda self, rec, *a, **kw: (
+        "merged", rec.get("yuid") or rec["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, rec, rectype=None, reference=False):
         data = rec["data"]
 

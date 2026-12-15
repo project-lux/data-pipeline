@@ -16,6 +16,14 @@ class GlobalReconciler(LmdbReconciler):
         if not self._has_store:
             logger.warning("No pairs artifact: no same-as or different-from pairs")
 
+    def diff_origin(self, a, b):
+        """Where the store's different-from pair `a`, `b` came from, as
+        text, or None (`pairs.origin_text`)."""
+        if not getattr(self, "_has_store", False):
+            return None
+        from lux_pipeline.artifacts.stores.pairs import origin_text
+        return origin_text(self.configs, "diffs", a, b)
+
     def reconcile(self, record, reconcileType="uri"):
 
         if not reconcileType in ["uri", "diffs"]:

@@ -1,5 +1,6 @@
 import functools
 import re
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -12,6 +13,7 @@ from edtf.parser.parser_classes import PartialUncertainOrApproximate as PUOA
 from edtf.parser.parser_classes import UncertainOrApproximate as UOA
 
 from lux_pipeline.log import logger
+from lux_pipeline import events
 
 # Note -- MaskedPrecision was removed from edtf, so removing as fuzzy parser
 
@@ -103,7 +105,8 @@ def walk_for_timespan(nodes):
                         (b, e) = make_datetime(dt)
                     except:
                         if not dt.startswith("9999"):
-                            logger.warning(f"Failed to make a date from {dt}; stripping")
+                            events.event("dates", f"Failed to make a date from {dt}; stripping",
+                                         problem="stripped", value=dt, property=tsp)
                         del ts[tsp]
                         continue
                     if tsp.startswith("begin"):
@@ -243,8 +246,42 @@ def process_np_datetime(dt, value):
     return (start, end)
 
 
-@functools.lru_cache(maxsize=200000)
 def make_datetime(value, precision=""):
+    """``(begin, end)`` ISO strings for a date or datetime string `value`
+    (with a Wikidata `precision`), or None. A value no parser reads is an
+    event (`events`, ``dates``) on every call, though the answer is cached:
+    each record with it is named."""
+    result, problems = _make_datetime_cached(value, precision)
+    for problem, message, fields in problems:
+        events.event("dates", message, problem=problem, **dict(fields))
+    return result
+
+
+# the problems found while working out the value in hand (`_date_problem`)
+_problems = threading.local()
+
+
+def _date_problem(problem, message, **fields):
+    """A problem with the date being parsed, reported by `make_datetime`."""
+    found = getattr(_problems, "found", None)
+    if found is not None:
+        found.append((problem, message, tuple(sorted(fields.items()))))
+
+
+@functools.lru_cache(maxsize=200000)
+def _make_datetime_cached(value, precision):
+    """`_make_datetime` with its problems: ``(result, ((problem, message,
+    fields), ...))``, cached together."""
+    outer = getattr(_problems, "found", None)
+    _problems.found = []
+    try:
+        result = _make_datetime(value, precision)
+        return result, tuple(_problems.found)
+    finally:
+        _problems.found = outer
+
+
+def _make_datetime(value, precision=""):
     # Memoised: date strings repeat heavily across records, and the fallback
     # path through dateparser/edtf costs milliseconds per call. Safe to cache
     # -- every return is None or a tuple of strings, so nothing shared here
@@ -420,7 +457,8 @@ def make_datetime(value, precision=""):
                     begin = dt.lower_strict()
                     end = dt.upper_strict()
                 except Exception as e:
-                    logger.warning(f"EDTF couldn't process {ed_value}; ignoring: {e}")
+                    _date_problem("edtf", f"EDTF couldn't process {ed_value}; ignoring: {e}",
+                                  value=initialValue, edtf=str(ed_value), error=str(e))
                     return None
             # EDTF hands back +/-inf, a float, for an open-ended interval
             # ("1980/..", "../1980", an unknown section) rather than a
@@ -476,13 +514,17 @@ def make_datetime(value, precision=""):
                     begin = dt3.date_obj
                     end = begin + timedelta(days=1)
                 elif dt3:
-                    logger.warning(f"dateparser found: {dt3} from {value} ?")
+                    _date_problem("rejected", f"dateparser found: {dt3} from {value} ?",
+                                  value=initialValue, found=str(dt3))
                     return None
                 else:
-                    logger.warning(f"Failed to parse date: {initialValue} --> {value}")
+                    _date_problem("unparseable", f"Failed to parse date: {initialValue} --> {value}",
+                                  value=initialValue, cleaned=value)
                     return None
             except Exception as e:
-                logger.warning(f"Failed to parse date with dateparser: {initialValue} --> {value}: {e}")
+                _date_problem("unparseable",
+                              f"Failed to parse date with dateparser: {initialValue} --> {value}: {e}",
+                              value=initialValue, cleaned=value, error=str(e))
                 return None
 
     if not precision:
@@ -497,7 +539,8 @@ def make_datetime(value, precision=""):
         try:
             prec_dt = dp_parser.get_date_data(value)
         except Exception as e:
-            logger.warning(f"dateparser couldn't judge precision of {initialValue}: {e}")
+            _date_problem("precision", f"dateparser couldn't judge precision of {initialValue}: {e}",
+                          value=initialValue, error=str(e))
             prec_dt = None
         if prec_dt is not None and prec_dt.date_obj:
             prec = prec_dt.period[0].upper()
