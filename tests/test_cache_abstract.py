@@ -289,3 +289,15 @@ def test_fs_record_operations(tmp_path):
     assert c.delete("r") == path and not os.path.exists(path)
     with pytest.raises(RecordError, match="record 'r' is not in"):
         c.text("r")
+
+
+def test_setitem_takes_a_full_record_or_the_json(fs):
+    # a full record: its data stored, its identifier checked
+    fs["a"] = {"identifier": "a", "data": {"id": "a"}}
+    assert fs["a"]["data"] == {"id": "a"}
+    with pytest.raises(ValueError, match="different"):
+        fs["b"] = {"identifier": "c", "data": {"id": "c"}}
+    # data that is not a dict is no record: the json is {"data": "<text>"}
+    # (the loader's `other` format: a pleiades Turtle block)
+    fs["abbey"] = {"data": "<https://pleiades.stoa.org/vocabularies/abbey> a skos:Concept ."}
+    assert fs["abbey"]["data"] == {"data": "<https://pleiades.stoa.org/vocabularies/abbey> a skos:Concept ."}
