@@ -47,7 +47,7 @@ record does not set, then (with the database) ``LUX_PG_DBNAME`` and
 changes, here or ``~/.lux/.env``, is left mode 0600, its owner's alone
 (`write_private`): it may hold the database's password. A rerun with no flags finds
 whichever is installed. Every ``*_dir`` the base record or the ``.env``
-names is created under ``<dir>``, plus ``logs/flags``. The sample ``caches.json``
+names is created under ``<dir>``. The sample ``caches.json``
 placeholders (``USERNAME``, ``DBNAME``) become the current user and
 ``PASSWORD`` empty, the local-socket defaults of a development machine.
 The Linked Art JSON schemas the validator reads are fetched into
@@ -185,8 +185,7 @@ def find_base_record(config_cache):
 def make_directories(root, base):
     """Every ``*_dir`` `base` names (the base record's settings, with the
     .env's over them: `machine_settings`), resolved under its ``base_dir``
-    (else `root`) when relative, plus ``logs/flags`` beside the log dir;
-    ``(created, existing)`` paths."""
+    (else `root`) when relative; ``(created, existing)`` paths."""
     created, existing = [], []
     top = Path(base.get("base_dir") or root)
     for key in DIR_KEYS:
@@ -196,8 +195,6 @@ def make_directories(root, base):
         p = Path(value) if os.path.isabs(value) else top / value
         (existing if p.is_dir() else created).append(p)
         p.mkdir(parents=True, exist_ok=True)
-        if key == "log_dir":
-            (p / "flags").mkdir(exist_ok=True)
     return created, existing
 
 

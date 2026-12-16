@@ -78,12 +78,11 @@ def harness(tmp_path, monkeypatch):
 
         def patch(self):
             def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
-                            do_references=True, resume=False, progress=null_progress,
-                            write_flag=True):
+                            do_references=True, resume=False, progress=null_progress):
                 self.calls.append(dict(cfgs=cfgs, idmap=idmap, to_do=to_do, my_slice=my_slice,
                                        max_slice=max_slice, recids=list(recids),
                                        do_references=do_references, resume=resume,
-                                       progress=progress, write_flag=write_flag))
+                                       progress=progress))
                 if self.fail:
                     raise RuntimeError("final transform raised")
                 return {"records": {"records": 3}, "references": None}
@@ -123,7 +122,6 @@ def test_run_single_calls_the_phase_with_slice_0_of_1(harness):
     assert call["recids"] == []
     assert (call["do_references"], call["resume"]) == (True, False)
     assert call["progress"] is null_progress
-    assert call["write_flag"] is True
     assert result == {"records": {"records": 3}, "references": None}
 
 
@@ -367,21 +365,3 @@ def test_command_is_listed_by_help():
     from lux_pipeline.cli.help import list_commands
     assert ("merge", "Merge the sources' records into one record per identity, then the "
                      "references.") in list_commands()
-
-
-# --- what an earlier run left ------------------------------------------------
-
-
-@pytest.mark.parametrize("options,cleared", [({}, True), ({"my_worker": 1}, False),
-                                             ({"recid": "a"}, False)])
-def test_done_flags_are_cleared_by_a_full_run(harness, options, cleared):
-    h = harness
-    cfgs = h.configure()
-    flags = Path(cfgs.log_dir) / "flags"
-    flags.mkdir()
-    for fn in ("merge_is_done-0.txt", "export_is_done-0.txt"):
-        (flags / fn).write_text("1")
-    m = h.manager(sources=["ycba"], workers=1 if "recid" in options else 2, **options)
-    m.clear_stale()
-    assert (flags / "merge_is_done-0.txt").exists() is not cleared
-    assert (flags / "export_is_done-0.txt").exists()

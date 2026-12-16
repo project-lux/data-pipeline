@@ -194,7 +194,7 @@ class DistanceLog:
 
 
 def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
-                    do_references=True, progress=null_progress, write_flag=True,
+                    do_references=True, progress=null_progress,
                     distance_log=None, skip_missing_indexes=False):
     """Reconcile this slice of every source in `to_do` (from
     `select_sources`), then the references those records led to, and tidy
@@ -202,10 +202,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
 
     ``my_slice`` / ``max_slice`` are this worker's share of each datacache
     (``-1``: everything, unsliced, in this process). ``do_references=False``
-    is ``--no-refs``. `progress` is a ``lux_pipeline.progress`` callable.
-    `write_flag` writes the ``reconcile_is_done-<n>.txt`` flag (sliced runs
-    only) that the retired shell orchestration waited for; nothing in lux
-    reads it. `distance_log` is a
+    is ``--no-refs``. `progress` is a ``lux_pipeline.progress`` callable. `distance_log` is a
     file for the references dropped for being beyond ``max_distance``
     (`DistanceLog`; None: counted only).
 
@@ -425,11 +422,5 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     # force all postgres connections to close
     poolman = PoolManager.get_instance()
     poolman.put_all("localsocket")
-
-    # Report Status for orchestration
-    if write_flag and my_slice > -1:
-        fn = os.path.join(cfgs.log_dir, "flags", f"reconcile_is_done-{my_slice}.txt")
-        with open(fn, "w") as fh:
-            fh.write("1")
 
     return {"records": records_summary, "references": references_summary}

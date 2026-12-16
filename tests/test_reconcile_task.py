@@ -152,7 +152,7 @@ def harness(tmp_path, monkeypatch):
 
         def patch(self):
             def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
-                                do_references=True, progress=null_progress, write_flag=True,
+                                do_references=True, progress=null_progress,
                                 distance_log=None, skip_missing_indexes=False):
                 self.log.append(("reconcile_slice", my_slice, max_slice))
                 self.skip_missing_indexes = skip_missing_indexes
@@ -566,23 +566,17 @@ def test_command_is_listed_by_help():
 
 
 def stale_files(tmp_path, cfgs):
-    cfgs.log_dir = str(tmp_path / "logs")
-    flags = tmp_path / "logs" / "flags"
-    flags.mkdir(parents=True)
     temp = Path(cfgs.temp_dir)
     temp.mkdir(parents=True, exist_ok=True)
     for fn in ("metatypes-0.json", "metatypes-single.json", "metatypes.json"):
         (temp / fn).write_text("{}")
     # an identify that failed keeps its input; a slice this run lacks
     (temp / "assertions-23.tsv").write_text("a\tb\ta\n")
-    (flags / "reconcile_is_done-3.txt").write_text("1")
-    (flags / "merge_is_done-3.txt").write_text("1")
-    return flags
 
 
 def test_a_full_run_clears_what_an_earlier_one_left(harness, tmp_path):
     h = harness
-    flags = stale_files(tmp_path, h.configure())
+    stale_files(tmp_path, h.configure())
     m = h.manager(workers=2)
     removed = []
     m.finish = lambda: removed.append(sorted(p.name for p in Path(h.cfgs.temp_dir).glob("metatypes*"))
@@ -591,18 +585,16 @@ def test_a_full_run_clears_what_an_earlier_one_left(harness, tmp_path):
     # the slice files went before the workers started; metatypes.json is the
     # merged one, and identify will not read the old run's extra slice
     assert removed == [["metatypes.json"]]
-    assert sorted(p.name for p in flags.iterdir()) == ["merge_is_done-3.txt"]
 
 
 @pytest.mark.parametrize("options", [dict(my_worker=1), dict(recid="a,b"), dict(baseline=True)])
 def test_a_partial_run_leaves_them(harness, tmp_path, options):
     h = harness
-    flags = stale_files(tmp_path, h.configure())
+    stale_files(tmp_path, h.configure())
     m = h.manager(sources=("ycba",), workers=1 if "my_worker" not in options else 2, **options)
     assert m.clear_stale() == 0
     assert len(list(Path(h.cfgs.temp_dir).glob("metatypes-*.json"))) == 2
     assert (Path(h.cfgs.temp_dir) / "assertions-23.tsv").exists()
-    assert len(list(flags.iterdir())) == 2
 
 
 # --- reconciliation indexes missing or out of date ------------------------------

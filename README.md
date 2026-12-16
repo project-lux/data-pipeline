@@ -56,9 +56,9 @@ record fetches no sheet. By default that is the Google Sheet (`pip install -e
 (`.[xlsx]`) or a directory of `<tab name>.csv` files instead. And `lux portal` tags
 the merged records the portals need: a portal is an internal source with
 `"portal": true` in its configuration (tagged with its name) or `"portal":
-"<tag>"` (a renamed source keeps the tag the exports know, e.g. `"ypm"`). A full `lux reconcile`, `merge`
+"<tag>"` (a renamed source keeps the tag the exports know, e.g. `"ypm"`). A full `lux reconcile`
 or `export` first removes what an earlier run left (metatypes slice files,
-done flags, old export slices); one `--my-worker` slice never does. The
+old export slices); one `--my-worker` slice never does. The
 files the phases hand to each other (`metatypes-*.json`,
 `reference_uris.txt`) live under the configuration's `temp_dir`, so the
 phases may be run from any directory.

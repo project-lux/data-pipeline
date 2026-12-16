@@ -1,7 +1,7 @@
 """`reconcile_slice` pinned against what run-reconcile.py did, with every
 collaborator stubbed: the order of calls per record, the source stamp on
 streamed rows, sliced / unsliced / recid iteration, memory-cache switching,
-every branch of the references loop, --norefs, the flag file, the tidy-up
+every branch of the references loop, --norefs, the tidy-up
 and the progress calls."""
 
 import logging
@@ -170,7 +170,6 @@ class StubConfigs:
         self.log_dir = str(tmp_path / "logs")
         self.data_dir = str(tmp_path)
         self.temp_dir = str(tmp_path)
-        os.makedirs(os.path.join(self.log_dir, "flags"))
         self.internal = {
             "ycba": {"name": "ycba", "type": "internal", "namespace": YCBA,
                      "datacache": Datacache(log, "ycba", list(ycba_rows)),
@@ -233,9 +232,6 @@ def harness(tmp_path, monkeypatch):
         def only(self, *kinds):
             return [c for c in self.log if c[0] in kinds]
 
-        def flag(self, n):
-            return Path(self.cfgs.log_dir) / "flags" / f"reconcile_is_done-{n}.txt"
-
     return Harness()
 
 
@@ -273,7 +269,6 @@ def test_each_record_goes_through_the_steps_in_order(harness):
 
     assert result["records"]["records"] == 2 and result["records"]["phase"] == "reconcile"
     assert result["references"]["records"] == 0 and result["references"]["phase"] == "reconcile-refs"
-    assert not h.flag(-1).exists() and not list(h.flag(0).parent.iterdir())
 
 
 def test_streamed_rows_are_stamped_with_the_source_and_handed_to_acquire(harness):
@@ -306,14 +301,9 @@ def test_sliced_run(harness):
     assert h.only("iter_records_slice") == [("iter_records_slice", "ycba", 1, 2)]
     assert [c[2] for c in h.only("acquire")] == ["1", "3"]
     assert ("write_metatypes", 1) in h.log
-    assert h.flag(1).read_text() == "1"
-
-
-def test_write_flag_false_writes_no_flag(harness):
-    h = harness
-    h.configure(ycba_rows=[row("0")])
-    h.run(ycba_todo(h), my_slice=0, max_slice=1, write_flag=False)
-    assert not h.flag(0).exists()
+    # no done flag: nothing reads one, and a log_dir with no flags/ under it
+    # failed every worker at the very end (build 2026-12-15)
+    assert not os.path.exists(os.path.join(h.cfgs.log_dir, "flags"))
 
 
 def test_a_record_that_cannot_be_acquired_is_skipped_with_a_warning(harness, caplog):

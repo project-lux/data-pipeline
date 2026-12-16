@@ -87,7 +87,7 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     assert base["base_dir"] == str(root)
     for key in ("data_dir", "dumps_dir", "exports_dir", "indexes_dir", "log_dir", "temp_dir"):
         assert (root / base[key]).is_dir(), key
-    assert (root / base["log_dir"] / "flags").is_dir()
+    assert (root / base["log_dir"]).is_dir() and not (root / base["log_dir"] / "flags").exists()
     assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
     out = capsys.readouterr().out
     assert f"Installation at {root}" in out and "lux testinstall" in out
@@ -527,7 +527,7 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     system = json.load(open(bp / "config_cache" / "system.json"))
     assert "base_dir" not in system
     assert wired_to_subs(root, bp)
-    assert (root / "input").is_dir() and (root / "logs" / "flags").is_dir() and (root / "local").is_dir()
+    assert (root / "input").is_dir() and (root / "logs").is_dir() and (root / "local").is_dir()
     assert (root / "output" / "nt").is_dir() and (root / "backups").is_dir()
     assert (root / ".env").read_text() == "".join(
         f"{line}\n" for line in [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}",
