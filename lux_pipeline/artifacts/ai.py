@@ -894,6 +894,24 @@ class AiProcessor:
         return ()
 
 
+def at_confidence(values, floor):
+    """`values` (``[{"id", "value"}]``) less those whose value's
+    ``confidence`` is below `floor`; one with no ``confidence``, or any
+    when `floor` is None, is kept. A processor's ``minConfidence``."""
+    if floor is None:
+        return list(values)
+    return [v for v in values
+            if (c := (v.get("value") or {}).get("confidence")) is None or c >= floor]
+
+
+def min_confidence_problems(record):
+    """`lux config check`'s word on a record's ``minConfidence``."""
+    floor = record.get("minConfidence")
+    if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float))):
+        return [f"minConfidence {floor!r}: a number"]
+    return []
+
+
 # --- reading them -------------------------------------------------------------------------------
 
 _OPENED = {}

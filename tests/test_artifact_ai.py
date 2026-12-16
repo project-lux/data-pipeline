@@ -634,3 +634,99 @@ def test_lux_artifact_read_takes_a_dump_for_an_ai_artifact(tmp_path, chai):
     cache = ArtifactCache(install(tmp_path / "inst", record()))
     args = SimpleNamespace(type="ai_links", read=dump)
     assert ArtifactHandler.read_params(cache, args) == {"ai_links": {"file": dump}}
+
+
+# --- the class_override processor (lux_pipeline/artifacts/ai_classes.py) ------------------------
+
+CLASSES = "lux_pipeline.artifacts.ai_classes.ClassOverride"
+
+
+def classes_record(**extra):
+    rec = record(name="ai_classes", task="class_override", processorClass=CLASSES, **extra)
+    del rec["valueSchema"]                                  # the processor's own
+    return rec
+
+
+def judgments_record(members):
+    return {"name": "entity_judgments", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.stores.entity_judgments.EntityJudgments",
+            "files": ["entity_judgments.lmdb"], "artifacts": members}
+
+
+def override(cls, was, **extra):
+    return {"class": cls, "was": was, **extra}
+
+
+def test_class_overrides_retype_records_through_entity_judgments(tmp_path, chai):
+    from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore, apply
+    place = chai.add(NAF + "sh1", override("Place", "Type", confidence=0.94), 1, task="class_override")
+    chai.add(NAF + "n2", override("Group", "Person"), 2, task="class_override")
+    chai.clock = at(10)
+    cfgs = install(tmp_path, classes_record(), judgments_record(["ai_classes"]))
+    cache = ArtifactCache(cfgs)
+
+    cache.make("ai_classes")
+    cache.make("entity_judgments")
+
+    store = JudgmentStore(cache.path("entity_judgments"))
+    try:
+        found = store.get_many([NAF + "sh1", NAF + "n2"])
+    finally:
+        store.close()
+    assert found[NAF + "sh1"] == {"type": "Place", "replaces": "Type",
+                                  "origin": [{"artifact": "ai_classes", "id": place}]}
+    assert found[NAF + "n2"]["type"] == "Group"
+    # the record is retyped while it is the class the model saw ...
+    data = {"id": NAF + "sh1", "type": "Type", "_label": "Ohio"}
+    assert apply(data, {NAF + "sh1": found[NAF + "sh1"]})["record_class"] == ("Type", "Place")
+    assert data["type"] == "Place"
+    # ... and left alone once the source has made it something else
+    data = {"id": NAF + "sh1", "type": "Group", "_label": "Ohio"}
+    assert apply(data, {NAF + "sh1": found[NAF + "sh1"]})["record_class"] is None
+    assert data["type"] == "Group"
+
+
+@pytest.mark.parametrize("value", [
+    {"class": "Planet", "was": "Type"},                  # not a class LUX keeps records in
+    {"class": "Place"},                                  # no was
+    {"class": "Place", "was": "Type", "confidence": "high"},
+])
+def test_class_overrides_check_values_with_their_own_schema(tmp_path, chai, value):
+    chai.add(NAF + "sh1", override("Place", "Type"), 1, task="class_override")
+    chai.add(NAF + "sh2", value, 2, task="class_override")
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, classes_record()))
+
+    entry = cache.make("ai_classes")
+
+    assert entry["from"]["left_out"] == {"schema": 1}
+    assert list(held(cache, "ai_classes")) == [NAF + "sh1"]
+
+
+def test_class_overrides_take_the_newest_confident_value():
+    from lux_pipeline.artifacts.ai_classes import ClassOverride
+    proc = ClassOverride({"name": "ai_classes", "minConfidence": 0.8}, None)
+    values = [{"id": "1", "value": override("Place", "Type", confidence=0.9)},
+              {"id": "2", "value": override("Group", "Type")},
+              {"id": "3", "value": override("Person", "Type", confidence=0.5)}]
+    assert [v["id"] for v in proc.combine("s", values)] == ["2"]
+    assert [v["id"] for v in ClassOverride({"name": "x"}, None).combine("s", values)] == ["3"]
+    assert proc.combine("s", values[2:]) == []
+    # a value keeping the class it was changes nothing
+    assert proc.combine("s", [{"id": "4", "value": override("Type", "Type")}]) == []
+
+
+def test_class_override_record_checks(tmp_path, chai):
+    from lux_pipeline.artifacts.ai_classes import ClassOverride
+    cfgs = install(tmp_path, classes_record(minConfidence=0.7))
+    assert config_store.artifact_problems("ai_classes", cfgs.artifacts["ai_classes"], cfgs) == []
+    assert ClassOverride.record_problems({"minConfidence": "high"}) == [
+        "minConfidence 'high': a number"]
+    assert ClassOverride.record_problems({"minConfidence": 0.5}) == []
+
+
+def test_every_record_class_is_a_linked_art_class():
+    # a value passing the schema must never be refused by the store's compile
+    from lux_pipeline.artifacts.ai_classes import RECORD_CLASSES
+    from lux_pipeline.artifacts.stores.base import class_problem
+    assert [c for c in RECORD_CLASSES if class_problem(c)] == []

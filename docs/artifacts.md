@@ -1239,7 +1239,10 @@ is new since the last pull. What the values do is a processor
 (`processorClass`), which can make an AI artifact a member of the stores
 above. The first is `ai_links` (`lux_pipeline.artifacts.ai_links.Links`),
 same-as and different-from links as a member of `pairs`, which replaced
-`llm_matches` (`matches-llm.csv`). A machine that cannot reach chai makes
+`llm_matches` (`matches-llm.csv`). Class overrides
+(`lux_pipeline.artifacts.ai_classes.ClassOverride`) are a member of
+`entity_judgments`: `{type, replaces}` judgments, so a record is retyped
+only while it is still the class the model saw. A machine that cannot reach chai makes
 one from a dump of its rows (`--read`). The contract with chai, the
 file, the updates and dumps are in [ai-artifacts.md](ai-artifacts.md).
 

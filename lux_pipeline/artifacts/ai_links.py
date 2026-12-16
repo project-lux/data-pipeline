@@ -20,7 +20,7 @@ The record's optional ``minConfidence`` leaves out a value whose
 relation to the same record twice for one subject gives one pair.
 """
 
-from .ai import AiProcessor
+from .ai import AiProcessor, at_confidence, min_confidence_problems
 
 RELATIONS = {"sameAs": "equivs", "differentFrom": "diffs"}
 
@@ -43,14 +43,10 @@ class Links(AiProcessor):
     def combine(self, subject, values):
         """Its values at or above ``minConfidence``, each relation to each
         other record once (the first chai made)."""
-        floor = self.option("minConfidence")
         seen = set()
         out = []
-        for v in values:
+        for v in at_confidence(values, self.option("minConfidence")):
             value = v.get("value") or {}
-            confidence = value.get("confidence")
-            if floor is not None and confidence is not None and confidence < floor:
-                continue
             key = (value.get("relation"), value.get("other"))
             if key in seen:
                 continue
@@ -68,7 +64,4 @@ class Links(AiProcessor):
 
     @classmethod
     def record_problems(cls, record):
-        floor = record.get("minConfidence")
-        if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float))):
-            return [f"minConfidence {floor!r}: a number"]
-        return []
+        return min_confidence_problems(record)
