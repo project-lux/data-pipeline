@@ -4,7 +4,8 @@
     lux reconcile --source all --max-workers 24 --new-token
     lux reconcile --source ycba --recid obj/123 --no-ui   # chosen records: one worker, no finishing steps
     lux reconcile --source all --no-refs                  # records only, no references pass
-    lux reconcile --baseline                              # the global terms a new idmap needs
+    lux reconcile --baseline                              # the global terms a new idmap needs;
+                                                          # then lux identify, before anything else
     lux reconcile --source all --my-worker 3 --max-workers 24 --no-ui --no-finish   # one slice, shell-orchestrated
 
 Replaces `run-reconcile.py` and `reconcile_parallel.sh`, and, once every
@@ -31,7 +32,8 @@ class CommandHandler(CH):
                         help="Mint this build's idmap update token before starting")
         ap.add_argument("--baseline", action="store_true",
                         help="Only the global terms a new idmap needs (aat, then wikidata); "
-                             "ignores --source and --recid, skips the finishing steps")
+                             "ignores --source and --recid, skips the finishing steps: "
+                             "run `lux identify` straight after it")
         ap.add_argument("--no-finish", "--no_finish", dest="no_finish", action="store_true",
                         help="Skip identify, metatypes and write-refs after the workers")
         ap.add_argument("--skip-missing-indexes", dest="skip_missing_indexes", action="store_true",
