@@ -307,6 +307,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
          "judgments": [{"uri", "applies", "judgment"}] | None,              # entity judgments
          "rules": [{"rule", "table", "rows": {key: value}}] | None,          # record rules' rows
+         "ai": [{"artifact", "uri", "values": [{"id", "value"}]}] | None,  # AI artifacts' values
          "notes": [...]}
 
     A store that cannot answer becomes a note and a None, so this never
@@ -321,7 +322,9 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     the record's URI and its equivalents (`pairs_for`), with where each
     came from, None with no store; ``judgments`` and ``rules`` the entity
     judgments and the record rules' table rows the source's record gets
-    (`judgments_for`, `rules_for`), None with no store or for a YUID.
+    (`judgments_for`, `rules_for`), None with no store or for a YUID;
+    ``ai`` every AI artifact's values for the record's URI and its
+    equivalents (`ai_values_for`), None with no AI artifact.
     ``subsidiary``, when the idmap is a subsidiary of another
     (`storage.idmap.subsidiary`), is what it and its master say about the
     record's typed URI and the URI's changes there (`IdMap.standing`); None
@@ -334,7 +337,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
            "reconciled": None, "identity": None, "rewritten": None, "merged": None,
            "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
-           "subsidiary": None, "notes": []}
+           "ai": None, "subsidiary": None, "notes": []}
     notes = out["notes"]
     if idmap is None:
         try:
@@ -406,6 +409,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
         notes.append("identity: not in the identity map")
     out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
     out["pairs"] = pairs_for(cfgs, ref, out, notes)
+    out["ai"] = ai_values_for(cfgs, ref, out, notes)
     if ref.kind != "yuid":
         out["judgments"] = judgments_for(cfgs, ref, out, stages, notes)
         out["rules"] = rules_for(cfgs, ref, out, stages, notes)
@@ -533,21 +537,10 @@ def rules_for(cfgs, ref, out, stages, notes):
     return found
 
 
-def pairs_for(cfgs, ref, out, notes):
-    """The ``pairs`` store's pairs of the record's URI and of its
-    equivalents (the mapped record's, else the recordcache's, else the
-    merged record's), each with its origins; None when there is no
-    store."""
-    from lux_pipeline.artifacts.stores import pairs
-    if not pairs.has_store(cfgs):
-        return None  # a look: reconcile says it once a build runs with none
-    try:
-        store = pairs.pairs_store(cfgs)
-    except Exception as e:
-        notes.append(f"pairs: {type(e).__name__}: {e}")
-        return None
-    if store is None:
-        return None
+def record_uris(cfgs, ref, out):
+    """The record's URI and its equivalents' (the mapped record's, else the
+    recordcache's, else the merged record's), canonical where they can be
+    made so, each once: what the pairs and the AI values are keyed by."""
     uris = [ref.uri] if ref.kind != "yuid" and ref.uri else []
     recs = (out["mapped"] or {}).get("records") or []
     for stage in ("recordcache", "merged"):
@@ -566,8 +559,41 @@ def pairs_for(cfgs, ref, out, notes):
         if isinstance(u, str) and u:
             c = canon(u) if callable(canon) else u
             keys.append(c or u)
+    return list(dict.fromkeys(keys))
+
+
+def ai_values_for(cfgs, ref, out, notes):
+    """Every AI artifact's values (`artifacts.ai.values_for`) for the
+    record's URI and its equivalents; None when no AI artifact is
+    configured."""
+    from lux_pipeline.artifacts import ai
+    if not ai.ai_artifacts(cfgs):
+        return None
     try:
-        return pairs.pairs_for(store, list(dict.fromkeys(keys)))
+        return ai.values_for(cfgs, record_uris(cfgs, ref, out))
+    except Exception as e:
+        notes.append(f"ai: {type(e).__name__}: {e}")
+        return None
+
+
+def pairs_for(cfgs, ref, out, notes):
+    """The ``pairs`` store's pairs of the record's URI and of its
+    equivalents (the mapped record's, else the recordcache's, else the
+    merged record's), each with its origins; None when there is no
+    store."""
+    from lux_pipeline.artifacts.stores import pairs
+    if not pairs.has_store(cfgs):
+        return None  # a look: reconcile says it once a build runs with none
+    try:
+        store = pairs.pairs_store(cfgs)
+    except Exception as e:
+        notes.append(f"pairs: {type(e).__name__}: {e}")
+        return None
+    if store is None:
+        return None
+    keys = record_uris(cfgs, ref, out)
+    try:
+        return pairs.pairs_for(store, keys)
     except Exception as e:
         notes.append(f"pairs: {type(e).__name__}: {e}")
         return None

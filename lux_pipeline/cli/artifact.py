@@ -9,6 +9,8 @@
     lux artifact --type getty_replacement_uris --from-file <data_dir>/getty_replacement_uris.json
     lux artifact --type google_sheets        # the curators' sheet, then the stores made from it
     lux artifact --type google_sheets --read curation.xlsx    # or an export of it
+    lux artifact --type ai_links             # an AI artifact: what chai has new since the last pull
+    lux artifact --type ai_links --full      # ... or every current value again
 
 An artifact is a file a build reads that a generator makes, or a download
 fetches, from a configuration record (``"type": "artifact"``): the Getty
@@ -416,6 +418,9 @@ class CommandHandler(BaseHandler):
                         help="Make the --type artifact with its generator reading this file "
                              "instead of what it reads by default (google_sheets: an .xlsx "
                              "workbook or a directory of <tab name>.csv files)")
+        ap.add_argument("--full", action="store_true",
+                        help="An AI artifact (AiResults): pull every current value from chai "
+                             "again instead of updating the copy with what is new")
 
     def process(self, args, rest):
         super().process(args, rest)
@@ -476,6 +481,8 @@ class CommandHandler(BaseHandler):
                                     "publishes its files as they are: give one")
             return self.from_files(cfgs, cache, args)
         params = self.read_params(cache, args) if args.read else {}
+        if getattr(args, "full", False):
+            params = self.full_params(cache, args, params)
         if args.type:
             names = [n.strip() for n in args.type.split(",") if n.strip()]
             unknown = [n for n in names if n not in cache.records]
@@ -536,6 +543,24 @@ class CommandHandler(BaseHandler):
         if not os.path.exists(args.read):
             raise ArtifactError(f"--read {args.read}: no such file or directory")
         return {name: {"file": os.path.abspath(args.read)}}
+
+    @staticmethod
+    def full_params(cache, args, params):
+        """``--full``: ``{"full": True}`` added to the params of each
+        ``--type`` artifact, every one an AI artifact (`AiResults`)."""
+        from lux_pipeline.artifacts.ai import AiResults
+        names = [n.strip() for n in (args.type or "").split(",") if n.strip()]
+        if not names:
+            raise ArtifactError("--full needs --type naming the AI artifacts to pull again")
+        params = dict(params)
+        for name in names:
+            if name not in cache.records:
+                raise ArtifactError(f"no artifact record {name}; configured: "
+                                    f"{', '.join(sorted(cache.records)) or 'none'}")
+            if not issubclass(cache.generator_class(name), AiResults):
+                raise ArtifactError(f"artifact {name} is not an AI artifact: --full does not apply")
+            params[name] = {**params.get(name, {}), "full": True}
+        return params
 
     def mendable(self, cache):
         """``--stale``: the stale artifacts making again can mend. One it

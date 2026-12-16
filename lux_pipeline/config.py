@@ -260,6 +260,9 @@ ENV_SETTINGS = {
     # ... and the key file of a Google service account to read it as, instead
     # of the OAuth token (process/sheets.py GoogleSheetImport)
     "LUX_GOOGLE_SERVICE_ACCOUNT": "google_service_account",
+    # chai's Postgres, where the AI artifacts are pulled from (a libpq
+    # connection string or postgresql:// URL; artifacts/ai.py): a secret
+    "LUX_CHAI_DSN": "chai_dsn",
     # this machine's changes to the configuration's records (LocalOverrides)
     "LUX_LOCAL_CONFIG": "local_config_dir",
 }

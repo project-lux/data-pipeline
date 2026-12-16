@@ -140,3 +140,17 @@ class Reader(Lines):
         if self.option("fail"):
             raise RuntimeError("the generator failed")
         return {rel: n}
+
+
+from lux_pipeline.artifacts.ai import AiProcessor
+
+
+class SameAsLinks(AiProcessor):
+    """A processor feeding the pairs store: each ``{"relation": "sameAs",
+    "other": uri}`` value an equivs pair of its subject and `other`."""
+
+    def pairs(self, store):
+        for subject, values in self.items(store):
+            for v in values:
+                if v["value"].get("relation") == "sameAs":
+                    yield ("equivs", subject, v["value"]["other"], self.origin(v))

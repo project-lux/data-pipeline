@@ -1226,6 +1226,20 @@ before each step (`records._stages`); without it, on the stored record,
 with a note saying so. A YUID gets neither: they apply to its members'
 records.
 
+`lux show` also lists `ai`: each AI artifact's values for the record's
+URI and its equivalents (below).
+
+## AI results
+
+AI processing runs outside the pipeline, in chai-engine; its results come
+in as artifacts made by `lux_pipeline.artifacts.ai.AiResults`, one per
+task, each an LMDB file of a task's current values keyed by the source
+record's canonical URI, pulled from chai's Postgres and updated with what
+is new since the last pull. What the values do is a processor
+(`processorClass`), which can make an AI artifact a member of the stores
+above. The contract with chai, the file and the updates are in
+[ai-artifacts.md](ai-artifacts.md).
+
 ## The first artifacts
 
 One PR each, in this order. Each adds its record to pipeline-configs in a
