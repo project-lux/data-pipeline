@@ -28,6 +28,7 @@ filter, so it scans the cache.
 import json
 
 from lux_pipeline import records, runtime
+from lux_pipeline.artifacts import ai
 from lux_pipeline.artifacts.stores import entity_judgments, pairs, record_fixes
 
 from ._handler import BaseHandler
@@ -93,6 +94,13 @@ def summary_lines(j):
         for uri, ps in by_uri.items():
             lines.append(f"  {'pairs':<12} {len(ps)} for {uri}")
             lines += [f"  {'':<12}   {pairs.describe(p)}" for p in ps]
+    found = j.get("ai")
+    if found is not None:
+        if not found:
+            lines.append(f"  {'ai':<12} -")
+        for hit in found:
+            lines.append(f"  {'ai':<12} {hit['artifact']}: {len(hit['values'])} for {hit['uri']}")
+            lines += [f"  {'':<12}   {ai.describe(v)}" for v in hit["values"]]
     found = j.get("judgments")
     if found is not None:
         lines.append(f"  {'judgments':<12} " + (f"{len(found)}" if found else "-"))
