@@ -186,13 +186,14 @@ page. pipeline-configs has eighteen, and the sources' eight indexes:
 | Downloaded | `bnf_links`, `dnb_mappings`, `ils_ycba_links` | the network |
 | Made from the datacaches | `periods_by_name` (ils, lcsh), `place_parentheticals` (ils, lcnaf, lcsh, wikidata) | those sources loaded (section 4) |
 | The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux artifact --type google_sheets --read PATH` |
-| Copied files made outside the pipeline | `yul_wiki_recon` (in the package), `llm_matches` | `llm_matches`: `<data_dir>/sameAs/matches-llm.csv`, copied from an existing installation |
+| Copied files made outside the pipeline | `yul_wiki_recon` (in the package) | nothing |
+| AI results from chai-engine ([ai-artifacts.md](ai-artifacts.md)) | `ai_links` (same-as links predicted by an LLM, once `matches-llm.csv`) | `LUX_CHAI_DSN`, chai's Postgres; or, with no way to reach it, a JSONL dump of its `lux_results` rows read with `lux artifact --type ai_links --read FILE` |
 | Stores compiled from the others | `entity_judgments`, `record_fixes`, `rule_tables`, `pairs` | their members made |
 | Source indexes, one for each entry of a source's `indexes` block (not records of their own) | `aat.reconcile_label`, `ulan.reconcile_label`, `lcnaf.reconcile_label` / `reconcile_id`, `lcsh.reconcile_label` / `reconcile_id`, `wikidata.reconcile_id`, `viaf.reconcile_id` | the source loaded (section 4); wikidata's and VIAF's from the rows `lux load` writes as it reads their dumps |
 
 A store cannot be made while one of its members cannot, so an
-installation with no copy of the spreadsheet, or without
-`matches-llm.csv`, cannot make `pairs` (nor, without the sheet,
+installation with no copy of the spreadsheet, or with neither chai nor a
+dump of it for `ai_links`, cannot make `pairs` (nor, without the sheet,
 `entity_judgments`, `record_fixes` and `rule_tables`), and a build stops
 on them.
 

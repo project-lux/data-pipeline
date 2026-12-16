@@ -34,6 +34,13 @@ idempotent. A full pull is made again when `basis` changes (the record's
 ``task``, ``versions`` or ``valueSchema``) or on request (``lux artifact
 --type NAME --full``: the generator's ``params["full"]``).
 
+A machine that cannot reach chai, and the end of a project (chai's frozen
+final dump), make it from a file instead: ``lux artifact --type NAME --read
+FILE``, a JSONL dump of the view's rows (`DumpSource`), read whole as a
+full pull. One made from a dump is made again from the same file (still
+there, by its path) and never from chai until ``--full``; its staleness is
+the dump gone or changed.
+
 Rows that break the contract are left out, counted by reason (`REASONS`) in
 the manifest entry's ``from`` and listed in ``left_out``, so a broken
 workflow shows in ``lux artifact``; an update keeps the earlier pulls' left
@@ -47,7 +54,7 @@ read-only transaction.
 """
 
 import datetime
-import hashlib
+import gzip
 import json
 import logging
 import os
@@ -58,6 +65,7 @@ import zlib
 import lmdb
 
 from .base import ArtifactError, ArtifactGenerator
+from .cache import md5_file
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -188,6 +196,68 @@ class ChaiSource:
             cur.execute("SELECT EXISTS (SELECT 1 FROM lux_results WHERE task = %s AND "
                         "(created > %s OR rejected_at > %s))", (self.task, since, since))
             return bool(cur.fetchone()[0])
+
+
+class DumpSource:
+    """A JSONL file of chai's ``lux_results`` rows (`.jsonl` or `.jsonl.gz`),
+    as `ChaiSource` gives them: the frozen dump chai exports at the end of
+    a project, or a copy for a machine that cannot reach chai, made with
+
+        psql -At -o links.jsonl -c "SELECT row_to_json(r) FROM lux_results r
+            WHERE task = 'links' ORDER BY created, id"
+
+    (not ``\\copy``: COPY's text format escapes the JSON's backslashes)
+
+    Only `current` (a full pull): its rows are read whole and sorted. A row
+    of another task is skipped; ``superseded`` and ``rejected_at``, when the
+    dump has no such columns, are worked out from the dump's own rows
+    (``previous_id``) and taken as none. `clock` is the newest ``created``
+    or ``rejected_at`` in it."""
+
+    def __init__(self, path, task):
+        self.path = path
+        self.task = task
+        self.clock = None
+        self.rows = None
+
+    def __enter__(self):
+        rows = []
+        opener = gzip.open if str(self.path).endswith(".gz") else open
+        with opener(self.path, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError as e:
+                    raise ArtifactError(f"{self.path}: a line is not JSON ({e}): {line[:80]}")
+                if not isinstance(row, dict):
+                    raise ArtifactError(f"{self.path}: a line is not a JSON object: {line[:80]}")
+                if row.get("task", self.task) != self.task:
+                    continue
+                row["id"] = str(row.get("id"))
+                rows.append(row)
+        replaced = {str(r["previous_id"]) for r in rows if r.get("previous_id")}
+        times = [t for r in rows for t in (_parse(r.get("created")), _parse(r.get("rejected_at")))
+                 if t]
+        self.clock = max(times) if times else None
+        oldest = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+        self.rows = sorted(
+            (r for r in rows
+             if r.get("was_successful", True)
+             and not (r["superseded"] if "superseded" in r else r["id"] in replaced)
+             and not r.get("rejected_at")),
+            key=lambda r: (str(r.get("subject")).encode("utf-8"),
+                           _parse(r.get("created")) or oldest, r["id"]))
+        return self
+
+    def __exit__(self, *exc):
+        self.rows = None
+        return False
+
+    def current(self):
+        return iter(self.rows)
 
 
 # --- the file -----------------------------------------------------------------------------------
@@ -346,6 +416,9 @@ class AiResults(ArtifactGenerator):
 
     required_keys = ("task", "versions")
     optional_keys = {"chai": DEFAULT_SETTING, "valueSchema": None, "processorClass": None}
+    # ``lux artifact --type NAME --read FILE``: a dump instead of chai (`DumpSource`)
+    reads_file = ("a JSONL dump of chai's lux_results rows (.jsonl or .jsonl.gz), instead of "
+                  "chai: the frozen final dump, or a copy for a machine that cannot reach chai")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -383,13 +456,20 @@ class AiResults(ArtifactGenerator):
                                 f"connection string in the .env as {self.setting}")
         return ChaiSource(dsn, self.task, connect_timeout=connect_timeout)
 
+    def value_schema(self):
+        """The record's ``valueSchema``, else its processor's `value_schema`."""
+        schema = self.config.get("valueSchema")
+        if schema is None:
+            proc = self.processor()
+            schema = getattr(proc, "value_schema", None) if proc is not None else None
+        return schema
+
     def basis(self):
         """What the values were taken on: a change means a full pull."""
-        return {"task": self.task, "versions": self.versions,
-                "valueSchema": self.config.get("valueSchema")}
+        return {"task": self.task, "versions": self.versions, "valueSchema": self.value_schema()}
 
     def validator(self):
-        schema = self.config.get("valueSchema")
+        schema = self.value_schema()
         if not schema:
             return None
         if self._validator is None:
@@ -452,39 +532,55 @@ class AiResults(ArtifactGenerator):
             raise ArtifactError(f"artifact {self.name}: AiResults writes one .lmdb file")
         path = self.out_path(out_dir, rel)
         previous = self.previous()
-        why_full = None
-        if self.params.get("full"):
-            why_full = "asked for (--full)"
-        elif not previous:
-            why_full = "never made"
-        else:
+        meta = {}
+        if previous:
             env = open_env(previous, readonly=True)
             try:
                 meta = read_meta(env)
             finally:
                 env.close()
-            if meta.get("basis") != self.basis():
-                why_full = "its task, versions or valueSchema changed"
-            elif not _parse(meta.get("clock")):
-                why_full = "the file does not say when it was pulled"
-        if why_full:
+        dump = self.params.get("file")
+        why_full = None
+        if dump:
+            why_full = "read from a dump (--read)"
+        elif self.params.get("full"):
+            why_full = "asked for (--full)"
+        elif (meta.get("dump") or {}).get("path"):
+            # made from a dump: read it again, never chai, until --full
+            dump = meta["dump"]["path"]
+            if not os.path.isfile(dump):
+                raise ArtifactError(f"artifact {self.name} was made from the dump {dump}, which is "
+                                    f"gone: --read another dump, or --full to pull from chai")
+            why_full = "made from a dump: read again"
+        elif not previous:
+            why_full = "never made"
+        elif meta.get("basis") != self.basis():
+            why_full = "its task, versions or valueSchema changed"
+        elif not _parse(meta.get("clock")):
+            why_full = "the file does not say when it was pulled"
+        if dump:
+            logger.info(f"artifact {self.name}: task {self.task} from the dump {dump}")
+            stats = self.full_pull(path, DumpSource(dump, self.task), dump=dump)
+        elif why_full:
             logger.info(f"artifact {self.name}: a full pull of task {self.task} ({why_full})")
-            stats = self.full_pull(path)
+            stats = self.full_pull(path, self.open_chai())
         else:
             logger.info(f"artifact {self.name}: updating from chai since the last pull")
             shutil.copyfile(previous, path)
             stats = self.update(path)
         self.left_out = stats.pop("left_out_rows")
-        self.made_from = {"chai": self.setting, "task": self.task, "versions": self.versions,
-                          "why_full": why_full, **stats}
+        self.made_from = {"chai": None if dump else self.setting, "task": self.task,
+                          "versions": self.versions, "why_full": why_full, **stats}
         return {rel: stats["subjects"]}
 
-    def full_pull(self, path):
-        """Write every current row of the task to a new file at `path`."""
+    def full_pull(self, path, source, dump=None):
+        """Write every current row of the task `source` (a `ChaiSource`, or
+        a `DumpSource` read from file `dump`) gives to a new file at `path`."""
         state = {"counts": {}, "kept": []}
         if os.path.exists(path):
             os.remove(path)
-        with self.open_chai() as chai:
+        dumped = {"path": os.path.abspath(dump), "md5": md5_file(dump)} if dump else None
+        with source as chai:
             clock = chai.clock
             rows = chai.current()
             batch = []
@@ -525,12 +621,17 @@ class AiResults(ArtifactGenerator):
         meta = {"task": self.task, "basis": self.basis(), "clock": _iso(clock),
                 "full_at": _iso(clock), "values": added, "left_out": state["kept"],
                 "left_out_counts": state["counts"]}
+        if dumped:
+            meta["dump"] = dumped
         subjects = writer.run(lambda w: (w.put_meta(meta), w.count())[1])
         logger.info(f"artifact {self.name}: {added:,} values for {subjects:,} records"
                     + (f", {sum(state['counts'].values()):,} rows left out" if state["counts"] else ""))
-        return {"pull": "full", "clock": _iso(clock), "since": None, "subjects": subjects,
-                "values": added, "added": added, "dropped": 0,
-                "left_out": dict(state["counts"]), "left_out_rows": list(state["kept"])}
+        out = {"pull": "full", "clock": _iso(clock), "since": None, "subjects": subjects,
+               "values": added, "added": added, "dropped": 0,
+               "left_out": dict(state["counts"]), "left_out_rows": list(state["kept"])}
+        if dumped:
+            out.update(file=dumped["path"], md5=dumped["md5"])
+        return out
 
     def update(self, path):
         """Apply to the file at `path` (a copy of the published one) what
@@ -610,8 +711,16 @@ class AiResults(ArtifactGenerator):
         """chai has a row of the task, or a rejection, newer than the last
         pull's clock (the manifest entry's ``from``): a warning, so ``lux
         artifact --stale`` updates it. Says nothing when chai cannot be
-        asked (no setting, not reachable)."""
-        clock = _parse(((entry or {}).get("from") or {}).get("clock"))
+        asked (no setting, not reachable). Made from a dump: the dump gone,
+        or changed (by md5)."""
+        made = (entry or {}).get("from") or {}
+        if made.get("file"):
+            if not os.path.isfile(made["file"]):
+                return f"{made['file']}, the dump it was made from, is gone"
+            if made.get("md5") and md5_file(made["file"]) != made["md5"]:
+                return f"{made['file']}, the dump it was made from, changed since"
+            return None
+        clock = _parse(made.get("clock"))
         if clock is None or not self.dsn():
             return None
         try:
@@ -623,10 +732,20 @@ class AiResults(ArtifactGenerator):
         return f"chai has results of task {self.task} since its last pull" if newer else None
 
     def blocker_steps(self):
-        if not self.dsn():
-            return [(f"{self.setting} is not set",
-                     f"put chai's connection string in the .env as {self.setting}")]
-        return []
+        """No connection string, unless it was made from a dump still there
+        (read again without chai)."""
+        if self.dsn():
+            return []
+        from .cache import ArtifactCache
+        try:
+            made = (ArtifactCache(self.configs).entry(self.name) or {}).get("from") or {}
+        except Exception:
+            made = {}
+        if made.get("file") and os.path.isfile(made["file"]):
+            return []
+        return [(f"{self.setting} is not set",
+                 f"put chai's connection string in the .env as {self.setting}, or make it from "
+                 f"a dump of chai's lux_results rows: lux artifact --type {self.name} --read FILE")]
 
     @classmethod
     def record_problems(cls, record):
@@ -656,7 +775,31 @@ class AiResults(ArtifactGenerator):
         files = [files] if isinstance(files, str) else files
         if len(files) != 1 or not str(files[0]).endswith(".lmdb"):
             problems.append("files: one .lmdb file")
+        proc = cls.processor_class(record)
+        if proc is not None:
+            for k in proc.required_keys:
+                if record.get(k) in (None, "", [], {}):
+                    problems.append(f"{k} is required by {proc.__name__}")
+            problems.extend(proc.record_problems(record))
         return problems
+
+    @staticmethod
+    def processor_class(record):
+        """The record's processor class, or None (also when it cannot be
+        imported: the *Class check says so)."""
+        path = record.get("processorClass")
+        if not path:
+            return None
+        from lux_pipeline.config import resolve_object
+        obj, error, _ = resolve_object(path)
+        return obj if not error and isinstance(obj, type) else None
+
+    @classmethod
+    def extra_keys(cls, record):
+        """The record keys its processor reads (``lux config check`` does not
+        call them typos)."""
+        proc = cls.processor_class(record)
+        return (*proc.required_keys, *proc.optional_keys) if proc is not None else ()
 
     # --- what the values do ---
 
@@ -696,14 +839,31 @@ class AiResults(ArtifactGenerator):
 class AiProcessor:
     """What an AI artifact's values do (docs/ai-artifacts.md, "Processors").
     `record` is the artifact's record (a threshold a processor needs is a
-    key of it). A processor feeding a store implements the member methods
-    the store calls, each given the `AiStore` and walking it with `items`;
-    the defaults give nothing."""
+    key of it: `required_keys`, `optional_keys`, `option`). A processor
+    feeding a store implements the member methods the store calls, each
+    given the `AiStore` and walking it with `items`; the defaults give
+    nothing. `value_schema` is the JSON Schema of the values it reads,
+    checked as they are pulled unless the record has its own
+    ``valueSchema``."""
+
+    required_keys = ()
+    optional_keys = {}
+    value_schema = None
 
     def __init__(self, record, configs):
         self.record = record
         self.configs = configs
         self.name = record.get("name")
+
+    def option(self, key):
+        """The record's value for `key`, else the processor's default."""
+        value = self.record.get(key)
+        return self.optional_keys.get(key) if value is None else value
+
+    @classmethod
+    def record_problems(cls, record):
+        """What ``lux config check`` should say of the processor's own keys."""
+        return []
 
     def combine(self, subject, values):
         """What to use for `subject` from its current values (``[{"id",

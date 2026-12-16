@@ -496,6 +496,9 @@ def artifact_problems(key, data, cfgs=None):
     problems.extend(input_problems(key, data, cfgs))
     required = tuple(getattr(cls, "required_keys", ()) or ())
     known = set(schema.ARTIFACT) | set(required) | set(getattr(cls, "optional_keys", ()) or ())
+    extra = getattr(cls, "extra_keys", None)
+    if callable(extra):
+        known |= set(extra(data))     # what a part the record names reads (an AI processor)
     for k in required:
         if data.get(k) in schema.EMPTY:
             problems.append(f"{k} is required by {cls.__name__}")

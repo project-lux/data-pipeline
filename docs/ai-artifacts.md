@@ -1,7 +1,8 @@
 # AI results as artifacts
 
 Status: the core (step 1 of "Building it") is built, in
-`lux_pipeline/artifacts/ai.py`; processors are not yet. Designed on
+`lux_pipeline/artifacts/ai.py`, and the first processor, `links` into
+`pairs` (step 2), in `lux_pipeline/artifacts/ai_links.py`. Designed on
 2026-12-15 with Rob's reviews.
 
 AI processing runs outside the pipeline, in chai-engine
@@ -38,9 +39,11 @@ They are not the list of what it is for.
 8. **A superseded value is replaced; a rejected value is deleted** from
    LUX's copy.
 9. **At the end of a project chai exports a frozen final dump.** LUX
-   builds the LMDB from it once (`AiResults` reading the dump's rows
-   instead of the view) and publishes that as the artifact's file (a
-   stand-in, `--from-file`); it is never pulled from chai again.
+   builds the LMDB from it (`lux artifact --type NAME --read FILE`:
+   `AiResults` reading the dump's rows instead of the view, below) and
+   makes it again from that file, never pulling from chai again. (Built
+   as `--read`, not as a stand-in: the generator reads the dump, so the
+   contract's checks apply and the file is made again the same way.)
 10. **Attribution, when a use needs it, is in the value**, at the level
     the use needs ("Gemini", not the exact model version).
 
@@ -157,7 +160,29 @@ The manifest entry's `from` says what each make did: `pull` (`full` or
 `update`, and `why_full`), `clock`, `since`, `subjects`, `values`,
 `added`, `dropped`, and `left_out` counted by reason.
 
-### `AiResults`: the generator, the same for every task
+#### Made from a dump
+
+A machine that cannot reach chai, and the end of a project, make the
+artifact from a file: `lux artifact --type NAME --read FILE`, a JSONL
+dump of the `lux_results` view's rows (`.jsonl` or `.jsonl.gz`), read
+whole as a full pull (`DumpSource`). Made with
+
+```
+psql -At -o links.jsonl -c "SELECT row_to_json(r) FROM lux_results r
+    WHERE task = 'links' ORDER BY created, id"
+```
+
+(not `\copy`: COPY's text format escapes the JSON's backslashes). A row
+of another task is skipped; with no `superseded` or `rejected_at`
+columns, the dump's own `previous_id`s say what is superseded and
+nothing is rejected.
+
+One made from a dump is made again from the same file (by its path, in
+the manifest's `from.file`), never from chai, until `--full`; it is stale
+when the dump is gone or changed (md5), and making it is not blocked by
+a missing `LUX_CHAI_DSN` while the dump is there.
+
+## `AiResults`: the generator, the same for every task
 
 ```json
 {
@@ -167,7 +192,7 @@ The manifest entry's `from` says what each make did: `pull` (`full` or
   "chai": "LUX_CHAI_DSN",
   "task": "links",
   "versions": [1],
-  "processorClass": "lux_pipeline.artifacts.ai.links.Links",
+  "processorClass": "lux_pipeline.artifacts.ai_links.Links",
   "files": ["ai_links.lmdb"],
   "maxAgeDays": 365
 }
@@ -499,9 +524,29 @@ One PR each:
    79,727 values for 20,616 records in 1.9 s; the 64 left out are LCSH
    subjects, LCSH not being configured in the test installation).
    The frozen final dump (decided item 9) is not read yet.
-2. **The first processor:** `links` into `pairs`. This retires
+2. **The first processor** (built): `links` into `pairs`
+   (`lux_pipeline.artifacts.ai_links.Links`). This retires
    `matches-llm.csv`, which a new machine does not have (install note
-   #27).
+   #27): pipeline-configs' `llm_matches` (a `PairFile`) is replaced by
+   `ai_links`, a member of `pairs` in its place.
+   * A value is `{"relation": "sameAs" | "differentFrom", "other": URI}`,
+     optionally `"confidence"`; other keys (labels) are ignored. The
+     processor's `value_schema` checks values as they are pulled when
+     the record has no `valueSchema` of its own.
+   * `minConfidence` (optional, a key of the record) leaves out a value
+     less sure than it; one with no `confidence` is kept. The same
+     relation to the same record twice gives one pair.
+   * Each pair's origin is `{artifact, id}` (the chai id), so `lux show`
+     says which result made it.
+   * A processor's keys are its `required_keys` / `optional_keys` and
+     `record_problems`; `lux config check` takes them through
+     `AiResults.extra_keys`.
+
+   Checked against the CSV: `matches-llm.csv` loaded into a local chai
+   database as `links` rows, dumped with the command above and read with
+   `--read`, compiles to exactly the pairs `llm_matches` compiled to
+   (39,365 pairs; the 54 rows whose subject is in no configured source
+   are left out by `ai_links` instead of by the store).
 3. Further processors as the uses arrive: class overrides, name parts
    and the sort name, descriptive additions, vectors.
 

@@ -327,8 +327,10 @@ def test_with_no_connection_string_making_it_is_blocked_and_staleness_says_nothi
     cache.make("ai_links")                                 # the stub needs no setting
 
     gen = cache.generator_class("ai_links")(cache.record("ai_links"), cache.configs)
-    assert gen.blocker_steps() == [("LUX_CHAI_DSN is not set",
-                                    "put chai's connection string in the .env as LUX_CHAI_DSN")]
+    [(why, do)] = gen.blocker_steps()
+    assert why == "LUX_CHAI_DSN is not set"
+    assert do.startswith("put chai's connection string in the .env as LUX_CHAI_DSN, or make it "
+                         "from a dump") and "lux artifact --type ai_links --read FILE" in do
     assert gen.changed(cache.entry("ai_links")) is None
     assert "LUX_CHAI_DSN is not set" in "; ".join(cache.cannot_make("ai_links"))
 
@@ -444,3 +446,191 @@ def test_values_for_and_lux_shows_lines(tmp_path, chai):
 def test_describe_cuts_a_long_value_short():
     text = ai.describe({"id": "x", "value": {"text": "word " * 100}}, width=40)
     assert text.startswith("x: ") and text.endswith("…") and len(text) == 3 + 40
+
+
+# --- the links processor (lux_pipeline/artifacts/ai_links.py) --------------------------------------
+
+LINKS = "lux_pipeline.artifacts.ai_links.Links"
+
+
+def links_record(**extra):
+    rec = record(processorClass=LINKS, **extra)
+    del rec["valueSchema"]                                  # the processor's own
+    return rec
+
+
+def pairs_record(members):
+    return {"name": "pairs", "type": "artifact",
+            "generatorClass": "lux_pipeline.artifacts.stores.pairs.Pairs",
+            "files": ["pairs.lmdb"], "artifacts": members}
+
+
+def test_links_become_pairs_in_the_pairs_store(tmp_path, chai):
+    from lux_pipeline.artifacts.stores.pairs import KIND_NAMES, pairs_for, pairs_store
+    a = ILS + "a"
+    same = chai.add(a, {"relation": "sameAs", "other": NAF + "n1", "label": "x"}, 1)
+    diff = chai.add(a, link(ILS + "b", "differentFrom"), 2)
+    chai.clock = at(10)
+    cfgs = install(tmp_path, links_record(), pairs_record(["ai_links"]))
+    cache = ArtifactCache(cfgs)
+
+    cache.make("ai_links")
+    cache.make("pairs")
+
+    store = pairs_store(cfgs)
+    found = {(p["relation"], p["partner"]): p["origin"] for p in pairs_for(store, [a])}
+    assert found == {(KIND_NAMES["equivs"], NAF + "n1"): [{"artifact": "ai_links", "id": same}],
+                     (KIND_NAMES["diffs"], ILS + "b"): [{"artifact": "ai_links", "id": diff}]}
+    # a made member changed makes the store stale, as for any member
+    chai.add(a, link(NAF + "n7"), 20)
+    chai.clock = at(30)
+    cache.make("ai_links")
+    level, why = cache.stale("pairs")
+    assert level == "warning" and "ai_links changed" in why
+
+
+def test_links_check_values_with_their_own_schema(tmp_path, chai):
+    chai.add(ILS + "a", link(NAF + "n1"), 1)
+    bad = chai.add(ILS + "a", {"relation": "relatedTo", "other": NAF + "n2"}, 2)
+    chai.add(ILS + "a", {"relation": "sameAs", "other": "n3"}, 3)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record()))
+
+    entry = cache.make("ai_links")
+
+    assert entry["from"]["left_out"] == {"schema": 2}
+    assert entry["left_out"][0]["origin"] == f"chai result {bad}"
+    store = AiStore(cache.path("ai_links"))
+    assert store.meta()["basis"]["valueSchema"]["required"] == ["relation", "other"]
+    store.close()
+
+
+def test_links_combine_by_confidence_and_once_per_relation_and_record():
+    from lux_pipeline.artifacts.ai_links import Links
+    proc = Links({"name": "ai_links", "minConfidence": 0.8}, None)
+    values = [{"id": "1", "value": {"relation": "sameAs", "other": "u1", "confidence": 0.9}},
+              {"id": "2", "value": {"relation": "sameAs", "other": "u2", "confidence": 0.5}},
+              {"id": "3", "value": {"relation": "sameAs", "other": "u3"}},
+              {"id": "4", "value": {"relation": "sameAs", "other": "u1", "confidence": 0.95}},
+              {"id": "5", "value": {"relation": "differentFrom", "other": "u1"}}]
+    assert [v["id"] for v in proc.combine("s", values)] == ["1", "3", "5"]
+    assert [v["id"] for v in Links({"name": "x"}, None).combine("s", values)] == ["1", "2", "3", "5"]
+
+
+def test_links_record_checks(tmp_path, chai):
+    from lux_pipeline.artifacts.ai_links import Links
+    cfgs = install(tmp_path, links_record(minConfidence=0.7))
+    assert config_store.artifact_problems("ai_links", cfgs.artifacts["ai_links"], cfgs) == []
+    assert Links.record_problems({"minConfidence": "high"}) == ["minConfidence 'high': a number"]
+    assert AiResults.record_problems(links_record(minConfidence=True)) == [
+        "minConfidence True: a number"]
+    # without a processor naming it, minConfidence is a typo
+    rec = record(minConfidence=0.7)
+    assert any("minConfidence is not a key" in p
+               for p in config_store.artifact_problems("ai_links", rec, cfgs))
+
+
+# --- made from a dump ---------------------------------------------------------------------------------
+
+def write_dump(path, rows):
+    with open(path, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, default=str) + "\n")
+        fh.write("\n")
+    return str(path)
+
+
+def dump_rows():
+    a, b = ILS + "a", NAF + "n1"
+    return [
+        {"id": "r1", "subject": a, "task": "links", "version": 1, "value": link(NAF + "n2"),
+         "was_successful": True, "previous_id": None, "created": at(1).isoformat()},
+        {"id": "r2", "subject": a, "task": "links", "version": 1, "value": link(NAF + "n3"),
+         "was_successful": True, "previous_id": None, "created": at(2).isoformat()},
+        {"id": "r3", "subject": a, "task": "links", "version": 1,
+         "value": link(NAF + "n3", "differentFrom"), "was_successful": True, "previous_id": "r2",
+         "created": at(3).isoformat()},
+        {"id": "r4", "subject": b, "task": "links", "version": 1, "value": link(ILS + "z"),
+         "was_successful": True, "previous_id": None, "created": at(4).isoformat(),
+         "rejected_at": at(5).isoformat()},
+        {"id": "r5", "subject": b, "task": "links", "version": 1, "value": None,
+         "was_successful": False, "previous_id": None, "created": at(6).isoformat()},
+        {"id": "r6", "subject": b, "task": "other", "version": 1, "value": link(ILS + "y"),
+         "was_successful": True, "previous_id": None, "created": at(7).isoformat()},
+        {"id": "r7", "subject": b, "task": "links", "version": 1, "value": link(ILS + "y"),
+         "was_successful": True, "previous_id": None, "created": at(8).isoformat()},
+    ]
+
+
+@pytest.fixture
+def no_chai(monkeypatch):
+    """chai unreachable and no connection string: only a dump can make it."""
+    monkeypatch.delenv("LUX_CHAI_DSN", raising=False)
+    monkeypatch.setattr(artifact_cache, "_warned", set())
+
+    def down(self, connect_timeout=30):
+        raise AssertionError("chai was asked")
+
+    monkeypatch.setattr(AiResults, "open_chai", down)
+
+
+def test_made_from_a_dump_with_no_chai(tmp_path, no_chai):
+    dump = write_dump(tmp_path / "links.jsonl", dump_rows())
+    cfgs = install(tmp_path / "inst", record())
+    cache = ArtifactCache(cfgs)
+    gen = cache.generator_class("ai_links")(cfgs.artifacts["ai_links"], cfgs)
+    assert gen.blocker_steps()                              # nothing to make it from yet
+
+    entry = cache.make("ai_links", params={"file": dump})
+
+    assert held(cache) == {ILS + "a": ["r1", "r3"], NAF + "n1": ["r7"]}
+    made = entry["from"]
+    assert made["why_full"] == "read from a dump (--read)" and made["chai"] is None
+    assert made["file"] == dump and made["md5"] == artifact_cache.md5_file(dump)
+    assert made["clock"] == at(8).isoformat()
+    assert gen.blocker_steps() == []                        # the dump is still there
+    assert cache.stale("ai_links") is None
+
+
+def test_one_made_from_a_dump_reads_it_again_until_full(tmp_path, no_chai, monkeypatch):
+    path = tmp_path / "links.jsonl"
+    dump = write_dump(path, dump_rows())
+    cache = ArtifactCache(install(tmp_path / "inst", record()))
+    cache.make("ai_links", params={"file": dump})
+
+    again = cache.make("ai_links")                          # no chai asked
+    assert again["from"]["why_full"] == "made from a dump: read again"
+    assert held(cache)[NAF + "n1"] == ["r7"]
+
+    write_dump(path, dump_rows()[:2])
+    assert cache.stale("ai_links") == ("warning", f"{dump}, the dump it was made from, changed since")
+    path.unlink()
+    assert cache.stale("ai_links") == ("warning", f"{dump}, the dump it was made from, is gone")
+    with pytest.raises(ArtifactError, match="which is gone: --read another dump, or --full"):
+        cache.make("ai_links")
+
+    state = Chai()
+    state.add(ILS + "q", link(NAF + "n9"), 1)
+    state.clock = at(10)
+    monkeypatch.setenv("LUX_CHAI_DSN", "host=x")
+    monkeypatch.setattr(AiResults, "open_chai",
+                        lambda self, connect_timeout=30: StubSource(state, self.task))
+    full = cache.make("ai_links", params={"full": True}, force=True)
+    assert full["from"]["why_full"] == "asked for (--full)" and "file" not in full["from"]
+    assert list(held(cache)) == [ILS + "q"]
+    assert cache.make("ai_links")["from"]["pull"] == "update"   # from chai from now on
+
+
+def test_a_bad_dump_line_is_an_error(tmp_path, no_chai):
+    path = tmp_path / "links.jsonl"
+    path.write_text('{"id": "r1"}\nnot json\n')
+    cache = ArtifactCache(install(tmp_path / "inst", record()))
+    with pytest.raises(ArtifactError, match="a line is not JSON"):
+        cache.make("ai_links", params={"file": str(path)})
+
+
+def test_lux_artifact_read_takes_a_dump_for_an_ai_artifact(tmp_path, chai):
+    dump = write_dump(tmp_path / "links.jsonl", dump_rows())
+    cache = ArtifactCache(install(tmp_path / "inst", record()))
+    args = SimpleNamespace(type="ai_links", read=dump)
+    assert ArtifactHandler.read_params(cache, args) == {"ai_links": {"file": dump}}

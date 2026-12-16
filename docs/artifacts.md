@@ -1237,8 +1237,11 @@ task, each an LMDB file of a task's current values keyed by the source
 record's canonical URI, pulled from chai's Postgres and updated with what
 is new since the last pull. What the values do is a processor
 (`processorClass`), which can make an AI artifact a member of the stores
-above. The contract with chai, the file and the updates are in
-[ai-artifacts.md](ai-artifacts.md).
+above. The first is `ai_links` (`lux_pipeline.artifacts.ai_links.Links`),
+same-as and different-from links as a member of `pairs`, which replaced
+`llm_matches` (`matches-llm.csv`). A machine that cannot reach chai makes
+one from a dump of its rows (`--read`). The contract with chai, the
+file, the updates and dumps are in [ai-artifacts.md](ai-artifacts.md).
 
 ## The first artifacts
 
