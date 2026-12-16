@@ -2,7 +2,9 @@
 
 Status: the core (step 1 of "Building it") is built, in
 `lux_pipeline/artifacts/ai.py`, and the first processor, `links` into
-`pairs` (step 2), in `lux_pipeline/artifacts/ai_links.py`. Designed on
+`pairs` (step 2), in `lux_pipeline/artifacts/ai_links.py`, and class
+overrides into `entity_judgments` (step 3), in
+`lux_pipeline/artifacts/ai_classes.py`. Designed on
 2026-12-15 with Rob's reviews.
 
 AI processing runs outside the pipeline, in chai-engine
@@ -254,7 +256,7 @@ not a registry:
 
 | Use | Values per record | `combine` | Feeds |
 |---|---|---|---|
-| class override | one | the value | `entity_judgments`: `{type}` on the subject |
+| class override | one | the newest | `entity_judgments`: `{type, replaces}` on the subject |
 | name parts | one per name | each applied to the name it names | `record_fixes` (parts on that Name), then a sort-name rule |
 | same-as / different-from | one per link | every link, deduplicated | `pairs` |
 | descriptive text | one per kind and language | each | a `record_additions` store (statements attributed to AI), when built |
@@ -547,8 +549,29 @@ One PR each:
    `--read`, compiles to exactly the pairs `llm_matches` compiled to
    (39,365 pairs; the 54 rows whose subject is in no configured source
    are left out by `ai_links` instead of by the store).
-3. Further processors as the uses arrive: class overrides, name parts
-   and the sort name, descriptive additions, vectors.
+3. **Class overrides** (built): `class_override` into `entity_judgments`
+   (`lux_pipeline.artifacts.ai_classes.ClassOverride`). No chai workflow
+   writes this task yet, so pipeline-configs has no record for it; one is
+   added (an `AiResults` record with this `processorClass`, listed in
+   `entity_judgments`' `artifacts` before `google_sheets`) when one does.
+   * A value is `{"class": C, "was": C, "confidence"?}`, both classes one
+     LUX keeps records in (`RECORD_CLASSES`: the sixteen classes of the
+     exports). The processor's `value_schema` checks them as they are
+     pulled, so a value naming another class is left out (`schema`)
+     rather than stopping the store's compile, which refuses a judgment
+     with an unknown class.
+   * `was` is required: it is the judgment's `replaces`, so the class
+     changes the record and its references only while the record is
+     still the class the model saw. A record its source has retyped
+     since is left alone (a partial answer to "Records that change
+     after the model saw them", below).
+   * One value per record: of several current ones, the newest at or
+     above `minConfidence` (shared with `links`: `ai.at_confidence`,
+     `min_confidence_problems`); one whose `class` is its `was` gives
+     nothing.
+   * Each judgment's origin is `{artifact, id}`, shown by `lux show`.
+4. Further processors as the uses arrive: name parts and the sort name,
+   descriptive additions, vectors.
 
 ## Still open
 
