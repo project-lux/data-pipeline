@@ -46,6 +46,14 @@ from ._task_manager import TaskManager, flags_pattern, remove_stale
 
 logger = logging.getLogger("lux_pipeline")
 
+# --baseline only writes assertions; the global terms have no YUIDs until
+# identify reads them, and the next reconcile over every slice removes them
+# (`clear_stale`). Without them every reference to primary name, alternate
+# name, ... is left without an id and merge's final mapper fails.
+BASELINE_NEXT = ("--baseline wrote the global terms' assertions but they have no YUIDs yet: "
+                 "run `lux identify` now, before any other reconcile or `lux build` "
+                 "(which removes assertion files left by an earlier run)")
+
 
 class ReconcileManager(TaskManager):
     """Options, read from `args` in ``__init__``: ``recid`` (comma-separated
@@ -203,6 +211,8 @@ class ReconcileManager(TaskManager):
         if skip:
             logger.info(f"Not finishing the phase ({skip}): identify, metatypes and "
                         f"write-refs are left to run separately")
+            if self.baseline:
+                logger.warning(BASELINE_NEXT)
         else:
             self.finish()
         return self.results

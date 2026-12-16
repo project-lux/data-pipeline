@@ -345,13 +345,22 @@ lux list                    # the configured sources; --maps, --indexes
 
 ## 5. A first build
 
-A new identity map needs an update token and the global terms before the
-first reconcile:
+A new identity map (a new installation, or after `lux clear --map idmap
+--force`) needs an update token and the global terms before the first
+reconcile:
 
 ```
 lux new-token
 lux reconcile --baseline
+lux identify
 ```
+
+`--baseline` only writes the global terms' assertions; `lux identify`
+gives them their YUIDs. Run it straight away: the build's reconcile
+removes assertion files an earlier run left, so a baseline not
+identified is lost, and without the global terms (primary name,
+alternate name, the languages, ...) every reference to them has no id
+and merge fails (`KeyError: 'id'` in the final mapper's names).
 
 and then a build, as described in [rebuild.md](rebuild.md):
 

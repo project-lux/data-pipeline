@@ -412,6 +412,8 @@ def test_the_tail_is_skipped_for_a_partial_run(harness, caplog, options, reason)
     assert not {"IdentityResolver", "merge_metatypes", "write_done_refs"} & set(h.names())
     assert m.finish_stats is None
     assert f"Not finishing the phase ({reason}" in caplog.text
+    # only --baseline says to run identify next
+    assert ("run `lux identify` now" in caplog.text) == ("baseline" in options)
 
 
 def test_the_tail_does_not_run_after_a_worker_failed(harness):

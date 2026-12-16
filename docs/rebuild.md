@@ -157,7 +157,10 @@ and appends a line to `<log_dir>/pipeline_process_status.txt`
 on (`--skip-missing-indexes`, `--no-vacuum`, `--resume`, `--force`).
 
 A new identity map also needs the global terms before its first build:
-`lux new-token`, then `lux reconcile --baseline`.
+`lux new-token`, then `lux reconcile --baseline`, then `lux identify`
+straight after (the baseline only writes assertions, and the build's
+reconcile removes ones an earlier run left; [install.md](install.md),
+"A first build").
 
 The web UI starts the same build: `lux serve`, then *Commands* → *the
 build page*, which shows the steps (`lux build --dry-run`) before
