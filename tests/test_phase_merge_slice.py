@@ -4,7 +4,7 @@ the reference manager, the merger and the pool stubbed but the real
 the claim deciding who builds a shared cluster, --resume, CLUSTER-ESCAPE in
 both loops, what the equivalents lose before the merge, the base-record
 search of the references pass, the deferred-commit calls, --norefs, the
-flag file, the progress calls and the return value."""
+progress calls and the return value."""
 
 import logging
 import os
@@ -230,7 +230,6 @@ class StubConfigs:
                  none_for=(), raise_for=(), token=TOKEN):
         self.log_dir = str(tmp_path / "logs")
         self.data_dir = str(tmp_path)
-        os.makedirs(os.path.join(self.log_dir, "flags"))
         (tmp_path / "idmap_update_token.txt").write_text(token + "\n")
 
         def source(name, ns, rows, typ, **extra):
@@ -300,9 +299,6 @@ def harness(tmp_path, monkeypatch):
         def only(self, *kinds):
             return [c for c in self.log if c[0] in kinds]
 
-        def flag(self, n):
-            return Path(self.cfgs.log_dir) / "flags" / f"merge_is_done-{n}.txt"
-
         def merged(self):
             return self.cfgs.results["merged"]["recordcache"].stored
 
@@ -355,8 +351,6 @@ def test_each_record_goes_through_the_steps_in_order(harness):
 
     assert result["records"]["phase"] == "merge" and result["records"]["records"] == 2
     assert result["references"]["phase"] == "merge-refs" and result["references"]["records"] == 0
-    # the script wrote the flag unsliced too
-    assert h.flag(-1).read_text() == "1\n"
 
 
 def test_the_equivalents_lose_the_record_its_plain_uri_and_the_token(harness):
@@ -521,8 +515,8 @@ def test_sliced_run(harness, caplog):
     assert h.only("iter_records_slice") == [("iter_records_slice", "ycba", 1, 2)]
     assert sorted(h.merged()) == ["YU1", "YU3"]
     assert h.only("iter_done_refs") == [("iter_done_refs", 1, 2)]
-    assert h.flag(1).read_text() == "1\n"
-    assert not h.flag(-1).exists()
+    # no done flag (nothing reads one), so no flags/ under log_dir needed
+    assert not os.path.exists(os.path.join(h.cfgs.log_dir, "flags"))
 
 
 def test_several_sources_are_flushed_in_turn_and_recids_apply_to_the_first_only(harness):
@@ -539,13 +533,6 @@ def test_several_sources_are_flushed_in_turn_and_recids_apply_to_the_first_only(
     assert len(h.only("flush")) == 2
 
 
-def test_write_flag_false_writes_no_flag(harness):
-    h = harness
-    h.configure(clusters={"YU1": [qua(YCBA + "1")]}, ycba=[rec(YCBA, "1")])
-    h.run(my_slice=0, max_slice=1, write_flag=False)
-    assert not h.flag(0).exists() and not h.flag(-1).exists()
-
-
 def test_no_references_pass(harness):
     h = harness
     h.configure(clusters={"YU1": [qua(YCBA + "1")]}, ycba=[rec(YCBA, "1")])
@@ -555,7 +542,6 @@ def test_no_references_pass(harness):
     assert result["records"]["phase"] == "merge" and result["records"]["records"] == 1
     assert result["references"] is None
     assert h.names()[-2:] == ["resume_commits", "put_all"]
-    assert h.flag(-1).exists()
 
 
 def test_a_bad_token_stops_everything_before_it_starts(harness):

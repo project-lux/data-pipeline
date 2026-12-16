@@ -42,7 +42,7 @@ command line, its phases, the one running now (``current``) and each
 step's command, prefix, start, end and exit status (``steps``); every
 phase's own record names the build as its ``parent``. Each phase's
 command removes what an earlier build left behind (metatypes slice
-files, done flags, old export slices) before its workers start. The first step to fail stops the
+files, old export slices) before its workers start. The first step to fail stops the
 build. The files the phases hand to each other (``metatypes-*.json``,
 ``reference_uris.txt``) live under ``temp_dir``, so it may be run from any
 directory. Success and failure are appended to

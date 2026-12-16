@@ -66,14 +66,6 @@ def remove_stale(*patterns):
     return removed
 
 
-def flags_pattern(cfgs, phase):
-    """The ``<log_dir>/flags/<phase>_is_done-<n>.txt`` files the workers
-    write (the retired shell orchestration waited for them; nothing in lux
-    reads them), cleared as stale; ``None`` without a log_dir."""
-    log_dir = getattr(cfgs, "log_dir", None)
-    return os.path.join(log_dir, "flags", f"{phase}_is_done-*.txt") if log_dir else None
-
-
 # --------------------------------------------------------------- worker side
 
 

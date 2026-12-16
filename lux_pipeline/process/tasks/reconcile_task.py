@@ -42,7 +42,7 @@ from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_s
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
 from lux_pipeline.progress import distance_log_path
-from ._task_manager import TaskManager, flags_pattern, remove_stale
+from ._task_manager import TaskManager, remove_stale
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -189,13 +189,11 @@ class ReconcileManager(TaskManager):
         files under ``temp_dir``, which the finish (or ``lux metatypes``)
         would merge into this build's, the ``assertions-*.tsv`` an identify
         that failed kept (a slice this run does not have would otherwise be
-        read with this run's), and the phase's done flags
-        (run-all.sh's ``rm``). A single slice, ``--recid`` or ``--baseline``
+        read with this run's). A single slice, ``--recid`` or ``--baseline``
         run leaves them: they may be another run's."""
         if self.my_slice > -1 or self.recids or self.baseline:
             return 0
-        return remove_stale(metatypes_pattern(self.configs), flags_pattern(self.configs, "reconcile"),
-                            assertions_pattern(self.configs))
+        return remove_stale(metatypes_pattern(self.configs), assertions_pattern(self.configs))
 
     def process(self, engine="mp", prefix=None, view=None):
         """Check the selection, mint the token if asked, clear what an
