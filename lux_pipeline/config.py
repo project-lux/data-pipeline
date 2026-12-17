@@ -1311,8 +1311,17 @@ class Config(object):
 
             # Different default classes for record caches based on internal/external
             cls4 = importObject(rcc)
-            tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-            cfg["recordcache"] = cls4(tmp_cfg)
+            if cls4 is None:
+                # "recordcacheClass": null: a results record with no records
+                # of its own (marklogic: the MarkLogic mapper's
+                # configuration; its documents are made as they are exported)
+                if cfg["type"] != "results":
+                    raise ValueError(f"{cfg['name']}: only a results record can have no "
+                                     f"recordcacheClass; a {cfg['type']} source keeps its records")
+                cfg["recordcache"] = None
+            else:
+                tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
+                cfg["recordcache"] = cls4(tmp_cfg)
 
             # Everything needs a mapper to get from data to record
             cls2 = importObject(cfg.get("mapperClass", "process.base.mapper.Mapper"))

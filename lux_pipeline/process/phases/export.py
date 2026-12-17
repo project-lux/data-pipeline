@@ -13,8 +13,8 @@ formats. Every file has one name, `export_path`::
 record per line) or ``tabjson`` (``<key><TAB>{"data": <record>}``, what
 ``lux load``'s ``tabjson`` format reads back). `export_slice` is
 run-export.py's body: the merged records through the MarkLogic mapper,
-re-transforming only the records whose merged record is newer than the
-document in the marklogic cache. `export_nt_slice` (manage-data.py's
+every record transformed as it is read, as `export_nt_slice` does; there
+is no cache of MarkLogic documents. `export_nt_slice` (manage-data.py's
 ``--nt``) maps Linked Art records to N-Triples with `QleverMapper`.
 `export_used` writes the datacache records a source's recordcache was
 built from (``--used``). `export_lmdb_runs` is the worker's half of
@@ -22,20 +22,22 @@ built from (``--used``). `export_lmdb_runs` is the worker's half of
 `cache_records` or `used_records`, compressed into sorted runs that the
 driver merges into a store.
 
-The chunked loop in `export_slice` is run-export.py's, moved and not
-changed: nothing inside a ``with timer.stage(...)`` block may be edited
-here (the one mapper-error message inside a stage is logged instead of
-printed, and that is the only line touched).
+The loop in `export_slice` is run-export.py's, less the marklogic cache:
+it looked every chunk up in ``marklogic_merged_record_cache`` and stored
+each document it transformed back there, so that a later export could skip
+the transform for a merged record that had not changed. A build clears the
+merged records, so every one is new and nothing was ever skipped: the
+build of 2026-12-16 transformed all 44,195,734 and wrote 197 GB of cache
+that nothing read. An incremental export (not written yet) would be the
+merged records changed since the last one, transformed as they are read,
+which needs no cache either.
 
 Export has no resume. The only way to resume a slice exactly is to fix the
 order the rows come back in, and the only cheap way to do that is
 ``synchronize_seqscans = off`` -- which is what lets 24 workers scanning
 the merged table share buffer reads instead of each doing its own full
 scan. Paying that on every run to save an occasional rerun is the wrong
-trade on a box that is bound by random reads. The expensive half is
-resumable anyway, in the sense that matters: a document still fresh in the
-marklogic cache is not re-transformed, so a rerun re-reads and re-writes
-but does not re-map.
+trade on a box that is bound by random reads.
 """
 
 import gzip
@@ -53,8 +55,8 @@ from lux_pipeline.storage.cache.postgres import PoolManager
 
 logger = logging.getLogger("lux_pipeline")
 
-# Records per marklogic-cache lookup. Trades a chunk of documents held in
-# memory against a round trip per record.
+# Records per batch: per datacache lookup for --used, and per progress
+# step when exporting.
 CHUNK = 1000
 
 # The default compression level for the files; ExportManager reads
@@ -120,16 +122,16 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
     (``cfgs.exports_dir``),
     ``export_merged_recordcache_marklogic[_<n>].jsonl[.gz]``.
 
-    Each record is the MarkLogic document from the marklogic cache when the
-    cached one is at least as new as the merged record, else freshly
-    transformed and stored back; `chunk_size` records are checked against
-    the cache per query. ``no_ml`` writes the merged records straight out,
+    Every record is transformed as it is read and nothing is stored: the
+    marklogic results record is the mapper's configuration, not a cache
+    (see the module's docstring). Progress moves `chunk_size` records at a
+    time. ``no_ml`` writes the merged records straight out,
     ``export_merged_recordcache[_<n>].jsonl[.gz]``, as `export_cache_slice`
-    does: no transform, no marklogic cache lookups and no marklogic cache
-    writes (``lux export`` itself uses `export_cache_slice` for that). The
-    line is then the merged document itself, not the ``{"json": ...}``
-    envelope the marklogic export writes. ``gz`` compresses on the way out
-    at `gzip_level` and adds ``.gz``.
+    does, with no transform (``lux export`` itself uses
+    `export_cache_slice` for that). The line is then the merged document
+    itself, not the ``{"json": ...}`` envelope the marklogic export
+    writes. ``gz`` compresses on the way out at `gzip_level` and adds
+    ``.gz``.
 
     `progress` is a ``lux_pipeline.progress`` callable. Returns
     ``{"records": <PhaseTimer summary>, "written": n, "path": fn}``;
@@ -137,7 +139,6 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
     """
     idmap = cfgs.get_idmap()
     merged = cfgs.results["merged"]["recordcache"]
-    ml = cfgs.results["marklogic"]["recordcache"]
     mapper = cfgs.results["marklogic"]["mapper"]
 
     # Only reading from idmap, not writing, so can cache
@@ -155,18 +156,14 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
                        progress=progress)
     progress(total=_estimate(merged) // max(max_slice, 1))
 
-    if not no_ml:
-        # One commit per re-transformed record was an fsync per write; batch them.
-        ml.defer_commits(every=500)
-
     logger.info(f"writing {fn}" + (" (merged records, no marklogic mapping)" if no_ml else ""))
     written = 0
 
     outh = _open(fn, gz, gzip_level)
 
     with outh:
-        # raw: the merged data column arrives as JSON text and is only parsed on
-        # the records we actually re-transform
+        # raw: the merged data column arrives as JSON text, parsed by ujson
+        # for the transform and not at all for no_ml
         records = merged.iter_records_slice(my_slice, max_slice, raw=True)
         for chunk in in_batches(records, chunk_size):
             if no_ml:
@@ -176,47 +173,26 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
                     outh.write("\n")
                     written += 1
             else:
-                # The ml cache persists across builds while YUIDs stay stable, so
-                # a bare presence check exported LAST build's document for any
-                # entity whose merged record changed. Presence, freshness and
-                # payload come back together -- and for the whole chunk in one
-                # statement, where this was a round trip per record.
-                with timer.stage("fetch_cached"):
-                    got = ml.get_multi([str(r["yuid"]) for r in chunk], raw=True)
                 for rec in chunk:
                     yuid = str(rec["yuid"])
-                    row = got.get(yuid)
-                    since = rec.get("insert_time")
-                    fresh = row is not None and (
-                        since is None or (row.get("insert_time") is not None
-                                          and row["insert_time"] >= since))
-                    if fresh:
-                        # already the exact JSON text we want
-                        jstr = row["data"]
-                    else:
-                        with timer.stage("transform"):
-                            rec["data"] = ujson.loads(rec["data"])
-                            try:
-                                rec2 = mapper.transform(rec, rec["data"]["type"])
-                            except Exception as e:
-                                events.event("exports", f"{yuid} errored in marklogic mapper: {e}",
-                                             failure="record", mapper="marklogic", yuid=yuid,
-                                             error=f"{type(e).__name__}: {e}")
-                                continue
-                            ml[yuid] = rec2
-                            jstr = dumps(rec2)
+                    with timer.stage("transform"):
+                        rec["data"] = ujson.loads(rec["data"])
+                        try:
+                            rec2 = mapper.transform(rec, rec["data"]["type"])
+                        except Exception as e:
+                            events.event("exports", f"{yuid} errored in marklogic mapper: {e}",
+                                         failure="record", mapper="marklogic", yuid=yuid,
+                                         error=f"{type(e).__name__}: {e}")
+                            continue
+                        jstr = dumps(rec2)
                     with timer.stage("write"):
                         outh.write(jstr)
                         outh.write("\n")
                     written += 1
-                # records complete: a safe point for the cache to commit its batch
-                ml.checkpoint()
             # one progress line per interval, not the per-record dot-and-flush
             # this used to do 168M times
             timer.step(len(chunk))
 
-    if not no_ml:
-        ml.resume_commits()
     summary = timer.finish()
 
     # Explicitly force all postgres connections to close
@@ -379,8 +355,8 @@ def export_used(cfgs, name, group="external", fmt="tabjson", out_dir=None, chunk
 
 
 def row_key(rec):
-    """A cache row's key: ``identifier``, or ``yuid`` in the merged and
-    MarkLogic caches."""
+    """A cache row's key: ``identifier``, or ``yuid`` in the merged
+    cache."""
     key = rec.get("identifier")
     return rec.get("yuid") if key is None else key
 
