@@ -191,7 +191,10 @@ reconciles every internal source and the references they lead to, then,
 once every worker has finished, resolves the identity map (`lux
 identify`), merges the metatypes (`lux metatypes`) and writes the
 referenced URIs (`lux write-refs`). With `--no-finish` those three are
-left to run by hand, in that order.
+left to run by hand, in that order. After `lux clear` has emptied the
+sources' recordcaches, add `--fresh`: each record is mapped without first
+being looked for in the recordcache, a lookup that can only miss (`lux
+build --clear` passes it). Without it the run is the same, only slower.
 
 Identify's last line reports the identity map's presence changes: YUIDs
 no cluster took this build (their records are gone from the sources),

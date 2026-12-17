@@ -142,3 +142,30 @@ def test_a_missing_row_falls_through_to_the_fetcher():
     assert got is not None
     assert a.datacache.reads == 1
     assert a.fetcher.fetched == ["ils:9"]
+
+
+# --- cached=False: reconcile's main loop after a clear (performance-backlog §4.4)
+
+
+def test_the_recordcache_is_looked_in_first():
+    a = acquirer(cached=["ils:1"])
+    a.recordcache.rows["ils:1"] = {"identifier": "ils:1", "data": {"stored": True}}
+    got = a.acquire("ils:1", data=row("ils:1"))
+    assert got["data"] == {"stored": True} and a.recordcache.reads == 1
+
+
+def test_not_cached_maps_the_row_without_looking():
+    a = acquirer(cached=["ils:1"])
+    got = a.acquire("ils:1", data=row("ils:1"), cached=False)
+    assert a.recordcache.reads == 0, "a cleared recordcache can only miss"
+    assert got["seen_source"] == "ils" and "ils:1" in a.recordcache.writes
+
+
+def test_not_cached_maps_a_stored_record_again():
+    """Safe even when the record is there after all (another worker reached
+    it as a reference): it is mapped from its row and stored as it was."""
+    a = acquirer(cached=["ils:1"])
+    a.recordcache.rows["ils:1"] = {"identifier": "ils:1", "data": {"stored": True}}
+    got = a.acquire("ils:1", data=row("ils:1"), cached=False)
+    assert got["data"] == row("ils:1")["data"]
+    assert a.recordcache.writes["ils:1"]["data"] == row("ils:1")["data"]
