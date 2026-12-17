@@ -163,8 +163,26 @@ def map_master(cfgs, name):
     return getattr(store, "master_name", None) if hasattr(store, "standing") else None
 
 
-def map_label(name, master):
-    return f"{name} (subsidiary of {master})" if master else name
+def map_snapshot(cfgs, name):
+    """How the idmap `name`'s read-only snapshot stands
+    (`storage/idmap/snapshot`): when it was made, or why it is not used.
+    None for any map but the configured idmap, or one with no snapshot."""
+    if not name or name != getattr(cfgs, "idmap_name", None):
+        return None
+    from lux_pipeline.storage.idmap import snapshot
+    store = targets.map_store(cfgs, name)
+    if not snapshot.supported(store):
+        return None
+    why = snapshot.problem(cfgs, store)
+    if why is not None:
+        return f"snapshot not usable: {why}"
+    meta = snapshot.read_meta(snapshot.snapshot_path(cfgs)) or {}
+    return f"snapshot made {meta.get('made_at')}"
+
+
+def map_label(name, master, snapshot_note=None):
+    label = f"{name} (subsidiary of {master})" if master else name
+    return f"{label}; {snapshot_note}" if snapshot_note else label
 
 
 def open_index_file(path):
@@ -210,13 +228,15 @@ def counts_data(cfgs, sources=None, caches=DEFAULT_CACHES, maps=None, indexes=No
     empty with a total of 0::
 
         {"caches":  {"rows": [{"group", "source", "cache", "count", "exact"}], "total"} | None,
-         "maps":    {"rows": [{"map", "count", "exact": False, "master"}], "total"} | None,
+         "maps":    {"rows": [{"map", "count", "exact": False, "master", "snapshot"}],
+                     "total"} | None,
          "indexes": {"rows": [{"group", "source", "index", "count" | None, "exact": True,
                                "error" | None}], "total"} | None}
 
     A map's count is an estimate (Postgres answers from its catalog), and
     ``master`` names the map a subsidiary map takes its identities from
-    (None for any other map); an
+    (None for any other map), and ``snapshot`` how the idmap's read-only
+    snapshot stands (`map_snapshot`; None for other maps); an
     index's is exact, or None with the reason when the file could not be
     opened. `open_index` replaces how an index file is opened."""
     out = {"caches": None, "maps": None, "indexes": None}
@@ -227,7 +247,8 @@ def counts_data(cfgs, sources=None, caches=DEFAULT_CACHES, maps=None, indexes=No
     if maps is not None:
         rows, total = count_maps(cfgs, maps)
         out["maps"] = {"rows": [{"map": m, "count": n, "exact": False,
-                                 "master": map_master(cfgs, m)} for m, n in rows],
+                                 "master": map_master(cfgs, m),
+                                 "snapshot": map_snapshot(cfgs, m)} for m, n in rows],
                        "total": total}
     if indexes is not None:
         errors = {}
@@ -249,7 +270,8 @@ def sections(data):
 
     maps = data.get("maps")
     return (sec("caches", ("group", "source", "cache", "count", "exact")),
-            None if maps is None else ([(map_label(r["map"], r.get("master")), r["count"])
+            None if maps is None else ([(map_label(r["map"], r.get("master"), r.get("snapshot")),
+                                         r["count"])
                                         for r in maps["rows"]], maps["total"]),
             sec("indexes", ("group", "source", "index", "count")))
 

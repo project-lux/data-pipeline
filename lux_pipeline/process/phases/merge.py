@@ -29,6 +29,7 @@ from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.cache.postgres import PoolManager
+from lux_pipeline.storage.idmap import snapshot
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -200,7 +201,8 @@ def make_claim_member(cfgs, internal_namespaces, chunk_size=CLAIM_CHUNK,
 
 
 def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
-                do_references=True, resume=False, progress=null_progress):
+                do_references=True, resume=False, progress=null_progress,
+                use_snapshot=True):
     """Merge this slice of every source in `to_do` (from `select_sources`),
     then the clusters the references pass owns, and tidy up.
 
@@ -209,13 +211,21 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     process). `recids` is an explicit record list for the (single) source.
     ``do_references=False`` is ``--no-refs``; `resume` is ``--resume``,
     skipping clusters the merged cache already holds. `progress` is a
-    ``lux_pipeline.progress`` callable.
+    ``lux_pipeline.progress`` callable. With `use_snapshot` every idmap
+    read -- the prefetches, the reidentifier, the final mapper's -- goes to
+    the map's read-only snapshot (`storage/idmap/snapshot`) when it can
+    answer for `idmap`, else to `idmap` with a warning.
 
     Reads the update token itself and sets it on `idmap`, so a caller need
     not. Returns ``{"records": <PhaseTimer summary>, "references": <summary,
     or None without the references pass>}``.
     """
     idmap.update_token = read_update_token(cfgs)
+    live = idmap
+    if use_snapshot:
+        # nothing writes the map during merge, so a copy made after
+        # identify answers every read as Postgres would
+        idmap = snapshot.reader(cfgs, idmap, "merge")
     recids = list(recids)
 
     order = sorted([(x["namespace"], x.get("merge_order", -1)) for x in cfgs.external.values()], key=lambda x: x[1])
@@ -228,6 +238,10 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     merged_cache = cfgs.results["merged"]["recordcache"]
     merged_cache.config["overwrite"] = True
     final = cfgs.results["merged"]["mapper"]
+    # the final mapper keeps the map it was built with: point it at ours
+    use_idmap = getattr(final, "use_idmap", None)
+    if use_idmap is not None:
+        use_idmap(idmap)
 
     # Which worker builds which merged record is decided by claim_member() and
     # the slice predicate, not by what has already been written -- see the
@@ -537,6 +551,11 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     # force all postgres connections to close
     poolman = PoolManager.get_instance()
     poolman.put_all("localsocket")
+
+    if idmap is not live:
+        if use_idmap is not None:
+            use_idmap(live)
+        idmap.shutdown()
 
     return {"records": records_summary, "references": references_summary}
 

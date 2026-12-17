@@ -5,8 +5,9 @@
 `manage-data.py --write-refs` as a command, and the last of the three
 steps between reconcile and merge: ``lux identify``, ``lux metatypes``,
 ``lux write-refs``. Each line carries its URI's YUID, so identity must be
-resolved first. The file goes under the configuration's ``temp_dir``,
-where merge reads it.
+resolved first; they come from the idmap's snapshot when identify made
+one (`lux_pipeline.storage.idmap.snapshot`), else the live map. The file
+goes under the configuration's ``temp_dir``, where merge reads it.
 
 The done-refs queue is cleared once written. With the queue already empty
 and a ``reference_uris.txt`` there, writing would replace the file merge
@@ -20,6 +21,7 @@ import os
 
 from lux_pipeline.process.phases.reconcile import write_refs
 from lux_pipeline.process.reference_manager import ReferenceManager, references_path
+from lux_pipeline.storage.idmap import snapshot
 
 from ._handler import BaseHandler, refuse_while_building
 
@@ -45,7 +47,8 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         cfgs = self.configs
         refuse_while_building(cfgs, "write-refs", args.force)
-        idmap = cfgs.get_idmap()
+        # only reads the map: its snapshot when identify made one
+        idmap = snapshot.reader(cfgs, cfgs.get_idmap(), "write-refs", quiet=True)
         ref_mgr = ReferenceManager(cfgs, idmap)
         out = references_path(cfgs)
         if os.path.exists(out) and _is_empty(ref_mgr.done_refs) and not args.force:

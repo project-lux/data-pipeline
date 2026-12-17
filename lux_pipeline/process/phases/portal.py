@@ -26,6 +26,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from lux_pipeline import runtime
 from lux_pipeline.process.merge_batch import in_batches
+from lux_pipeline.storage.idmap import snapshot
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -104,10 +105,12 @@ def roots_of(cfgs, source, my_slice=-1, max_slice=-1, batch=1000):
     keys) of `source`'s records, slice `my_slice` of `max_slice` (-1: all),
     and how many records have none. Each record is looked up as merge looks
     it up, ``<namespace><identifier>##qua<type>``, `batch` keys per idmap
-    query."""
+    query, from the map's snapshot when identify or merge made one
+    (`storage/idmap/snapshot`)."""
     src = cfgs.internal[source]
     rc = src["recordcache"]
-    idmap = cfgs.get_idmap()
+    live = cfgs.get_idmap()
+    idmap = snapshot.reader(cfgs, live, "portal", quiet=True)
     rows = rc.iter_records_slice(my_slice, max_slice) if max_slice > 1 else rc.iter_records()
     uuids, unplaced = set(), 0
     for chunk in in_batches(rows, batch):
@@ -126,6 +129,8 @@ def roots_of(cfgs, source, my_slice=-1, max_slice=-1, batch=1000):
                 uuids.add(full.rsplit("/", 1)[-1])
             else:
                 unplaced += 1
+    if idmap is not live:
+        idmap.shutdown()
     return uuids, unplaced
 
 

@@ -2,6 +2,7 @@
 
     lux merge --source all --max-workers 24          # every internal source, then the references
     lux merge --source all --resume                  # skip what the merged cache already holds
+    lux merge --source all --live-idmap              # read the idmap in Postgres, not its snapshot
     lux merge --source all --no-refs                 # records only, no references pass
     lux merge --only-refs --max-workers 24           # only the references pass
     lux merge --source ycba --recid obj/123 --no-ui  # chosen records: one worker, no references pass
@@ -31,9 +32,12 @@ class CommandHandler(CH):
                         help="Only the references pass; ignores --source")
         ap.add_argument("--resume", action="store_true",
                         help="Skip records and references the merged cache already holds")
+        ap.add_argument("--live-idmap", dest="live_idmap", action="store_true",
+                        help="Read the identity map in Postgres, not its snapshot "
+                             "(which is otherwise made first when missing or stale)")
         add_profile_arg(ap)
         self.extra_args = {"recid": "recid", "no_refs": "no_refs", "only_refs": "only_refs",
-                           "resume": "resume"}
+                           "resume": "resume", "live_idmap": "live_idmap"}
 
     def resolve_sources(self, args):
         """``all`` is every internal source; the rest as for every

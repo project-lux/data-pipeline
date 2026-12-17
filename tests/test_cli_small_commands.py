@@ -300,10 +300,20 @@ def test_identify_resolves_logs_and_vacuums(tmp_path, cwd, resolver, caplog):
     assert stats["clusters"] == 2 and "seconds" in stats
     # logged, so they are in the step's log a build's watch shows
     out = [r.getMessage() for r in caplog.records]
-    assert out == ["nodes=5 pairs=4 diff_pairs=1 clusters=2",
-                   "conflicts=0 (see identity_conflicts.jsonl)",
-                   f"done in {stats['seconds']}s",
-                   "Vacuuming the identity map", "Vacuumed"]
+    assert out[:5] == ["nodes=5 pairs=4 diff_pairs=1 clusters=2",
+                       "conflicts=0 (see identity_conflicts.jsonl)",
+                       f"done in {stats['seconds']}s",
+                       "Vacuuming the identity map", "Vacuumed"]
+    # then the snapshot, which a map that is not Postgres's cannot have
+    assert out[5:] == ["Making the idmap snapshot",
+                       "idmap snapshot: not made for a Idmap map"]
+
+
+def test_identify_no_snapshot(tmp_path, cwd, resolver, caplog):
+    caplog.set_level("INFO", logger="lux_pipeline")
+    cfgs = StubConfigs(tmp_path)
+    run(identify.CommandHandler, cfgs, "--no-snapshot")
+    assert "snapshot" not in caplog.text
 
 
 def test_identify_no_vacuum(tmp_path, cwd, resolver, caplog):

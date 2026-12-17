@@ -2,6 +2,7 @@
 
     lux identify               # after every reconcile slice has finished
     lux identify --no-vacuum
+    lux identify --no-snapshot
 
 The first of the three steps between reconcile and merge that `lux
 reconcile` runs itself unless told not to (``--no-finish``,
@@ -16,6 +17,10 @@ pipeline over every slice's assertions. It refuses while a ``lux`` build is
 running (``--force`` overrides): identity resolved from part of the
 assertions would rewrite the map from part of the evidence.
 
+Last, it copies the map into its read-only snapshot
+(``<indexes_dir>/idmap/<map>.lmdb``, `lux_pipeline.storage.idmap.snapshot`),
+which write-refs, merge and portal read instead of Postgres.
+
 The assertion files are deleted only when identify succeeds: one that
 fails or is interrupted leaves them, so run ``lux identify`` again rather
 than reconcile. (Stop a running one with SIGTERM or Ctrl-C; either is safe.)
@@ -23,7 +28,8 @@ than reconcile. (Stop a running one with SIGTERM or Ctrl-C; either is safe.)
 
 import logging
 
-from lux_pipeline.process.phases.identify import report_lines, resolve_identity, vacuum_idmap
+from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
+                                                  vacuum_idmap)
 
 from ._handler import BaseHandler, refuse_while_building
 
@@ -34,6 +40,9 @@ class CommandHandler(BaseHandler):
     def add_args(self, ap):
         ap.add_argument("--no-vacuum", "--no_vacuum", dest="no_vacuum", action="store_true",
                         help="Do not vacuum the identity map afterwards")
+        ap.add_argument("--no-snapshot", dest="no_snapshot", action="store_true",
+                        help="Do not make the idmap's read-only snapshot afterwards "
+                             "(merge makes it when it finds none)")
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build looks to be running")
 
@@ -51,4 +60,7 @@ class CommandHandler(BaseHandler):
             logger.info("Vacuuming the identity map")
             vacuum_idmap(idmap)
             logger.info("Vacuumed")
+        if not args.no_snapshot:
+            logger.info("Making the idmap snapshot")
+            make_snapshot(cfgs, idmap)
         return stats

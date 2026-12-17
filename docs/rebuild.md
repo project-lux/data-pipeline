@@ -205,12 +205,28 @@ have been missing long enough with `lux pg-maintain --expire-yuids 180`
 default (`LUX_SORT_BUFFER=40G` to say otherwise) and merge the slices'
 files, which each slice sorts as it finishes.
 
+Identify's last step copies the map into a read-only snapshot,
+`<indexes_dir>/idmap/<map>.lmdb` (`lux_pipeline/storage/idmap/snapshot.py`):
+write-refs, merge and portal read it instead of Postgres, a few
+microseconds a lookup where Postgres takes milliseconds of random reads.
+It takes about 9 minutes on the 52M-row map; `lux identify --no-snapshot`
+leaves it out. Any write to the map discards it (`lux identify`, `lux
+pg-maintain --expire-yuids`, `lux restore`, `lux clear`), and one made
+under another update token is not used. `lux counts --map all` says how
+it stands.
+
 ### 2.4. Reidentify and merge
 
 ```
 lux merge --source all --max-workers 24
 lux portal                                  # tags the records the portals need
 ```
+
+Merge's driver makes the idmap snapshot when identify did not (or the map
+has changed since), then reads it once so the page cache holds it before
+the workers start. `--live-idmap` reads Postgres instead; `--recid` and a
+single `--my-worker` slice use a snapshot that is there and never make
+one. A worker that cannot use it reads the live map and says so.
 
 ### 2.5. Move the previous dataset
 

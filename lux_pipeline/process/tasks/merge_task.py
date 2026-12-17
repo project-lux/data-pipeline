@@ -23,6 +23,15 @@ otherwise find missing only on its own: the update token, and
 write-refs`` writes it). A missing ``<data_dir>/metatypes.json`` is only
 warned about: the final mapper carries on without metatypes.
 
+Then it makes sure the workers can read the idmap's snapshot
+(`prepare_snapshot`, `lux_pipeline.storage.idmap.snapshot`): identify
+normally made it; when it is missing or stale (the map written since, a new
+token) the driver makes it, about 9 minutes on the 52M-row map against the
+hours of Postgres reads it saves, and reads the file once so the page cache
+holds it. ``--live-idmap`` reads Postgres instead. Not for ``--recid`` or
+one ``--my-worker`` slice, which use a snapshot that is there and never make
+one. A worker that cannot open it reads the live map, with a warning.
+
 There is no driver tail: tagging the portals is ``lux portal`` (``lux
 build``'s portal phase).
 """
@@ -32,6 +41,7 @@ import os
 
 from lux_pipeline.process.phases.merge import merge_slice, read_update_token, select_sources
 from lux_pipeline.process.reference_manager import references_path
+from lux_pipeline.storage.idmap import snapshot
 from ._task_manager import TaskManager
 
 logger = logging.getLogger("lux_pipeline")
@@ -39,8 +49,8 @@ logger = logging.getLogger("lux_pipeline")
 
 class MergeManager(TaskManager):
     """Options, read from `args` in ``__init__``: ``recid`` (comma-separated
-    identifiers, from one source), ``no_refs``, ``only_refs`` and
-    ``resume``."""
+    identifiers, from one source), ``no_refs``, ``only_refs``, ``resume``
+    and ``live_idmap``."""
 
     def __init__(self, configs, max_workers=0, args=None):
         super().__init__(configs, max_workers, args)
@@ -48,6 +58,10 @@ class MergeManager(TaskManager):
         self.no_refs = False
         self.only_refs = False
         self.resume = False
+        self.live_idmap = False
+        # one --my-worker slice of a larger run: never makes the snapshot,
+        # since every slice would make it at once
+        self.my_worker = -1
         self.results = None
         if args is not None:
             recid = getattr(args, "recid", None)
@@ -56,6 +70,9 @@ class MergeManager(TaskManager):
             self.no_refs = bool(getattr(args, "no_refs", False))
             self.only_refs = bool(getattr(args, "only_refs", False))
             self.resume = bool(getattr(args, "resume", False))
+            self.live_idmap = bool(getattr(args, "live_idmap", False))
+            my_worker = getattr(args, "my_worker", -1)
+            self.my_worker = my_worker if isinstance(my_worker, int) else -1
         if self.recids and self.max_workers != 1:
             logger.info(f"one worker for --recid, not {self.max_workers}: an explicit "
                         f"record list is not sliced")
@@ -124,6 +141,38 @@ class MergeManager(TaskManager):
         if self.recids and not self.no_refs:
             logger.info("Not running the references pass for --recid")
 
+    def prepare_snapshot(self):
+        """Make the idmap's snapshot when it is missing or stale, then read
+        it into the page cache. Returns what it did: ``"live"`` (asked for,
+        or a map with none), ``"skipped"`` (``--recid``, one ``--my-worker``
+        slice), ``"made"``, ``"current"`` or ``"failed"`` (logged; the
+        workers read the live map)."""
+        if self.live_idmap:
+            logger.info("--live-idmap: the workers read the identity map in Postgres")
+            return "live"
+        if self.recids or self.my_worker > -1:
+            return "skipped"
+        cfgs = self.configs
+        idmap = cfgs.get_idmap()
+        if not snapshot.supported(idmap):
+            logger.info(f"a {type(idmap).__name__} map has no snapshot: the workers read it live")
+            return "live"
+        path = snapshot.snapshot_path(cfgs)
+        did = "current"
+        why = snapshot.problem(cfgs, idmap, path)
+        if why is not None:
+            logger.info(f"Making the idmap snapshot first: {why}")
+            try:
+                snapshot.build(cfgs, idmap, path)
+                did = "made"
+            except Exception as e:
+                logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
+                             f"the workers read the live map")
+                return "failed"
+        secs = snapshot.prewarm(path)
+        logger.info(f"Read the idmap snapshot {path} into memory in {secs:.0f}s")
+        return did
+
     # ----------------------------------------------------------- workers
 
     def slice_for(self, n):
@@ -144,7 +193,8 @@ class MergeManager(TaskManager):
         my_slice, max_slice = self.slice_for(n)
         return merge_slice(cfgs, idmap, to_do, my_slice=my_slice, max_slice=max_slice,
                            recids=self.recids, do_references=self.do_references,
-                           resume=self.resume, progress=progress)
+                           resume=self.resume, progress=progress,
+                           use_snapshot=not self.live_idmap)
 
     # ----------------------------------------------------------- driver
 
@@ -152,5 +202,6 @@ class MergeManager(TaskManager):
         """Check the run, then run every worker. Returns the workers'
         results."""
         self.check()
+        self.prepare_snapshot()
         self.results = super().process(engine, prefix, view)
         return self.results

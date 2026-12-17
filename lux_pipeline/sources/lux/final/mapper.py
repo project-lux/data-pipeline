@@ -46,6 +46,16 @@ class Cleaner(Mapper):
         else:
             self.llm_person_names = None
 
+
+    def use_idmap(self, idmap):
+        """Read `idmap` from now on, the reidentifier too: merge hands over
+        the map's snapshot (`storage/idmap/snapshot`) and gives the live
+        map back when it is done."""
+        self.idmap = idmap
+        self.reidentifier.idmap = idmap
+        # a batch prefetched from the other map is not this one's answer
+        self.reidentifier.batch = {}
+
     def get_commons_license(self, img):
         # Can't store reidentified version as it would need a YUID
         # And YUIDs must be UUIDs - no way to look up fn->yuid

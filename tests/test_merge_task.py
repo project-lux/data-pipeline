@@ -78,11 +78,12 @@ def harness(tmp_path, monkeypatch):
 
         def patch(self):
             def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
-                            do_references=True, resume=False, progress=null_progress):
+                            do_references=True, resume=False, progress=null_progress,
+                            use_snapshot=True):
                 self.calls.append(dict(cfgs=cfgs, idmap=idmap, to_do=to_do, my_slice=my_slice,
                                        max_slice=max_slice, recids=list(recids),
                                        do_references=do_references, resume=resume,
-                                       progress=progress))
+                                       progress=progress, use_snapshot=use_snapshot))
                 if self.fail:
                     raise RuntimeError("final transform raised")
                 return {"records": {"records": 3}, "references": None}
@@ -154,6 +155,13 @@ def test_resume_and_no_refs_reach_the_phase(harness):
     m = h.manager(workers=1, resume=True, no_refs=True)
     m.run_single()
     assert (h.calls[0]["resume"], h.calls[0]["do_references"]) == (True, False)
+
+
+def test_the_snapshot_is_used_unless_live_idmap(harness):
+    h = harness
+    h.manager(workers=1).run_single()
+    h.manager(workers=1, live_idmap=True).run_single()
+    assert [c["use_snapshot"] for c in h.calls] == [True, False]
 
 
 def test_a_named_external_source(harness):
