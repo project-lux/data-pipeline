@@ -268,7 +268,7 @@ def test_options_that_do_not_go_together(harness, options, match):
 
 @pytest.mark.parametrize("export_type, source, match", [
     ("marklogic", "ycba", "maps the merged records, not ycba"),
-    ("nt", "marklogic", "holds MarkLogic documents"),
+    ("nt", "marklogic", "the MarkLogic mapper.s configuration"),
 ])
 def test_sources_a_mapper_cannot_take(harness, export_type, source, match):
     m = harness.manager(sources=[], export_type=export_type)

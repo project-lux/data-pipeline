@@ -7,8 +7,8 @@ An export is one selection: the ``caches`` (``--cache``, default
 results), so ``lux export`` alone writes the merged records. Then:
 
 * ``mapper`` (``--type``) maps each record first: ``marklogic`` the merged
-  records into MarkLogic documents (`export_slice`, which keeps the
-  marklogic cache up to date as it goes), ``nt`` any Linked Art records into
+  records into MarkLogic documents (`export_slice`; nothing stores them),
+  ``nt`` any Linked Art records into
   N-Triples (`export_nt_slice`). No mapper writes the records as they are
   (`export_cache_slice`).
 * ``format`` (``--format``): ``jsonl`` (the record per line, the default),
@@ -166,15 +166,15 @@ class ExportManager(TaskManager):
 
     def maybe_add(self, which, cfg):
         """Any source, but only the merged records for ``--type
-        marklogic``, and never the marklogic cache (MarkLogic documents,
-        not Linked Art) for ``--type nt``. What each has is checked in
-        `check`."""
+        marklogic``, and never the marklogic results (the MarkLogic
+        mapper's configuration, no records) for ``--type nt``. What each
+        has is checked in `check`."""
         name = cfg["name"]
         if self.mapper == "marklogic" and (which, name) != MERGED:
             raise ValueError(f"--type marklogic maps the merged records, not {name}")
         if self.mapper == "nt" and (which, name) == ("results", "marklogic"):
-            raise ValueError("--type nt maps Linked Art records; the marklogic cache holds "
-                             "MarkLogic documents")
+            raise ValueError("--type nt maps Linked Art records; the marklogic results are "
+                             "the MarkLogic mapper's configuration and hold none")
         if (which, name) not in self.sources:
             self.sources.append((which, name))
 

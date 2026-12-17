@@ -27,8 +27,10 @@ Keys, as the pipeline writes them:
 * the identity map by the typed URI, ``<uri>##qua<Type>``, giving the
   YUID as a full URI (``<internal_uri><slug>/<uuid>``), and by that YUID,
   giving its members;
-* recordcache2 (rewritten) and the merged and marklogic caches by the
-  YUID's bare UUID.
+* recordcache2 (rewritten) and the merged cache by the YUID's bare UUID.
+
+The marklogic stage is not stored anywhere: it is the merged record through
+the MarkLogic mapper, as the export makes it (`_marklogic`).
 """
 
 import copy
@@ -302,7 +304,8 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
          "subsidiary": {"key", "master", "asked", "master_yuid", "local_yuid",
                         "minted_here", "state", "changes": [...]} | None,
-         "rewritten", "merged", "marklogic": {"key", "row"} | None,         # by the YUID's UUID
+         "rewritten", "merged": {"key", "row"} | None,                      # by the YUID's UUID
+         "marklogic": {"key", "row": {"data"}} | None,                     # the merged, mapped
          "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
          "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
          "judgments": [{"uri", "applies", "judgment"}] | None,              # entity judgments
@@ -403,8 +406,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
                                    "members": _members(members)}
         if cfg is not None:
             out["rewritten"] = _entry(_lookup(cfg.get("recordcache2"), [uuid], notes, "rewritten"))
-        ml_cache = (results.get("marklogic") or {}).get("recordcache")
-        out["marklogic"] = _entry(_lookup(ml_cache, [uuid], notes, "marklogic"))
+        out["marklogic"] = _marklogic(results, out["merged"], notes)
     if out["identity"] is None and idmap is not None:
         notes.append("identity: not in the identity map")
     out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
@@ -417,6 +419,26 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
             notes.append("judgments, rules: looked up on the stored record, after they were "
                          "applied; mapping it (--map) shows what they found as it was mapped")
     return out
+
+
+def _marklogic(results, merged, notes):
+    """``{"key", "row": {"data": <document>}}``: the merged record as the
+    export writes it, the marklogic results' mapper over a copy of the
+    merged row (nothing stores the documents); None with no merged record
+    or no mapper, or when the mapper fails (a note)."""
+    mapper = (results.get("marklogic") or {}).get("mapper")
+    if merged is None or mapper is None:
+        return None
+    row = copy.deepcopy(merged["row"])
+    data = row.get("data") if isinstance(row, dict) else None
+    if not isinstance(data, dict):
+        return None
+    try:
+        doc = mapper.transform(row, data.get("type"))
+    except Exception as e:
+        notes.append(f"marklogic: {type(e).__name__}: {e}")
+        return None
+    return None if doc is None else {"key": merged["key"], "row": {"data": doc}}
 
 
 def _stages(cfgs, cfg, row, rectype, notes):

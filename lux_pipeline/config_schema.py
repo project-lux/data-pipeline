@@ -280,7 +280,9 @@ SOURCE = {
     "testerClass": _k("class", "A tester."),
     "datacacheClass": _k("class", "The raw-record cache.",
                          default="storage.cache.postgres.DataCache"),
-    "recordcacheClass": _k("class", "The mapped-record cache.",
+    "recordcacheClass": _k("class", "The mapped-record cache. null on a results record "
+                                    "for none (marklogic: its documents are made as they "
+                                    "are exported); a source must have one.",
                            default={"internal": "storage.cache.postgres.InternalRecordCache",
                                     "external": "storage.cache.postgres.ExternalRecordCache",
                                     "results": "storage.cache.postgres.InternalRecordCache"}),

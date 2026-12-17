@@ -1,10 +1,9 @@
 """The mapping export functions pinned against what the scripts did, with
-the caches, the mappers and the pool stubbed. `export_slice`: every branch
-of the freshness check, the fresh document written as the exact text the
-cache holds, the stale one transformed and stored back, the chunked cache
-lookups and checkpoints, --no-ml never touching the marklogic cache, gzip
-on and off, the mapper error, the file names, no done flag, progress and
-the return value. `export_nt_slice`: each record's path to the file,
+the caches, the mappers and the pool stubbed. `export_slice`: every record
+transformed as it is read with nothing looked up or stored (there is no
+marklogic cache), --no-ml writing the stored text untransformed, gzip on
+and off, the mapper error, the file names, no done flag, progress and the
+return value. `export_nt_slice`: each record's path to the file,
 sliced and unsliced iteration, a source's records through its own
 configuration, one file per target, the record the qlever mapper cannot
 express and the tidy-up."""
@@ -35,13 +34,6 @@ def merged_row(yuid, insert_time=T1):
     column is the JSON text postgres stored, not a dict."""
     data = {"id": f"{LUX}{yuid}", "type": "Person", "_label": f"person {yuid}"}
     return {"yuid": yuid, "identifier": yuid, "data": ujson.dumps(data), "insert_time": insert_time}
-
-
-def ml_row(yuid, insert_time=T1, text=None):
-    """A marklogic cache row as get_multi(raw=True) hands it out."""
-    if text is None:
-        text = ujson.dumps({"json": {"id": f"{LUX}{yuid}", "cached": True}})
-    return {"yuid": yuid, "data": text, "insert_time": insert_time}
 
 
 def nt_row(yuid, rectype="Person"):
@@ -181,7 +173,7 @@ class StubConfigs:
     the merged and marklogic results. A test adds a source to
     ``external`` itself."""
 
-    def __init__(self, tmp_path, log, merged=(), ml=(), fail=(), estimate=None):
+    def __init__(self, tmp_path, log, merged=(), fail=(), estimate=None):
         self.log = log
         self.data_dir = str(tmp_path / "data")
         self.log_dir = str(tmp_path / "logs")
@@ -193,8 +185,8 @@ class StubConfigs:
         self.results = {
             "merged": {"name": "merged",
                        "recordcache": Cache(log, "merged", merged, estimate)},
-            "marklogic": {"name": "marklogic",
-                          "recordcache": Cache(log, "ml", ml),
+            # the mapper's configuration; no record cache
+            "marklogic": {"name": "marklogic", "recordcache": None,
                           "mapper": MlMapper(log, fail)},
         }
         self.external = {}
@@ -242,9 +234,6 @@ def harness(tmp_path, monkeypatch):
             with opener(path, "rt") as fh:
                 return fh.read().splitlines()
 
-        def ml(self):
-            return self.cfgs.results["marklogic"]["recordcache"]
-
         def merged(self):
             return self.cfgs.results["merged"]["recordcache"]
 
@@ -254,52 +243,32 @@ def harness(tmp_path, monkeypatch):
 # --- export_slice: the marklogic documents ------------------------------------
 
 
-def test_fresh_row_is_written_as_is_and_stale_row_is_transformed_and_stored(harness):
+def test_every_record_is_transformed_and_written(harness):
     h = harness
-    h.configure(merged=[merged_row("Y1", T0), merged_row("Y2", T1)],
-                ml=[ml_row("Y1", T1, text='{"json": {"cached": "Y1"}}')])
+    h.configure(merged=[merged_row("Y1", T0), merged_row("Y2", T1)])
     result = h.export()
 
     lines = h.lines(result["path"])
-    # the cached document, newer than the merged record, is the exact text
-    # the cache holds, neither parsed nor re-serialised
-    assert lines[0] == '{"json": {"cached": "Y1"}}'
-    # the record the cache has not seen is transformed, from parsed data
-    assert ujson.loads(lines[1]) == {"data": {"id": f"{LUX}Y2", "type": "Person", "mapped": True},
-                                     "yuid": "Y2"}
-    assert h.only("transform") == [("transform", "marklogic", "Y2", "Person", "dict")]
-    # ...and stored back under its yuid
-    assert list(h.ml().stored) == ["Y2"]
-    assert h.ml().stored["Y2"]["data"]["mapped"] is True
+    assert [ujson.loads(l) for l in lines] == [
+        {"data": {"id": f"{LUX}Y1", "type": "Person", "mapped": True}, "yuid": "Y1"},
+        {"data": {"id": f"{LUX}Y2", "type": "Person", "mapped": True}, "yuid": "Y2"}]
+    # each from parsed data, whatever its time
+    assert h.only("transform") == [("transform", "marklogic", "Y1", "Person", "dict"),
+                                   ("transform", "marklogic", "Y2", "Person", "dict")]
     assert result["written"] == 2
     assert result["path"] == os.path.join(h.cfgs.exports_dir,
                                           "export_merged_recordcache_marklogic.jsonl.gz")
 
 
-@pytest.mark.parametrize("since, cached, fresh", [
-    (T0, T1, True),      # the document is newer than the merged record
-    (T0, T0, True),      # the same time
-    (T1, T0, False),     # the document is older: the merged record changed
-    (None, T0, True),    # a merged record without a time: any document will do
-    (None, None, True),
-    (T0, None, False),   # a document without a time cannot be trusted
-])
-def test_freshness_decides_whether_the_cached_document_is_reused(harness, since, cached, fresh):
+def test_nothing_is_looked_up_or_stored(harness):
+    """No marklogic cache: no lookup per chunk, no deferred commits, no
+    write of the documents anywhere but the file."""
     h = harness
-    h.configure(merged=[merged_row("Y1", since)], ml=[ml_row("Y1", cached, text='{"cached": 1}')])
-    result = h.export()
-    assert (h.lines(result["path"]) == ['{"cached": 1}']) is fresh
-    assert bool(h.only("transform")) is not fresh
-    assert ("Y1" in h.ml().stored) is not fresh
-
-
-def test_a_record_the_cache_has_never_seen_is_transformed(harness):
-    h = harness
-    h.configure(merged=[merged_row("Y1", None)], ml=[])
-    result = h.export()
-    assert h.only("transform") == [("transform", "marklogic", "Y1", "Person", "dict")]
-    assert list(h.ml().stored) == ["Y1"]
-    assert result["written"] == 1
+    h.configure(merged=[merged_row(f"Y{i}") for i in range(5)])
+    result = h.export(chunk_size=2)
+    assert not h.only("get_multi", "store", "defer_commits", "checkpoint", "resume_commits")
+    assert h.merged().stored == {}
+    assert result["written"] == 5
 
 
 def test_in_a_run_a_record_the_mapper_cannot_transform_is_an_exports_event(harness, tmp_path):
@@ -307,7 +276,7 @@ def test_in_a_run_a_record_the_mapper_cannot_transform_is_an_exports_event(harne
     prefix = str(tmp_path / "export-run")
     events.send_events_to(prefix, "w0")
     h = harness
-    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], ml=[], fail=["Y1"])
+    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], fail=["Y1"])
     h.export()
     (got,) = [ujson.loads(line) for line in
               Path(prefix, "errors", "exports-w0.jsonl").read_text().splitlines()]
@@ -317,43 +286,28 @@ def test_in_a_run_a_record_the_mapper_cannot_transform_is_an_exports_event(harne
 
 def test_a_record_the_mapper_cannot_transform_is_logged_and_left_out(harness, caplog):
     h = harness
-    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], ml=[], fail=["Y1"])
+    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], fail=["Y1"])
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         result = h.export()
     assert "Y1 errored in marklogic mapper: cannot map Y1" in caplog.text
     assert [ujson.loads(l)["yuid"] for l in h.lines(result["path"])] == ["Y2"]
-    assert "Y1" not in h.ml().stored
     assert result["written"] == 1
     # the timer counts the chunk, so the summary still says two records
     assert result["records"]["records"] == 2
 
 
-def test_the_cache_is_asked_once_per_chunk_and_checkpointed_after_each(harness):
-    h = harness
-    h.configure(merged=[merged_row(f"Y{i}") for i in range(5)], ml=[])
-    result = h.export(chunk_size=2)
-    assert h.only("get_multi") == [("get_multi", "ml", ["Y0", "Y1"], True),
-                                   ("get_multi", "ml", ["Y2", "Y3"], True),
-                                   ("get_multi", "ml", ["Y4"], True)]
-    assert h.only("defer_commits", "checkpoint", "resume_commits") == [
-        ("defer_commits", "ml", 500, 0),
-        ("checkpoint", "ml"), ("checkpoint", "ml"), ("checkpoint", "ml"),
-        ("resume_commits", "ml")]
-    assert result["written"] == 5
-
-
 def test_the_transformed_document_keeps_its_slashes(harness):
     h = harness
-    h.configure(merged=[merged_row("Y1")], ml=[])
+    h.configure(merged=[merged_row("Y1")])
     result = h.export()
     line = h.lines(result["path"])[0]
     assert f"{LUX}Y1" in line
     assert "\\/" not in line
 
 
-def test_no_ml_writes_the_stored_text_and_never_touches_the_marklogic_cache(harness):
+def test_no_ml_writes_the_stored_text_untransformed(harness):
     h = harness
-    h.configure(merged=[merged_row("Y1"), merged_row("Y2")], ml=[ml_row("Y1")])
+    h.configure(merged=[merged_row("Y1"), merged_row("Y2")])
     result = h.export(no_ml=True)
     assert h.lines(result["path"]) == [r["data"] for r in h.merged().rows]
     assert not h.only("get_multi", "transform", "store", "defer_commits", "checkpoint",
@@ -364,7 +318,7 @@ def test_no_ml_writes_the_stored_text_and_never_touches_the_marklogic_cache(harn
 
 def test_gz_writes_the_same_lines_compressed(harness):
     h = harness
-    h.configure(merged=[merged_row("Y1", T0), merged_row("Y2")], ml=[ml_row("Y1")])
+    h.configure(merged=[merged_row("Y1", T0), merged_row("Y2")])
     plain = h.export(gz=False)
     assert plain["path"].endswith("export_merged_recordcache_marklogic.jsonl")
     with open(plain["path"], "rb") as fh:
@@ -378,7 +332,7 @@ def test_gz_writes_the_same_lines_compressed(harness):
 
 def test_a_sliced_run_reads_its_slice_and_names_its_file_after_it(harness):
     h = harness
-    h.configure(merged=[merged_row(f"Y{i}") for i in range(4)], ml=[])
+    h.configure(merged=[merged_row(f"Y{i}") for i in range(4)])
     result = h.export(my_slice=1, max_slice=2)
     assert h.only("iter_records_slice") == [("iter_records_slice", "merged", 1, 2, True)]
     assert [ujson.loads(l)["yuid"] for l in h.lines(result["path"])] == ["Y1", "Y3"]
@@ -389,14 +343,14 @@ def test_a_sliced_run_reads_its_slice_and_names_its_file_after_it(harness):
 def test_no_done_flag_is_written(harness):
     """The flags were for run-all.sh's polling; lux build waits for the process."""
     h = harness
-    h.configure(merged=[merged_row("Y1")], ml=[])
+    h.configure(merged=[merged_row("Y1")])
     h.export()
     assert not (Path(h.cfgs.log_dir) / "flags").exists()
 
 
 def test_out_dir_defaults_to_the_exports_dir_and_is_created(harness):
     h = harness
-    h.configure(merged=[merged_row("Y1")], ml=[])
+    h.configure(merged=[merged_row("Y1")])
     assert not os.path.exists(h.cfgs.exports_dir)
     result = h.export()
     assert os.path.dirname(result["path"]) == h.cfgs.exports_dir
@@ -404,7 +358,7 @@ def test_out_dir_defaults_to_the_exports_dir_and_is_created(harness):
 
 def test_out_dir_is_used_when_given(harness, tmp_path):
     h = harness
-    h.configure(merged=[merged_row("Y1")], ml=[])
+    h.configure(merged=[merged_row("Y1")])
     out = tmp_path / "elsewhere" / "deeper"
     result = h.export(out_dir=str(out))
     assert Path(result["path"]).parent == out
@@ -414,7 +368,7 @@ def test_out_dir_is_used_when_given(harness, tmp_path):
 def test_progress_memory_cache_and_tidy_up(harness):
     h = harness
     p = Recorder()
-    h.configure(merged=[merged_row(f"Y{i}") for i in range(6)], ml=[], estimate=60)
+    h.configure(merged=[merged_row(f"Y{i}") for i in range(6)], estimate=60)
     result = h.export(my_slice=0, max_slice=3, chunk_size=2, progress=p)
 
     assert [c["phase"] for c in p.calls if "phase" in c] == ["export"]
@@ -422,8 +376,7 @@ def test_progress_memory_cache_and_tidy_up(harness):
     assert [c["advance"] for c in p.calls if "advance" in c] == [2]
     assert p.calls[-1] == {"completed": 2, "done": True}
     assert h.only("memory_cache") == [("memory_cache", True)]
-    assert h.only("resume_commits", "put_all") == [("resume_commits", "ml"),
-                                                   ("put_all", "localsocket")]
+    assert h.only("put_all") == [("put_all", "localsocket")]
     assert set(result) == {"records", "written", "path"}
     assert result["records"]["phase"] == "export"
     assert result["records"]["complete"] is True
@@ -433,7 +386,7 @@ def test_progress_memory_cache_and_tidy_up(harness):
 def test_a_cache_without_an_estimate_gives_no_total(harness):
     h = harness
     p = Recorder()
-    cfgs = h.configure(merged=[merged_row("Y1")], ml=[])
+    cfgs = h.configure(merged=[merged_row("Y1")])
     cfgs.results["merged"]["recordcache"] = NoEstimateCache(h.log, "merged", [merged_row("Y1")])
     h.export(progress=p)
     assert [c["total"] for c in p.calls if "total" in c] == [0]

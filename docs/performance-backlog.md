@@ -811,6 +811,43 @@ from ~45M to the number of YUIDs that actually went missing or came back,
 `sort_assertions` should report `merge` and a rate near the disk's
 sequential read.
 
+### 3.13 The MarkLogic cache was written and never read
+
+`lux timing-report` on databox_dev (m5.4xlarge: 16 cores, 62 GB, one EBS
+volume; 13 workers), the `lux build --clear` of 2026-12-16
+(`build-2026-12-16-200643`), 18h 41m start to end:
+
+| phase | wall | cpu | notes |
+|---|---|---|---|
+| reconcile | 3h 10m | 43% | machine 59% busy, 15% iowait |
+| reconcile-refs | 1h 24m | 49% | machine 78% busy |
+| identify | 1h 22m | 41% | `apply` 59m: the map held 4.1M rows and was filled to 51.8M, a first fill, not §3.12's steady state |
+| merge | 9h 00m | 12% | 44% iowait; `prefetch_yuid` + `prefetch_cluster` 56% of worker time; ILS 511 of its 541 minutes |
+| merge-refs | 27m | 8% | `claim_member` 62% (§4.8) |
+| export | 2h 58m | 34% | `transform` 21.2 wh, 24% iowait |
+
+`sar` puts the disk at a flat ~3,200 tps for the whole of merge (queue
+~16, await ~5 ms), which reads as a gp3 volume at its 3,000 IOPS baseline.
+
+Export transformed **all 44,195,734** merged records: the MarkLogic cache
+never had a fresh document, because a `--clear` build rebuilds every
+merged record and so makes every one newer than its cached document. It
+still looked up every chunk and wrote every document back:
+`marklogic_merged_record_cache` was 197 GB (12 GB heap, the rest TOAST),
+written each build and read by nothing but `lux show`. `export_slice` now
+transforms every record as it reads it and stores nothing, as the N-Triples
+export always has; the `marklogic` results record keeps the mapper's
+configuration with `"recordcacheClass": null`; `lux show`'s marklogic stage
+maps the merged record when asked. An incremental export would be the
+merged records changed since the last one, which needs no cache either.
+
+**Verify:** export's stages should be `transform` and `write` only, with
+no `fetch_cached`, and the export phase's iowait and write rate (`sar -d`,
+79 MB/s of writes during this export) should fall. Drop the old table by
+hand once no build reads it: `DROP TABLE marklogic_merged_record_cache`
+(and the empty `marklogic_data_cache`, `marklogic_rewritten_record_cache`
+are there from every source getting all three).
+
 ---
 
 ## 4. Backlog
