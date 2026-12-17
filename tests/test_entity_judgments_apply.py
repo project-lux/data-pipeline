@@ -210,5 +210,14 @@ def test_the_build_record_names_the_versions_it_read(tmp_path):
     versions = artifact_versions(cfgs)
     assert set(versions) == {"m", "entity_judgments"}
     entry = cfgs.artifacts_cache.entry("entity_judgments")
+    content = versions["entity_judgments"].pop("content")
     assert versions["entity_judgments"] == {"generated_at": entry["generated_at"],
                                             "md5": [entry["files"][0]["md5"]]}
+    assert "content" not in versions["m"]        # only the stores applied as records are mapped
+    # compiled again from the same member: a new file, the same entries
+    cfgs.artifacts_cache.make("entity_judgments")
+    again = artifact_versions(cfgs)["entity_judgments"]
+    assert again["content"] == content
+    # with another judgment: other entries
+    cfgs2 = built(tmp_path / "other", [[OLD, {"id": None}]])
+    assert artifact_versions(cfgs2)["entity_judgments"]["content"] != content

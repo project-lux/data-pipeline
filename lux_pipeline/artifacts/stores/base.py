@@ -31,6 +31,7 @@ This module has what they share: `write_store`, `StoreReader`,
 and `where`.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -91,6 +92,29 @@ def write_store(path, db_name, entries, meta, more=None):
             env.close()
     raise ArtifactError(f"{path}: {sum(len(r) for r in rows.values()):,} entries did not fit in "
                         f"{map_size:,} bytes")
+
+
+def content_digest(path):
+    """The SHA-256 of a store's entries: every database but ``meta`` (which
+    has the time it was compiled), each database's name and its keys and
+    values in key order. Two compilations of the same entries have the
+    same digest; the file's md5 differs every time."""
+    h = hashlib.sha256()
+    env = lmdb.open(path, subdir=False, readonly=True, lock=False, max_dbs=64)
+    try:
+        with env.begin() as txn:
+            names = sorted(k for k, _ in txn.cursor() if k != META_DB)
+        for name in names:
+            db = env.open_db(name, create=False)
+            h.update(b"db\0%d\0%s" % (len(name), name))
+            with env.begin(db=db) as txn:
+                for k, v in txn.cursor():
+                    h.update(b"%d\0%d\0" % (len(k), len(v)))
+                    h.update(k)
+                    h.update(v)
+    finally:
+        env.close()
+    return h.hexdigest()
 
 
 class StoreReader:
