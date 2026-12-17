@@ -21,7 +21,8 @@ What `run-all.sh` did, as one command. The phases, in order:
                again, and the curators' sheet whether or not it is stale (they change it
                between builds; no --type when the configuration has no google_sheets
                record), each store compiled from them once
-    reconcile  lux reconcile --source <S> --no-finish [--skip-missing-indexes]
+    reconcile  lux reconcile --source <S> --no-finish [--fresh] [--skip-missing-indexes]
+               (--fresh with --clear: the recordcaches are empty, so map without looking)
     identify   lux identify [--force] [--no-vacuum], lux metatypes, lux write-refs:
                resolve the identity map from reconcile's assertions (and vacuum it),
                merge the metatypes, write the referenced URIs for merge
@@ -399,6 +400,9 @@ class CommandHandler(BaseHandler):
                                             prefix=prefix, name="artifacts")))
             elif phase == "reconcile":
                 opts = ["--source", source, "--no-finish"]
+                if args.clear:
+                    # this build's clear phase emptied these sources' recordcaches
+                    opts.append("--fresh")
                 if getattr(args, "skip_missing_indexes", False):
                     opts.append("--skip-missing-indexes")
                 out.append((phase, self.lux(args, "reconcile", *opts, prefix=prefix)))

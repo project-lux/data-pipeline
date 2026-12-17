@@ -83,8 +83,11 @@ class Acquirer:
                 "data": {"id": f"{self.namespace}{recid}{suffix}", "type": "Type",
                          "source": self.source}}
 
-    def acquire(self, recid, data=None, rectype=None):
+    looked = []           # each main-loop acquire's `cached`
+
+    def acquire(self, recid, data=None, rectype=None, cached=True):
         self.log.append(("acquire", self.source, recid, data, rectype))
+        Acquirer.looked.append(cached)
         if recid in self.fail:
             return None
         return self._record(recid)
@@ -289,6 +292,17 @@ def test_recids_are_acquired_without_a_row(harness):
     assert h.only("acquire") == [("acquire", "ycba", "2", None, None),
                                  ("acquire", "ycba", "9", None, None)]
     assert not h.only("iter_records", "iter_records_slice")
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_fresh_maps_without_looking_in_the_recordcache(harness, monkeypatch, fresh):
+    """After a clear the main loop's lookups can only miss (backlog §4.4);
+    the references pass is not the main loop and is not told."""
+    h = harness
+    monkeypatch.setattr(Acquirer, "looked", [])
+    h.configure(ycba_rows=[row("1"), row("2")])
+    h.run(ycba_todo(h), fresh=fresh)
+    assert Acquirer.looked == [not fresh, not fresh]
 
 
 def test_sliced_run(harness):

@@ -126,9 +126,12 @@ class Acquirer(object):
     # the events mapping it reports (a date no parser reads) name the record
     @events.about_record(lambda self, identifier, *a, **kw: (self.name, identifier))
     def acquire(self, identifier, rectype=None, dataonly=False, store=True, reference=False, refetch=False,
-                data=None):
+                data=None, cached=True):
         # Given an identifier, ensure that datacache and recordcache are populated
         # Return resulting record
+        # cached=False maps the record without looking in the recordcache
+        # first: reconcile's main loop after its sources' recordcaches were
+        # cleared, where the lookup can only miss (`lux reconcile --fresh`).
 
         # validate identifier
         if self.fetcher and not self.fetcher.validate_identifier(identifier):
@@ -137,7 +140,7 @@ class Acquirer(object):
             return None
 
         # Return already built record
-        if not dataonly and not reference and not refetch:
+        if cached and not dataonly and not reference and not refetch:
             # Both forms of the identifier in one query: this was two SELECTs,
             # and on the cold path both of them miss. The bare identifier
             # still wins when both are present.

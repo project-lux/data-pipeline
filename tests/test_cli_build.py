@@ -543,3 +543,18 @@ def test_mapping_stores_are_the_stores_mapping_applies():
     from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
     assert set(build.MAPPING_STORES) == {entity_judgments.STORE, rule_tables.STORE,
                                          record_fixes.STORE}
+
+
+@pytest.mark.parametrize("argv,fresh", [
+    (["--clear"], True), (["--clear", "--source", "ycba"], True), ([], False),
+    (["--from", "reconcile"], False),
+])
+def test_reconcile_is_fresh_after_this_builds_clear(tmp_path, monkeypatch, argv, fresh):
+    """The clear phase emptied the recordcaches of the sources reconcile
+    reads, so its lookups there could only miss (backlog §4.4); a build
+    without it, or picking up after one, keeps them."""
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, [*argv, "--to", "reconcile", "--skip", "artifacts"])
+    reconcile = next(a for a in hdlr.ran if name_of(a) == "reconcile")
+    assert ("--fresh" in reconcile) is fresh

@@ -195,7 +195,7 @@ class DistanceLog:
 
 def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                     do_references=True, progress=null_progress,
-                    distance_log=None, skip_missing_indexes=False):
+                    distance_log=None, skip_missing_indexes=False, fresh=False):
     """Reconcile this slice of every source in `to_do` (from
     `select_sources`), then the references those records led to, and tidy
     up.
@@ -204,7 +204,12 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     (``-1``: everything, unsliced, in this process). ``do_references=False``
     is ``--no-refs``. `progress` is a ``lux_pipeline.progress`` callable. `distance_log` is a
     file for the references dropped for being beyond ``max_distance``
-    (`DistanceLog`; None: counted only).
+    (`DistanceLog`; None: counted only). `fresh` (``--fresh``) says the
+    sources' recordcaches were cleared for this run: each record is mapped
+    from its datacache row without first looking for it in the recordcache,
+    a lookup that could only miss (performance-backlog §4.4). The
+    references pass still looks: there the recordcache is what makes it
+    fast.
 
     Returns ``{"records": <PhaseTimer summary>, "references": <summary, or
     None without the references pass>}``.
@@ -252,6 +257,10 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     # total would read as more than 100% once the second source starts
     running_total = 0
     records_summary = None
+    # the main loop's records were just cleared from the recordcache, so
+    # there is nothing there to find; a record stored since (reached as a
+    # reference by another worker) is only mapped again and stored as it was
+    look_in_cache = not fresh
     references_summary = None
 
     for name, cfg, recids in to_do:
@@ -295,7 +304,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                 if acquirer.returns_multiple():
                     recs = acquirer.acquire_all(recid, data=row)
                 else:
-                    rec = acquirer.acquire(recid, data=row)
+                    rec = acquirer.acquire(recid, data=row, cached=look_in_cache)
                     if rec is not None:
                         recs = [rec]
                     else:

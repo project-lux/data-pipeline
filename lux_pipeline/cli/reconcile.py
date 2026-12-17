@@ -4,6 +4,7 @@
     lux reconcile --source all --max-workers 24 --new-token
     lux reconcile --source ycba --recid obj/123 --no-ui   # chosen records: one worker, no finishing steps
     lux reconcile --source all --no-refs                  # records only, no references pass
+    lux reconcile --source all --fresh                    # after lux clear: map without looking in the recordcache
     lux reconcile --baseline                              # the global terms a new idmap needs;
                                                           # then lux identify, before anything else
     lux reconcile --source all --my-worker 3 --max-workers 24 --no-ui --no-finish   # one slice, shell-orchestrated
@@ -39,10 +40,15 @@ class CommandHandler(CH):
         ap.add_argument("--skip-missing-indexes", dest="skip_missing_indexes", action="store_true",
                         help="Reconcile without the indexes missing or out of date (a "
                              "partial build); otherwise one stops the run before it starts")
+        ap.add_argument("--fresh", action="store_true",
+                        help="The sources' recordcaches were just cleared: map each record "
+                             "without looking for it in the recordcache first (lux build "
+                             "--clear passes it). Safe without, only slower: a record "
+                             "already there is mapped again")
         add_profile_arg(ap)
         self.extra_args = {"recid": "recid", "no_refs": "no_refs", "new_token": "new_token",
                            "baseline": "baseline", "no_finish": "no_finish",
-                           "skip_missing_indexes": "skip_missing_indexes"}
+                           "skip_missing_indexes": "skip_missing_indexes", "fresh": "fresh"}
 
     def resolve_sources(self, args):
         """``all`` is every internal source; the rest as for every

@@ -153,9 +153,10 @@ def harness(tmp_path, monkeypatch):
         def patch(self):
             def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                                 do_references=True, progress=null_progress,
-                                distance_log=None, skip_missing_indexes=False):
+                                distance_log=None, skip_missing_indexes=False, fresh=False):
                 self.log.append(("reconcile_slice", my_slice, max_slice))
                 self.skip_missing_indexes = skip_missing_indexes
+                self.fresh = fresh
                 self.slice_calls.append(dict(cfgs=cfgs, idmap=idmap, networkmap=networkmap,
                                              to_do=to_do, my_slice=my_slice, max_slice=max_slice,
                                              do_references=do_references, progress=progress,
@@ -641,3 +642,10 @@ def test_skip_missing_indexes_runs_and_tells_the_workers(harness, tmp_path, capl
     assert "reconciling without the indexes missing or out of date" in caplog.text
     assert "lcnaf.reconcile_id: never made" in caplog.text
     assert h.skip_missing_indexes is True and len(h.slice_calls) == 1
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_fresh_reaches_the_workers(harness, given):
+    h = harness
+    h.manager(workers=1, fresh=given, no_finish=True).process("null")
+    assert h.fresh is given and len(h.slice_calls) == 1

@@ -866,7 +866,7 @@ Item numbers are stable identifiers — they do not change when the order does.
 | 1= | **§2.2's merge fixes** | merge's 12.2% iowait | REINDEX, prewarm, `shared_buffers` — merge is read-bound, unlike reconcile |
 | 1= | §4.13 parameterise workers | correctness | the 32-worker script is untracked; a deploy silently reverts to 24 |
 | 2 | §4.5 reconcile-refs claim | 7.11 wh (47%) | untouched and unimproved; the least-improved phase |
-| 3 | §4.4 skip the guaranteed-miss probe | 2.77 wh recoverable | cheapest code change on the list |
+| — | ~~§4.4 skip the guaranteed-miss probe~~ | | **landed: `lux reconcile --fresh`, passed by `lux build --clear`** |
 | 4 | §4.3 `reidentify` | merge 10.23 wh | fell 25% for free in run 2; re-measure after run 4 before spending on it |
 | — | ~~§4.2 batch the writes (reconcile)~~ | | **downgraded**: `synchronous_commit` is `off`, so §4.11 gets the same round trips for less risk |
 
@@ -942,7 +942,19 @@ touched — see §3.1 — so a share of what looked like reidentifier cost was
 really server contention caused by the writes. §4.2 may take more of it the
 same way. Step 1 (instrument) is still worth doing first and on its own.
 
-### 4.4 Reconcile's guaranteed-miss recordcache probe — 2.77 wh, 43.8M pointless probes
+### 4.4 Reconcile's guaranteed-miss recordcache probe — 2.77 wh, 43.8M pointless probes — LANDED
+
+**Landed 2026-12-17** as `lux reconcile --fresh`, which `lux build` passes
+when the build has its clear phase (so the reconciled sources'
+recordcaches are empty): the main loop calls
+`Acquirer.acquire(..., cached=False)` and maps each row without looking.
+The references pass (and `collect()`) still look. A record stored since
+the clear -- reached as a reference by another worker -- is only mapped
+again and stored as it was, so the flag is safe without a clear, just
+slower. Verify on the next build as below: `acquire.cache_hit`'s calls
+should fall to the references' share.
+
+The analysis as it was:
 
 **Where:** `lux_pipeline/process/base/acquirer.py:120-134`.
 

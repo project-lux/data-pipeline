@@ -68,6 +68,7 @@ class ReconcileManager(TaskManager):
         self.baseline = False
         self.no_finish = False
         self.skip_missing_indexes = False
+        self.fresh = False
         self.results = None
         self.finish_stats = None
         if args is not None:
@@ -79,6 +80,7 @@ class ReconcileManager(TaskManager):
             self.baseline = bool(getattr(args, "baseline", False))
             self.no_finish = bool(getattr(args, "no_finish", False))
             self.skip_missing_indexes = bool(getattr(args, "skip_missing_indexes", False))
+            self.fresh = bool(getattr(args, "fresh", False))
         if self.unsliced and self.max_workers != 1:
             logger.info(f"one worker for {'--baseline' if self.baseline else '--recid'}, "
                         f"not {self.max_workers}: an explicit record list is not sliced")
@@ -167,7 +169,8 @@ class ReconcileManager(TaskManager):
         return reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=my_slice, max_slice=max_slice,
                                do_references=not self.no_refs, progress=progress,
                                distance_log=distance_log,
-                               skip_missing_indexes=self.skip_missing_indexes)
+                               skip_missing_indexes=self.skip_missing_indexes,
+                               fresh=self.fresh)
 
     # ----------------------------------------------------------- driver
 
