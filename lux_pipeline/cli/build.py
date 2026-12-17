@@ -59,8 +59,19 @@ artifact the phase could not make (a service down, a file shrinking by
 more than its ``maxShrink``, another build looking to be running) does not
 stop the build while what is there is usable: the build checks again, and
 stops only on an error (``--force`` carries on even then).
+
+A build that reconciles without clearing every source's caches (no
+``--clear``, or ``--clear --source`` narrower than all) is refused, unless
+``--force``, when the stores applied as records are mapped
+(`MAPPING_STORES`: entity_judgments, rule_tables, record_fixes) differ from
+the versions the last build that reconciled read, as its record names them:
+reconcile maps only the records its recordcache does not hold, so the rest
+would keep the old judgments, rules and fixes. Checked before the first
+phase and again after the artifacts phase. With no earlier build's record
+under ``log_dir``, or one naming no versions, nothing is compared.
 """
 
+import glob
 import logging
 import os
 import shlex
@@ -69,7 +80,7 @@ import time
 from datetime import datetime
 
 from lux_pipeline import runtime
-from lux_pipeline.progress import RunRecord
+from lux_pipeline.progress import RUN_DEPTH, RunRecord, read_run
 
 from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv, default_prefix,
                        ensure_driver_log, finish_record, lux_argv, refuse_while_building,
@@ -140,12 +151,118 @@ def check_artifacts(cfgs, force=False, made_here=(), skip_indexes=False):
 def artifact_versions(cfgs):
     """``{name: {"generated_at", "md5"}}`` of every configured artifact made,
     for the build's record: which version of each store its records were
-    mapped with. ``{}`` when the manifest cannot be read."""
+    mapped with; each of the `MAPPING_STORES` also has ``content``, the
+    digest of its entries (`stores.base.content_digest`), which a store
+    compiled again from the same members keeps. ``{}`` when the manifest
+    cannot be read."""
     try:
-        return cfgs.artifacts_cache.versions()
+        cache = cfgs.artifacts_cache
+        out = cache.versions()
+        entries = cache.entries()
     except Exception as e:
         logger.warning(f"artifact versions not recorded: {type(e).__name__}: {e}")
         return {}
+    from lux_pipeline.artifacts.stores.base import content_digest
+    for name in MAPPING_STORES:
+        files = [f.get("path") for f in (entries.get(name) or {}).get("files") or []]
+        if name not in out or len(files) != 1:
+            continue
+        try:
+            out[name]["content"] = content_digest(cache.file_path(files[0]))
+        except Exception as e:
+            logger.warning(f"{name}: its entries could not be read for the build's record: "
+                           f"{type(e).__name__}: {e}")
+    return out
+
+
+# The stores applied as each record is mapped (`Mapper.post_mapping`:
+# judgments, rules, then record fixes), so a record in a recordcache carries
+# the versions it was mapped with. Reconcile maps only what its recordcache
+# does not hold: without a full --clear a changed store reaches only new
+# records. (pairs is read by reconcile and identify, which a build runs
+# over every record, and record_fixes again by merge's final transform.)
+MAPPING_STORES = ("entity_judgments", "rule_tables", "record_fixes")
+
+
+def full_clear(args):
+    """Whether the build's clear phase empties every source's recordcache:
+    --clear with no --source narrower than all."""
+    return bool(args.clear) and (args.source or "all") == "all"
+
+
+def previous_build(log_dir, exclude=None):
+    """``(prefix, record)`` of the newest build under `log_dir` (to
+    `RUN_DEPTH`; not `exclude`) whose reconcile phase started, or None:
+    the last build that mapped records."""
+    found = []
+    for depth in range(1, RUN_DEPTH + 1):
+        pattern = os.path.join(glob.escape(log_dir), *(["*"] * depth), "run.json")
+        for fn in glob.glob(pattern):
+            prefix = os.path.dirname(fn)
+            if exclude and os.path.abspath(prefix) == os.path.abspath(exclude):
+                continue
+            rec = read_run(prefix)
+            if not rec or rec.get("command") != "build":
+                continue
+            started = [s.get("started") for s in rec.get("steps") or []
+                       if s.get("phase") == "reconcile" and s.get("started")]
+            if started:
+                found.append((max(started), prefix, rec))
+    if not found:
+        return None
+    _, prefix, rec = max(found, key=lambda f: f[0])
+    return prefix, rec
+
+
+def mapping_changes(before, now):
+    """The `MAPPING_STORES` whose entries differ between two
+    `artifact_versions` (``content``): made, made again with other entries,
+    or gone. Not ``generated_at`` or the file's md5: a store compiled again
+    from the same members (the sheet is fetched every build) has not
+    changed. None when either names a store without its ``content`` (a
+    record from before builds kept it, or a file that could not be read):
+    nothing to compare."""
+    for versions in (before, now):
+        if any(v and "content" not in v for n, v in versions.items() if n in MAPPING_STORES):
+            return None
+    def content(versions, name):
+        return (versions.get(name) or {}).get("content")
+    return [n for n in MAPPING_STORES if content(before, n) != content(now, n)]
+
+
+def check_mapped_versions(cfgs, args, versions, exclude=None):
+    """Refuse (ValueError, unless --force) a build that would reconcile
+    over recordcaches mapped with other versions of the `MAPPING_STORES`
+    than `versions`, the ones it reads: the stored records would keep the
+    old judgments, rules and fixes. Compared with the last build's record
+    (`previous_build`); with no such record, or one naming no versions,
+    there is nothing to compare and the build goes ahead. Returns the
+    changed stores."""
+    if full_clear(args):
+        return []
+    log_dir = getattr(cfgs, "log_dir", None)
+    prev = previous_build(log_dir, exclude) if log_dir and os.path.isdir(log_dir) else None
+    if prev is None or not prev[1].get("artifacts"):
+        logger.info("no earlier build's artifact versions to compare: not checking that the "
+                    "records were mapped with the stores this build reads")
+        return []
+    prefix, rec = prev
+    changed = mapping_changes(rec["artifacts"], versions)
+    if changed is None:
+        logger.info(f"the build {prefix} did not record its stores' entries: not checking "
+                    f"that the records were mapped with the stores this build reads")
+        return []
+    if not changed:
+        return []
+    msg = (f"{', '.join(changed)} changed since the build {prefix} mapped the records the "
+           f"recordcaches hold; reconcile maps only records it does not have, so those would "
+           f"keep the old versions")
+    if not args.force:
+        cleared = (" (--clear with --source clears only those sources)" if args.clear else "")
+        raise ValueError(f"{msg}. lux build --clear maps every record again{cleared}; "
+                         f"--force builds with them as they are")
+    logger.warning(f"{msg}; building with --force")
+    return changed
 
 
 class CommandHandler(BaseHandler):
@@ -184,10 +301,11 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--dry-run", "--dry_run", dest="dry_run", action="store_true",
                         help="Print the steps and run nothing")
         ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running, or an artifact "
+                        help="Run even though a build looks to be running, an artifact "
                              "is not usable (and carry on when the artifacts phase leaves "
-                             "one so); passed to the steps whose --force only means the "
-                             "first (new-token, identify, portal)")
+                             "one so), or the stores applied as records are mapped changed "
+                             "since the last build mapped them; passed to the steps whose "
+                             "--force only means the first (new-token, identify, portal)")
 
     # --- planning ----------------------------------------------------------
 
@@ -396,6 +514,10 @@ class CommandHandler(BaseHandler):
         self.skip_indexes = bool(getattr(args, "skip_missing_indexes", False))
         check_artifacts(cfgs, args.force, made_by_phases(cfgs, self.phases(args)),
                         skip_indexes=self.skip_indexes)
+        # before anything runs, and again before reconcile when the artifacts
+        # phase may have made the stores again
+        if "reconcile" in self.phases(args):
+            check_mapped_versions(cfgs, args, artifact_versions(cfgs), exclude=prefix)
         self.build_prefix = prefix
         self.run_prefix = None      # a build has no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed
@@ -409,6 +531,15 @@ class CommandHandler(BaseHandler):
             current = None
             for phase, step in steps:
                 if phase != current:
+                    if phase == "reconcile" and ALL_ARTIFACTS in self.phases(args):
+                        try:
+                            check_mapped_versions(cfgs, args,
+                                                  self.run_record.data.get("artifacts") or {},
+                                                  exclude=prefix)
+                        except ValueError:
+                            self.record(status_file, "[Error] Stores changed since the last "
+                                                     "build mapped the records")
+                            raise
                     current = phase
                     print(f"=== {phase} ===", flush=True)
                 logger.info(f"running: {shlex.join(step)}")

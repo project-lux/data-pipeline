@@ -25,7 +25,7 @@ class Cfgs:
         self.exports_dir = str(tmp_path / "exports")
         self.log_dir = str(tmp_path / "logs")
         os.makedirs(self.exports_dir)
-        os.makedirs(self.log_dir)
+        os.makedirs(self.log_dir, exist_ok=True)
         self.internal = {"ycba": {}, "ypm": {}}
         self.external = {"aat": {}}
         # no artifacts configured (test_artifact_levels covers the check)
@@ -372,3 +372,174 @@ def test_a_failed_identify_stops_before_metatypes(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match=r"build stopped in identify"):
         run(hdlr, ["--skip", "artifacts"])
     assert [name_of(a) for a in hdlr.ran] == ["reconcile", "identify"]
+
+
+# --- the stores the recordcaches were mapped with -------------------------------
+
+import json
+
+V1 = {"entity_judgments": {"generated_at": "2026-12-01", "md5": ["a"], "content": "A"},
+      "rule_tables": {"generated_at": "2026-12-01", "md5": ["b"], "content": "B"},
+      "record_fixes": {"generated_at": "2026-12-01", "md5": ["c"], "content": "C"},
+      "pairs": {"generated_at": "2026-12-01", "md5": ["d"]},
+      "google_sheets": {"generated_at": "2026-12-01", "md5": ["e", "f"]}}
+
+
+def versions(**changed):
+    """V1 with each named artifact's content `changed` (None: gone); every
+    file made again, so a new md5 and generated_at for each."""
+    out = json.loads(json.dumps(V1))
+    for name, content in changed.items():
+        if content is None:
+            del out[name]
+        else:
+            out[name] = {"generated_at": "2026-12-17", "md5": ["new"]}
+            if name in build.MAPPING_STORES:
+                out[name]["content"] = content
+    return out
+
+
+def earlier_build(tmp_path, name="build-2026-12-01-000000", artifacts=V1, reconciled=True,
+                  started=100.0):
+    """A build's record under the log directory, as `lux build` leaves it."""
+    d = tmp_path / "logs" / name
+    d.mkdir(parents=True)
+    steps = [{"phase": "artifacts", "started": started - 1}]
+    if reconciled:
+        steps.append({"phase": "reconcile", "started": started})
+    rec = {"command": "build", "steps": steps, "exit": 0}
+    if artifacts is not None:
+        rec["artifacts"] = artifacts
+    (d / "run.json").write_text(json.dumps(rec))
+    return str(d)
+
+
+@pytest.fixture
+def now_reads(monkeypatch):
+    """What `artifact_versions` says: `now_reads.set(before, after)` -- the
+    versions before the artifacts phase runs, and after it."""
+    state = {"calls": [V1]}
+
+    def fake(cfgs):
+        calls = state["calls"]
+        return calls.pop(0) if len(calls) > 1 else calls[0]
+    monkeypatch.setattr(build, "artifact_versions", fake)
+
+    class Setter:
+        @staticmethod
+        def set(*seq):
+            state["calls"] = list(seq)
+    return Setter
+
+
+def test_the_same_stores_as_the_last_build(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    # the sheet fetched again and pairs changed: neither is applied as records
+    # are mapped; record_fixes compiled again from the sheet with the same fixes
+    now_reads.set(versions(google_sheets="new", pairs="new", record_fixes="C"))
+    hdlr = make(tmp_path)
+    run(hdlr, ["--to", "reconcile"])
+    assert [name_of(a) for a in hdlr.ran] == ["artifact", "reconcile"]
+
+
+def test_a_store_changed_since_the_last_build_mapped(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    prev = earlier_build(tmp_path)
+    now_reads.set(versions(record_fixes="new", rule_tables=None))
+    hdlr = make(tmp_path)
+    with pytest.raises(ValueError) as e:
+        run(hdlr, [])
+    assert "rule_tables, record_fixes changed since the build" in str(e.value)
+    assert prev in str(e.value) and "lux build --clear" in str(e.value)
+    assert hdlr.ran == []               # before anything runs
+
+
+def test_force_builds_with_the_records_as_they_are(tmp_path, monkeypatch, now_reads, caplog):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    now_reads.set(versions(entity_judgments="new"))
+    hdlr = make(tmp_path)
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        run(hdlr, ["--to", "reconcile", "--force"])
+    assert [name_of(a) for a in hdlr.ran] == ["artifact", "reconcile"]
+    assert "entity_judgments changed since the build" in caplog.text
+
+
+def test_a_full_clear_maps_every_record_again(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    now_reads.set(versions(entity_judgments="new"))
+    hdlr = make(tmp_path)
+    run(hdlr, ["--clear", "--to", "reconcile"])
+    assert name_of(hdlr.ran[-1]) == "reconcile"
+
+
+def test_clearing_some_sources_is_not_enough(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    now_reads.set(versions(entity_judgments="new"))
+    hdlr = make(tmp_path)
+    with pytest.raises(ValueError, match="--clear with --source clears only those sources"):
+        run(hdlr, ["--clear", "--source", "ycba", "--to", "reconcile"])
+
+
+def test_the_artifacts_phase_changing_a_store(tmp_path, monkeypatch, now_reads):
+    """The stores match before the build; the artifacts phase compiles
+    record_fixes again from a changed sheet: refused before reconcile."""
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    now_reads.set(V1, V1, versions(record_fixes="new"))
+    status = tmp_path / "status.txt"
+    hdlr = make(tmp_path)
+    with pytest.raises(ValueError, match="record_fixes changed"):
+        run(hdlr, ["--status-file", str(status)])
+    assert [name_of(a) for a in hdlr.ran] == ["artifact"]
+    assert "[Error] Stores changed since the last build mapped the records" in status.read_text()
+    assert read_run(hdlr.build_prefix)["exit"] not in (None, 0)
+
+
+NO_CONTENT = {n: {k: v for k, v in e.items() if k != "content"} for n, e in V1.items()}
+
+
+@pytest.mark.parametrize("earlier", [
+    dict(artifacts=None),            # a record from before builds named their versions
+    dict(artifacts={}),              # the manifest could not be read
+    dict(artifacts=NO_CONTENT),      # a record from before builds kept the stores' entries
+    dict(reconciled=False),          # --from merge: mapped nothing
+])
+def test_nothing_to_compare_with(tmp_path, monkeypatch, now_reads, earlier):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path, **earlier)
+    now_reads.set(versions(entity_judgments="new"))
+    hdlr = make(tmp_path)
+    run(hdlr, ["--to", "reconcile"])
+    assert name_of(hdlr.ran[-1]) == "reconcile"
+
+
+def test_the_last_build_that_reconciled_is_compared(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path, "build-old", artifacts=versions(entity_judgments="x"), started=50)
+    earlier_build(tmp_path, "build-new", started=100)
+    earlier_build(tmp_path, "build-merge-only", artifacts=versions(entity_judgments="y"),
+                  reconciled=False, started=200)
+    now_reads.set(V1)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--to", "reconcile"])
+    prev = build.previous_build(str(tmp_path / "logs"), exclude=hdlr.build_prefix)
+    assert prev[0].endswith("build-new")
+
+
+def test_a_build_without_reconcile_is_not_checked(tmp_path, monkeypatch, now_reads):
+    monkeypatch.chdir(tmp_path)
+    earlier_build(tmp_path)
+    now_reads.set(versions(entity_judgments="new"))
+    hdlr = make(tmp_path)
+    run(hdlr, ["--from", "merge"])
+    assert [name_of(a) for a in hdlr.ran] == ["merge", "portal", "export"]
+
+
+def test_mapping_stores_are_the_stores_mapping_applies():
+    from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
+    assert set(build.MAPPING_STORES) == {entity_judgments.STORE, rule_tables.STORE,
+                                         record_fixes.STORE}

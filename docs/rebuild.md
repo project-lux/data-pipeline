@@ -156,6 +156,18 @@ and appends a line to `<log_dir>/pipeline_process_status.txt`
 (`--status-file`). `lux build --help` lists the step options it passes
 on (`--skip-missing-indexes`, `--no-vacuum`, `--resume`, `--force`).
 
+Without `--clear` (or with `--clear --source` narrower than all), the
+recordcaches keep what earlier builds mapped: reconcile maps only records
+it does not hold. So the build compares the stores applied as records are
+mapped (`entity_judgments`, `rule_tables`, `record_fixes`) with the
+versions the last build that reconciled read, as its `run.json` names
+them, before the first phase and again after the artifacts phase. One
+whose content changed (a judgment, a rule table row or a fix added or
+taken away, the sheet's included) stops the build: `lux build --clear`
+maps every record again, `--force` builds with the records as they are.
+With no earlier build's record under `log_dir` there is nothing to
+compare, and the build goes ahead.
+
 A new identity map also needs the global terms before its first build:
 `lux new-token`, then `lux reconcile --baseline`, then `lux identify`
 straight after (the baseline only writes assertions, and the build's
