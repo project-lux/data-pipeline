@@ -478,12 +478,33 @@ class Merged(dict):
         self.meta[key] = (field, value)
 
 
-class Keys:
-    def __init__(self, keys):
-        self.keys = keys
+class Records:
+    """A portal source's recordcache: its records' identifiers and types."""
 
-    def iter_keys(self):
-        return iter(self.keys)
+    def __init__(self, idents, typ="Type"):
+        self.rows = [{"identifier": i, "data": {"type": typ}} for i in idents]
+
+    def iter_records(self):
+        return iter(self.rows)
+
+    def iter_records_slice(self, my_slice, max_slice):
+        return iter(self.rows[my_slice::max_slice])
+
+
+class Idmap:
+    """Every record has the YUID named for its identifier, but `unplaced`."""
+
+    def get_multi(self, keys):
+        found = {}
+        for k in keys:
+            ident = k.split("##qua")[0].rsplit("/", 1)[-1]
+            if ident != "unplaced":
+                found[k] = f"https://lux/data/x/{ident}"
+        return found
+
+
+def source(ids, **more):
+    return {"namespace": "https://src/", "recordcache": Records(ids), **more}
 
 
 def ref(yuid, **more):
@@ -504,6 +525,7 @@ def pool(monkeypatch):
     """The process pools as plain loops, the workers' merged cache a dict."""
     merged = Merged({})
     monkeypatch.setattr(portal, "_merged", lambda: merged)
+    monkeypatch.setattr(portal, "_configs", lambda: merged.cfgs)
     monkeypatch.setattr(portal, "_parallel",
                         lambda fn, slices, workers, *extra: (fn(s, *extra) for s in slices if s))
     return merged
@@ -532,17 +554,25 @@ def test_chunks_cover_everything():
 
 
 def portal_cfgs(pool, **internal):
-    return Namespace(internal=internal, external={}, results={"merged": {"recordcache": pool}})
+    cfgs = Namespace(internal=internal, external={}, results={"merged": {"recordcache": pool}},
+                     ok_record_types={"Type"}, get_idmap=Idmap,
+                     make_qua=lambda uri, typ: f"{uri}##qua{typ}")
+    pool.cfgs = cfgs        # what each worker's runtime.get_configs() would be
+    return cfgs
 
 
-def test_tag_portal(pool):
+def test_tag_portal(pool, caplog):
     chain(pool, "p", 8)
     pool["q"] = None  # a portal record with no merged record
     pool["unsettable"] = {"data": {}}
-    cfgs = portal_cfgs(pool, ypm={"portal": True,
-                                  "recordcache2": Keys(["p", "q", "missing", "unsettable"])},
-                       ycba={"recordcache2": Keys(["z"])})
-    reached, tagged = portal.tag_portal(cfgs, workers=2)
+    cfgs = portal_cfgs(pool, ypm=source(["p", "q", "missing", "unsettable", "unplaced"],
+                                        portal=True),
+                       ycba=source(["z"]))
+    cfgs.internal["ypm"]["recordcache"].rows.append({"identifier": "untyped", "data": {}})
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        reached, tagged = portal.tag_portal(cfgs, workers=2)
+    # its records are found through the idmap, as merge finds them
+    assert "ypm: 2 record(s) with no YUID are not portal records" in caplog.text
     # p is 0, p1 is 1 ...; references are followed from records up to
     # distance 4, so p5 is the last one reached
     assert set(pool.meta) == {"p", "p1", "p2", "p3", "p4", "p5", "q", "missing"}
@@ -564,7 +594,7 @@ def test_portal_sources_from_configuration(caplog):
 
 def test_tag_portal_renamed_source_keeps_its_tag(pool):
     chain(pool, "p", 1)
-    cfgs = portal_cfgs(pool, peabody={"portal": "ypm", "recordcache2": Keys(["p"])})
+    cfgs = portal_cfgs(pool, peabody=source(["p"], portal="ypm"))
     assert portal.tag_portal(cfgs, workers=1) == (2, 2)
     assert pool.meta == {"p": ("change", "ypm"), "p1": ("change", "ypm")}
 
@@ -573,15 +603,15 @@ def test_tag_portal_joins_the_tags_of_several_portals(pool):
     chain(pool, "a", 1)
     chain(pool, "b", 1)
     pool["a"]["data"]["shared"] = ref("b1")
-    cfgs = portal_cfgs(pool, ypm={"portal": True, "recordcache2": Keys(["a"])},
-                       ycba={"portal": True, "recordcache2": Keys(["b"])})
+    cfgs = portal_cfgs(pool, ypm=source(["a"], portal=True),
+                       ycba=source(["b"], portal=True))
     assert portal.tag_portal(cfgs, workers=2) == (4, 4)
     assert pool.meta == {"a": ("change", "ypm"), "a1": ("change", "ypm"),
                          "b": ("change", "ycba"), "b1": ("change", "ycba|ypm")}
 
 
 def test_tag_portal_with_no_portal_source(pool, caplog):
-    cfgs = portal_cfgs(pool, ypm={"recordcache2": Keys(["p"])})
+    cfgs = portal_cfgs(pool, ypm=source(["p"]))
     with caplog.at_level("WARNING", logger="lux_pipeline"):
         assert portal.tag_portal(cfgs, workers=2) == (0, 0)
     assert "nothing to tag" in caplog.text and pool.meta == {}

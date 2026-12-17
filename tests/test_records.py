@@ -165,7 +165,7 @@ def test_a_record_that_is_nowhere(built):
     cfgs, _ = built
     j = journey(cfgs, resolve(cfgs, "aat:999"))
     assert all(j[k] is None for k in ("datacache", "recordcache", "identity",
-                                      "merged", "rewritten", "marklogic"))
+                                      "merged", "marklogic"))
     assert j["notes"] == ["identity: not in the identity map"]
     j = journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12"))
     assert j["merged"] is None and j["identity"] is None

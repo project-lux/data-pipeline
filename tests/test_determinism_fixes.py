@@ -183,10 +183,9 @@ def test_reidentifier_multi_yuid_is_deterministic():
     # id must not depend on set ordering, and it must be the record's own.
     #
     # This asserted min() over {own} | {equivalents}, which let an equivalent
-    # outvote the record itself. merge writes the record's rewritten row
-    # under whatever comes back, so the losing case wrote a row keyed by a
-    # cluster this worker does not own -- two workers upserting one primary
-    # key, which postgres resolves with `deadlock detected`.
+    # outvote the record itself. merge wrote the record's rewritten row
+    # (recordcache2, since removed) under whatever came back, so the losing
+    # case wrote a row keyed by a cluster this worker did not own.
     idmap = {
         "http://rec/1##quaType": "https://lux.test/data/concept/zzz",
         "http://ext/a##quaType": "https://lux.test/data/concept/aaa",
@@ -281,13 +280,11 @@ def test_merge_output_independent_of_equivalent_set_order():
         cfg_a = {"name": "aaa", "type": "external", "merge_order": 1,
                  "recordcache": {"a": {"data": {"id": "yuid:1", "type": "Type",
                                                 "identified_by": [name("Alpha", True, gbl)]},
-                                       "source": "aaa", "identifier": "a"}},
-                 "recordcache2": {}}
+                                       "source": "aaa", "identifier": "a"}}}
         cfg_b = {"name": "bbb", "type": "external", "merge_order": 1,
                  "recordcache": {"b": {"data": {"id": "yuid:1", "type": "Type",
                                                 "identified_by": [name("Beta", True, gbl)]},
-                                       "source": "bbb", "identifier": "b"}},
-                 "recordcache2": {}}
+                                       "source": "bbb", "identifier": "b"}}}
         mh = object.__new__(MergeHandler)
         mh.config = StubSplitConfigs({"http://ext/aaa/a": (cfg_a, "a"),
                                       "http://ext/bbb/b": (cfg_b, "b")})

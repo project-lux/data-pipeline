@@ -203,13 +203,13 @@ def test_commit_every_still_counts_records_not_statements():
 
 
 def test_every_cache_lands_before_the_connection_commits():
-    """A commit has to cover the merged row and its rewritten rows together."""
+    """A commit has to cover every cache's rows on the connection together."""
     pools = PoolManager()
     merged = cache(pools, name="merged_merged_record_cache")
-    rewritten = cache(pools, name="ils_rewritten_record_cache")
+    other = cache(pools, name="ils_record_cache")
     merged.defer_commits(every=500, batch=25)
     merged.set({"id": 1}, yuid="1" * 36)
-    rewritten.set({"id": 1}, yuid="1" * 36)
+    other.set({"id": 1}, yuid="1" * 36)
     assert merged.conn.executed == []       # both still buffered
     merged.flush()
     assert sum(writes(q) for q, _ in merged.conn.executed) == 2

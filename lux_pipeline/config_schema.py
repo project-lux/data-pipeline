@@ -286,8 +286,6 @@ SOURCE = {
                            default={"internal": "storage.cache.postgres.InternalRecordCache",
                                     "external": "storage.cache.postgres.ExternalRecordCache",
                                     "results": "storage.cache.postgres.InternalRecordCache"}),
-    "recordcache2Class": _k("class", "The rewritten-record cache.",
-                            default="storage.cache.postgres.RecordCache"),
     "indexes": _k("dict", "The source's reconcile indexes, each an artifact <source>.<index> "
                           "(reconcile_label, reconcile_id) -> {maxAgeDays (default 90), "
                           "errorAgeDays, maxShrink, mapExponent}; made by lux artifact."),

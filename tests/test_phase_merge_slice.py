@@ -114,15 +114,6 @@ class Recordcache:
         return {k for k in keys if k in self.rows}
 
 
-class Recordcache2:
-    def __init__(self, log, name):
-        self.log = log
-        self.name = name
-
-    def __setitem__(self, key, value):
-        self.log.append(("recordcache2", self.name, key, value))
-
-
 class MergedCache:
     def __init__(self, log, built=()):
         self.log = log
@@ -234,8 +225,7 @@ class StubConfigs:
 
         def source(name, ns, rows, typ, **extra):
             return {"name": name, "type": typ, "namespace": ns,
-                    "recordcache": Recordcache(log, name, rows),
-                    "recordcache2": Recordcache2(log, name), **extra}
+                    "recordcache": Recordcache(log, name, rows), **extra}
 
         self.internal = {"ycba": source("ycba", YCBA, ycba, "internal"),
                          "ypm": source("ypm", YPM, ypm, "internal")}
@@ -329,18 +319,14 @@ def test_each_record_goes_through_the_steps_in_order(harness):
     assert h.log[6] == ("get_multi", [qua(YCBA + "1"), qua(YCBA + "2")])
     assert h.log[7] == ("get_multi", [LUX + "YU1", LUX + "YU2"])
 
-    per_record = ["get_cluster", "reidentify", "recordcache2", "idmap_get", "merge",
+    per_record = ["get_cluster", "reidentify", "idmap_get", "merge",
                   "transform", "write_merged", "checkpoint"]
     names = h.names()
-    assert names[8:24] == per_record * 2
+    assert names[8:22] == per_record * 2
     # then the source is flushed, the references pass runs, and the tidy-up
-    assert names[24:] == ["flush", "iter_done_refs", "resume_commits", "put_all"]
+    assert names[22:] == ["flush", "iter_done_refs", "resume_commits", "put_all"]
     assert h.log[-1] == ("put_all", "localsocket")
 
-    # the rewritten record goes to the source's recordcache2 under the YUID
-    assert h.only("recordcache2") == [
-        ("recordcache2", "ycba", "YU1", {"id": LUX + "YU1", "type": "Type", "from": YCBA + "1"}),
-        ("recordcache2", "ycba", "YU2", {"id": LUX + "YU2", "type": "Type", "from": YCBA + "2"})]
     # the equivalents are the cluster without the record itself and the token
     assert h.only("merge") == [("merge", "YU1", [qua(AAT + "300")]), ("merge", "YU2", [])]
     assert h.only("transform") == [("transform", "YU1", "Type"), ("transform", "YU2", "Type")]
@@ -444,7 +430,7 @@ def test_a_record_that_cannot_be_reidentified_is_logged_and_left(harness, caplog
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         result = h.run()
     assert " *** Could not reidentify ycba/1" in caplog.text
-    assert not h.only("recordcache2", "merge", "write_merged", "checkpoint")
+    assert not h.only("merge", "write_merged", "checkpoint")
     # as the script: not counted as a skip
     assert (result["records"]["records"], result["records"]["skipped"]) == (1, 0)
 
@@ -471,7 +457,7 @@ def test_cluster_escape_in_the_records_pass_is_skipped(harness, caplog):
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         h.run()
     assert "CLUSTER-ESCAPE: ycba/1 is in YU1 but reidentifies to YU9; skipping" in caplog.text
-    assert not h.only("recordcache2", "merge", "write_merged", "checkpoint")
+    assert not h.only("merge", "write_merged", "checkpoint")
 
 
 def test_a_final_transform_that_returns_none_stores_nothing(harness, caplog):
@@ -558,7 +544,7 @@ def test_a_bad_token_stops_everything_before_it_starts(harness):
 def test_a_reference_cluster_is_rebuilt_from_the_preferred_base_record(harness):
     """No internal member, so the references pass owns it: the base record
     is the first source in merge_order that has one, its uri leaves the
-    equivalents, and the whole reidentified record goes to recordcache2."""
+    equivalents, and the reidentified record is the merge's base."""
     h = harness
     h.configure(clusters={"YU5": [qua(AAT + "300"), qua(WD + "Q5"), TOKEN]},
                 aat=[rec(AAT, "300")], wikidata=[rec(WD, "Q5")])
@@ -566,14 +552,11 @@ def test_a_reference_cluster_is_rebuilt_from_the_preferred_base_record(harness):
     result = h.run([])
 
     names = h.names()
-    assert names[5:] == ["iter_done_refs", "idmap_get", "fetch", "reidentify", "recordcache2",
-                         "merge", "transform", "write_merged", "checkpoint",
+    assert names[5:] == ["iter_done_refs", "idmap_get", "fetch", "reidentify", "merge", "transform", "write_merged", "checkpoint",
                          "resume_commits", "put_all"]
     assert h.only("has_multi") == []                      # no internal candidate to ask about
     assert h.only("fetch") == [("fetch", "wikidata", "Q5")]   # wikidata before aat
-    (rc2,) = h.only("recordcache2")
-    assert rc2[1:3] == ("wikidata", "YU5")
-    assert rc2[3]["yuid"] == "YU5" and "identifier" not in rc2[3] and "data" in rc2[3]
+    assert h.merged()["YU5"]["data"]["from"] == WD + "Q5"
     # the base uri leaves; the token does not (only the records pass strips it)
     assert h.only("merge") == [("merge", "YU5", [TOKEN, qua(AAT + "300")])]
     assert sorted(h.merged()) == ["YU5"] and "identifier" not in h.merged()["YU5"]
@@ -662,7 +645,6 @@ def test_a_base_record_that_escapes_the_cluster_is_passed_over(harness, caplog):
     assert ("CLUSTER-ESCAPE: wikidata/Q5 is in YU5 but reidentifies to YU8; "
             "not using it as the base record") in caplog.text
     assert h.only("fetch") == [("fetch", "wikidata", "Q5"), ("fetch", "aat", "300")]
-    assert h.only("recordcache2")[0][1] == "aat"
     # the rejected candidate stays in the equivalents
     assert h.only("merge") == [("merge", "YU5", [qua(WD + "Q5")])]
     assert h.merged()["YU5"]["data"]["from"] == AAT + "300"

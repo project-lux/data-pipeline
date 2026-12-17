@@ -98,13 +98,13 @@ def installation_records(root, sources=DEFAULT_SOURCES):
         "globals": {"type": "globals"},
         "merged": {"name": "merged", "type": "results", "namespace": INTERNAL_URI,
                    "datacacheClass": FS + "DataCache", "recordcacheClass": FS + "MergedRecordCache",
-                   "recordcache2Class": FS + "RecordCache", "acquirerClass": None},
+                   "acquirerClass": None},
     }
     for name in sources:
         group, ns, fetch, extra = SOURCES[name]
         rec = {"name": name, "type": group, "namespace": ns,
                "matches": [ns.split("://", 1)[1]], "fetch": fetch,
-               "datacacheClass": FS + "DataCache", "recordcache2Class": FS + "RecordCache"}
+               "datacacheClass": FS + "DataCache"}
         if group == "internal":
             rec["recordcacheClass"] = FS + "InternalRecordCache"
         else:

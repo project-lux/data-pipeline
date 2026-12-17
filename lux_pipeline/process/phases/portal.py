@@ -10,10 +10,11 @@ records the portal needs. A record within reach of several portals gets
 their tags joined with ``|``, which is how the MarkLogic and QLever
 mappers read ``change``. Runs after merge, before export.
 
-A portal source's records (the keys of its ``recordcache2``) are distance
-0. Their merged records are walked in parallel for the records they
-reference (distance 1); from those the walk carries on in this process,
-to distance 5. ``equivalent``, ``access_point`` and ``conforms_to`` are
+A portal source's records are distance 0: the YUIDs the idmap gives the
+records in its recordcache, found in parallel (`source_roots`). Their
+merged records are walked in parallel for the records they reference
+(distance 1); from those the walk carries on in this process, to
+distance 5. ``equivalent``, ``access_point`` and ``conforms_to`` are
 not followed. Finally the metadata is set, in parallel again.
 
 Called by ``lux portal`` (and so ``lux build``'s ``portal`` phase).
@@ -24,6 +25,7 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from lux_pipeline import runtime
+from lux_pipeline.process.merge_batch import in_batches
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -36,8 +38,8 @@ def portal_sources(cfgs):
     """``{source name: tag}`` for every source configured with ``portal``.
 
     ``true`` tags with the source's name, a string with that string. Only
-    internal sources have the ``recordcache2`` the walk starts from; the
-    key on any other source is reported and ignored."""
+    internal sources' records start a walk (an external record is only
+    ever reached); the key on any other source is reported and ignored."""
     out = {}
     for kind in ("internal", "external", "results"):
         for name, src in (getattr(cfgs, kind, None) or {}).items():
@@ -89,8 +91,48 @@ def walk_for_refs(node, distance, distances, added, top=False):
             walk_for_refs(v, distance, distances, added)
 
 
+def _configs():
+    return runtime.get_configs()
+
+
 def _merged():
-    return runtime.get_configs().results["merged"]["recordcache"]
+    return _configs().results["merged"]["recordcache"]
+
+
+def roots_of(cfgs, source, my_slice=-1, max_slice=-1, batch=1000):
+    """``(uuids, unplaced)``: the YUIDs (bare UUIDs, the merged cache's
+    keys) of `source`'s records, slice `my_slice` of `max_slice` (-1: all),
+    and how many records have none. Each record is looked up as merge looks
+    it up, ``<namespace><identifier>##qua<type>``, `batch` keys per idmap
+    query."""
+    src = cfgs.internal[source]
+    rc = src["recordcache"]
+    idmap = cfgs.get_idmap()
+    rows = rc.iter_records_slice(my_slice, max_slice) if max_slice > 1 else rc.iter_records()
+    uuids, unplaced = set(), 0
+    for chunk in in_batches(rows, batch):
+        keys = []
+        for rec in chunk:
+            data = rec.get("data")
+            typ = data.get("type") if isinstance(data, dict) else None
+            if typ not in cfgs.ok_record_types:
+                unplaced += 1
+                continue
+            keys.append(cfgs.make_qua(f"{src['namespace']}{rec['identifier']}", typ))
+        found = idmap.get_multi(keys) if keys else {}
+        for k in keys:
+            full = found.get(k)
+            if full:
+                uuids.add(full.rsplit("/", 1)[-1])
+            else:
+                unplaced += 1
+    return uuids, unplaced
+
+
+def source_roots(job, source):
+    """Worker: `roots_of` slice ``job = (n, workers)`` of `source`."""
+    n, workers = job
+    return roots_of(_configs(), source, n, workers)
 
 
 def process_recids(recids):
@@ -141,8 +183,14 @@ def _parallel(fn, slices, workers, *extra):
 def portal_distances(cfgs, source, workers=None):
     """``{yuid: distance}`` for every record within reach of `source`'s."""
     workers = workers or default_workers()
-    rc = cfgs.internal[source]["recordcache2"]
-    all_distances = {k: 0 for k in rc.iter_keys()}
+    roots, unplaced = set(), 0
+    jobs = [(n, workers) for n in range(workers)]
+    for uuids, missing in _parallel(source_roots, jobs, workers, source):
+        roots |= uuids
+        unplaced += missing
+    if unplaced:
+        logger.warning(f"{source}: {unplaced:,} record(s) with no YUID are not portal records")
+    all_distances = {k: 0 for k in sorted(roots)}
     recids = list(all_distances.keys())
     logger.info(f"{source}: dist=0, {workers} processes, {len(recids)} keys")
 

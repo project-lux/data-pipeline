@@ -23,7 +23,7 @@ from lux_pipeline.web.security import from_this_server
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
-STAGES = ("datacache", "recordcache", "mapped", "identity", "rewritten", "merged", "marklogic")
+STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
 # the stages a YUID has: no source of its own
 YUID_STAGES = ("identity", "merged", "marklogic")
 RECENT = 20

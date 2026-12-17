@@ -13,8 +13,7 @@ because a longer record carries more information.
 What the dropped members keep matters as much as what they lose, and most of
 these tests are about that: they still resolve to the YUID everywhere they
 are referenced, and their reference-queue entries are still cleared. What
-they lose is the chance to contribute content -- and a recordcache2 row they
-were overwriting each other in anyway, since that row is keyed by YUID.
+they lose is the chance to contribute content.
 """
 
 import sys
@@ -75,7 +74,7 @@ def record(ident, pad=0):
                      "_label": "anonymous", "pad": "x" * pad}}
 
 
-def handler(cache, refs, seen):
+def handler(cache, refs):
     h = object.__new__(MergeHandler)
     h.reference_manager = refs
 
@@ -88,7 +87,6 @@ def handler(cache, refs, seen):
 
     cfg = Cfg()
     cfg.internal["europeana"]["recordcache"] = cache
-    cfg.internal["europeana"]["recordcache2"] = seen
     h.config = cfg
 
     class Reid:
@@ -112,14 +110,14 @@ def cluster(n, pads=None, batched=True):
 
 def run(n, cap=None, batched=True, pads=None):
     cache, members = cluster(n, pads, batched)
-    refs, seen = Refs(), {}
-    h = handler(cache, refs, seen)
+    refs = Refs()
+    h = handler(cache, refs)
     if cap is not None:
         h.MAX_CLUSTER_MEMBERS = cap
     base = {"source": "europeana", "data": {"id": "https://lux/data/person/YU",
                                             "type": "Person"}}
     out = h.merge(base, members)
-    return out, cache, refs, seen
+    return out, cache, refs
 
 
 # --- the cap -----------------------------------------------------------------
@@ -129,19 +127,19 @@ def test_the_default_cap_is_100():
 
 
 def test_a_small_cluster_is_untouched():
-    out, _, refs, _ = run(12, cap=100)
+    out, _, refs = run(12, cap=100)
     assert len(out["_merged"]) == 12
     assert len(refs.deleted) == 12
 
 
 def test_an_oversized_cluster_merges_only_the_cap():
-    out, _, _, _ = run(500, cap=100)
+    out, _, _ = run(500, cap=100)
     assert len(out["_merged"]) == 100
 
 
 def test_the_largest_records_are_the_ones_kept():
     """Longer record = more information."""
-    out, _, _, _ = run(50, cap=5)
+    out, _, _ = run(50, cap=5)
     kept = {u.rsplit("/", 1)[-1] for u in out["_merged"]}
     assert kept == {"p49", "p48", "p47", "p46", "p45"}      # pad == i
 
@@ -160,15 +158,15 @@ def test_ties_break_deterministically():
 def test_every_member_still_has_its_reference_queue_entry_cleared():
     """Including the 400 that do not contribute content: the queue records
     what has been dealt with, not what was merged."""
-    _, _, refs, _ = run(500, cap=100)
+    _, _, refs = run(500, cap=100)
     assert len(refs.deleted) == 500
 
 
 def test_the_update_token_is_not_a_member():
     cache, members = cluster(5)
     members.add("__20260922__")
-    refs, seen = Refs(), {}
-    h = handler(cache, refs, seen)
+    refs = Refs()
+    h = handler(cache, refs)
     out = h.merge({"source": "europeana",
                    "data": {"id": "https://lux/data/person/YU", "type": "Person"}},
                   members)
@@ -179,14 +177,14 @@ def test_the_update_token_is_not_a_member():
 # --- fetching ----------------------------------------------------------------
 
 def test_members_are_fetched_in_one_batch_per_source():
-    _, cache, _, _ = run(500, cap=100)
+    _, cache, _ = run(500, cap=100)
     assert cache.multi_calls == 1
     assert cache.item_calls == 0          # never one at a time
 
 
 def test_a_cache_without_get_multi_still_works():
     """A store with only single-key access (the in-memory doubles)."""
-    out, cache, _, _ = run(50, cap=5, batched=False)
+    out, cache, _ = run(50, cap=5, batched=False)
     assert len(out["_merged"]) == 5
     assert cache.item_calls == 50
 
@@ -194,7 +192,7 @@ def test_a_cache_without_get_multi_still_works():
 def test_only_the_survivors_are_parsed():
     """The raw fetch hands back text; parsing 500 documents to discard 400
     of them is the cost being avoided."""
-    out, _, _, _ = run(500, cap=100)
+    out, _, _ = run(500, cap=100)
     # everything that reached the merger was parsed back into a dict
     assert all(isinstance(u, str) for u in out["_merged"])
     assert len(out["_merged"]) == 100
@@ -203,8 +201,8 @@ def test_only_the_survivors_are_parsed():
 def test_a_missing_record_is_skipped_not_fatal():
     cache, members = cluster(10)
     members.add(f"{NS}person/gone##quaPerson")
-    refs, seen = Refs(), {}
-    h = handler(cache, refs, seen)
+    refs = Refs()
+    h = handler(cache, refs)
     out = h.merge({"source": "europeana",
                    "data": {"id": "https://lux/data/person/YU", "type": "Person"}},
                   members)

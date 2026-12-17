@@ -202,12 +202,12 @@ def record_origin(cache, key, store=None):
     return {"store": store, "path": path}
 
 
-# A source's name starts each of its Postgres tables (<name>_datacache,
-# <name>_recordcache2, ...), and a map without a tableName is a table of its
-# name; both go into SQL unquoted. So only what Postgres reads unquoted, in
-# lower case (it folds the rest, and the table is then not found again by
-# its name), and short enough that <name>_recordcache2_time_idx stays within
-# its 63-byte names.
+# A source's name starts each of its Postgres tables (<name>_data_cache,
+# <name>_ext_record_cache, ...), and a map without a tableName is a table of
+# its name; both go into SQL unquoted. So only what Postgres reads unquoted,
+# in lower case (it folds the rest, and the table is then not found again by
+# its name), and short enough to leave room for the suffixes within its
+# 63-byte names.
 STORE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]*")
 MAX_STORE_NAME = 40
 
@@ -1342,14 +1342,6 @@ class Config(object):
                 cfg["downloader"] = dldrcls(cfg)
             else:
                 cfg["downloader"] = None
-
-            rcc2 = cfg.get("recordcache2Class", "storage.cache.postgres.RecordCache")
-            if rcc2:
-                cls5 = importObject(rcc2)
-                tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-                cfg["recordcache2"] = cls5(tmp_cfg)
-            else:
-                cfg["recordcache2"] = None
 
             acq = importObject(cfg.get("acquirerClass", "process.base.acquirer.Acquirer"))
             if acq:

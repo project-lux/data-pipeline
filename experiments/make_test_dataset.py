@@ -313,8 +313,8 @@ for rec in cfgs.configcache.iter_records():
         if cfg["type"] == "results":
             cfg["recordcacheClass"] = "storage.cache.filesystem.MergedRecordCache"
         else:
-            cfg["recordcacheClass"] = "storage.cache.filesystem.RecordCache"
-        cfg["recordcache2Class"] = "storage.cache.filesystem.MergedRecordCache"
+            cfg["recordcacheClass"] = ("storage.cache.filesystem.InternalRecordCache" if cfg["type"] == "internal"
+                                       else "storage.cache.filesystem.ExternalRecordCache")
     elif cfg["type"] == "map":
         cfg["storeClass"] = "storage.idmap.filesystem.IdMap"
         cfg["base_dir"] = maps_dir

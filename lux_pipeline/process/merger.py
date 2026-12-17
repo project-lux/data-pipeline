@@ -35,9 +35,7 @@ class MergeHandler(object):
     # The members that lose the cut are not silently dropped: every one of
     # them still has its reference-queue entry cleared, and still resolves
     # to this YUID everywhere it is referenced. What they lose is the
-    # chance to contribute content -- and their recordcache2 row, which
-    # they were overwriting each other in anyway, since that row is keyed
-    # by YUID rather than by member.
+    # chance to contribute content.
     MAX_CLUSTER_MEMBERS = 100
 
     def __init__(self, config, idmap, ref_mgr=None):
@@ -181,21 +179,17 @@ class MergeHandler(object):
                 if ext_rec2:
                     if ext_rec2["yuid"] != my_yuid:
                         # The idmap says this member belongs to a different
-                        # cluster than the one it was handed to us from, so
-                        # its rewritten row is another worker's to write.
+                        # cluster than the one it was handed to us from.
                         # Merge the content -- the data is still ours to use
-                        # -- but don't reach into their table.
+                        # -- but say so: the idmap disagrees with itself.
                         events.event("identity", f"CLUSTER-ESCAPE: {ext_src['name']} "
                                      f"{ext_rec.get('identifier', '?')} is in "
                                      f"{my_yuid} but reidentifies to "
-                                     f"{ext_rec2['yuid']}; not writing its "
-                                     f"recordcache2 row",
+                                     f"{ext_rec2['yuid']}",
                                      failure="cluster_escape", member_source=ext_src["name"],
                                      member=ext_rec.get("identifier"), yuid=my_yuid,
                                      reidentified_as=ext_rec2["yuid"],
-                                     outcome="merged, its rewritten row not written")
-                    else:
-                        ext_src["recordcache2"][ext_rec2["yuid"]] = ext_rec2["data"]
+                                     outcome="merged")
                     try:
                         # This returns record, but it's mutated directly so no need to assign it
                         self.merger.merge(record, ext_rec2)

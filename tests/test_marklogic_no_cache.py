@@ -17,7 +17,7 @@ from lux_pipeline.records import journey, resolve
 from webui_fixtures import FS, INTERNAL_URI, make_configs, make_installation, seed_records
 
 MARKLOGIC = {"name": "marklogic", "type": "results", "namespace": INTERNAL_URI,
-             "datacacheClass": FS + "DataCache", "recordcache2Class": FS + "RecordCache",
+             "datacacheClass": FS + "DataCache",
              "recordcacheClass": None,
              "mapperClass": "lux_pipeline.process.base.mapper.Mapper", "acquirerClass": None}
 

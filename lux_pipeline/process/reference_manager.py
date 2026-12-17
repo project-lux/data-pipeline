@@ -154,7 +154,7 @@ class ReferenceManager(object):
         # same identity cluster resolve to the same YUID, and iter_done_refs()
         # slices this file by line number, so those siblings land in different
         # merge workers. Each then builds the SAME merged record and upserts
-        # the same rows in merged_ and every <source>_rewritten_record_cache --
+        # the same row in merged_merged_record_cache --
         # duplicated work, and with commits deferred two workers hold those row
         # locks across a whole batch until postgres kills one with `deadlock
         # detected`. Resolving the YUID once here, in the single process that

@@ -77,8 +77,8 @@ class PoolManager(object):
         # commits are driven by checkpoint()/flush() instead. Every cache in
         # the process shares self.conn, so the deferral state and the write
         # count are necessarily process-wide -- which is the point: one
-        # commit then covers a merged record and all of its recordcache2
-        # rows together, so another worker never sees a half-written record.
+        # commit then covers a merged record and everything written with it,
+        # so another worker never sees a half-written record.
         self.deferring = False
         self.commit_every = 0
         self.pending_writes = 0
@@ -335,8 +335,7 @@ class PooledCache(AbstractCache):
         itself; the counting is done here so callers don't each reimplement
         it. The commit happens in checkpoint(), not in set(), so it always
         lands on a boundary the caller chose: a unit of work spanning
-        several writes (merge writes a merged record plus its recordcache2
-        rows) is never left half-committed. Call checkpoint() at the end of
+        several writes is never left half-committed. Call checkpoint() at the end of
         each unit -- for most callers that is once per loop iteration.
 
         Deferral is process-wide, not per-cache, because every cache shares
@@ -1525,18 +1524,6 @@ class ExternalRecordCache(PooledCache):
         self.key = "identifier"
         if not "tabletype" in config:
             config["tabletype"] = "ext_record_cache"
-        super().__init__(config)
-
-
-class RecordCache(PooledCache):
-    # YUID is PK, Identifier is informative, data is re-identified LOD
-
-    def __init__(self, config):
-        self.pk_defn = """            yuid uuid PRIMARY KEY,
-        identifier TEXT,"""
-        self.key = "yuid"
-        if not "tabletype" in config:
-            config["tabletype"] = "rewritten_record_cache"
         super().__init__(config)
 
 

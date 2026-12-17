@@ -254,8 +254,7 @@ def test_filesystem_caches_use_distinct_directories(tmp_path):
     from lux_pipeline.storage.cache import filesystem as fscache
 
     made = {}
-    for cls in (fscache.InternalRecordCache, fscache.ExternalRecordCache,
-                fscache.RecordCache):
+    for cls in (fscache.InternalRecordCache, fscache.ExternalRecordCache):
         inst = cls({"name": "src", "base_dir": str(tmp_path)})
         made[cls.__name__] = inst.directory
     # Internal, External and yuid-keyed record caches previously all

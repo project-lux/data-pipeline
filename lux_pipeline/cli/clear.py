@@ -1,6 +1,6 @@
 """Clear caches, maps and reconcile indexes.
 
-    lux clear --source ycba                    # recordcache, recordcache2 (NOT datacache)
+    lux clear --source ycba                    # recordcache (NOT datacache)
     lux clear --source ycba --cache datacache  # a cache has to be named to clear harvested data
     lux clear --source all --force             # every computed cache of every source
     lux clear --map all_refs,done_refs         # the reference queues ...
@@ -37,7 +37,7 @@ from lux_pipeline.cli._handler import BaseHandler
 logger = logging.getLogger("lux_pipeline")
 
 # the computed caches; datacache holds harvested data and must be named
-DEFAULT_CACHES = ("recordcache", "recordcache2")
+DEFAULT_CACHES = ("recordcache",)
 REFS_MAPS = ("all_refs", "done_refs")
 
 
