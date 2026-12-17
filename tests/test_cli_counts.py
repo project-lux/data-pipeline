@@ -58,14 +58,12 @@ class StubConfigs(IndexConfigs):
         self.internal = {
             "ycba": {"name": "ycba",
                      "datacache": StubCache(12),
-                     "recordcache": StubCache(7),
-                     "recordcache2": None},
+                     "recordcache": StubCache(7)},
         }
         self.external = {
             "aat": {"name": "aat",
                     "datacache": StubCache(250_000, exact=123),
                     "recordcache": PlainCache(5),
-                    "recordcache2": StubCache(3),
                     "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "wikidata": {"name": "wikidata",
                          "datacache": StubCache(1),
@@ -73,8 +71,7 @@ class StubConfigs(IndexConfigs):
         }
         self.results = {
             "merged": {"name": "merged",
-                       "recordcache": StubCache(40),
-                       "recordcache2": StubCache(41)},
+                       "recordcache": StubCache(40)},
         }
         self.map_stores = {
             "idmap": {"name": "idmap", "store": StubStore(1_000_000)},
@@ -113,11 +110,9 @@ def test_default_counts_every_cache_of_every_group(capsys):
         "ycba recordcache: =7",
         "aat datacache: ~250,000",
         "aat recordcache: =5",
-        "aat recordcache2: =3",
         "wikidata datacache: =1",
         "merged recordcache: =40",
-        "merged recordcache2: =41",
-        f"Total cache records: ~{12 + 7 + 250_000 + 5 + 3 + 1 + 40 + 41:,}",
+        f"Total cache records: ~{12 + 7 + 250_000 + 5 + 1 + 40:,}",
     ]
 
 
@@ -133,12 +128,13 @@ def test_estimate_replaced_by_exact_len_only_under_threshold():
 
 
 def test_source_and_cache_filters(capsys):
-    run(StubConfigs(), ["--cache", "datacache,recordcache2"], source="aat,ycba")
+    run(StubConfigs(), ["--cache", "datacache,recordcache"], source="aat,ycba")
     assert lines(capsys) == [
         "aat datacache: ~250,000",
-        "aat recordcache2: =3",
+        "aat recordcache: =5",
         "ycba datacache: =12",
-        "Total cache records: ~250,015",
+        "ycba recordcache: =7",
+        "Total cache records: ~250,024",
     ]
 
 
@@ -146,8 +142,7 @@ def test_source_group(capsys):
     run(StubConfigs(), source="results")
     assert lines(capsys) == [
         "merged recordcache: =40",
-        "merged recordcache2: =41",
-        "Total cache records: ~81",
+        "Total cache records: ~40",
     ]
 
 
@@ -245,14 +240,14 @@ def test_table_renders_every_section_and_a_grand_total(indexed, capsys):
     assert "idmap" in out and "~1,000,000" in out
     assert "missing" in out and "=3" in out
     # section totals are separate, and the index total is exact
-    assert "~250,109" in out and "~1,000,026" in out and "=5" in out
-    assert "Grand total: ~1,250,140" in out
+    assert "~250,065" in out and "~1,000,026" in out and "=5" in out
+    assert "Grand total: ~1,250,096" in out
 
 
 def test_table_single_section_has_no_grand_total(capsys):
     run(StubConfigs(), ["--table"], source="results")
     out = capsys.readouterr().out
-    assert "Cache counts" in out and "merged" in out and "=40" in out and "~81" in out
+    assert "Cache counts" in out and "merged" in out and "=40" in out and "~40" in out
     assert "Grand total" not in out
     assert "Map counts" not in out and "Index counts" not in out
 

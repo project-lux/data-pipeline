@@ -12,7 +12,7 @@
 
 One line per stage: the source's datacache and recordcache, the identity
 map (YUID and members), and the
-rewritten, merged and MarkLogic records under the YUID; found or not,
+merged and MarkLogic records under the YUID; found or not,
 under which key. Keys are tried in every form the pipeline writes
 (lux_pipeline.records). Nothing is stored or fetched; ``--map`` runs the
 source's mapper on the stored raw record (and builds every source, as a
@@ -21,7 +21,7 @@ build does, since mappers read each other). ``--validate`` checks the
 against the schemas and exits 1 when it is invalid.
 
 ``--sample`` lists keys of one of a source's caches (datacache,
-recordcache, rewritten); ``--type`` reads every record to
+recordcache); ``--type`` reads every record to
 filter, so it scans the cache.
 """
 
@@ -33,9 +33,8 @@ from lux_pipeline.artifacts.stores import entity_judgments, pairs, record_fixes
 
 from ._handler import BaseHandler
 
-STAGES = ("datacache", "recordcache", "mapped", "identity", "rewritten", "merged", "marklogic")
-SAMPLE_CACHES = {"datacache": "datacache", "recordcache": "recordcache",
-                 "rewritten": "recordcache2"}
+STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
+SAMPLE_CACHES = {"datacache": "datacache", "recordcache": "recordcache"}
 
 
 def _time(row, field):

@@ -5,7 +5,7 @@ type, followed through every cache and the identity map.
     ref = resolve(cfgs, "aat:300033618")             # a curie
     ref = resolve(cfgs, "obj/12345", source="ycba")  # a bare identifier
     ref = resolve(cfgs, "7f3a...")                    # a YUID (bare UUID or full URI)
-    j = journey(cfgs, ref)        # datacache, recordcache, identity, rewritten, merged, marklogic
+    j = journey(cfgs, ref)        # datacache, recordcache, identity, merged, marklogic
     keys = sample(cfgs.external["aat"]["recordcache"], n=20, typ="Type")
 
 What `lux interactive`, `lux viz` and ``manage-data.py --debug-record``
@@ -27,7 +27,7 @@ Keys, as the pipeline writes them:
 * the identity map by the typed URI, ``<uri>##qua<Type>``, giving the
   YUID as a full URI (``<internal_uri><slug>/<uuid>``), and by that YUID,
   giving its members;
-* recordcache2 (rewritten) and the merged cache by the YUID's bare UUID.
+* the merged cache by the YUID's bare UUID.
 
 The marklogic stage is not stored anywhere: it is the merged record through
 the MarkLogic mapper, as the export makes it (`_marklogic`).
@@ -304,7 +304,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
          "subsidiary": {"key", "master", "asked", "master_yuid", "local_yuid",
                         "minted_here", "state", "changes": [...]} | None,
-         "rewritten", "merged": {"key", "row"} | None,                      # by the YUID's UUID
+         "merged": {"key", "row"} | None,                                    # by the YUID's UUID
          "marklogic": {"key", "row": {"data"}} | None,                     # the merged, mapped
          "fixes": {source or "merged": [row, ...]} | None,                  # record_fixes rows
          "pairs": [{"relation", "uri", "partner", "origin"}] | None,        # the pairs store's
@@ -338,7 +338,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     just before each step (`_stages`), else on the stored record, with a
     note."""
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
-           "identity": None, "rewritten": None, "merged": None,
+           "identity": None, "merged": None,
            "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
            "ai": None, "subsidiary": None, "notes": []}
     notes = out["notes"]
@@ -401,8 +401,6 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
                     notes.append(f"identity: {type(e).__name__}: {e}")
                 out["identity"] = {"yuid": yuid, "uuid": uuid, "key": yuid,
                                    "members": _members(members)}
-        if cfg is not None:
-            out["rewritten"] = _entry(_lookup(cfg.get("recordcache2"), [uuid], notes, "rewritten"))
         out["marklogic"] = _marklogic(results, out["merged"], notes)
     if out["identity"] is None and idmap is not None:
         notes.append("identity: not in the identity map")

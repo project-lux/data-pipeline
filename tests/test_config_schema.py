@@ -38,6 +38,9 @@ def test_class_defaults_depend_on_the_role():
     # no source has a reconciled-record cache any more: nothing wrote one
     assert "recordcacheReconciledClass" not in schema.class_defaults("internal")
     assert "recordcacheReconciledClass" not in schema.class_defaults("external")
+    # nor a rewritten-record cache (recordcache2): merge never read it
+    for role in ("internal", "external"):
+        assert "recordcache2Class" not in schema.class_defaults(role)
 
 
 def test_default_records_get_the_keys_of_their_kind_none_required():

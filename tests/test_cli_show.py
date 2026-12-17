@@ -87,8 +87,10 @@ def test_validate_without_schemas_says_which(seeded, capsys):
 
 
 def test_a_stage_that_is_empty(seeded, capsys):
-    code, _, err = lux(capsys, "aat:300033618", "--cache", "rewritten")
-    assert code == 1 and "nothing in rewritten" in err
+    cfgs = runtime.get_configs()
+    del cfgs.results["merged"]["recordcache"][seeded["aat"]["uuid"]]
+    code, _, err = lux(capsys, "aat:300033618", "--cache", "merged")
+    assert code == 1 and "nothing in merged" in err
 
 
 def test_sample(seeded, capsys):

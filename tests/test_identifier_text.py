@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.storage.cache import postgres
 from lux_pipeline.storage.cache.postgres import PooledCache, PoolManager
 
-CACHE_CLASSES = ("DataCache", "InternalRecordCache", "ExternalRecordCache", "RecordCache")
+CACHE_CLASSES = ("DataCache", "InternalRecordCache", "ExternalRecordCache")
 
 
 class Cursor:

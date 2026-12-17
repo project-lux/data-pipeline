@@ -29,8 +29,8 @@ returns. This deletes the YUIDs that have been missing since before
 ``DAYS`` days ago, with their member rows; ``--dry-run`` only counts.
 
 Without ``--source`` / ``--cache``, the tables are every source's
-``datacache``, ``recordcache`` and ``recordcache2`` and the results'
-``recordcache`` and ``recordcache2``, as manage-data.py walked them;
+``datacache`` and ``recordcache`` and the results' ``recordcache``, as
+manage-data.py walked them (less the rewritten caches, gone);
 ``--source`` and ``--cache`` narrow that (``--source`` takes a name, a list,
 ``internal``, ``external``, ``results`` or ``all``). ``--map`` adds maps to
 ``--vacuum`` and ``--bloat``. A store that is not Postgres (LMDB, files) is
@@ -43,7 +43,7 @@ recordcache's width loaded, then failed to store. The change rewrites no
 table and no index, so it is quick, but it takes each table's exclusive
 lock for a moment; a table already ``text`` is left alone. Without
 ``--cache`` it reaches every cache with an identifier (``datacache``,
-``recordcache``, ``recordcache2``), the results' too.
+``recordcache``), the results' too.
 
 Given several actions, they run in this order: ``--bloat`` (before any
 VACUUM, which zeroes the dead-tuple counts it reports), then the DDL
@@ -65,11 +65,11 @@ from lux_pipeline.cli._handler import BaseHandler, refuse_while_building
 logger = logging.getLogger("lux_pipeline")
 
 # the tables manage-data.py's maintenance flags walked
-SOURCE_CACHES = ("datacache", "recordcache", "recordcache2")
-RESULT_CACHES = ("recordcache", "recordcache2")
+SOURCE_CACHES = ("datacache", "recordcache")
+RESULT_CACHES = ("recordcache",)
 # every cache with an identifier column, for --identifier-text: a width
 # left on any of them still refuses the identifiers the others take
-IDENTIFIER_CACHES = ("datacache", "recordcache", "recordcache2")
+IDENTIFIER_CACHES = ("datacache", "recordcache")
 ACTIONS = ("bloat", "drop_time_indexes", "identifier_text", "idmap_indexes", "rewrite",
            "expire_yuids", "vacuum")
 
@@ -99,8 +99,7 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--dry-run", dest="dry_run", action="store_true",
                         help="With --expire-yuids: count what would be deleted, delete nothing")
         ap.add_argument("--cache", type=str,
-                        help="Cache types separated by commas (default: datacache, recordcache, "
-                             "recordcache2)")
+                        help="Cache types separated by commas (default: datacache, recordcache)")
         ap.add_argument("--map", type=str,
                         help="Maps to --vacuum or report --bloat on, separated by commas, "
                              "or 'all'")

@@ -222,8 +222,6 @@ for rec in recs2:
         continue
     yuid = yuid.rsplit("/", 1)[1]
     rec2 = reider.reidentify(rec)
-    if STORE_OKAY:
-        src["recordcache2"][rec2["yuid"]] = rec2["data"]
 
     equivs = idmap[rec2["data"]["id"]]
     if equivs:

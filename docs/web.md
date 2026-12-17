@@ -134,7 +134,7 @@ HTTP: on a network you do not trust, use the tunnel.
   URI, a `…##quaType` key, a curie like `aat:300033618`, a YUID, or a
   source's own identifier with the source chosen) and see where it is: a
   tab for each stage (datacache, recordcache, mapped,
-  identity, rewritten, merged, MarkLogic), marked found or missing, each
+  identity, merged, MarkLogic), marked found or missing, each
   with its key, times and size, the record as a collapsible tree (every
   `id` a link to its own lookup) or raw, a download, and validation
   against the schemas. The identity lists the members as links. *Map it

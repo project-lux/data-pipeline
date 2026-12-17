@@ -40,27 +40,23 @@ class StubConfigs(IndexConfigs):
         self.internal = {
             "ycba": {"name": "ycba",
                      "datacache": StubStore("ycba.datacache"),
-                     "recordcache": StubStore("ycba.recordcache"),
-                     "recordcache2": StubStore("ycba.recordcache2")},
+                     "recordcache": StubStore("ycba.recordcache")},
             "ypm": {"name": "ypm",
                     "datacache": StubStore("ypm.datacache"),
-                    "recordcache": StubStore("ypm.recordcache"),
-                    "recordcache2": None},
+                    "recordcache": StubStore("ypm.recordcache")},
         }
         self.external = {
             "aat": {"name": "aat",
                     "datacache": StubStore("aat.datacache"),
                     "recordcache": StubStore("aat.recordcache"),
-                    "recordcache2": NoClear(),
                     "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "lcnaf": {"name": "lcnaf",
-                      "recordcache": StubStore("lcnaf.recordcache"),
+                      "recordcache": NoClear(),
                       "indexes": {"reconcile_label": {}}},
         }
         self.results = {
             "merged": {"name": "merged",
-                       "recordcache": StubStore("merged.recordcache"),
-                       "recordcache2": StubStore("merged.recordcache2")},
+                       "recordcache": StubStore("merged.recordcache")},
         }
         self.map_stores = {
             "idmap": {"name": "idmap", "store": StubStore("idmap")},
@@ -110,9 +106,8 @@ def _not_a_tty(monkeypatch):
 def test_default_caches_exclude_datacache(capsys):
     cfgs = StubConfigs()
     assert run(cfgs, source="ycba") is True
-    assert cfgs.cleared() == ["ycba.recordcache", "ycba.recordcache2"]
-    assert capsys.readouterr().out.split("\n")[:2] == [
-        "Clearing ycba recordcache", "Clearing ycba recordcache2"]
+    assert cfgs.cleared() == ["ycba.recordcache"]
+    assert capsys.readouterr().out.split("\n")[:1] == ["Clearing ycba recordcache"]
 
 
 def test_datacache_must_be_named():
@@ -131,17 +126,15 @@ def test_comma_lists_of_sources_and_caches():
 def test_group_clears_only_computed_caches_like_manage_data():
     cfgs = StubConfigs()
     run(cfgs, ["--force"], source="external")
-    # None and a store without clear() are skipped
-    assert cfgs.cleared() == ["aat.recordcache", "lcnaf.recordcache"]
+    # a store without clear() is skipped
+    assert cfgs.cleared() == ["aat.recordcache"]
 
 
 def test_source_all_is_every_group_but_not_maps():
     cfgs = StubConfigs()
     run(cfgs, ["--force"], source="all")
     assert cfgs.cleared() == [
-        "ycba.recordcache", "ycba.recordcache2", "ypm.recordcache",
-        "aat.recordcache", "lcnaf.recordcache",
-        "merged.recordcache", "merged.recordcache2"]
+        "ycba.recordcache", "ypm.recordcache", "aat.recordcache", "merged.recordcache"]
 
 
 def test_source_all_never_touches_a_datacache():
@@ -196,7 +189,7 @@ def test_wide_clear_yes_proceeds(monkeypatch):
     monkeypatch.setattr(clear.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda prompt: "y")
     assert run(cfgs, source="ycba,ypm") is True
-    assert cfgs.cleared() == ["ycba.recordcache", "ycba.recordcache2", "ypm.recordcache"]
+    assert cfgs.cleared() == ["ycba.recordcache", "ypm.recordcache"]
 
 
 def test_force_skips_the_question_and_single_source_never_asks(monkeypatch):
@@ -212,7 +205,7 @@ def test_not_a_tty_proceeds_without_asking(monkeypatch):
     cfgs = StubConfigs()
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
     run(cfgs, source="all")
-    assert "merged.recordcache2" in cfgs.cleared()
+    assert "merged.recordcache" in cfgs.cleared()
 
 
 # --- maps --------------------------------------------------------------------

@@ -239,9 +239,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
 
     # Committing inside every set() cost an fsync per write -- roughly five per
     # merged record, times however many workers. Batch instead: all caches in the
-    # process share one write connection, so one commit covers the merged row and
-    # its recordcache2 rows together and no other worker ever sees a partially
-    # written record. checkpoint() below marks the record boundary the commit is
+    # process share one write connection, so one commit covers the merged row
+    # and no other worker ever sees a partially written record. checkpoint() below marks the record boundary the commit is
     # allowed to land on; the cache does the counting. Anything not yet committed
     # when a worker dies is simply redone (--resume skips on
     # merged_cache.metadata, which only sees committed rows).
@@ -357,9 +356,6 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                              failure="cluster_escape", source=src["name"], record=recid,
                              yuid=yuid, reidentified_as=rec2["yuid"], outcome="record skipped")
                 continue
-            with timer.stage("write_rewritten"):
-                src["recordcache2"][rec2["yuid"]] = rec2["data"]
-
             with timer.stage("idmap_equivs"):
                 equivs = idmap[rec2["data"]["id"]]
             if equivs:
@@ -485,7 +481,6 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                                 elif rec2:
                                     equivs.remove(baseUri)
                                     del rec2["identifier"]
-                                    src["recordcache2"][rec2["yuid"]] = rec2
                                     stop = True
                                     break
                                 else:

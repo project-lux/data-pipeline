@@ -191,14 +191,10 @@ def test_out_dir_overrides_the_nt_dir(harness):
 
 def test_nt_of_sources_record_caches(harness):
     h = harness
-    m = h.manager(sources=["aat", "ycba"], workers=1, export_type="nt",
-                  cache="recordcache,recordcache2")
-    for g in (h.cfgs.external["aat"], h.cfgs.internal["ycba"]):
-        g["recordcache2"] = object()
+    m = h.manager(sources=["aat", "ycba"], workers=1, export_type="nt")
     h.run_all(m)
     assert h.calls[0][3]["targets"] == [
-        ("external", "aat", "recordcache"), ("external", "aat", "recordcache2"),
-        ("internal", "ycba", "recordcache"), ("internal", "ycba", "recordcache2")]
+        ("external", "aat", "recordcache"), ("internal", "ycba", "recordcache")]
 
 
 def test_used_shares_sources_out_and_caps_the_workers(harness):
@@ -257,7 +253,7 @@ def test_a_worker_failure_is_raised(harness):
     (dict(export_type="nt", cache="datacache"), "a datacache holds the source's own records"),
     (dict(export_type="marklogic", format="tabjson"), "--type marklogic writes JSONL"),
     (dict(export_type="marklogic", format="lmdb"), "--type marklogic writes JSONL"),
-    (dict(export_type="marklogic", cache="recordcache2"), "maps the merged records"),
+    (dict(export_type="marklogic", cache="recordcache,other"), "maps the merged records"),
     (dict(export_type="nt", format="tabjson"), "--format tabjson does not apply"),
     (dict(export_type="nt", format="lmdb"), "--format lmdb does not apply"),
 ])
@@ -288,9 +284,9 @@ def test_every_cache_named_must_exist(harness):
     h = harness
     h.configure()
     del h.cfgs.external["aat"]["datacache"]
-    m = h.manager(sources=["ycba", "aat"], workers=2, cache="datacache,recordcache2")
-    with pytest.raises(ValueError, match="ycba has no recordcache2; aat has no datacache; "
-                                         "aat has no recordcache2"):
+    del h.cfgs.internal["ycba"]["recordcache"]
+    m = h.manager(sources=["ycba", "aat"], workers=2, cache="datacache,recordcache")
+    with pytest.raises(ValueError, match="ycba has no recordcache; aat has no datacache$"):
         m.check()
 
 

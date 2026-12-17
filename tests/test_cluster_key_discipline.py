@@ -1,17 +1,13 @@
-"""Every row a merge writes must be keyed by the cluster it is building.
+"""A member that reidentifies to another cluster is merged and reported.
 
-This is the invariant that makes 24 parallel merge workers safe with commits
-deferred: they own disjoint YUIDs, so they never contend for a row. It is not
-enough to partition the YUIDs -- a write has to actually STAY inside its
-cluster, and one path did not.
-
-reidentify() resolved a record to min() over {the record's own YUID} plus
-{one per equivalent}. run-identify refuses assertions that violate a
-differentFrom (identity_conflicts.jsonl), so a record's equivalents really do
-span clusters, and when an equivalent's YUID sorted lower it won. merge then
-wrote that record's rewritten row under a YUID belonging to another worker.
-Two workers upserting one primary key in <source>_rewritten_record_cache is
-what postgres reported as `deadlock detected`.
+Merge workers own disjoint YUIDs. reidentify() resolves a record to min()
+over {the record's own YUID} plus {one per equivalent}, so when the idmap
+disagrees with itself a member handed to cluster X can resolve to Y. Merge
+used to write each member's rewritten row (recordcache2) under the YUID it
+resolved to, and so into a row another worker owned: postgres reported that
+as `deadlock detected`. Merge writes no member rows now; what is left is
+that the content is still merged and the disagreement is an `identity`
+event.
 """
 
 import sys
@@ -23,18 +19,6 @@ from lux_pipeline.process.merger import MergeHandler
 
 X = "https://lux.test/data/person/" + "1" * 32   # the cluster being built
 Y = "https://lux.test/data/person/" + "0" * 32   # a DIFFERENT cluster
-
-
-class Cache(dict):
-    """recordcache2 stand-in that records what key each row was written to."""
-
-    def __init__(self, *a):
-        super().__init__(*a)
-        self.written = []
-
-    def __setitem__(self, key, value):
-        self.written.append(key)
-        super().__setitem__(key, value)
 
 
 class StubConfigs:
@@ -82,8 +66,7 @@ def handler(resolves_to):
            "recordcache": {"118540238##quaPerson":
                            {"identifier": "118540238##quaPerson",
                             "data": {"id": "https://d-nb.info/gnd/118540238",
-                                     "type": "Person"}}},
-           "recordcache2": Cache()}
+                                     "type": "Person"}}}}
     h = object.__new__(MergeHandler)
     h.config = StubConfigs({"dnb": dnb})
     h.idmap = {}
@@ -100,19 +83,30 @@ def cluster_record():
 EQUIVS = ["https://d-nb.info/gnd/118540238##quaPerson"]
 
 
-def test_member_row_is_written_under_the_cluster_yuid():
+def escapes(monkeypatch):
+    from lux_pipeline import events
+    seen = []
+    monkeypatch.setattr(events, "event",
+                        lambda kind, message, **f: seen.append((kind, f)))
+    return seen
+
+
+def test_member_of_its_own_cluster_is_merged_quietly(monkeypatch):
+    seen = escapes(monkeypatch)
     h, dnb = handler(X.rsplit("/", 1)[-1])
     h.merge(cluster_record(), list(EQUIVS))
-    assert dnb["recordcache2"].written == [X.rsplit("/", 1)[-1]]
+    assert h.merger.merged == [X.rsplit("/", 1)[-1]]
+    assert seen == []
+    assert set(dnb) == {"name", "type", "merge_order", "namespace", "recordcache"}
 
 
-def test_row_escaping_the_cluster_is_not_written():
-    """The DNB record was handed to us as a member of X, but resolves to Y.
-    Y's rows belong to whichever worker owns Y -- do not touch them."""
+def test_member_escaping_the_cluster_is_reported(monkeypatch):
+    """The DNB record was handed to us as a member of X, but resolves to Y."""
+    seen = escapes(monkeypatch)
     h, dnb = handler(Y.rsplit("/", 1)[-1])
     h.merge(cluster_record(), list(EQUIVS))
-    assert dnb["recordcache2"].written == [], \
-        "wrote into a YUID this worker does not own"
+    assert [(k, f["failure"], f["reidentified_as"]) for k, f in seen] == \
+        [("identity", "cluster_escape", Y.rsplit("/", 1)[-1])]
 
 
 def test_escaping_record_still_contributes_its_content():
@@ -121,4 +115,4 @@ def test_escaping_record_still_contributes_its_content():
     h, dnb = handler(Y.rsplit("/", 1)[-1])
     h.merge(cluster_record(), list(EQUIVS))
     assert h.merger.merged == [Y.rsplit("/", 1)[-1]], \
-        "content should still be merged even when its row is not written"
+        "content should still be merged when the member escapes"

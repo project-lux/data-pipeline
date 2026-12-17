@@ -35,7 +35,7 @@ class PgCache:
 
     def identifier_to_text(self):
         self.log.append(("identifier_text", self.label))
-        return not self.label.endswith("recordcache2")
+        return self.label != "merged.datacache"
 
 
 class LmdbCache:
@@ -73,11 +73,11 @@ class StubConfigs:
 
         def caches(name, types):
             return {"name": name, **{t: PgCache(f"{name}.{t}", self.log) for t in types}}
-        self.internal = {"ycba": caches("ycba", ("datacache", "recordcache", "recordcache2"))}
+        self.internal = {"ycba": caches("ycba", ("datacache", "recordcache"))}
         self.external = {"aat": caches("aat", ("datacache", "recordcache")),
                          "lcnaf": {"name": "lcnaf", "datacache": LmdbCache(),
                                    "recordcache": PgCache("lcnaf.recordcache", self.log)}}
-        self.results = {"merged": caches("merged", ("recordcache", "recordcache2", "datacache"))}
+        self.results = {"merged": caches("merged", ("recordcache", "datacache"))}
         self.idmap = IdMap(self.log)
         self.map_stores = {"idmap": {"name": "idmap", "store": self.idmap},
                            "all_refs": {"name": "all_refs", "store": object()}}
@@ -102,12 +102,12 @@ def run(monkeypatch):
 
 def test_vacuum_walks_the_tables_manage_data_did(run, capsys):
     cfgs, out, refused = run("--vacuum")
-    # every source's datacache / recordcache / recordcache2, the results'
-    # recordcache / recordcache2; the merged datacache is not among them
+    # every source's datacache / recordcache, the results' recordcache;
+    # the merged datacache is not among them
     assert [x[1] for x in cfgs.log] == [
-        "ycba.datacache", "ycba.recordcache", "ycba.recordcache2",
+        "ycba.datacache", "ycba.recordcache",
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
-        "merged.recordcache", "merged.recordcache2"]
+        "merged.recordcache"]
     assert all(x[0] == "vacuum" for x in cfgs.log)
     assert "skipped, not Postgres tables: lcnaf datacache" in capsys.readouterr().out
     assert out["skipped"] == ["lcnaf datacache"]
@@ -123,8 +123,8 @@ def test_optimize_is_vacuum(run):
 def test_source_and_cache_narrow_it(run):
     cfgs, _, _ = run("--vacuum", "--cache", "recordcache", source="internal")
     assert cfgs.log == [("vacuum", "ycba.recordcache")]
-    cfgs, _, _ = run("--vacuum", "--cache", "recordcache2", source="ycba")
-    assert cfgs.log == [("vacuum", "ycba.recordcache2")]
+    cfgs, _, _ = run("--vacuum", "--cache", "datacache", source="ycba")
+    assert cfgs.log == [("vacuum", "ycba.datacache")]
 
 
 def test_maps_join_vacuum_and_bloat(run, capsys):
@@ -256,19 +256,20 @@ def test_identifier_text_reaches_every_cache_with_an_identifier(run, capsys):
     # unlike --vacuum's list: the results' datacache has an identifier
     # column too
     assert cfgs.log == [("identifier_text", t) for t in (
-        "ycba.datacache", "ycba.recordcache", "ycba.recordcache2",
+        "ycba.datacache", "ycba.recordcache",
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
-        "merged.datacache", "merged.recordcache", "merged.recordcache2")]
+        "merged.datacache", "merged.recordcache")]
     text = capsys.readouterr().out
-    assert "made 7 identifier column(s) text" in text
+    assert "made 6 identifier column(s) text" in text
     assert "skipped, not Postgres tables: lcnaf datacache" in text
     assert refused == [("pg-maintain", False)]
 
 
 def test_identifier_text_with_other_actions_keeps_their_tables(run):
     cfgs, _, _ = run("--identifier-text", "--vacuum", source="ycba")
-    assert [x[1] for x in cfgs.log if x[0] == "identifier_text"][-1] == "ycba.recordcache2"
-    assert "ycba.datacache" in [x[1] for x in cfgs.log if x[0] == "identifier_text"]
+    assert [x[1] for x in cfgs.log if x[0] == "identifier_text"] == [
+        "ycba.datacache", "ycba.recordcache"]
+    assert [x[1] for x in cfgs.log if x[0] == "vacuum"] == ["ycba.datacache", "ycba.recordcache"]
 
 
 def test_identifier_text_narrowed_by_cache(run):

@@ -876,8 +876,8 @@ run 4 carries six more changes of the same kind. The exception is §4.9, which
 is sized from a direct measurement of the machine rather than from stage
 timings, so it does not need to wait.
 
-§4.6 (`recordcache2`) sits outside this order because it is a product question,
-not an engineering one — but it is still worth 8.28 wh.
+§4.6 (`recordcache2`, now removed) sat outside this order because it was a product question,
+not an engineering one; it was worth 8.28 wh.
 
 ### 4.1 Collapse `idmap_forward` + `idmap_cluster` into one query — LANDED
 
@@ -1011,7 +1011,15 @@ the vacuuming those settings ask for.
 `did_ref` (`:267`) is one `INSERT ... ON CONFLICT` per reference and could be
 buffered, but at 0.48 wh it is not worth touching until the claim is fixed.
 
-### 4.6 Is `recordcache2` needed for every source? — merge, 8.28 wh (17.8%)
+### 4.6 Is `recordcache2` needed for every source? — merge, 8.28 wh (17.8%) — REMOVED
+
+Answered 2026-12-17: for no source. Merge never read it (it merges the
+rewritten copy it already holds), an incremental update would rewrite
+from the recordcache and the current idmap rather than trust a stored
+rewrite, and the portal now finds its records' YUIDs through the idmap.
+The `write_rewritten` stage and every `*_rewritten_record_cache` write
+are gone; the tables are left for an operator to drop.
+
 
 **Where:** `run-merge.py:241`, `:363`; `lux_pipeline/process/merger.py:95`.
 

@@ -469,14 +469,6 @@ class ExternalRecordCache(FsCache):
             config['tabletype'] = "ext_record_cache"
         super().__init__(config)
 
-class RecordCache(FsCache):
-    def __init__(self, config):
-        if not 'tabletype' in config:
-            # was "record_cache", colliding with InternalRecordCache
-            config['tabletype'] = "rewritten_record_cache"
-        super().__init__(config)
-        self.key = "yuid"
-
 class MergedRecordCache(FsCache):
     def __init__(self, config):
         if not 'tabletype' in config:
