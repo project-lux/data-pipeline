@@ -286,10 +286,6 @@ SOURCE = {
                            default={"internal": "storage.cache.postgres.InternalRecordCache",
                                     "external": "storage.cache.postgres.ExternalRecordCache",
                                     "results": "storage.cache.postgres.InternalRecordCache"}),
-    "recordcacheReconciledClass": _k("class", "The reconciled-record cache (external sources).",
-                                     default={"external": "storage.cache.postgres."
-                                                          "ExternalReconciledRecordCache"},
-                                     roles=("external",)),
     "recordcache2Class": _k("class", "The rewritten-record cache.",
                             default="storage.cache.postgres.RecordCache"),
     "indexes": _k("dict", "The source's reconcile indexes, each an artifact <source>.<index> "

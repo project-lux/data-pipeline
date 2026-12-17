@@ -35,7 +35,9 @@ def test_class_defaults_depend_on_the_role():
     assert "harvesterClass" not in schema.class_defaults("external")
     assert schema.class_defaults("external")["recordcacheClass"].endswith("ExternalRecordCache")
     assert schema.class_defaults("internal")["recordcacheClass"].endswith("InternalRecordCache")
+    # no source has a reconciled-record cache any more: nothing wrote one
     assert "recordcacheReconciledClass" not in schema.class_defaults("internal")
+    assert "recordcacheReconciledClass" not in schema.class_defaults("external")
 
 
 def test_default_records_get_the_keys_of_their_kind_none_required():

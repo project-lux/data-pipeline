@@ -107,7 +107,7 @@ class AppState:
             return
         for group in ("internal", "external", "results"):
             for cfg in getattr(cfgs, group, {}).values():
-                for key in ("datacache", "recordcache", "reconciledRecordcache", "recordcache2"):
+                for key in ("datacache", "recordcache", "recordcache2"):
                     shutdown = getattr(cfg.get(key), "shutdown", None)
                     if shutdown is not None:
                         try:

@@ -109,7 +109,6 @@ def installation_records(root, sources=DEFAULT_SOURCES):
             rec["recordcacheClass"] = FS + "InternalRecordCache"
         else:
             rec["recordcacheClass"] = FS + "ExternalRecordCache"
-            rec["recordcacheReconciledClass"] = FS + "ReconciledRecordCache"
         rec.update(extra)
         recs[name] = rec
     for m in MAPS:

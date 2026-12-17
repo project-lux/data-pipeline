@@ -134,7 +134,7 @@ def test_an_internal_records_journey(built):
     j = journey(cfgs, resolve(cfgs, s["uri"]))
     assert j["datacache"]["key"] == "object/1" and j["recordcache"]["key"] == "object/1"
     assert j["datacache"]["row"]["data"]["id"] == s["uri"]
-    assert j["reconciled"] is None and j["mapped"] is None
+    assert j["mapped"] is None
     assert j["identity"] == {"yuid": s["yuid"], "uuid": s["uuid"],
                              "key": s["uri"] + "##quaHumanMadeObject",
                              "members": [s["uri"] + "##quaHumanMadeObject"]}
@@ -164,7 +164,7 @@ def test_a_yuid_finds_its_merged_record_and_members(built):
 def test_a_record_that_is_nowhere(built):
     cfgs, _ = built
     j = journey(cfgs, resolve(cfgs, "aat:999"))
-    assert all(j[k] is None for k in ("datacache", "recordcache", "reconciled", "identity",
+    assert all(j[k] is None for k in ("datacache", "recordcache", "identity",
                                       "merged", "rewritten", "marklogic"))
     assert j["notes"] == ["identity: not in the identity map"]
     j = journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12"))

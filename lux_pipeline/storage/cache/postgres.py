@@ -1528,18 +1528,6 @@ class ExternalRecordCache(PooledCache):
         super().__init__(config)
 
 
-class ExternalReconciledRecordCache(PooledCache):
-    # YUID is informative, Identifier is PK, data is LOD mapped from External
-
-    def __init__(self, config):
-        self.pk_defn = """            yuid uuid,
-        identifier TEXT PRIMARY KEY,"""
-        self.key = "identifier"
-        if not "tabletype" in config:
-            config["tabletype"] = "ext_reconciled_record_cache"
-        super().__init__(config)
-
-
 class RecordCache(PooledCache):
     # YUID is PK, Identifier is informative, data is re-identified LOD
 

@@ -65,7 +65,6 @@ class StubConfigs(IndexConfigs):
             "aat": {"name": "aat",
                     "datacache": StubCache(250_000, exact=123),
                     "recordcache": PlainCache(5),
-                    "reconciledRecordcache": StubCache(99_999, exact=99_998),
                     "recordcache2": StubCache(3),
                     "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "wikidata": {"name": "wikidata",
@@ -114,19 +113,18 @@ def test_default_counts_every_cache_of_every_group(capsys):
         "ycba recordcache: =7",
         "aat datacache: ~250,000",
         "aat recordcache: =5",
-        "aat reconciledRecordcache: =99,998",
         "aat recordcache2: =3",
         "wikidata datacache: =1",
         "merged recordcache: =40",
         "merged recordcache2: =41",
-        f"Total cache records: ~{12 + 7 + 250_000 + 5 + 99_998 + 3 + 1 + 40 + 41:,}",
+        f"Total cache records: ~{12 + 7 + 250_000 + 5 + 3 + 1 + 40 + 41:,}",
     ]
 
 
 def test_estimate_replaced_by_exact_len_only_under_threshold():
     cfgs = StubConfigs()
     big = cfgs.external["aat"]["datacache"]
-    small = cfgs.external["aat"]["reconciledRecordcache"]
+    small = StubCache(99_999, exact=99_998)
     assert counts._count(big) == (250_000, False)
     assert big.len_calls == 0
     assert counts._count(small) == (99_998, True)
@@ -247,8 +245,8 @@ def test_table_renders_every_section_and_a_grand_total(indexed, capsys):
     assert "idmap" in out and "~1,000,000" in out
     assert "missing" in out and "=3" in out
     # section totals are separate, and the index total is exact
-    assert "~350,107" in out and "~1,000,026" in out and "=5" in out
-    assert "Grand total: ~1,350,138" in out
+    assert "~250,109" in out and "~1,000,026" in out and "=5" in out
+    assert "Grand total: ~1,250,140" in out
 
 
 def test_table_single_section_has_no_grand_total(capsys):

@@ -23,8 +23,7 @@ from lux_pipeline.web.security import from_this_server
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
-STAGES = ("datacache", "recordcache", "reconciled", "mapped", "identity", "rewritten", "merged",
-          "marklogic")
+STAGES = ("datacache", "recordcache", "mapped", "identity", "rewritten", "merged", "marklogic")
 # the stages a YUID has: no source of its own
 YUID_STAGES = ("identity", "merged", "marklogic")
 RECENT = 20
@@ -76,8 +75,6 @@ def journey_data(state, q, source=None, mapped=False):
     for stage in STAGES:
         entry = j.get(stage)
         applies = stage in YUID_STAGES or ref.kind != "yuid"
-        if stage == "reconciled" and ref.group != "external":
-            applies = False
         if stage in ("merged", "marklogic") and stage not in cfgs.results:
             applies = False
         if stage == "mapped" and not mapped:

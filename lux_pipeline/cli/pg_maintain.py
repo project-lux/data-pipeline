@@ -43,8 +43,7 @@ recordcache's width loaded, then failed to store. The change rewrites no
 table and no index, so it is quick, but it takes each table's exclusive
 lock for a moment; a table already ``text`` is left alone. Without
 ``--cache`` it reaches every cache with an identifier (``datacache``,
-``recordcache``, ``recordcache2``, ``reconciledRecordcache``), the results'
-too.
+``recordcache``, ``recordcache2``), the results' too.
 
 Given several actions, they run in this order: ``--bloat`` (before any
 VACUUM, which zeroes the dead-tuple counts it reports), then the DDL
@@ -70,7 +69,7 @@ SOURCE_CACHES = ("datacache", "recordcache", "recordcache2")
 RESULT_CACHES = ("recordcache", "recordcache2")
 # every cache with an identifier column, for --identifier-text: a width
 # left on any of them still refuses the identifiers the others take
-IDENTIFIER_CACHES = ("datacache", "recordcache", "recordcache2", "reconciledRecordcache")
+IDENTIFIER_CACHES = ("datacache", "recordcache", "recordcache2")
 ACTIONS = ("bloat", "drop_time_indexes", "identifier_text", "idmap_indexes", "rewrite",
            "expire_yuids", "vacuum")
 

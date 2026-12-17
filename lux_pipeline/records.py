@@ -5,7 +5,7 @@ type, followed through every cache and the identity map.
     ref = resolve(cfgs, "aat:300033618")             # a curie
     ref = resolve(cfgs, "obj/12345", source="ycba")  # a bare identifier
     ref = resolve(cfgs, "7f3a...")                    # a YUID (bare UUID or full URI)
-    j = journey(cfgs, ref)        # datacache, recordcache, reconciled, identity, rewritten, merged, marklogic
+    j = journey(cfgs, ref)        # datacache, recordcache, identity, rewritten, merged, marklogic
     keys = sample(cfgs.external["aat"]["recordcache"], n=20, typ="Type")
 
 What `lux interactive`, `lux viz` and ``manage-data.py --debug-record``
@@ -299,7 +299,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     """Where `ref` is in the pipeline::
 
         {"ref": ref.as_dict(),
-         "datacache", "recordcache", "reconciled": {"key", "row"} | None,   # the source's caches
+         "datacache", "recordcache": {"key", "row"} | None,                 # the source's caches
          "mapped": {"records": [...]} | None,                                # with mapped=True
          "identity": {"yuid", "uuid", "key", "members": [...]} | None,
          "subsidiary": {"key", "master", "asked", "master_yuid", "local_yuid",
@@ -338,7 +338,7 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
     just before each step (`_stages`), else on the stored record, with a
     note."""
     out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
-           "reconciled": None, "identity": None, "rewritten": None, "merged": None,
+           "identity": None, "rewritten": None, "merged": None,
            "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
            "ai": None, "subsidiary": None, "notes": []}
     notes = out["notes"]
@@ -361,9 +361,6 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
         out["recordcache"] = _entry(rc)
         if rc and "##qua" in rc[0]:
             notes.append(f"recordcache: found under the typed key {rc[0]}")
-        rec = _lookup(cfg.get("reconciledRecordcache"), record_keys(cfgs, ref, "external", hint),
-                      notes, "reconciled")
-        out["reconciled"] = _entry(rec)
         rectype = ref.rectype or _record_type(rc[1] if rc else None) or hint
         if rectype is not None:
             rectype = cfgs.parent_record_types.get(rectype, rectype)
