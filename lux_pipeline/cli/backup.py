@@ -35,7 +35,7 @@ from ._handler import BaseHandler, refuse_while_building
 
 logger = logging.getLogger("lux_pipeline")
 
-CACHES = ("datacache", "recordcache", "reconciledRecordcache", "recordcache2")
+CACHES = ("datacache", "recordcache", "recordcache2")
 
 
 class Target:

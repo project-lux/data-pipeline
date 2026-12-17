@@ -314,7 +314,6 @@ for rec in cfgs.configcache.iter_records():
             cfg["recordcacheClass"] = "storage.cache.filesystem.MergedRecordCache"
         else:
             cfg["recordcacheClass"] = "storage.cache.filesystem.RecordCache"
-        cfg["recordcacheReconciledClass"] = "storage.cache.filesystem.ReconciledRecordCache"
         cfg["recordcache2Class"] = "storage.cache.filesystem.MergedRecordCache"
     elif cfg["type"] == "map":
         cfg["storeClass"] = "storage.idmap.filesystem.IdMap"

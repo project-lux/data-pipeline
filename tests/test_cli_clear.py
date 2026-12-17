@@ -51,7 +51,6 @@ class StubConfigs(IndexConfigs):
             "aat": {"name": "aat",
                     "datacache": StubStore("aat.datacache"),
                     "recordcache": StubStore("aat.recordcache"),
-                    "reconciledRecordcache": StubStore("aat.reconciledRecordcache"),
                     "recordcache2": NoClear(),
                     "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "lcnaf": {"name": "lcnaf",
@@ -133,8 +132,7 @@ def test_group_clears_only_computed_caches_like_manage_data():
     cfgs = StubConfigs()
     run(cfgs, ["--force"], source="external")
     # None and a store without clear() are skipped
-    assert cfgs.cleared() == ["aat.recordcache", "aat.reconciledRecordcache",
-                              "lcnaf.recordcache"]
+    assert cfgs.cleared() == ["aat.recordcache", "lcnaf.recordcache"]
 
 
 def test_source_all_is_every_group_but_not_maps():
@@ -142,7 +140,7 @@ def test_source_all_is_every_group_but_not_maps():
     run(cfgs, ["--force"], source="all")
     assert cfgs.cleared() == [
         "ycba.recordcache", "ycba.recordcache2", "ypm.recordcache",
-        "aat.recordcache", "aat.reconciledRecordcache", "lcnaf.recordcache",
+        "aat.recordcache", "lcnaf.recordcache",
         "merged.recordcache", "merged.recordcache2"]
 
 

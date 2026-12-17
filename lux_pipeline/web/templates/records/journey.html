@@ -57,7 +57,7 @@
 <section class="card wide stage" data-panel="{{ s }}" id="{{ s }}">
   <h2>{{ s }} {{ badge("found" if st.found else ("not applicable" if not st.applies else "missing")) }}</h2>
   {% if not st.found %}
-    <p class="muted">{% if not st.applies %}{% if s == "mapped" %}Not mapped: use "Map it now".{% elif s == "reconciled" %}Only external sources have a reconciled cache.{% else %}A YUID has no {{ s }} of its own.{% endif %}{% else %}Not there.{% endif %}</p>
+    <p class="muted">{% if not st.applies %}{% if s == "mapped" %}Not mapped: use "Map it now".{% else %}A YUID has no {{ s }} of its own.{% endif %}{% else %}Not there.{% endif %}</p>
   {% elif s == "identity" %}
     <p>YUID <a href="{{ look(st.uuid) }}">{{ st.yuid }}</a>, {{ st.members|length }} member(s):</p>
     <ul class="members">

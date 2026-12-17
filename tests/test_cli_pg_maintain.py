@@ -73,8 +73,7 @@ class StubConfigs:
 
         def caches(name, types):
             return {"name": name, **{t: PgCache(f"{name}.{t}", self.log) for t in types}}
-        self.internal = {"ycba": caches("ycba", ("datacache", "recordcache", "recordcache2",
-                                                "reconciledRecordcache"))}
+        self.internal = {"ycba": caches("ycba", ("datacache", "recordcache", "recordcache2"))}
         self.external = {"aat": caches("aat", ("datacache", "recordcache")),
                          "lcnaf": {"name": "lcnaf", "datacache": LmdbCache(),
                                    "recordcache": PgCache("lcnaf.recordcache", self.log)}}
@@ -104,8 +103,7 @@ def run(monkeypatch):
 def test_vacuum_walks_the_tables_manage_data_did(run, capsys):
     cfgs, out, refused = run("--vacuum")
     # every source's datacache / recordcache / recordcache2, the results'
-    # recordcache / recordcache2; reconciledRecordcache and the merged
-    # datacache are not among them
+    # recordcache / recordcache2; the merged datacache is not among them
     assert [x[1] for x in cfgs.log] == [
         "ycba.datacache", "ycba.recordcache", "ycba.recordcache2",
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
@@ -125,8 +123,8 @@ def test_optimize_is_vacuum(run):
 def test_source_and_cache_narrow_it(run):
     cfgs, _, _ = run("--vacuum", "--cache", "recordcache", source="internal")
     assert cfgs.log == [("vacuum", "ycba.recordcache")]
-    cfgs, _, _ = run("--vacuum", "--cache", "reconciledRecordcache", source="ycba")
-    assert cfgs.log == [("vacuum", "ycba.reconciledRecordcache")]
+    cfgs, _, _ = run("--vacuum", "--cache", "recordcache2", source="ycba")
+    assert cfgs.log == [("vacuum", "ycba.recordcache2")]
 
 
 def test_maps_join_vacuum_and_bloat(run, capsys):
@@ -255,22 +253,22 @@ def test_listed():
 
 def test_identifier_text_reaches_every_cache_with_an_identifier(run, capsys):
     cfgs, _, refused = run("--identifier-text")
-    # unlike --vacuum's list: reconciledRecordcache and the results'
-    # datacache have identifier columns too
+    # unlike --vacuum's list: the results' datacache has an identifier
+    # column too
     assert cfgs.log == [("identifier_text", t) for t in (
-        "ycba.datacache", "ycba.recordcache", "ycba.recordcache2", "ycba.reconciledRecordcache",
+        "ycba.datacache", "ycba.recordcache", "ycba.recordcache2",
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
         "merged.datacache", "merged.recordcache", "merged.recordcache2")]
     text = capsys.readouterr().out
-    assert "made 8 identifier column(s) text" in text
+    assert "made 7 identifier column(s) text" in text
     assert "skipped, not Postgres tables: lcnaf datacache" in text
     assert refused == [("pg-maintain", False)]
 
 
 def test_identifier_text_with_other_actions_keeps_their_tables(run):
     cfgs, _, _ = run("--identifier-text", "--vacuum", source="ycba")
-    assert [x[1] for x in cfgs.log if x[0] == "identifier_text"][-1] == "ycba.reconciledRecordcache"
-    assert "ycba.reconciledRecordcache" not in [x[1] for x in cfgs.log if x[0] == "vacuum"]
+    assert [x[1] for x in cfgs.log if x[0] == "identifier_text"][-1] == "ycba.recordcache2"
+    assert "ycba.datacache" in [x[1] for x in cfgs.log if x[0] == "identifier_text"]
 
 
 def test_identifier_text_narrowed_by_cache(run):

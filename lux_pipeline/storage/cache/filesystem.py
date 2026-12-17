@@ -469,12 +469,6 @@ class ExternalRecordCache(FsCache):
             config['tabletype'] = "ext_record_cache"
         super().__init__(config)
 
-class ReconciledRecordCache(FsCache):
-    def __init__(self, config):
-        if not 'tabletype' in config:
-            config['tabletype'] = "ext_reconciled_record_cache"
-        super().__init__(config)
-
 class RecordCache(FsCache):
     def __init__(self, config):
         if not 'tabletype' in config:

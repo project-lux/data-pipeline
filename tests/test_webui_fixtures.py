@@ -18,7 +18,7 @@ from lux_pipeline.storage.idmap.filesystem import FsMap, IdMap
 from webui_fixtures import (DEFAULT_SOURCES, SOURCES, installation_records, make_configs,
                             make_installation, seed_records, use_installation)
 
-CACHES = ("datacache", "recordcache", "reconciledRecordcache", "recordcache2")
+CACHES = ("datacache", "recordcache", "recordcache2")
 
 
 @pytest.fixture
@@ -36,6 +36,8 @@ def test_the_installation_builds_and_instantiates(tmp_path, elsewhere):
     cfgs = make_configs(root, instantiate=True)
     assert list(cfgs.internal) == ["ycba"] and list(cfgs.external) == ["aat"]
     assert list(cfgs.results) == ["merged"]
+    # nothing ever wrote a reconciled copy, so no source gets the cache
+    assert "reconciledRecordcache" not in cfgs.external["aat"]
     assert set(cfgs.map_stores) == {"idmap", "networkmap", "all_refs", "done_refs", "redirects"}
     files = root / "data" / "files"
     for group in ("internal", "external", "results"):

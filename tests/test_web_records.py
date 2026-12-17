@@ -52,7 +52,7 @@ def test_journey_of_an_external_record(web):
     assert st["recordcache"]["size"] > 0 and st["recordcache"]["data"]["type"] == "Type"
     assert st["identity"]["yuid"] == s["aat"]["yuid"]
     assert st["merged"]["found"] and st["merged"]["key"] == s["aat"]["uuid"]
-    assert (st["reconciled"]["applies"], st["reconciled"]["found"]) == (True, False)
+    assert "reconciled" not in st
     assert st["mapped"]["applies"] is False and st["marklogic"]["applies"] is False
     assert "recordcache: found under the typed key 300033618##quaType" in j["notes"]
 

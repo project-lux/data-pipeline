@@ -1294,11 +1294,6 @@ class Config(object):
                 else:
                     cfg["harvester"] = None
 
-                rrcc = cfg.get("recordcacheReconciledClass", "storage.cache.postgres.ExternalReconciledRecordCache")
-                cls5 = importObject(rrcc)
-                tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-                cfg["reconciledRecordcache"] = cls5(tmp_cfg)
-
                 rcc = cfg.get("recordcacheClass", "storage.cache.postgres.ExternalRecordCache")
             else:
                 rcc = cfg.get("recordcacheClass", "storage.cache.postgres.InternalRecordCache")

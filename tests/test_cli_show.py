@@ -54,9 +54,9 @@ def test_a_uri_shows_every_stage(seeded, capsys):
     assert lines[0] == f"{s['uri']}: aat (external) 300033618  {s['uri']}"
     assert lines[1].startswith("  datacache    300033618  record_time ")
     assert lines[2].startswith("  recordcache  300033618##quaType")
-    assert lines[3] == "  reconciled   -"
-    assert lines[4] == f"  identity     {s['yuid']}  (1 member(s))"
-    assert lines[5].strip() == s["uri"] + "##quaType"
+    assert lines[3] == f"  identity     {s['yuid']}  (1 member(s))"
+    assert lines[4].strip() == s["uri"] + "##quaType"
+    assert not any(line.startswith("  reconciled") for line in lines)
     assert lines[-1] == "  note: recordcache: found under the typed key 300033618##quaType"
 
 
@@ -87,8 +87,8 @@ def test_validate_without_schemas_says_which(seeded, capsys):
 
 
 def test_a_stage_that_is_empty(seeded, capsys):
-    code, _, err = lux(capsys, "aat:300033618", "--cache", "reconciled")
-    assert code == 1 and "nothing in reconciled" in err
+    code, _, err = lux(capsys, "aat:300033618", "--cache", "rewritten")
+    assert code == 1 and "nothing in rewritten" in err
 
 
 def test_sample(seeded, capsys):
