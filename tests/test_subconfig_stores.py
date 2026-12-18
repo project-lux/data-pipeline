@@ -143,6 +143,37 @@ def test_a_sub_store_record_replaces_a_main_record_with_the_same_key(tmp_path):
     assert cfgs.external["lcnaf"]["merge_order"] == 22
 
 
+def test_a_source_and_an_artifact_with_one_key_stop_loading(tmp_path):
+    art = {"type": "artifact", "name": "lcnaf", "generatorClass": "artifact_fixtures.Lines",
+           "files": ["lcnaf.txt"]}
+    bp = layout(tmp_path, config_records={"sources": store("sources"), "artifacts": store("artifacts")},
+                subs={"sources": {"lcnaf": LCNAF}, "artifacts": {"lcnaf": art}})
+    with pytest.raises(ValueError) as info:
+        Config(basepath=bp)
+    msg = str(info.value)
+    # the artifacts store is read first (in key order)
+    assert msg.startswith("Config record lcnaf is an external record")
+    assert "already an artifact record" in msg and "rename one of them" in msg
+    assert str(tmp_path / "subs" / "sources_cache" / "lcnaf.json") in msg
+    assert str(tmp_path / "subs" / "artifacts_cache" / "lcnaf.json") in msg
+
+
+def test_a_disabled_record_clashes_too(tmp_path):
+    art = {"type": "artifact", "name": "lcnaf", "generatorClass": "artifact_fixtures.Lines",
+           "files": ["lcnaf.txt"], "disabled": True}
+    bp = layout(tmp_path, config_records={"sources": store("sources"), "artifacts": store("artifacts")},
+                subs={"sources": {"lcnaf": LCNAF}, "artifacts": {"lcnaf": art}})
+    with pytest.raises(ValueError, match="external record .* already an artifact record"):
+        Config(basepath=bp)
+
+
+def test_a_source_may_change_its_source_type_in_a_later_store(tmp_path):
+    bp = layout(tmp_path, config_records={"sources": store("sources"), "lcnaf": LCNAF},
+                subs={"sources": {"lcnaf": dict(LCNAF, type="internal")}})
+    cfgs = Config(basepath=bp)
+    assert "lcnaf" in cfgs.internal and "lcnaf" not in cfgs.external
+
+
 def test_defaults_in_a_sub_store_apply(tmp_path):
     bp = layout(tmp_path, config_records={"sources": store("sources")},
                 subs={"sources": {"default_cache": {"type": "default", "name": "cache", "user": "u", "host": ""},
