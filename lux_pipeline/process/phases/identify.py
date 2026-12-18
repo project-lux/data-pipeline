@@ -37,7 +37,8 @@ def report_lines(stats):
     """The lines ``lux identify`` and `ReconcileManager.finish` log for
     `stats`: the counts, the conflicts and the time, plus the registry's
     presence changes (YUIDs no cluster took this build, ones that came back,
-    ones registered) when the map records them."""
+    ones registered) when the map records them, and the members' (member
+    URIs no cluster took, ones that came back) when it records those."""
     lines = [f"nodes={stats.get('nodes')} pairs={stats.get('pairs')} "
              f"diff_pairs={stats.get('diff_pairs')} clusters={stats.get('clusters')}",
              f"conflicts={stats.get('conflicts')} (see identity_conflicts.jsonl)"]
@@ -45,6 +46,9 @@ def report_lines(stats):
         lines.append(f"yuids missing={stats.get('yuids_missing')} "
                      f"returned={stats.get('yuids_returned')} new={stats.get('yuids_new')} "
                      f"(lux pg-maintain --expire-yuids DAYS drops the long-missing)")
+    if "members_missing" in stats:
+        lines.append(f"members missing={stats.get('members_missing')} "
+                     f"returned={stats.get('members_returned')}")
     lines.append(f"done in {stats.get('seconds')}s")
     return lines
 

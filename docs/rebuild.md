@@ -242,12 +242,17 @@ sources' recordcaches, add `--fresh`: each record is mapped without first
 being looked for in the recordcache, a lookup that can only miss (`lux
 build --clear` passes it). Without it the run is the same, only slower.
 
-Identify's last line reports the identity map's presence changes: YUIDs
+Identify's last lines report the identity map's presence changes: YUIDs
 no cluster took this build (their records are gone from the sources),
-YUIDs that came back, YUIDs registered. A missing YUID keeps its member
-rows so a record that returns gets its old identity; drop the ones that
-have been missing long enough with `lux pg-maintain --expire-yuids 180`
-(`--dry-run` counts first). Identify's sorts take `25%` of memory by
+YUIDs that came back, YUIDs registered; then member URIs no cluster took
+(a record gone from a cluster whose YUID lives on through its other
+members) and ones that came back. A missing YUID keeps its member rows,
+and a missing member its row, so a record that returns gets its old
+identity; drop the ones that have been missing long enough with `lux
+pg-maintain --expire-yuids 180` (`--dry-run` counts first). That is what
+keeps the map to the records the sources still have: a key with a record
+gets its row from identify, one without loses it once its retention
+window has passed. Identify's sorts take `25%` of memory by
 default (`LUX_SORT_BUFFER=40G` to say otherwise) and merge the slices'
 files, which each slice sorts as it finishes.
 

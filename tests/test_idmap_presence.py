@@ -332,21 +332,26 @@ def test_expire_yuids_deletes_members_then_registry_in_chunks(monkeypatch):
     # the list is read on a connection of its own (a named cursor)
     monkeypatch.setattr(pgmap.psycopg2, "connect", lambda **kw: m.conn)
     got = m.expire_yuids("__20260510__", chunk=2)
-    assert got == {"yuids": 4, "members": 4, "cutoff": "__20260510__"}
+    assert got == {"yuids": 4, "members": 4, "uris": 0, "cutoff": "__20260510__"}
     sql = sql_of(m.conn)
     assert sql[0] == "SELECT yuid FROM idmap_yuid WHERE missing_since < %s"
     assert m.conn.executed[0][1] == ("__20260510__",)
-    assert sql[1:] == ["DELETE FROM idmap WHERE yuid = ANY(%s)",
-                       "DELETE FROM idmap_yuid WHERE yuid = ANY(%s)"] * 2
+    assert sql[1:5] == ["DELETE FROM idmap WHERE yuid = ANY(%s)",
+                        "DELETE FROM idmap_yuid WHERE yuid = ANY(%s)"] * 2
+    # then the member URIs missing on their own: none here
+    assert sql[5:] == ["SELECT uri, yuid FROM idmap WHERE missing_since < %s"]
     assert m.conn.executed[1][1] == (["yuid:concept/A", "yuid:concept/B"],)
     assert m.conn.executed[3][1] == (["yuid:concept/C"],)
     assert not m.memory_cache
 
 
 def test_expire_yuids_dry_run_only_counts():
-    m = idmap(results=[[(7,)], [(21,)]])
+    m = idmap(results=[[(7,)], [(21,)], [(5,)]])
     got = m.expire_yuids("__20260510__", dry_run=True)
-    assert got == {"yuids": 7, "members": 21, "cutoff": "__20260510__"}
+    assert got == {"yuids": 7, "members": 21, "uris": 5, "cutoff": "__20260510__"}
+    # a member URI under a YUID that expires anyway is counted once, there
+    assert "AND NOT EXISTS (SELECT 1 FROM idmap_yuid" in sql_of(m.conn)[2]
+    assert m.conn.executed[2][1] == ("__20260510__", "__20260510__")
     assert all(s.startswith("SELECT count(*)") for s in sql_of(m.conn))
     assert m.memory_cache == {"stale"}
 
@@ -357,21 +362,33 @@ def test_missing_summary():
 
 
 def test_an_old_map_gets_the_column_once():
-    """_ensure_schema adds missing_since only when the catalog says the
-    table lacks it: ALTER TABLE takes the exclusive lock even when IF NOT
-    EXISTS turns it into a no-op, and 24 workers open the map at once."""
-    m = idmap(results=[[("idmap",)], [], [], [(1,)]])   # exists; no column; (no index row)
+    """_ensure_schema adds missing_since, to the registry and to the member
+    table, only when the catalog says the table lacks it: ALTER TABLE takes
+    the exclusive lock even when IF NOT EXISTS turns it into a no-op, and
+    24 workers open the map at once."""
+    # one result per statement: exists; CREATE IF NOT EXISTS; registry
+    # lacks it; ALTER; members lack it; ALTER; an index row
+    m = idmap(results=[[("idmap",)], [], [], [], [], [], [(1,)]])
     m._ensure_schema()
-    sql = sql_of(m.conn)
-    assert any(s.startswith("ALTER TABLE idmap_yuid ADD COLUMN IF NOT EXISTS missing_since") for s in sql)
+    alters = [s for s in sql_of(m.conn) if s.startswith("ALTER TABLE")]
+    assert alters == ["ALTER TABLE idmap_yuid ADD COLUMN IF NOT EXISTS missing_since TEXT",
+                      "ALTER TABLE idmap ADD COLUMN IF NOT EXISTS missing_since TEXT"]
 
-    m = idmap(results=[[("idmap",)], [(1,)], [(1,)]])   # exists; column there
+    # a map from after the registry's column, before the members'
+    m = idmap(results=[[("idmap",)], [], [(1,)], [], [], [(1,)]])
+    m._ensure_schema()
+    alters = [s for s in sql_of(m.conn) if s.startswith("ALTER TABLE")]
+    assert alters == ["ALTER TABLE idmap ADD COLUMN IF NOT EXISTS missing_since TEXT"]
+
+    m = idmap(results=[[("idmap",)], [], [(1,)], [(1,)], [(1,)]])   # both there
     m._ensure_schema()
     assert not any(s.startswith("ALTER TABLE") for s in sql_of(m.conn))
 
 
 def test_new_tables_carry_the_column():
-    assert "missing_since TEXT" in pgmap.TABLES
+    members, registry = pgmap.TABLES.split("CREATE TABLE IF NOT EXISTS {yuids}")
+    assert "missing_since TEXT" in members
+    assert "missing_since TEXT" in registry
 
 
 def test_the_registry_backs_up_and_restores_with_the_column(monkeypatch):

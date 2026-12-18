@@ -28,7 +28,10 @@ of the input assertions, independent of worker count and scheduling:
 4. Presence: the idmap's registry is dumped and diffed against the YUIDs
    assigned. A registered YUID no cluster took is marked missing (its
    ``missing_since``), one that came back is marked present again
-   (``record_presence``).
+   (``record_presence``). The members the same way, from the map dump the
+   prior lookup took: a member URI no cluster took is marked missing on
+   the member table, one that came back cleared
+   (``record_member_presence``).
 
 At production scale (~45M records, tens of millions of URIs) the whole flow
 is executed by ``resolve_identity`` as a sequence of unix ``sort`` passes
@@ -170,6 +173,9 @@ class IdentityResolver(object):
         self.seen_sorted_path = "seen.sorted"
         self.registry_dump_path = "registry.tsv"
         self.registry_sorted_path = "registry.sorted"
+        # whether map_sorted_path carries the members' missing_since (the
+        # bulk prior path, on a map that keeps member presence)
+        self._map_has_presence = False
 
         self.prefix_in = idmap.prefix_map_in
         self.prefix_out = idmap.prefix_map_out
@@ -851,8 +857,15 @@ class IdentityResolver(object):
         probe's follow the clusters file) and nothing downstream reads
         order, only grouping -- claims and detail are sorted afresh."""
         t0 = time.time()
+        # On a map that keeps member presence the dump carries each
+        # member's missing_since as a third column, which _merge_prior
+        # ignores and the member presence step reads: one scan of the
+        # member table for both.
+        presence = self._keeps_member_presence()
         with open(self.map_dump_path, "w") as fh:
-            n = self.idmap.dump_members(fh)
+            n = self.idmap.dump_members(fh, presence=True) if presence \
+                else self.idmap.dump_members(fh)
+        self._map_has_presence = presence
         self._say(f"    dumped {n:,} map rows in {self._hms(time.time() - t0)}")
         if self._timer:
             self._timer.add("fetch_prior.dump:map", time.time() - t0)
@@ -1075,6 +1088,75 @@ class IdentityResolver(object):
         return counts
 
     
+    # ------------------------------------------------------- member presence
+    # The same for each member URI: a key the map holds that no cluster took
+    # this build has lost its record, even when its YUID lives on through
+    # the cluster's other members -- and then nothing else ever reached its
+    # row: the YUID is current, so neither the dead-YUID sweep nor the
+    # YUID's expiry touches it. It is marked missing (the member table's
+    # missing_since), cleared if it comes back, and deleted by
+    # `lux pg-maintain --expire-yuids` with the YUIDs. Read from the dump
+    # fetch_prior already took (before the apply: a member the apply wrote
+    # is one this build saw, and a seen member's mark is cleared whatever
+    # the apply did with its row), so it costs no second scan.
+
+    def _keeps_member_presence(self):
+        return bool(getattr(self.idmap, "member_presence", False)) and callable(
+            getattr(self.idmap, "record_member_presence", None))
+
+    def _diff_member_presence(self, map_path, members_path):
+        """Merge-join the sorted map dump (``uri<TAB>yuid<TAB>missing_since``,
+        blank when current) against the clusters' members sorted by member
+        (``root<TAB>member``); yield ``(kind, member)`` for ``missing`` (in
+        the map, current, in no cluster) and ``returned`` (in a cluster,
+        marked). A member the map does not hold yet is the apply's to
+        insert, current."""
+        seen = (parts[1] for parts in self._iter_tsv(members_path) if len(parts) > 1)
+        cur = next(seen, None)
+        for parts in self._iter_tsv(map_path):
+            if not parts or not parts[0]:
+                continue
+            uri = parts[0]
+            missing = parts[2] if len(parts) > 2 else ""
+            while cur is not None and cur < uri:
+                cur = next(seen, None)
+            if cur == uri:
+                if missing:
+                    yield "returned", uri
+            elif not missing:
+                yield "missing", uri
+
+    def _record_member_presence(self):
+        """Hand the members' presence diff to the idmap in batches. Counts
+        per kind; empty when the map keeps no member presence or the dump
+        did not carry it (the probe prior path)."""
+        if not self._map_has_presence:
+            if self._keeps_member_presence():
+                self._say("    member presence not kept: the prior lookup probed "
+                          "the map instead of dumping it (LUX_PRIOR_PROBE)")
+            return {}
+        counts = {"members_missing": 0, "members_returned": 0}
+        pending = {"missing": [], "returned": []}
+        size = 0
+
+        def flush():
+            nonlocal size
+            got = self.idmap.record_member_presence(**pending)
+            for kind in pending:
+                counts[f"members_{kind}"] += got.get(kind, 0)
+                pending[kind] = []
+            size = 0
+
+        for kind, member in self._diff_member_presence(self.map_sorted_path,
+                                                       self.members_by_member_path):
+            pending[kind].append(member)
+            size += 1
+            if size >= self.batch_size:
+                flush()
+        if size:
+            flush()
+        return counts
+
     def resolve_identity(self, conflicts_file="identity_conflicts.jsonl",
                         work_dir=None, keep_temp=False):
         """Resolve the identity map from the assertion logs, streaming through
@@ -1136,6 +1218,7 @@ class IdentityResolver(object):
             self.seen_sorted_path = p("seen.sorted")
             self.registry_dump_path = p("registry.tsv")
             self.registry_sorted_path = p("registry.sorted")
+            self._map_has_presence = False
 
             with self._step("sort_assertions"):
                 # (a, b, asserter) order is whole-line order: see _sort
@@ -1191,6 +1274,13 @@ class IdentityResolver(object):
                 stats.update(self._record_presence(td))
             self._say(f"      {stats['yuids_missing']:,} yuids newly missing, "
                       f"{stats['yuids_returned']:,} returned, {stats['yuids_new']:,} registered")
+
+            with self._step("member_presence"):
+                got = self._record_member_presence()
+                stats.update(got)
+            if got:
+                self._say(f"      {got['members_missing']:,} members newly missing, "
+                          f"{got['members_returned']:,} returned")
 
             stats.update({
                 "pairs": n_edges,
