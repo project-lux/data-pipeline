@@ -337,6 +337,8 @@ def test_each_record_goes_through_the_steps_in_order(harness):
 
     assert result["records"]["phase"] == "merge" and result["records"]["records"] == 2
     assert result["references"]["phase"] == "merge-refs" and result["references"]["records"] == 0
+    # the cursor's fetches are a stage of their own
+    assert result["records"]["stages"]["read"]["calls"] == 2
 
 
 def test_the_equivalents_lose_the_record_its_plain_uri_and_the_token(harness):

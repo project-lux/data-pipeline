@@ -22,7 +22,8 @@ from rich.tree import Tree
 
 from lux_pipeline.process.utils.timing_report import (
     ESTIMATED_TIMES, METRIC_FORMATS, NO_PROFILES, PROFILE_TITLES, fmt_duration, fmt_time,
-    nested_overrun, overall_summary, postgres_meanwhile, slice_rates, spread_note, stale_note)
+    cpu_cell, cpu_share, nested_overrun, overall_summary, postgres_meanwhile, rusage_line,
+    slice_rates, spread_note, stale_note)
 
 BAR_WIDTH = 20
 
@@ -124,15 +125,16 @@ def stage_table(s):
     t.add_column("", no_wrap=True)
     t.add_column("calls", justify="right")
     t.add_column("µs/call", justify="right")
+    t.add_column("cpu", justify="right")
     for name, (calls, secs) in sorted(s["top_stages"].items(), key=lambda kv: -kv[1][1]):
         pct = secs / ws * 100 if ws else 0
         t.add_row(name, f"{secs / 3600:,.2f}", f"{pct:.1f}%", _bar(pct, "cyan"),
-                  f"{calls:,}", _per_call(secs, calls))
+                  f"{calls:,}", _per_call(secs, calls), cpu_cell(cpu_share(s, name)))
     un = s["unattributed"]
     pct = un / ws * 100 if ws else 0
     t.add_section()
     t.add_row(Text("(unattributed)", style="italic dim"), Text(f"{un / 3600:,.2f}", "dim"),
-              Text(f"{pct:.1f}%", "dim"), _bar(pct, "grey50"), "", "")
+              Text(f"{pct:.1f}%", "dim"), _bar(pct, "grey50"), "", "", "")
     return t
 
 
@@ -148,8 +150,10 @@ def nested_tables(s):
         t.add_column("worker-hrs", justify="right")
         t.add_column("calls", justify="right")
         t.add_column("µs/call", justify="right")
+        t.add_column("cpu", justify="right")
         for name, (calls, secs) in sorted(group.items(), key=lambda kv: -kv[1][1]):
-            t.add_row(name, f"{secs / 3600:,.2f}", f"{calls:,}", _per_call(secs, calls))
+            t.add_row(name, f"{secs / 3600:,.2f}", f"{calls:,}", _per_call(secs, calls),
+                      cpu_cell(cpu_share(s, name)))
         out += [Text(""), heading, t]
         over = nested_overrun(s, parent)
         if over:
@@ -191,6 +195,9 @@ def phase_panel(phase, s):
         parts.append(Text(f"workers are off-cpu {idle:.0f}% of the time -- the stages "
                           f"say what they are waiting in" + postgres_meanwhile(s.get("host")),
                           style="yellow"))
+    rl = rusage_line(s)
+    if rl:
+        parts.append(Text(rl, style="dim"))
     if s["stages"]:
         parts += [Text(""), stage_table(s), *nested_tables(s)]
     st = slices_text(s)

@@ -61,19 +61,21 @@ def phase_view(phase, s, prof=None):
     """One phase as its card shows it."""
     ws = s["worker_seconds"]
     stages = [{"name": name, "hours": secs / 3600, "share": secs / ws * 100 if ws else 0,
-               "calls": calls, "us_per_call": secs / calls * 1e6 if calls else None}
+               "calls": calls, "us_per_call": secs / calls * 1e6 if calls else None,
+               "cpu": tr.cpu_share(s, name)}
               for name, (calls, secs) in sorted(s["top_stages"].items(), key=lambda kv: -kv[1][1])]
     if s["stages"]:
         stages.append({"name": "(unattributed)", "hours": s["unattributed"] / 3600,
                        "share": s["unattributed"] / ws * 100 if ws else 0, "calls": None,
-                       "us_per_call": None})
+                       "us_per_call": None, "cpu": None})
     nested = []
     for parent, group in s["nested_stages"].items():
         over = tr.nested_overrun(s, parent)
         ptotal = s["stages"][parent][1]
         nested.append({"parent": parent,
                        "rows": [{"name": n, "hours": secs / 3600, "calls": calls,
-                                 "us_per_call": secs / calls * 1e6 if calls else None}
+                                 "us_per_call": secs / calls * 1e6 if calls else None,
+                                 "cpu": tr.cpu_share(s, n)}
                                 for n, (calls, secs) in sorted(group.items(), key=lambda kv: -kv[1][1])],
                        "overrun": (f"{(ptotal + over) / 3600:.2f} worker-hours against {parent}'s "
                                    f"{ptotal / 3600:.2f}: {over / 3600:.2f} of it runs inside other "
@@ -97,6 +99,7 @@ def phase_view(phase, s, prof=None):
         "idle": (f"workers are off-cpu {idle:.0f}% of the time: the stages say what they are "
                  f"waiting in" + tr.postgres_meanwhile(s.get("host"))) if idle > 20 else None,
         "stale": tr.stale_note(s["stale_files"]) if s.get("stale_files") else None,
+        "rusage": tr.rusage_line(s),
         "dir": s.get("dir") if s.get("dir") not in (None, ".") else None,
         "stages": stages, "nested": nested, "rates": sr, "slice_rows": slices,
         "marks": [{"source": m[0], "minutes": m[1] / 60} for m in marks],

@@ -125,25 +125,50 @@ def active():
 
 
 class _Stage:
-    """Reused per name so the hot path allocates nothing."""
+    """Reused per name so the hot path allocates nothing. Keeps the stage's
+    wall time and this process's cpu time inside it (``[calls, seconds,
+    cpu_seconds]``): a stage whose cpu is far under its wall time is
+    waiting -- on postgres, the disk, paging -- and one near it is working."""
 
-    __slots__ = ("timer", "name", "_t0")
+    __slots__ = ("timer", "name", "_t0", "_c0")
 
     def __init__(self, timer, name):
         self.timer = timer
         self.name = name
         self._t0 = 0.0
+        self._c0 = 0.0
 
     def __enter__(self):
+        self._c0 = time.process_time()
         self._t0 = time.perf_counter()
         return self
 
     def __exit__(self, exc_type, exc, tb):
         el = time.perf_counter() - self._t0
+        cpu = time.process_time() - self._c0
         acc = self.timer.stages[self.name]
         acc[0] += 1
         acc[1] += el
+        acc[2] += cpu
         return False
+
+
+# what getrusage says of a worker, kept as the difference over the phase:
+# major faults read a page back from disk (memory short), involuntary
+# switches are the kernel taking the cpu away (cpu short)
+RUSAGE_FIELDS = (("major_faults", "ru_majflt"), ("minor_faults", "ru_minflt"),
+                 ("voluntary_switches", "ru_nvcsw"), ("involuntary_switches", "ru_nivcsw"))
+
+
+def read_rusage():
+    """This process's `RUSAGE_FIELDS` now, or None where there is no
+    ``resource`` module."""
+    try:
+        import resource
+        ru = resource.getrusage(resource.RUSAGE_SELF)
+    except Exception:
+        return None
+    return {key: getattr(ru, field, 0) for key, field in RUSAGE_FIELDS}
 
 
 def timing_out_dir(cfgs):
@@ -173,12 +198,15 @@ class PhaseTimer:
         self.progress = progress
         self.stages = {}
         self._stage_objs = {}
+        # stages given only their wall time (`add` without cpu): no cpu to report
+        self._no_cpu = set()
         self.count = 0
         self.skipped = 0
         self.t0 = time.perf_counter()
         # the clock time it started, so a report can lay phases on a timeline
         self.started_at = time.time()
         self.cpu0 = time.process_time()
+        self.rusage0 = read_rusage()
         # postgres's and the machine's cpu, which process_time cannot see
         self.host0 = host_cpu.read_counters()
         self._last_report = self.t0
@@ -273,15 +301,43 @@ class PhaseTimer:
         """`with timer.stage("reidentify"):` around a call worth attributing."""
         obj = self._stage_objs.get(name)
         if obj is None:
-            self.stages[name] = [0, 0.0]
+            self.stages[name] = [0, 0.0, 0.0]
             obj = self._stage_objs[name] = _Stage(self, name)
         return obj
 
-    def add(self, name, seconds, calls=1):
-        """Record time measured some other way."""
-        acc = self.stages.setdefault(name, [0, 0.0])
+    def timed(self, name, iterable):
+        """`iterable`, each item's fetch timed as stage `name`: what a loop
+        spends getting its next record (a cursor's fetches, the rows'
+        decoding) gets a name without wrapping the loop's body. Nothing is
+        timed after the last item (the fetch that finds the end is timed,
+        not counted as a call)."""
+        self.stage(name)
+        acc = self.stages[name]
+        it = iter(iterable)
+        clock, cpu_clock = time.perf_counter, time.process_time
+        while True:
+            c0 = cpu_clock()
+            t0 = clock()
+            try:
+                item = next(it)
+            except StopIteration:
+                acc[1] += clock() - t0
+                acc[2] += cpu_clock() - c0
+                return
+            acc[0] += 1
+            acc[1] += clock() - t0
+            acc[2] += cpu_clock() - c0
+            yield item
+
+    def add(self, name, seconds, calls=1, cpu=None):
+        """Record time measured some other way (`cpu` seconds when known)."""
+        acc = self.stages.setdefault(name, [0, 0.0, 0.0])
         acc[0] += calls
         acc[1] += seconds
+        if cpu is not None:
+            acc[2] += cpu
+        elif name not in self._stage_objs:
+            self._no_cpu.add(name)
 
     def step(self, n=1):
         """One unit of work finished. Prints progress on the interval."""
@@ -362,7 +418,10 @@ class PhaseTimer:
             "cpu_percent": round(cpu / el * 100, 1) if el else 0,
             # `nested` marks a stage that is already inside another, so a
             # reader adding the column up knows to skip it
+            # cpu_seconds: this process's cpu inside the stage (None for one
+            # timed some other way, `add`), so wall minus cpu is waiting
             "stages": {n: {"calls": s[0], "seconds": round(s[1], 1),
+                           "cpu_seconds": None if n in self._no_cpu else round(s[2], 1),
                            "percent": round(s[1] / el * 100, 1) if el else 0,
                            "us_per_call": round(s[1] / s[0] * 1e6, 1) if s[0] else 0,
                            "nested": n not in top}
@@ -383,6 +442,9 @@ class PhaseTimer:
             "host_cpu": {"start": self.host0, "now": host_cpu.read_counters()},
             "written_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
+        now = read_rusage()
+        if now is not None and self.rusage0 is not None:
+            out["rusage"] = {k: now[k] - self.rusage0.get(k, 0) for k in now}
         try:
             import resource
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

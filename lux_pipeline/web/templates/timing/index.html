@@ -33,21 +33,22 @@
   </dl>
   {% if p.stale %}<p class="muted">ignored {{ p.stale }}</p>{% endif %}
   {% if p.idle %}<p class="state-warn">{{ p.idle }}</p>{% endif %}
+  {% if p.rusage %}<p class="muted small">{{ p.rusage }}</p>{% endif %}
   {% if p.stages %}
   <table class="table stages">
-    <thead><tr><th>Stage</th><th class="num">Worker-hrs</th><th>Share of worker time</th><th class="num">Calls</th><th class="num">µs/call</th></tr></thead>
+    <thead><tr><th>Stage</th><th class="num">Worker-hrs</th><th>Share of worker time</th><th class="num">Calls</th><th class="num">µs/call</th><th class="num" title="the share of the stage's time on the cpu; the rest is waiting">CPU</th></tr></thead>
     <tbody>
     {% for s in p.stages %}
       <tr{% if s.name == "(unattributed)" %} class="muted"{% endif %}><td>{{ s.name }}</td><td class="num">{{ hours(s.hours) }}</td>
         <td><meter class="share" min="0" max="100" value="{{ s.share }}"></meter> {{ "%.1f"|format(s.share) }}%</td>
-        <td class="num">{{ fmt_n(s.calls) }}</td><td class="num">{{ us(s.us_per_call) }}</td></tr>
+        <td class="num">{{ fmt_n(s.calls) }}</td><td class="num">{{ us(s.us_per_call) }}</td><td class="num">{% if s.cpu is not none %}{{ "%.0f"|format(s.cpu) }}%{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   {% for n in p.nested %}
   <h3>inside {{ n.parent }} <span class="muted small">(already counted above, not additional)</span></h3>
   <table class="table stages nested"><tbody>
-    {% for s in n.rows %}<tr><td>{{ s.name }}</td><td class="num">{{ hours(s.hours) }}</td><td class="num">{{ fmt_n(s.calls) }}</td><td class="num">{{ us(s.us_per_call) }}</td></tr>{% endfor %}
+    {% for s in n.rows %}<tr><td>{{ s.name }}</td><td class="num">{{ hours(s.hours) }}</td><td class="num">{{ fmt_n(s.calls) }}</td><td class="num">{{ us(s.us_per_call) }}</td><td class="num">{% if s.cpu is not none %}{{ "%.0f"|format(s.cpu) }}%{% endif %}</td></tr>{% endfor %}
   </tbody></table>
   {% if n.overrun %}<p class="muted">{{ n.overrun }}</p>{% endif %}
   {% endfor %}
