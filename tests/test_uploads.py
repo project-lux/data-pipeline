@@ -267,3 +267,28 @@ def test_upload_command_is_listed_and_confirmed():
     assert confirm_needed(spec, {"type": "ml"})
     assert not confirm_needed(spec, {"type": "ml", "list": True})
     assert not confirm_needed(spec, {"all": True, "check": True})
+
+
+# --- {machine} -------------------------------------------------------------------------
+
+
+def test_machine_placeholder_is_the_machine_alias(tmp_path):
+    from lux_pipeline.config import machine_alias_problem
+    cfgs = cfgs_with(tmp_path, b={"dest": "s3://yale-lux-data/backup/{machine}/idmap/",
+                                  "from": "backup_dir"})
+    with pytest.raises(ValueError, match="has no alias: set LUX_MACHINE_ALIAS"):
+        make_uploader(cfgs, "b").destination()
+    cfgs.machine_alias = "Not OK"
+    with pytest.raises(ValueError, match="should be lower-case"):
+        make_uploader(cfgs, "b").destination()
+    cfgs.machine_alias = "prod-build"
+    assert make_uploader(cfgs, "b").destination() == "s3://yale-lux-data/backup/prod-build/idmap/"
+    assert machine_alias_problem("a" * 40) is None and machine_alias_problem("a" * 41)
+    assert machine_alias_problem("-x") and machine_alias_problem("x/y")
+
+
+def test_machine_alias_comes_from_the_env(tmp_path, monkeypatch):
+    from lux_pipeline.config import Config
+    from test_config_records import todays_layout
+    monkeypatch.setenv("LUX_MACHINE_ALIAS", "prod-build")
+    assert Config(basepath=todays_layout(tmp_path)).machine_alias == "prod-build"

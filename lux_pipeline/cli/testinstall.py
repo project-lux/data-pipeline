@@ -222,6 +222,24 @@ class CommandHandler(BaseHandler):
             raise FileNotFoundError("missing: " + ", ".join(missing) + ("; not writable: " + ", ".join(unwritable) if unwritable else ""))
         return ", ".join(k for k in DIR_KEYS if getattr(self.cfgs, k, None))
 
+    def check_machine_alias(self):
+        """This machine's alias (``LUX_MACHINE_ALIAS``): a failure when it
+        is not an alias, or when it is not set and an upload's ``dest``
+        names ``{machine}`` (it could go nowhere)."""
+        from lux_pipeline.config import machine_alias_problem
+        alias = getattr(self.cfgs, "machine_alias", None)
+        if alias:
+            problem = machine_alias_problem(alias)
+            if problem:
+                raise ValueError(f"{problem}: fix LUX_MACHINE_ALIAS in the .env")
+            return alias
+        needing = sorted(name for name, rec in (getattr(self.cfgs, "uploads", None) or {}).items()
+                         if "{machine}" in str(rec.get("dest") or ""))
+        if needing:
+            raise ValueError(f"not set, and the uploads {', '.join(needing)} go under it: set "
+                             f"LUX_MACHINE_ALIAS in the .env (lux initialize asks for it)")
+        return "not set (no upload needs it yet): lux initialize asks for it"
+
     def check_old_indexes(self):
         """The index files left in ``indexes_dir`` from before the indexes
         were artifacts (`artifacts.indexes.old_index_files`): an `Advice`
@@ -339,6 +357,7 @@ class CommandHandler(BaseHandler):
             ("globals load", self.check_globals, True, "configs"),
             ("source components build, caches reachable", self.check_components, True, "configs"),
             ("data directories exist and are writable", self.check_directories, True, "configs"),
+            ("machine alias", self.check_machine_alias, True, "configs"),
             ("no old index files", self.check_old_indexes, False, "configs"),
             ("validator schemas present", self.check_schemas, True, "configs"),
         ]

@@ -254,6 +254,9 @@ ENV_SETTINGS = {
     "LUX_ARTIFACTS_DIR": "artifacts_dir",
     "LUX_MAX_WORKERS": "max_workers",
     "LUX_IDMAP_NAME": "idmap_name",
+    # this machine's name where machines share a place: an upload's
+    # {machine} (backups under backup/<alias>/); lux initialize asks for it
+    "LUX_MACHINE_ALIAS": "machine_alias",
     # the curators' Google Sheet (the google_sheets artifact): not in the
     # configuration, which is public
     "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
@@ -278,6 +281,19 @@ ENV_POSTGRES = {
 ENV_INTS = {"max_workers", "port"}
 # with no default in the code: the environment or the system record says
 REQUIRED_SETTINGS = ("base_dir", "data_dir", "exports_dir")
+
+
+# a machine alias: one segment of a path or an S3 key
+MACHINE_ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def machine_alias_problem(alias):
+    """Why `alias` cannot be a machine alias, or None: lower-case letters,
+    digits, ``-`` and ``_``, starting with a letter or digit, at most 40."""
+    if not isinstance(alias, str) or not MACHINE_ALIAS.fullmatch(alias):
+        return (f"machine_alias {alias!r} should be lower-case letters, digits, - and _ "
+                f"(at most 40, starting with a letter or digit)")
+    return None
 
 
 def env_values(names, environ=None):

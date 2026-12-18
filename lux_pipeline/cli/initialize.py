@@ -75,7 +75,11 @@ created. Each of those is skipped when already done, and a database
 already configured is only verified.
 
 The installation's ``.env`` (its ``LUX_BASEPATH``, its machine settings,
-and ``LUX_GOOGLE_SHEET_ID`` with no value, to fill in) is in ``~/.lux``
+``LUX_MACHINE_ALIAS``, this machine's alias, which uploads name their
+place by (``{machine}``: backups under ``backup/<alias>/``), asked for
+with the host name suggested, ``--machine-alias`` to give it, a script
+getting the host name, one already there kept; and ``LUX_GOOGLE_SHEET_ID``
+with no value, to fill in) is in ``~/.lux``
 (`choose_env_file`), so ``lux`` works from any directory: on the first
 install ``~/.lux/default.env``, with ``~/.lux/.env`` a symlink to it, so
 ``lux --env default`` names it too; a later installation, when one of
@@ -94,6 +98,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from datetime import date
@@ -101,7 +106,8 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, patch_between
+from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, \
+    machine_alias_problem, patch_between
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 
 from . import _services
@@ -487,6 +493,15 @@ def ask_name(question, default):
     return answer or default
 
 
+def suggest_machine_alias(host=None):
+    """A machine alias made from the host name (`socket.gethostname`):
+    its first label, lower-cased, anything but letters, digits, ``-`` and
+    ``_`` made ``-``; ``lux`` when nothing is left."""
+    host = (host if host is not None else socket.gethostname()).split(".", 1)[0].lower()
+    alias = re.sub(r"[^a-z0-9_-]+", "-", host).strip("-_")[:40]
+    return alias if alias and not machine_alias_problem(alias) else "lux"
+
+
 def ask(question, assume=None):
     """``assume`` True/False decides without asking; otherwise ask when a
     person is at the keyboard, and answer no when not."""
@@ -645,6 +660,10 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--no-home-dotenv", action="store_true",
                         help="Keep a new installation's .env in its directory, <dir>/.env, "
                              "not in ~/.lux; read when lux runs from there")
+        ap.add_argument("--machine-alias", metavar="NAME",
+                        help="This machine's alias, LUX_MACHINE_ALIAS in its .env: where its "
+                             "uploads go (backups under backup/<alias>/); default: asked, "
+                             "suggesting the host name (a script gets the host name)")
         ap.add_argument("directory", nargs="?", default=".",
                         help="Where the installation lives (default: the current directory)")
         ap.add_argument("--configs", metavar="PATH",
@@ -870,6 +889,50 @@ class CommandHandler(BaseHandler):
         if added:
             out(f"  {label}: {', '.join(added)} added with no value, to fill in (env.template)")
 
+    def ensure_machine_alias(self, env, base, args, basepath=None, out=print):
+        """This machine's alias in the .env at `env` (``LUX_MACHINE_ALIAS``):
+        ``--machine-alias``, else one already set (here or in the base
+        record) kept, else asked for, suggesting the host name (a script
+        gets it). One that is not an alias is asked for again; a bad
+        ``--machine-alias`` raises. A .env pointing at another
+        installation than `basepath` is left alone. Returns the alias
+        (None when nothing was settled)."""
+        current_bp = dotenv_basepath(env) if env.exists() else ""
+        if basepath is not None and current_bp and current_bp != str(basepath):
+            return (read_env_file(env).get("LUX_MACHINE_ALIAS") or "").strip() or None
+        given = getattr(args, "machine_alias", None)
+        if given:
+            problem = machine_alias_problem(given)
+            if problem:
+                raise ValueError(f"--machine-alias: {problem}")
+            if set_env_values(env, {"LUX_MACHINE_ALIAS": given}, replace=True):
+                out(f"  {shown(env)}: LUX_MACHINE_ALIAS={given}")
+            else:
+                out(f"  machine alias: {given} (kept)")
+            return given
+        current = (read_env_file(env).get("LUX_MACHINE_ALIAS") or "").strip() \
+            or base.get("machine_alias") or ""
+        if current and not machine_alias_problem(current):
+            out(f"  machine alias: {current} (kept)")
+            return current
+        if current:
+            out(f"  machine alias: {machine_alias_problem(current)}")
+        suggested = suggest_machine_alias()
+        while True:
+            alias = ask_name("A short name for this machine, where its uploads go "
+                             "(backups under backup/<alias>/)", suggested)
+            problem = machine_alias_problem(alias)
+            if not problem:
+                break
+            out(f"  {problem}")
+            if not sys.stdin.isatty():
+                raise ValueError(f"no alias for this machine: {problem}; rerun with "
+                                 f"--machine-alias NAME")
+        set_env_values(env, {"LUX_MACHINE_ALIAS": alias}, replace=True)
+        out(f"  {shown(env)}: LUX_MACHINE_ALIAS={alias}"
+            + ("" if sys.stdin.isatty() else " (the host name: --machine-alias to choose one)"))
+        return alias
+
     def ensure_machine_settings(self, root, base, env, out=print):
         """A pipeline-configs installation's machine settings, in its .env:
         ``LUX_BASE_DIR`` (`root`) and the directories of `ENV_LAYOUT` the
@@ -926,6 +989,10 @@ class CommandHandler(BaseHandler):
         env = self.choose_env_file(root, args)
         self.ensure_dotenv(env, basepath)
         base = self.ensure_machine_settings(root, base, env)
+        alias = self.ensure_machine_alias(env, base, args, basepath)
+        if alias:
+            base["machine_alias"] = alias
+            os.environ["LUX_MACHINE_ALIAS"] = alias
         created, existing = make_directories(root, base)
         print(f"  directories: {len(created)} created, {len(existing)} existing"
               + (" (" + ", ".join(str(p.relative_to(root)) if str(p).startswith(str(root)) else str(p)

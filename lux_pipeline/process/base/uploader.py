@@ -13,7 +13,7 @@ needs; the transfer for the destination (`transfers.transfer_for`:
         "name": "marklogic_export",
         "type": "upload",
         "uploaderClass": "lux_pipeline.process.base.uploader.FileUploader",
-        "dest": "s3://example-lux-exports/{host}/{date}/",
+        "dest": "s3://example-lux-exports/{machine}/{date}/",
         "region": "us-east-1",
         "from": "exports_dir",
         "include": ["export_merged_recordcache_marklogic*.jsonl.gz"],
@@ -24,21 +24,23 @@ needs; the transfer for the destination (`transfers.transfer_for`:
     The uploader (default `FileUploader`).
 ``dest``
     Where the files go: ``s3://bucket/prefix/``. The placeholders
-    ``{name}`` (the record's), ``{host}`` (this machine's short host
-    name), ``{date}`` (the day the upload starts, UTC, ``YYYY-MM-DD``)
-    and ``{token}`` (the build's update token, ``idmap_update_token.txt``)
-    are filled in once, when the upload starts (`destination`), so a
-    machine or a build keeps its own copies. Only the place: credentials
+    ``{name}`` (the record's), ``{machine}`` (this machine's alias,
+    ``machine_alias``: ``LUX_MACHINE_ALIAS`` in its .env, which ``lux
+    initialize`` asks for), ``{host}`` (its short host name), ``{date}``
+    (the day the upload starts, UTC, ``YYYY-MM-DD``) and ``{token}`` (the
+    build's update token, ``idmap_update_token.txt``) are filled in once,
+    when the upload starts (`destination`), so a machine or a build keeps
+    its own copies: the backups go to ``s3://yale-lux-data/backup/{machine}/``. Only the place: credentials
     are the machine's own (an instance role, ``~/.aws``, ``AWS_*``).
 ``region``
     The bucket's region, when the default one cannot reach it.
 ``note``
     What it is for, for people.
 
-A record with ``"disabled": true`` is not uploaded, so a machine that must
-not write beside another's (a development box sharing the configuration
-with production) disables it, or points ``dest`` elsewhere, with a local
-override (`lux config set NAME disabled true --local`).
+A record with ``"disabled": true`` is not uploaded, so a machine that should
+not upload it at all disables it with a local override (`lux config set
+NAME disabled true --local`); ``{machine}`` already keeps one machine's
+uploads apart from another's.
 
 `lux upload --type NAME` (or ``--all``) runs them: the driver asks each
 uploader for its uploads (`get_uploads`: it may make files first), the
@@ -68,6 +70,7 @@ COMMON_KEYS = ("name", "type", "uploaderClass", "dest", "region", "note", "disab
 # what `dest` may name ({placeholder: what it is})
 PLACEHOLDERS = {
     "name": "the upload record's name",
+    "machine": "this machine's alias (machine_alias, LUX_MACHINE_ALIAS)",
     "host": "this machine's short host name",
     "date": "the day the upload starts, UTC, YYYY-MM-DD",
     "token": "the build's update token",
@@ -150,10 +153,22 @@ class BaseUploader(Sliced):
     # --- where -----------------------------------------------------------------
 
     def placeholders(self):
-        """``{placeholder: value}`` for `destination`; ``{token}`` read only
-        when `dest` names it."""
+        """``{placeholder: value}`` for `destination`; ``{token}`` read and
+        ``{machine}`` checked only when `dest` names it (ValueError when the
+        alias is not set or not one)."""
         values = {"name": self.name, "host": short_host(),
                   "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}
+        if "{machine}" in (self.record.get("dest") or ""):
+            from lux_pipeline.config import machine_alias_problem
+            alias = getattr(self.configs, "machine_alias", None)
+            if not alias:
+                raise ValueError(f"upload {self.name}: dest names {{machine}}, and this machine "
+                                 f"has no alias: set LUX_MACHINE_ALIAS in its .env (lux "
+                                 f"initialize asks for it)")
+            problem = machine_alias_problem(alias)
+            if problem:
+                raise ValueError(f"upload {self.name}: {problem} (LUX_MACHINE_ALIAS)")
+            values["machine"] = alias
         if "{token}" in (self.record.get("dest") or ""):
             from lux_pipeline.process.phases.merge import read_update_token
             values["token"] = read_update_token(self.configs).strip("_")

@@ -38,6 +38,8 @@ def _no_network(monkeypatch, tmp_path):
     # the database offer: not a tty, so nothing is asked or created unless a test says so
     monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (False, True))
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: False, raising=False)
+    # the machine alias suggested (and, with no one to ask, taken)
+    monkeypatch.setattr(initialize.socket, "gethostname", lambda: "Build_Box.example.org")
     # a home whose ~/.lux/.env exists, so the offer to write it is not made
     # unless a test removes it; never the real one
     home = tmp_path / "_home"
@@ -53,10 +55,13 @@ def _no_network(monkeypatch, tmp_path):
 REAL_DEFAULT = initialize.CommandHandler.default_configuration
 
 
-def init(rest, home=False):
+def init(rest, home=False, alias="build_box"):
     """`lux initialize` with `rest`; the installation's .env in its
-    directory (--no-home-dotenv) unless `home` or `rest` says otherwise."""
+    directory (--no-home-dotenv) unless `home` or `rest` says otherwise;
+    the machine alias `alias` (None: asked, or the host name's)."""
     rest = list(rest)
+    if alias and "--machine-alias" not in rest:
+        rest += ["--machine-alias", alias]
     if not home and not {"--home-dotenv", "--no-home-dotenv"} & set(rest):
         rest.append("--no-home-dotenv")
     return initialize.CommandHandler(None).process(Namespace(command="initialize"), rest)
@@ -88,7 +93,8 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     for key in ("data_dir", "dumps_dir", "exports_dir", "indexes_dir", "log_dir", "temp_dir"):
         assert (root / base[key]).is_dir(), key
     assert (root / base["log_dir"]).is_dir() and not (root / base["log_dir"] / "flags").exists()
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert (root / ".env").read_text() == \
+        f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     out = capsys.readouterr().out
     assert f"Installation at {root}" in out and "lux testinstall" in out
     assert "schemas: 0 present, 11 fetched" in out
@@ -400,7 +406,8 @@ def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
     assert json.load(open(cc / "caches.json"))["dbname"] == "mine"           # the edit survives
     assert (cc / "ror.json").exists() and (root / "data" / "input").is_dir()
     assert "directories: 1 created, 5 existing (data/input)" in out
-    assert ".env: written" in out and (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert ".env: written" in out and (root / ".env").read_text() == \
+        f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     assert "schemas: 11 present, 0 fetched" in out
     capsys.readouterr()
     init([str(root)])
@@ -478,7 +485,8 @@ def test_dotenv_pointing_at_another_valid_install_is_kept_a_stale_one_rewritten(
     (root / ".env").write_text("LUX_BASEPATH=/nowhere\n")
     init([str(root)])
     assert ".env: rewritten (was LUX_BASEPATH=/nowhere" in capsys.readouterr().out
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert (root / ".env").read_text() == \
+        f"LUX_BASEPATH={root}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
 
 
 def test_default_directory_is_the_current_one(tmp_path, monkeypatch):
@@ -531,7 +539,8 @@ def test_configs_checkout_is_copied_and_wired(tmp_path):
     assert (root / "output" / "nt").is_dir() and (root / "backups").is_dir()
     assert (root / ".env").read_text() == "".join(
         f"{line}\n" for line in [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}",
-                                  *(f"{k}={v}" for k, v in initialize.ENV_LAYOUT.items())])
+                                  *(f"{k}={v}" for k, v in initialize.ENV_LAYOUT.items()),
+                                  "LUX_MACHINE_ALIAS=build_box"])
     # the source checkout is untouched
     assert json.load(open(src / "system" / "config_cache" / "sources.json"))["base_dir"] == "pipeline-configs/subs"
     # and it loads, sub-store included (item 35)
@@ -658,7 +667,7 @@ def test_a_checkout_that_still_names_directories_keeps_them(tmp_path, capsys):
     bp = init([str(root), "--configs", str(src)])
     env = (root / ".env").read_text().splitlines()
     assert env == [f"LUX_BASEPATH={bp}", "LUX_GOOGLE_SHEET_ID=", f"LUX_BASE_DIR={root}", "LUX_NT_DIR=output/nt",
-                   "LUX_BACKUP_DIR=backups", "LUX_LOCAL_CONFIG=local"]
+                   "LUX_BACKUP_DIR=backups", "LUX_LOCAL_CONFIG=local", "LUX_MACHINE_ALIAS=build_box"]
     assert Config(basepath=str(bp)).data_dir == str(root / "files")
 
 
@@ -869,10 +878,11 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     assert all(l.startswith("OK    ") for l in lines[:-1]) and lines[-1] == "All checks passed."
     assert lines[4].startswith("OK    postgres reachable") and lines[5].startswith("OK    redis reachable")
     assert "1 entries" in lines[6] and "1 globals" in lines[7] and "sources built; " in lines[8] and "~42 records" in lines[8]
-    assert lines[10].startswith("OK    no old index files: none in ")
-    assert lines[11].startswith("OK    validator schemas present: 11 schemas")
-    assert "2 workers spawned and reported" in lines[12]
-    assert lines[13] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
+    assert lines[10] == "OK    machine alias: build_box"
+    assert lines[11].startswith("OK    no old index files: none in ")
+    assert lines[12].startswith("OK    validator schemas present: 11 schemas")
+    assert "2 workers spawned and reported" in lines[13]
+    assert lines[14] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
                          "recommended for 2 workers")
     assert len(list((root / "tmp").glob("testinstall-*/spawn/w*.status"))) == 2
 
@@ -1006,7 +1016,7 @@ def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monk
     root = tmp_path / "inst"
     bp = init([str(root), "--no-create-db"], home=True)       # no tty: yes
     default, link = lux_dir() / "default.env", lux_dir() / ".env"
-    assert default.read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert default.read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     assert link.is_symlink() and os.readlink(link) == "default.env"
     assert not (root / ".env").exists()
     assert lux_dir().stat().st_mode & 0o777 == 0o700
@@ -1042,7 +1052,7 @@ def test_a_later_install_is_named_for_its_directory(tmp_path, monkeypatch, capsy
     first = init([str(tmp_path / "first")], home=True)
     second = init([str(tmp_path / "lux data")], home=True)
     named = lux_dir() / "lux-data.env"
-    assert named.read_text() == f"LUX_BASEPATH={second}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert named.read_text() == f"LUX_BASEPATH={second}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={first}\n")
     out = capsys.readouterr().out
     assert "this one is ~/.lux/lux-data.env: lux --env lux-data" in out
@@ -1071,7 +1081,7 @@ def test_no_to_home_keeps_it_in_the_installation(tmp_path, monkeypatch, capsys):
     bp = init([str(root), "--no-create-db"], home=True)
     assert asked == [f"Keep this installation's settings in {lux_dir()}, so lux works from any "
                      f"directory? [Y/n] "]
-    assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\n"
+    assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     assert not lux_dir().exists()
     assert f"cd {root} && lux testinstall" in capsys.readouterr().out
     # a rerun keeps using it, without asking
@@ -1157,3 +1167,70 @@ def test_set_env_values_makes_the_file_private(tmp_path):
     assert env.read_text() == "LUX_BASEPATH=/x\nLUX_PG_PASSWORD=secret\n"
     write_private(tmp_path / "new", "x\n")
     assert mode(tmp_path / "new") == 0o600
+
+
+# --- the machine alias ---------------------------------------------------------------
+
+
+def env_alias(root):
+    lines = [l for l in (root / ".env").read_text().splitlines() if l.startswith("LUX_MACHINE_ALIAS=")]
+    return [l.split("=", 1)[1] for l in lines]
+
+
+def test_with_no_one_to_ask_the_alias_is_the_host_name(tmp_path, capsys):
+    root = tmp_path / "inst"
+    init([str(root), "--no-create-db"], alias=None)
+    assert env_alias(root) == ["build_box"]
+    assert "LUX_MACHINE_ALIAS=build_box (the host name: --machine-alias to choose one)" in \
+        capsys.readouterr().out
+
+
+def test_the_alias_is_asked_for_again_until_it_is_one_and_kept_on_a_rerun(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
+    answers = iter(["Prod Build!", "prod-build"])
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
+    root = tmp_path / "inst"
+    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    assert len(asked) == 2 and asked[0].endswith("[build_box]: ")
+    assert "machine_alias 'Prod Build!' should be lower-case letters" in capsys.readouterr().out
+    assert env_alias(root) == ["prod-build"]
+    # a rerun keeps it without asking; --machine-alias replaces it
+    monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
+    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    assert "machine alias: prod-build (kept)" in capsys.readouterr().out
+    init([str(root), "--no-create-db", "--machine-alias", "dev"], alias=None)
+    assert env_alias(root) == ["dev"]
+
+
+def test_an_empty_answer_takes_the_suggestion_and_a_bad_flag_stops(tmp_path, monkeypatch):
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda q: "")
+    root = tmp_path / "inst"
+    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    assert env_alias(root) == ["build_box"]
+    with pytest.raises(ValueError, match="--machine-alias: machine_alias 'A B'"):
+        init([str(tmp_path / "b"), "--no-create-db", "--machine-alias", "A B"], alias=None)
+
+
+def test_suggest_machine_alias():
+    assert initialize.suggest_machine_alias("LUX-Prod.yale.edu") == "lux-prod"
+    assert initialize.suggest_machine_alias("ip-10-0-0-1.ec2.internal") == "ip-10-0-0-1"
+    assert initialize.suggest_machine_alias("Rob's MacBook") == "rob-s-macbook"
+    assert initialize.suggest_machine_alias("...") == "lux"
+
+
+def test_testinstall_machine_alias_check(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    h = testinstall.CommandHandler(None)
+    h.cfgs = SimpleNamespace(machine_alias=None, uploads={})
+    assert h.check_machine_alias().startswith("not set (no upload needs it yet)")
+    h.cfgs.uploads = {"idmap_backup": {"dest": "s3://yale-lux-data/backup/{machine}/idmap/"},
+                      "other": {"dest": "s3://b/x/"}}
+    with pytest.raises(ValueError, match="the uploads idmap_backup go under it"):
+        h.check_machine_alias()
+    h.cfgs.machine_alias = "Bad Alias"
+    with pytest.raises(ValueError, match="fix LUX_MACHINE_ALIAS"):
+        h.check_machine_alias()
+    h.cfgs.machine_alias = "prod"
+    assert h.check_machine_alias() == "prod"
