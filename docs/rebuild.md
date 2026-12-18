@@ -99,7 +99,10 @@ through the upload record `idmap_backup` (pipeline-configs
 * **Set up once per machine.** A machine alias, `LUX_MACHINE_ALIAS` in its
   `.env` (`lux initialize` asks for it); AWS credentials that can write to
   the bucket (an instance role, `~/.aws`, `AWS_*`: never the
-  configuration); boto3, `pip install -e '.[s3]'`. Then
+  configuration), best pinned with `LUX_AWS_PROFILE=<profile>` in the
+  `.env`, which every lux process then uses whatever its shell has
+  (`AWS_ACCESS_KEY_ID` and `AWS_PROFILE` included); boto3,
+  `pip install -e '.[s3]'`. A backup logs where its credentials came from. Then
   `lux upload --type idmap_backup --check` says whether it can write there,
   and `lux upload --type idmap_backup` makes the first backup.
 * **Every build.** `lux build` runs `lux upload --type idmap_backup` after

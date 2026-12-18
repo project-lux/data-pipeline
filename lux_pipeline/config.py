@@ -266,6 +266,10 @@ ENV_SETTINGS = {
     # chai's Postgres, where the AI artifacts are pulled from (a libpq
     # connection string or postgresql:// URL; artifacts/ai.py): a secret
     "LUX_CHAI_DSN": "chai_dsn",
+    # the ~/.aws profile S3 reads and writes use (S3Transfer.for_configs):
+    # boto3's own chain otherwise (AWS_* variables, AWS_PROFILE, the
+    # instance role), which a .env cannot set (only LUX_ variables)
+    "LUX_AWS_PROFILE": "aws_profile",
     # this machine's changes to the configuration's records (LocalOverrides)
     "LUX_LOCAL_CONFIG": "local_config_dir",
 }

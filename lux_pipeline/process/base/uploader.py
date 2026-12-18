@@ -31,7 +31,8 @@ needs; the transfer for the destination (`transfers.transfer_for`:
     build's update token, ``idmap_update_token.txt``) are filled in once,
     when the upload starts (`destination`), so a machine or a build keeps
     its own copies: the backups go to ``s3://yale-lux-data/backup/{machine}/``. Only the place: credentials
-    are the machine's own (an instance role, ``~/.aws``, ``AWS_*``).
+    are the machine's own (an instance role, ``~/.aws``, ``AWS_*``, or the
+    ``~/.aws`` profile ``LUX_AWS_PROFILE`` names).
 ``region``
     The bucket's region, when the default one cannot reach it.
 ``note``
@@ -217,7 +218,7 @@ class BaseUploader(Sliced):
         return self._dest
 
     def transfer(self):
-        return transfer_for(self.destination())
+        return transfer_for(self.destination(), self.configs)
 
     def check_writable(self):
         """None when this machine can write to the destination, else why not."""
@@ -242,7 +243,7 @@ class BaseUploader(Sliced):
     def process(self, upload):
         """Send one of `get_uploads`'s uploads; ``(files, bytes)`` sent."""
         label = upload.get("label") or f"{self.name}/{os.path.basename(upload['src'])}"
-        return transfer_for(upload["dest"]).upload(
+        return transfer_for(upload["dest"], self.configs).upload(
             upload["src"], upload["dest"], self.progress, label, last=upload.get("last") or (),
             region=self.region)
 

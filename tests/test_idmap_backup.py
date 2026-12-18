@@ -89,7 +89,7 @@ class Cfgs:
 @pytest.fixture
 def s3(monkeypatch):
     fake = FakeS3()
-    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: fake)
     return fake
 
 
@@ -141,7 +141,7 @@ def test_a_failed_upload_points_at_nothing(tmp_path, monkeypatch):
         raise IOError("connection reset")
 
     fake.upload = refuse
-    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: fake)
     m = send(cfgs, "idmap_backup")
     assert m.summary()["failed"] == 1
     assert not any(k.endswith("latest-idmap.json") for k in fake.objects)
@@ -222,7 +222,7 @@ def test_build_check(tmp_path, s3):
 
 def test_build_check_without_an_idmap_backup_and_other_uploads(tmp_path, monkeypatch):
     fake = FakeS3(writable=False)
-    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: fake)
     files = {"name": "ml", "type": "upload", "dest": "s3://b/ml/", "from": "exports_dir",
              "after": "export"}
     cfgs = Cfgs(tmp_path, uploads={"ml": files})

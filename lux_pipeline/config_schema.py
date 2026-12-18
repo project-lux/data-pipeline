@@ -98,6 +98,10 @@ BASE = {
                              "less three. LUX_MAX_WORKERS."),
     "idmap_name": _k("str", "The name of the map record that is the identity map. "
                             "LUX_IDMAP_NAME."),
+    "aws_profile": _k("str", "The ~/.aws profile S3 downloads and uploads use (the idmap "
+                             "backup's credentials). LUX_AWS_PROFILE, in the machine's .env; "
+                             "unset: boto3's chain (AWS_* variables, AWS_PROFILE or [default], "
+                             "the instance role)."),
     "machine_alias": _k("str", "This machine's short name where machines share a place: an "
                                "upload's {machine} (backups go under backup/<alias>/). "
                                "LUX_MACHINE_ALIAS: one per machine, so in its .env (lux "

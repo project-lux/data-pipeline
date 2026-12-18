@@ -32,7 +32,7 @@ class FakeTransfer:
 @pytest.fixture
 def sent(monkeypatch):
     out = []
-    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: FakeTransfer(out))
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer(out))
     return out
 
 
@@ -134,7 +134,7 @@ def test_check_writable(tmp_path, monkeypatch):
     cfgs = cfgs_with(tmp_path, a={"dest": "s3://b/a/", "from": "exports_dir"},
                      c={"dest": "ftp://b/", "from": "exports_dir"})
     monkeypatch.setattr(uploader_mod, "transfer_for",
-                        lambda dest: (FakeTransfer([], writable=False) if dest.startswith("s3:")
+                        lambda dest, cfgs=None: (FakeTransfer([], writable=False) if dest.startswith("s3:")
                                       else uploader_mod.__dict__["_real_transfer_for"](dest)))
     from lux_pipeline.process.base.transfers import transfer_for
     monkeypatch.setitem(uploader_mod.__dict__, "_real_transfer_for", transfer_for)
@@ -166,7 +166,7 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
                         lambda p: (Finishing, None, None) if p == path else real(p))
     sent = []
     bad = os.path.join(cfgs.exports_dir, "export_merged_2.jsonl.gz")
-    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: FakeTransfer(sent, fail=(bad,)))
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer(sent, fail=(bad,)))
     Finishing.finished = []
     m = UploadManager(cfgs, max_workers=2)
     m.prepare_single("a")

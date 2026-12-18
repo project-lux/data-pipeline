@@ -262,7 +262,8 @@ class BaseDownloader(Sliced):
             spec = download.get(transfer.key)
             if spec:
                 label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
-                files, _ = transfer().download(spec, dest, self.progress, label, overwrite=overwrite)
+                files, _ = transfer.for_configs(self.configs).download(
+                    spec, dest, self.progress, label, overwrite=overwrite)
                 return 1 if files else 0
         filename = os.path.basename(dest)
         label = f"{self.name}/{filename}" if self.name else filename
