@@ -66,6 +66,22 @@ def test_list_and_show(root, capsys):
     assert code == 1 and "no configuration record 'aatt'" in err
 
 
+def test_list_disabled_and_by_type(root, capsys):
+    code, out, _ = lux(capsys, "list", "--disabled")
+    assert code == 0 and out.strip() == "no disabled records"
+    rec = json.loads(aat_file(root).read_text())
+    aat_file(root).write_text(json.dumps({**rec, "disabled": True}, indent=2))
+    code, out, _ = lux(capsys, "list", "--disabled")
+    rows = out.splitlines()[1:]
+    assert code == 0 and len(rows) == 1
+    assert rows[0].startswith("aat ") and rows[0].endswith("(disabled)")
+    code, out, _ = lux(capsys, "list", "--type", "internal")
+    rows = out.splitlines()[1:]
+    assert rows and all(r.split()[1] == "internal" for r in rows)
+    code, out, _ = lux(capsys, "list", "--disabled", "--type", "internal")
+    assert out.strip() == "no disabled internal records"
+
+
 def test_check(root, capsys):
     code, out, _ = lux(capsys, "check")
     assert code == 0 and out.strip().endswith("record(s) checked: 0 error(s), 0 warning(s)")

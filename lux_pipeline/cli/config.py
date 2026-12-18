@@ -1,6 +1,8 @@
 """Show, check and edit the configuration records in their files.
 
     lux config list                          # every record: key, type, name, store, file
+    lux config list --disabled               # only the records switched off
+    lux config list --type artifact          # only one type (with --disabled too)
     lux config show aat                      # the record's file as it is
     lux config show aat --path               # only where it is
     lux config show aat.reconcile_label      # a source's index, the artifact record derived from it
@@ -97,7 +99,10 @@ class CommandHandler(BaseHandler):
                         help="set, unset: change this machine's configuration only, in the local "
                              "override directory (LUX_LOCAL_CONFIG), not the record's file")
         ap.add_argument("--type", dest="record_type", choices=config_schema.RECORD_TYPES,
-                        help="new: the record's type (for the template)")
+                        help="new: the record's type (for the template); list: only records "
+                             "of this type")
+        ap.add_argument("--disabled", action="store_true",
+                        help="list: only the records switched off (\"disabled\": true)")
         ap.add_argument("--store", help="new: the sub-config store to put the record in "
                                         "(default: the configuration directory)")
         ap.add_argument("--file", dest="input_file",
@@ -164,6 +169,15 @@ class CommandHandler(BaseHandler):
 
     def do_list(self, cfgs, args):
         rows = store.records(cfgs)
+        if getattr(args, "disabled", False):
+            rows = [r for r in rows if r["disabled"]]
+        if getattr(args, "record_type", None):
+            rows = [r for r in rows if r["type"] == args.record_type]
+        if not rows and (getattr(args, "disabled", False) or getattr(args, "record_type", None)):
+            print("no " + ("disabled " if getattr(args, "disabled", False) else "")
+                  + (f"{args.record_type} " if getattr(args, "record_type", None) else "")
+                  + "records")
+            return rows
         cols = [("KEY", "key"), ("TYPE", "type"), ("NAME", "name"), ("STORE", "store")]
         widths = [max([len(h)] + [len(str(r[k] or "")) for r in rows]) for h, k in cols]
         print("  ".join(h.ljust(w) for (h, _), w in zip(cols, widths)) + "  FILE")

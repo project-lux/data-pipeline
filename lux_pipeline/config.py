@@ -306,6 +306,21 @@ def env_values(names, environ=None):
 # a source, map, store, artifact or rule off and ``unset`` brings it back.
 DISABLEABLE = ("internal", "external", "results", "map", "marklogic", "config", "artifact", "rule")
 
+# A record's key is shared by every store: one in a later store replaces
+# one of the same key read before, but only a record of the same kind (a
+# source by a source, an artifact by an artifact). Two kinds under one key
+# stop the configuration loading (`Config.handle_config_record`): both
+# would be filed, `lux config` would find only one, and disabling either
+# would take out both.
+SOURCE_TYPES = ("internal", "external", "results")
+
+
+def record_kind(typ):
+    """The kind a record of type `typ` is: ``source`` for the three source
+    types (a source may move from one to another in a later store), else
+    its type."""
+    return "source" if typ in SOURCE_TYPES else typ
+
 
 # --- local overrides ---------------------------------------------------------------
 
@@ -509,6 +524,9 @@ class Config(object):
         # record_origins (so lux config still shows and edits them), and
         # otherwise treated as not there (DISABLEABLE)
         self.disabled = {}
+        # {key: type} of every record filed or disabled: a later record of
+        # the same key must be of the same kind (record_kind)
+        self.record_types = {}
         # {key: variable} of the settings the environment gave (ENV_SETTINGS,
         # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
         self.settings_from_env = {}
@@ -703,6 +721,7 @@ class Config(object):
         if "type" not in rec:
             raise ValueError(f"Config record {k} has no 'type': {rec}")
         typ = rec["type"]
+        self.check_key_clash(k, typ, origin)
         if rec.get("disabled") is True:
             if typ not in DISABLEABLE:
                 raise ValueError(f"Config record {k} is a {typ} record, which cannot be disabled "
@@ -758,6 +777,28 @@ class Config(object):
             self.rules[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
+
+    def check_key_clash(self, k, typ, origin):
+        """Note that key `k` is a record of type `typ`; a `ValueError`
+        naming both files when it was a record of another kind
+        (`record_kind`) already, from another store. A source of another
+        source type replaces the earlier one (`forget`)."""
+        before = self.record_types.get(k)
+        self.record_types[k] = typ
+        if before is None or before == typ:
+            return
+        if record_kind(before) == record_kind(typ):
+            self.forget(k, {"type": before})
+            return
+        self.record_types[k] = before
+        earlier = (self.record_origins.get(k) or {}).get("path")
+        where = (origin or {}).get("path")
+        def a(t):
+            return f"an {t}" if t[0] in "aeiou" else f"a {t}"
+        raise ValueError(
+            f"Config record {k} is {a(typ)} record{f' ({where})' if where else ''}, but {k} is "
+            f"already {a(before)} record{f' ({earlier})' if earlier else ''}: a key names one "
+            f"record across every store, so rename one of them")
 
     def forget(self, k, rec):
         """Drop an earlier record of key `k` (or, for a map or MarkLogic
