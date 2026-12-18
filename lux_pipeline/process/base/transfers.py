@@ -1,8 +1,10 @@
 """Transfers: moving files over one protocol.
 
 A downloader (`lux_pipeline.process.base.downloader`) decides *which*
-files a source needs; a transfer is *how* one of them moves, and knows
-nothing of sources:
+files a source needs, and an uploader *which* files go where (an idmap
+backup, export files, distribution stores, each to its own place); a
+transfer is *how* one of them moves, and knows nothing of sources or
+uploads:
 
 * `HttpTransfer`: one URL streamed to one file (``remoteDumpFile``,
   ``input_files``);
@@ -15,8 +17,11 @@ Every transfer's ``download`` brings its destination up to date, reports
 to a progress callable as an HTTP download does (``progress(total=,
 completed=, advance=, description=)``), and returns ``(files, bytes)``
 fetched. Nothing a loader could read is left half written: a file arrives
-under a temporary name and is renamed into place when complete. An
-uploader would give these classes an ``upload`` beside ``download``.
+under a temporary name and is renamed into place when complete.
+
+A transfer that can write gives ``upload`` beside ``download``: S3 so far
+(`transfer_for` picks one for a destination URL), for an uploader to hand
+its files to.
 
 The entry transfers (`ENTRY_TRANSFERS`) are named by a source key
 (`Transfer.key`): `Transfer.specs` reads and checks a source's entries
@@ -133,8 +138,24 @@ file, as ``aws s3 sync`` does, so a second run, or a directory that
 --no-overwrite`` keeps every file already there. Each file is written to
 ``<name>.part`` and renamed into place when complete.
 
+Uploading
+~~~~~~~~~
+
+`S3Transfer.upload` copies a file or a directory to ``s3://bucket/prefix/``
+with the machine's own AWS credentials (never unsigned; the configuration
+names only the place, never a key). Every object is sent with a SHA-256
+checksum, which S3 checks as it arrives (and which a bucket with Object
+Lock requires), and its size read back after. Files named in ``last`` go
+after the rest, so a marker written last (a backup's ``manifest.json``)
+is only there once everything before it is. Nothing is deleted: a
+bucket's versioning and lifecycle rules decide what is kept.
+`check_writable` puts one small object (``.lux-write-check`` under the
+prefix), so it needs only the permission an upload does;
+`write_object` / `read_object` put and get one small object (a pointer to
+the latest backup).
+
 Needs boto3 (``pip install -e '.[s3]'``), imported only when an ``s3``
-entry is fetched.
+entry is fetched or an upload made.
 """
 
 import bz2
@@ -198,6 +219,11 @@ class Transfer:
     def download(self, *args, **kw):
         """Bring the destination up to date; ``(files, bytes)`` fetched."""
         raise NotImplementedError
+
+    def upload(self, *args, **kw):
+        """Copy local files to the destination; ``(files, bytes)`` sent.
+        Only a transfer that can write has one (`transfer_for`)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot upload")
 
 
 # --- HTTP --------------------------------------------------------------------------------------
@@ -539,9 +565,10 @@ class S3Transfer(Transfer):
         return not matches(spec.get("exclude") or [])
 
     @staticmethod
-    def make_client(spec):
+    def make_client(spec, writing=False):
         """A boto3 S3 client for `spec`: unsigned when it says so, or when
-        there are no credentials on this machine."""
+        there are no credentials on this machine. `writing` needs
+        credentials: without any it raises, never asks unsigned."""
         try:
             import boto3
             from botocore import UNSIGNED
@@ -549,6 +576,12 @@ class S3Transfer(Transfer):
         except ImportError as e:
             raise RuntimeError(f"boto3 is not installed ({e}); pip install -e '.[s3]'") from e
         session = boto3.session.Session()
+        if writing:
+            if session.get_credentials() is None:
+                raise RuntimeError(f"no AWS credentials on this machine, so nothing can be "
+                                   f"written to {spec['source']} (an instance role, ~/.aws or "
+                                   f"AWS_* variables)")
+            return session.client("s3", region_name=spec.get("region"))
         unsigned = bool(spec.get("unsigned"))
         if not unsigned and session.get_credentials() is None:
             logger.info(f"no AWS credentials here: asking {spec['source']} unsigned")
@@ -672,6 +705,128 @@ class S3Transfer(Transfer):
             done += size
         logger.info(f"Finished s3 copy of {label}: {len(fetch):,} file(s), {done:,} bytes")
         return len(fetch), done
+
+    # --- writing -------------------------------------------------------------------------
+
+    def _writer(self, url, region=None):
+        return self.client or self.make_client({"source": url, "region": region}, writing=True)
+
+    @staticmethod
+    def object_key(prefix, rel):
+        """The key of `rel` below `prefix` (one ``/`` between)."""
+        return f"{prefix.rstrip('/')}/{rel}" if prefix else rel
+
+    @staticmethod
+    def local_files(src):
+        """``[(rel, path)]`` of the file `src`, or every file below the
+        directory `src` (`rel` with ``/``), sorted."""
+        if os.path.isfile(src):
+            return [(os.path.basename(src), src)]
+        if not os.path.isdir(src):
+            raise FileNotFoundError(f"nothing to upload at {src}")
+        out = []
+        for root, _, names in os.walk(src):
+            for n in names:
+                path = os.path.join(root, n)
+                out.append((os.path.relpath(path, src).replace(os.sep, "/"), path))
+        return sorted(out)
+
+    def upload(self, src, dest, progress, label, last=(), region=None):
+        """Copy the file or directory `src` to `dest`, ``s3://bucket/prefix``
+        (a file keeps its name below it; a directory its paths), reporting
+        to `progress`; returns ``(files, bytes)`` sent. The files whose
+        name or path is in `last` go after the others. Each object is sent
+        with a SHA-256 checksum S3 verifies, and its size read back; a
+        mismatch raises. Nothing already in the bucket is removed."""
+        client = self._writer(dest, region)
+        bucket, prefix = self.split_source(dest)
+        files = self.local_files(src)
+        if not files:
+            raise FileNotFoundError(f"{label}: nothing to upload in {src}")
+        late = [f for f in files if f[0] in last or f[0].rsplit("/", 1)[-1] in last]
+        files = [f for f in files if f not in late] + late
+        sizes = {path: os.path.getsize(path) for _, path in files}
+        total = sum(sizes.values())
+        logger.info(f"{label}: {len(files):,} file(s), {total:,} bytes to {dest}")
+        progress(total=total, completed=0, description=label)
+        lock = threading.Lock()
+
+        def advance(n):
+            with lock:
+                progress(advance=n)
+
+        sent = 0
+        for rel, path in files:
+            key = self.object_key(prefix, rel)
+            progress(description=f"{label}: {rel}")
+            client.upload_file(path, bucket, key, Callback=advance,
+                               ExtraArgs={"ChecksumAlgorithm": "SHA256"})
+            got = client.head_object(Bucket=bucket, Key=key)["ContentLength"]
+            if got != sizes[path]:
+                raise IOError(f"{label}: s3://{bucket}/{key} holds {got:,} bytes, "
+                              f"not the {sizes[path]:,} of {path}")
+            sent += sizes[path]
+        logger.info(f"Finished s3 upload of {label}: {len(files):,} file(s), {sent:,} bytes "
+                    f"to {dest}")
+        return len(files), sent
+
+    def write_object(self, url, body, region=None):
+        """Put `body` (bytes or text) as the one object `url` names."""
+        client = self._writer(url, region)
+        bucket, key = self.split_source(url)
+        if not key or key.endswith("/"):
+            raise ValueError(f"{url} names no object")
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        client.put_object(Bucket=bucket, Key=key, Body=body, ChecksumAlgorithm="SHA256")
+
+    def read_object(self, url, region=None):
+        """The bytes of the object `url` names, or None when there is none."""
+        client = self._writer(url, region)
+        bucket, key = self.split_source(url)
+        try:
+            return client.get_object(Bucket=bucket, Key=key)["Body"].read()
+        except Exception as e:
+            if error_code(e) in ("NoSuchKey", "404", "NotFound"):
+                return None
+            raise
+
+    def check_writable(self, dest, region=None):
+        """None when this machine can write below `dest` (``s3://bucket/
+        prefix``), else why not: one small object, ``.lux-write-check``, is
+        put there (and left: deleting needs a permission uploading does
+        not)."""
+        try:
+            bucket, prefix = self.split_source(dest)
+            if not bucket:
+                return f"{dest} names no bucket"
+            self.write_object(f"s3://{bucket}/{self.object_key(prefix, WRITE_CHECK)}",
+                              f"written by lux to check {dest} is writable\n", region=region)
+        except Exception as e:
+            # a botocore ClientError says its code itself (AccessDenied, ...)
+            return f"cannot write to {dest}: {type(e).__name__}: {e}"
+        return None
+
+
+# the object `S3Transfer.check_writable` puts below a prefix
+WRITE_CHECK = ".lux-write-check"
+
+
+def error_code(e):
+    """The AWS error code of a botocore ``ClientError`` (``AccessDenied``,
+    ``NoSuchBucket``, ``NoSuchKey``, ...), else None."""
+    response = getattr(e, "response", None)
+    if isinstance(response, dict):
+        return (response.get("Error") or {}).get("Code")
+    return None
+
+
+def transfer_for(dest):
+    """The transfer that can upload to the URL `dest`; ValueError for one
+    no transfer can write to (only ``s3://`` so far)."""
+    if isinstance(dest, str) and dest.startswith("s3://"):
+        return S3Transfer()
+    raise ValueError(f"cannot upload to {dest!r}: only s3:// destinations are supported")
 
 
 # the transfers a source names entries for, in the order the downloader lists them
