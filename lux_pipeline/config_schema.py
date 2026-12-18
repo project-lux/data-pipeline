@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 # What Config.handle_config_record accepts.
 RECORD_TYPES = ("base", "system", "caches", "default", "globals", "internal", "external",
-                "results", "map", "marklogic", "config", "artifact", "rule")
+                "results", "map", "marklogic", "config", "artifact", "rule",
+                "upload")
 SOURCE_TYPES = ("internal", "external", "results")
 # default records: name -> the kind of store they hold defaults for
 DEFAULT_KINDS = {"cache": "caches", "map": "map", "marklogic": "marklogic", "ml": "marklogic"}
@@ -242,6 +243,26 @@ RULE = {
     "*": _k("any", "The rule class's own settings: see its required_keys and optional_keys."),
 }
 
+UPLOAD = {
+    "name": _NAME,
+    "type": _TYPE,
+    "uploaderClass": _k("class", "The uploader: which files go (lux_pipeline.process.base."
+                                 "uploader).",
+                        default="lux_pipeline.process.base.uploader.FileUploader"),
+    "dest": _k("str", "Where they go: s3://bucket/prefix/. {name}, {host}, {date} and {token} "
+                      "are filled in when the upload starts. Only the place: credentials are "
+                      "the machine's own.", required=True),
+    "region": _k("str", "The bucket's region, when the default one cannot reach it."),
+    "note": _k("str", "What the upload is for, for people."),
+    "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
+                      "nt_dir, distribution_dir, ...)."),
+    "path": _k("str", "FileUploader: a directory below from (default: from itself)."),
+    "include": _k("list", "FileUploader: globs on a file's name or path below; only the files "
+                          "matching one go (default: every file)."),
+    "exclude": _k("list", "FileUploader: globs; a file matching one does not go."),
+    "*": _k("any", "The uploader's own settings: see its required_keys and optional_keys."),
+}
+
 GLOBALS = {
     "type": _TYPE,
     "*": _k("str", "A name the code uses -> an AAT id (3...), a Wikidata Q-id, or a URI; looked "
@@ -338,12 +359,12 @@ SOURCE = {
 _DISABLED = _k("bool", "true: the record is read but treated as not there (config.DISABLEABLE): "
                        "lux config set <key> disabled true switches it off (--local on this "
                        "machine only), unset brings it back.")
-for _keys in (SOURCE, MAP, MARKLOGIC, CONFIG, ARTIFACT, RULE):
+for _keys in (SOURCE, MAP, MARKLOGIC, CONFIG, ARTIFACT, RULE, UPLOAD):
     _keys["disabled"] = _DISABLED
 
 KEYS = {"base": BASE, "system": BASE, "caches": CACHES, "map": MAP, "marklogic": MARKLOGIC,
         "config": CONFIG, "globals": GLOBALS, "internal": SOURCE, "external": SOURCE,
-        "results": SOURCE, "artifact": ARTIFACT, "rule": RULE}
+        "results": SOURCE, "artifact": ARTIFACT, "rule": RULE, "upload": UPLOAD}
 
 
 def keys_for(record):
@@ -396,6 +417,8 @@ TEMPLATES = {
     "artifact": lambda n: {"name": n, "type": "artifact", "generatorClass": "",
                            "files": [], "maxAgeDays": 90, "errorAgeDays": 365},
     "rule": lambda n: {"name": n, "type": "rule", "ruleClass": "", "table": n, "sources": []},
+    "upload": lambda n: {"name": n, "type": "upload", "dest": "", "from": "exports_dir",
+                         "include": []},
     "default": lambda n: {"name": n, "type": "default"},
     "globals": lambda n: {"type": "globals"},
     "caches": lambda n: {"name": "_caches", "type": "caches"},

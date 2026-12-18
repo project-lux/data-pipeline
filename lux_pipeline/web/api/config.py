@@ -31,6 +31,7 @@ GROUPS = (("base", "Base", ("base", "system")), ("caches", "Cache settings", ("c
           ("external", "External sources", ("external",)), ("results", "Results", ("results",)),
           ("map", "Maps", ("map",)), ("marklogic", "MarkLogic stores", ("marklogic",)),
           ("artifact", "Artifacts", ("artifact",)), ("rule", "Record rules", ("rule",)),
+          ("upload", "Uploads", ("upload",)),
           ("config", "Sub-config stores", ("config",)))
 TEXT_TYPES = ("str", "path", "url", "class")
 
@@ -65,6 +66,8 @@ def summary(data):
         return "download" if data.get("input_files") or data.get("downloaderClass") else ""
     if typ == "rule":
         return _short(data.get("ruleClass"))
+    if typ == "upload":
+        return data.get("dest", "")
     return ""
 
 

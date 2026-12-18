@@ -326,6 +326,8 @@ class ConfigCache(FsCache):
             problems.extend(artifact_problems(key, data, self.configs))
         if typ == "rule":
             problems.extend(rule_problems(key, data, self.configs))
+        if typ == "upload":
+            problems.extend(upload_problems(key, data))
 
         if "indexes" in data:
             problems.extend(index_problems(data))
@@ -508,6 +510,43 @@ def artifact_problems(key, data, cfgs=None):
     for k in data:
         if k not in known:
             problems.append(f"warning: {k} is not a key of {cls.__name__} or of every artifact: "
+                            f"a typo is ignored")
+    return problems
+
+
+def upload_problems(key, data):
+    """What an upload record's checks find beyond the schema's
+    (process/base/uploader.py): its name is its key; ``dest`` a URL an
+    upload can be made to (``s3://`` so far) with only known placeholders;
+    ``uploaderClass`` an uploader, the keys it requires there, and its own
+    `record_problems`; a key neither the catalogue's common keys nor the
+    uploader knows is a warning (a typo would be ignored)."""
+    from lux_pipeline.process.base.uploader import COMMON_KEYS, placeholder_problem, \
+        uploader_class
+    problems = []
+    if data.get("name") != key:
+        problems.append(f"name is {data.get('name')!r}: an upload's name must be its key {key!r}")
+    dest = data.get("dest")
+    if isinstance(dest, str) and dest:
+        problem = placeholder_problem(dest)
+        if problem:
+            problems.append(problem)
+        elif not dest.startswith("s3://") or len(dest) <= len("s3://"):
+            problems.append(f"dest should be s3://bucket/prefix/ (the only place an upload can "
+                            f"go so far), not {dest!r}")
+    cls, error = uploader_class(data)
+    if cls is None:
+        if data.get("uploaderClass") and "is not an uploader" in (error or ""):
+            problems.append(f"uploaderClass: {error}")
+        return problems
+    for k in cls.required_keys:
+        if data.get(k) in schema.EMPTY:
+            problems.append(f"{k} is required by {cls.__name__}")
+    problems.extend(cls.record_problems(data))
+    known = set(COMMON_KEYS) | set(cls.required_keys) | set(cls.optional_keys)
+    for k in data:
+        if k not in known:
+            problems.append(f"warning: {k} is not a key of {cls.__name__} or of every upload: "
                             f"a typo is ignored")
     return problems
 

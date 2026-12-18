@@ -36,7 +36,7 @@ logger = logging.getLogger("lux_pipeline")
 
 GROUPS = {
     "phases": ("download", "harvest", "load", "reconcile", "merge", "export",
-               "portal", "build"),
+               "portal", "upload", "build"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report"),
@@ -66,6 +66,7 @@ CONFIRM = {
     "load": "writes records from the dump files over the datacache's copies",
     "harvest": "writes harvested records over the datacache's copies",
     "download": "replaces dump files under dumps_dir",
+    "upload": "copies files off this machine to each upload record's destination",
 }
 
 
@@ -73,6 +74,8 @@ def _unless(name, values):
     """True when this run of a `CONFIRM` command does not need confirming."""
     if name == "build":
         return not _truthy(values.get("clear"))
+    if name == "upload":
+        return _truthy(values.get("list")) or _truthy(values.get("check"))
     if name == "pg-maintain":
         changes = ("vacuum", "rewrite", "drop_time_indexes", "idmap_indexes")
         return not any(_truthy(values.get(k)) for k in changes)
