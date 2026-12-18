@@ -8,7 +8,7 @@
     lux pg-maintain --drop-time-indexes              # one-off DDL: drop unused insert_time indexes
     lux pg-maintain --identifier-text                # one-off DDL: VARCHAR(n) identifier columns to text
     lux pg-maintain --idmap-indexes [--keep-old-index]           # one-off DDL: covering (yuid, uri) index
-    lux pg-maintain --expire-yuids 180 [--dry-run]   # drop YUIDs no build has seen for 180 days
+    lux pg-maintain --expire-yuids 180 [--dry-run]   # drop YUIDs and member URIs no build has seen for 180 days
 
 The Postgres counterpart of ``lux pg-tune``: that one says how the server
 should be set, this one tidies the tables. Replaces ``manage-data.py``'s
@@ -25,8 +25,11 @@ maintenance flags:
 marks a registered YUID that no cluster took as missing from that build
 on (the registry's ``missing_since``), and keeps it, member rows and all,
 so a record deleted at its source gets its old identity back if it
-returns. This deletes the YUIDs that have been missing since before
-``DAYS`` days ago, with their member rows; ``--dry-run`` only counts.
+returns; and the same for a member URI no cluster took whose YUID lives
+on through other members (the member table's ``missing_since``). This
+deletes the YUIDs that have been missing since before ``DAYS`` days ago,
+with their member rows, then the member URIs missing since before then;
+``--dry-run`` only counts.
 
 Without ``--source`` / ``--cache``, the tables are every source's
 ``datacache`` and ``recordcache`` and the results' ``recordcache``, as
@@ -94,8 +97,8 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--keep-old-index", dest="keep_old_index", action="store_true",
                         help="With --idmap-indexes: keep the old (yuid) index")
         ap.add_argument("--expire-yuids", dest="expire_yuids", type=int, metavar="DAYS",
-                        help="Delete the idmap's YUIDs (and their member rows) that no build "
-                             "has seen for more than DAYS days")
+                        help="Delete the idmap's YUIDs (and their member rows), and the "
+                             "member URIs, that no build has seen for more than DAYS days")
         ap.add_argument("--dry-run", dest="dry_run", action="store_true",
                         help="With --expire-yuids: count what would be deleted, delete nothing")
         ap.add_argument("--cache", type=str,
@@ -188,12 +191,20 @@ class CommandHandler(BaseHandler):
                              f"it records no missing YUIDs to expire")
         n, oldest = idmap.missing_summary()
         print(f"{n:,} YUIDs missing" + (f", the oldest since {oldest}" if oldest else ""))
+        member_summary = getattr(idmap, "missing_member_summary", None)
+        if callable(member_summary):
+            n, oldest = member_summary()
+            print(f"{n:,} member URIs missing under a current YUID"
+                  + (f", the oldest since {oldest}" if oldest else ""))
         cutoff = idmap.expiry_token(days)
         got = idmap.expire_yuids(cutoff, dry_run=dry_run)
         verb = "would delete" if dry_run else "deleted"
         print(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
               f"and their {got['members']:,} member rows")
-        if not dry_run and (got["yuids"] or got["members"]):
+        if "uris" in got:
+            print(f"{verb} {got['uris']:,} member URIs missing since before {cutoff} "
+                  f"under YUIDs still current")
+        if not dry_run and (got["yuids"] or got["members"] or got.get("uris")):
             from lux_pipeline.process.base.uploader import backup_reminder
             reminder = backup_reminder(self.configs, getattr(self.configs, "idmap_name", None))
             if reminder:
