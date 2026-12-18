@@ -165,6 +165,8 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
         # raw: the merged data column arrives as JSON text, parsed by ujson
         # for the transform and not at all for no_ml
         records = merged.iter_records_slice(my_slice, max_slice, raw=True)
+        # the cursor's fetches, timed: what was most of "(unattributed)"
+        records = timer.timed("read", records)
         for chunk in in_batches(records, chunk_size):
             if no_ml:
                 # already the JSON text postgres stored: no parse, no re-serialise

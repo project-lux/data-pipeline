@@ -301,6 +301,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
         else:
             logger.info(f"*** {src['name']} ***")
             records = rcache.iter_records()
+        # the cursor's fetches, timed: what was most of "(unattributed)"
+        records = timer.timed("read", records)
 
         for (rec, recid, recuri, qrecid, full_yuid, already_built) in prefetched(
                 records, src, cfgs, idmap, merged_cache, timer, resume, MERGE_BATCH):

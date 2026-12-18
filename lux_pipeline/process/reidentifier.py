@@ -1,6 +1,7 @@
 import logging
 
 from lux_pipeline import events
+from lux_pipeline.process.utils import timing
 
 
 logger = logging.getLogger("lux_pipeline")
@@ -132,10 +133,15 @@ class Reidentifier(object):
             # filesystem IdMap, test stubs
             return {}
         try:
-            keys = self._collect_keys(record, rectype, set(), top=True)
+            # merge's "reidentify" in three (timing.stage: none outside a
+            # timed phase): collect the keys, look them up, walk the tree
+            # (_reidentify); a miss that falls back to the live map is its own
+            with timing.stage("reidentify.collect"):
+                keys = self._collect_keys(record, rectype, set(), top=True)
             if not keys:
                 return {}
-            batch = mget(keys)
+            with timing.stage("reidentify.lookup"):
+                batch = mget(keys)
             # The top-level branch of process_entity also reads the member
             # set of the resolved YUID. That key isn't known until the
             # strings above resolve, so it needs a second hop; mirror the
@@ -149,7 +155,8 @@ class Reidentifier(object):
                 uus = {batch[k] for k in top_keys if batch.get(k)}
                 uu = min(uus) if uus else None
             if uu is not None:
-                batch.update(mget([uu]))
+                with timing.stage("reidentify.lookup"):
+                    batch.update(mget([uu]))
             return batch
         except Exception as e:
             logger.error(f"reidentifier prefetch failed ({e}); using per-node lookups")
@@ -182,7 +189,8 @@ class Reidentifier(object):
             return self.batch[key]
         except KeyError:
             self.batch_misses += 1
-            return self.idmap[key]
+            with timing.stage("reidentify.miss"):
+                return self.idmap[key]
 
     def process_entity(self, record, qcls=None, top=False):
         result = {}
@@ -346,6 +354,12 @@ class Reidentifier(object):
             # single entry point for a whole record tree: batch every idmap
             # lookup the walk below will need
             self.batch = self.prefetch(record, rectype)
+            with timing.stage("reidentify.walk"):
+                return self._walk(record, rectype, top)
+        return self._walk(record, rectype, top)
+
+    def _walk(self, record, rectype=None, top=False):
+        """`_reidentify` after the prefetch: this node, then its children."""
         result = self.process_entity(record, rectype, top)
         if result is None:
             return result

@@ -947,9 +947,13 @@ knows the split:
 
 Do them in this order:
 
-1. **Instrument.** `timing.stage("reidentify.prefetch")` and
-   `reidentify.walk`. Cheap, and it decides whether the next two are worth
-   anything.
+1. **Instrument.** ~~`timing.stage("reidentify.prefetch")` and
+   `reidentify.walk`.~~ **Done (2026-12-18):** `reidentify.collect` (the
+   first walk, collecting keys), `reidentify.lookup` (the `get_multi`
+   calls, now the snapshot's), `reidentify.walk` (the second walk) and
+   `reidentify.miss` (a key the batch lacked, asked of the map). The final
+   mapper's digital objects go through the reidentifier too, inside
+   `final_transform`, so a little of `reidentify.*` is not `reidentify`'s.
 2. **Raise the idmap memory cache.** `memoryCacheSize` defaults to 200,000
    (`lux_pipeline/storage/idmap/postgres.py:127`) and `get_multi` consults it
    (`:297`). Over 43.8M records the qua'd external keys repeat heavily
@@ -1076,7 +1080,21 @@ This is a **product question, not a performance question**: ask before
 changing it. Note `lux_pipeline/process/merger.py:95` also writes external `recordcache2` rows from
 inside the `merge` stage, which is a separate decision from the internal ones.
 
-### 4.7 Instrument merge's unattributed 9.5% — 4.44 wh
+### 4.7 Instrument merge's unattributed 9.5% — 4.44 wh — INSTRUMENTED
+
+**Done (2026-12-18):** the cursor's fetches are the `read` stage
+(`PhaseTimer.timed`) in reconcile, merge and export alike; export's 15.0 wh
+(38.8%) and reconcile's 5.19 wh (12.6%) unattributed on the 2026-12-16
+databox_dev build were the same unnamed read. Every stage now also keeps its
+cpu time (the report's `cpu` column: the share of the stage spent on the
+cpu, the rest waiting), and each worker its major page faults and context
+switches (the `workers:` line): export's `transform` was 21.2 wh in a phase
+of 13.0 cpu-hours, so at least 8 wh of a pure-cpu mapper was spent off the
+cpu, which only the rusage figures can explain (paging, or too few cores).
+Costs about 1.8 µs a stage on databox_dev (two `process_time()` calls,
+~0.9 µs each there): ~0.5 cpu-hours a build, and a sub-microsecond stage
+(`post_reconcile`) reads ~2 µs more per call than before.
+
 
 Unmoved by anything in §3 (4.48 → 4.44 wh), and merge is the one phase where
 the figure is trustworthy because it has no nested sub-stages — see §2.0.

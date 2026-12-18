@@ -272,6 +272,8 @@ def test_each_record_goes_through_the_steps_in_order(harness):
 
     assert result["records"]["records"] == 2 and result["records"]["phase"] == "reconcile"
     assert result["references"]["records"] == 0 and result["references"]["phase"] == "reconcile-refs"
+    # the cursor's fetches are a stage of their own
+    assert result["records"]["stages"]["read"]["calls"] == 2
 
 
 def test_streamed_rows_are_stamped_with_the_source_and_handed_to_acquire(harness):

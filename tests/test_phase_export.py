@@ -258,6 +258,8 @@ def test_every_record_is_transformed_and_written(harness):
     assert result["written"] == 2
     assert result["path"] == os.path.join(h.cfgs.exports_dir,
                                           "export_merged_recordcache_marklogic.jsonl.gz")
+    # the cursor's fetches are a stage of their own
+    assert result["records"]["stages"]["read"]["calls"] == 2
 
 
 def test_nothing_is_looked_up_or_stored(harness):

@@ -133,10 +133,24 @@ def summarise(runs):
     worker_seconds = sum(r["seconds"] for r in runs)
     cpu = sum(r["cpu_seconds"] for r in runs)
     stages = defaultdict(lambda: [0, 0.0])
+    # {stage: cpu seconds}, only for stages every slice gave a cpu figure
+    # (timing files from before it was kept have none)
+    stage_cpu = defaultdict(float)
+    no_cpu = set()
     for r in runs:
         for name, st in r.get("stages", {}).items():
             stages[name][0] += st["calls"]
             stages[name][1] += st["seconds"]
+            if st.get("cpu_seconds") is None:
+                no_cpu.add(name)
+            else:
+                stage_cpu[name] += st["cpu_seconds"]
+    stage_cpu = {n: c for n, c in stage_cpu.items() if n not in no_cpu}
+    # the workers' page faults and context switches, added up (rusage)
+    rusage = None
+    with_rusage = [r["rusage"] for r in runs if r.get("rusage")]
+    if with_rusage and len(with_rusage) == len(runs):
+        rusage = {k: sum(u.get(k, 0) for u in with_rusage) for k in with_rusage[0]}
     # Only top-level stages are subtracted: a nested one ran inside its
     # parent, and counting both drove this negative (-53.1% on reconcile).
     top, kids = split_stages(stages)
@@ -159,6 +173,8 @@ def summarise(runs):
         "cpu_percent": cpu / worker_seconds * 100 if worker_seconds else 0,
         "rate": records / wall if wall else 0,
         "stages": stages,
+        "stage_cpu": stage_cpu,
+        "rusage": rusage,
         "top_stages": top,
         "nested_stages": kids,
         "unattributed": worker_seconds - accounted,
@@ -227,6 +243,37 @@ def slice_rates(s):
             "even": not slow and spread < 25}
 
 
+def cpu_share(s, name):
+    """The percentage of stage `name`'s wall time the workers spent on the
+    cpu (the rest is waiting), or None when the timing files do not say."""
+    cpu = (s.get("stage_cpu") or {}).get(name)
+    secs = s["stages"][name][1] if name in s["stages"] else 0
+    return min(cpu / secs * 100, 100.0) if cpu is not None and secs else None
+
+
+def cpu_cell(share):
+    return "" if share is None else f"{share:.0f}%"
+
+
+def rusage_line(s):
+    """The workers' major page faults and context switches over the phase
+    as one line, with what they point at; None without them."""
+    ru = s.get("rusage")
+    if not ru:
+        return None
+    ws = s["worker_seconds"] or 1
+    major, invol = ru.get("major_faults", 0), ru.get("involuntary_switches", 0)
+    line = (f"workers: {major:,} major page faults ({major / ws:,.1f}/s a worker), "
+            f"{invol:,} involuntary context switches ({invol / ws:,.0f}/s), "
+            f"{ru.get('voluntary_switches', 0):,} voluntary")
+    notes = []
+    if major / ws >= 10:
+        notes.append("paging: memory is short")
+    if invol / ws >= 100:
+        notes.append("the cpu is being taken away: more runnable processes than cores")
+    return line + (f" -- {'; '.join(notes)}" if notes else "")
+
+
 def nested_overrun(s, parent):
     """Worker-seconds by which `parent`'s nested stages add up to more than
     the parent itself (time attributed from inside other stages), or 0."""
@@ -256,16 +303,21 @@ def report_lines(phase, s, stragglers=True):
     if idle > 20:
         out.append(f"  workers are off-cpu {idle:.0f}% of the time -- the stages below "
                    f"say what they are waiting in" + postgres_meanwhile(s.get("host")))
+    rl = rusage_line(s)
+    if rl:
+        out.append(f"  {rl}")
 
     if s["stages"]:
+        # cpu: the share of the stage's time on the cpu; the rest is waiting
         out.append(f"\n  {'stage':<20} {'worker-hrs':>11} {'% worker':>9} "
-                   f"{'calls':>14} {'us/call':>10}")
+                   f"{'calls':>14} {'us/call':>10} {'cpu':>5}")
         ws = s["worker_seconds"]
         rows = sorted(s["top_stages"].items(), key=lambda kv: -kv[1][1])
         for name, (calls, secs) in rows:
             out.append(f"  {name:<20} {secs / 3600:>11.2f} "
                        f"{secs / ws * 100 if ws else 0:>8.1f}% "
-                       f"{calls:>14,} {secs / calls * 1e6 if calls else 0:>10,.1f}")
+                       f"{calls:>14,} {secs / calls * 1e6 if calls else 0:>10,.1f} "
+                       f"{cpu_cell(cpu_share(s, name)):>5}")
         out.append(f"  {'(unattributed)':<20} {s['unattributed'] / 3600:>11.2f} "
                    f"{s['unattributed'] / ws * 100 if ws else 0:>8.1f}%")
 
@@ -279,7 +331,8 @@ def report_lines(phase, s, stragglers=True):
             out.append(f"\n  inside {parent} -- already counted above, not additional:")
             for name, (calls, secs) in sorted(group.items(), key=lambda kv: -kv[1][1]):
                 out.append(f"    {name:<18} {secs / 3600:>11.2f} {'':>9} "
-                           f"{calls:>14,} {secs / calls * 1e6 if calls else 0:>10,.1f}")
+                           f"{calls:>14,} {secs / calls * 1e6 if calls else 0:>10,.1f} "
+                           f"{cpu_cell(cpu_share(s, name)):>5}")
             if over:
                 out.append(f"    ...totalling {(ptotal + over) / 3600:.2f} worker-hrs against "
                            f"{parent}'s {ptotal / 3600:.2f}, so {over / 3600:.2f} "

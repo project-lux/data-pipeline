@@ -291,6 +291,8 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
             todo = ((r[in_db.key], r) for r in in_db.iter_records_slice(my_slice, max_slice))
         else:
             todo = ((r[in_db.key], r) for r in in_db.iter_records())
+        # the cursor's fetches, timed: what was most of "(unattributed)"
+        todo = timer.timed("read", todo)
 
         for (recid, row) in todo:
             if row is not None:
