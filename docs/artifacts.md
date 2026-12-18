@@ -399,7 +399,9 @@ The step is data. `ArtifactCache.stale_step` is `stale` with a third item,
 `do`: mostly `lux artifact --type NAME`, which `--stale` does. Other values:
 
 * a left-out row: mend it at its origin, then make it again;
-* a member or input not configured: `lux config edit`.
+* a member or input not configured: `lux config edit`;
+* an input disabled: `lux config unset NAME disabled` (a disabled member is
+  left out of its stores, so needs no step).
 
 `cannot_make_steps` gives `[(why, do)]`. Its sources' steps come from
 `source_step`: `lux load --source S` for an empty datacache, or configuring
@@ -1518,6 +1520,12 @@ companion PR.
      md5s differ since is a warning ("m changed since it was compiled");
      one made again with the same content is not. A member not configured
      is an error.
+   * A member switched off (`lux config set NAME disabled true`) is left
+     out: the store is compiled from the others (`ArtifactCache.members`,
+     `disabled_members`), `lux config check` does not count it a problem,
+     and a store compiled with it is a warning ("compiled with m, disabled
+     since") until it is compiled again; enabled again, it is "changed".
+     A disabled input is an error, as its reader's generator reads it.
    * `lux artifact` makes members before their stores, and making a member
      makes every store compiled from it again (`ArtifactCache.make_order`);
      a store whose member failed is not made.

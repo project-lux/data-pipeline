@@ -595,7 +595,8 @@ def store_problems(key, data, cls, cfgs=None):
     gets wrong: ``artifacts`` given to a generator that compiles nothing; a
     member listed twice, itself, not configured, or whose generator does not
     give what the store compiles (`ArtifactGenerator.judgments`, ...); a
-    member that is, through its own members, compiled from this store."""
+    member that is, through its own members, compiled from this store. A
+    disabled member is no problem: the store is compiled without it."""
     from lux_pipeline.artifacts.base import ArtifactGenerator
     from lux_pipeline.artifacts.cache import generator_path, member_names
     members = data.get("artifacts")
@@ -615,8 +616,9 @@ def store_problems(key, data, cls, cfgs=None):
     if cfgs is None:
         return problems
     records = getattr(cfgs, "artifacts", {}) or {}
+    disabled = getattr(cfgs, "disabled", None) or {}
     for m in dict.fromkeys(members):
-        if m == key:
+        if m == key or m in disabled:
             continue
         rec = records.get(m)
         if rec is None:
@@ -662,8 +664,12 @@ def input_problems(key, data, cfgs=None):
     if cfgs is None:
         return problems
     records = getattr(cfgs, "artifacts", {}) or {}
+    disabled = getattr(cfgs, "disabled", None) or {}
     for i in dict.fromkeys(inputs):
-        if i != key and i not in records:
+        if i != key and i in disabled:
+            problems.append(f"warning: inputs: {i} is disabled, and this artifact's generator "
+                            f"reads it: it cannot be made until {i} is enabled")
+        elif i != key and i not in records:
             problems.append(f"inputs: {i} is not an artifact of this configuration")
     seen, stack = set(), [i for i in inputs if i != key]
     while stack:

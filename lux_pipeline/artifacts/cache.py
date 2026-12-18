@@ -41,10 +41,12 @@ it would otherwise be an error at once and stop the build it is there for.
 A compiled store (`lux_pipeline.artifacts.stores`) lists its member
 artifacts in ``artifacts``: it is an error when one is not configured, and
 a warning when one changed since the store was compiled (its manifest
-entry keeps each member's ``generated_at`` and files' md5s). `make`
-refuses to build it while a member is never made or an error, and
-`make_order` puts members before their stores and a member's stores after
-it.
+entry keeps each member's ``generated_at`` and files' md5s). A member
+switched off (``"disabled": true``, `Config.disabled`) is left out: the
+store is compiled from the others, and one compiled with it is a warning
+until it is compiled again. `make` refuses to build it while a member is
+never made or an error, and `make_order` puts members before their stores
+and a member's stores after it.
 
 An artifact's ``inputs`` are artifacts its generator reads but is not
 compiled from (``place_parentheticals`` reads LCNAF's and LCSH's label
@@ -52,7 +54,9 @@ indexes): the same, except that the generator gets their files
 (``self.inputs``), not their generators. Not configured is an error; one
 made again since the artifact was (its md5s, kept in the entry's
 ``inputs``) a warning; `make` refuses while one is never made or an error;
-`make_order` puts inputs first and adds what reads them after.
+`make_order` puts inputs first and adds what reads them after. A
+disabled input is not left out (the generator reads its files): it is an
+error, as one not configured.
 """
 
 import datetime
@@ -443,17 +447,38 @@ class ArtifactCache:
 
     # --- the members a store is compiled from ------------------------------------------
 
+    def disabled(self, name):
+        """Whether `name` is a record switched off with ``"disabled": true``
+        (`Config.disabled`): read, then treated as not there."""
+        return name in (getattr(self.configs, "disabled", None) or {})
+
     def members(self, name):
         """The member artifacts store `name` is compiled from
-        (`member_names`)."""
-        return member_names(self.record(name))
+        (`member_names`), less the disabled ones: a member switched off is
+        left out of its stores (`disabled_members`)."""
+        return [m for m in member_names(self.record(name)) if not self.disabled(m)]
+
+    def disabled_members(self, name):
+        """The members store `name` lists that are disabled, so left out."""
+        return [m for m in member_names(self.record(name)) if self.disabled(m)]
+
+    def unconfigured_step(self, kind, other, name):
+        """``(why, do)`` for member or input `other` of artifact `name` that
+        is not in the configuration: a disabled input (a disabled member is
+        left out, never asked about) or a name with no record."""
+        if self.disabled(other):
+            return (f"{kind} {other} is disabled",
+                    f"lux config unset {other} disabled, or take it out of {name}'s {kind}s "
+                    f"(lux config edit {name})")
+        return (f"{kind} {other} is not configured",
+                f"configure {other}, or take it out of {name}'s {kind}s (lux config edit {name})")
 
     def member_problems(self, name):
         """``[why]`` for each member of store `name` it cannot be built from:
         not configured, or stale at the error level for what is in
         artifacts_dir (never made, a file missing, too old; the member's
         sources are not checked)."""
-        return self._needed_problems("member", self.members(name))
+        return self._needed_problems("member", self.members(name), name)
 
     def inputs(self, name):
         """The artifacts artifact `name`'s generator reads (`input_names`)."""
@@ -462,18 +487,18 @@ class ArtifactCache:
     def input_problems(self, name):
         """``[why]`` for each input of artifact `name` it cannot be made
         from, as `member_problems` for a member."""
-        return self._needed_problems("input", self.inputs(name))
+        return self._needed_problems("input", self.inputs(name), name)
 
     def needed_problems(self, name):
         """`member_problems` and `input_problems`: why artifact `name` must
         wait for what it is made from."""
         return self.member_problems(name) + self.input_problems(name)
 
-    def _needed_problems(self, kind, names):
+    def _needed_problems(self, kind, names, name):
         problems = []
         for other in names:
             if other not in self.records:
-                problems.append(f"{kind} {other} is not configured")
+                problems.append(self.unconfigured_step(kind, other, name)[0])
                 continue
             # only its files are read: its sources are its own business
             state = self.stale(other, check_sources=False)
@@ -552,9 +577,7 @@ class ArtifactCache:
         for kind, names in (("member", self.members(name)), ("input", self.inputs(name))):
             for other in names:
                 if other not in self.records:
-                    problems.append((f"{kind} {other} is not configured",
-                                     f"configure {other}, or take it out of {name}'s {kind}s "
-                                     f"(lux config edit {name})"))
+                    problems.append(self.unconfigured_step(kind, other, name))
                 else:
                     problems += [(f"{kind} {other}: {why}", do)
                                  for why, do in self.cannot_make_steps(other, seen)]
@@ -619,8 +642,7 @@ class ArtifactCache:
                     remake)
         source_steps = self.source_steps(name) if check_sources else []
         errors = [(why, do) for level, why, do in source_steps if level == ERROR]
-        errors += [(f"{kind} {m} is not configured",
-                    f"configure {m}, or take it out of {name}'s {kind}s (lux config edit {name})")
+        errors += [self.unconfigured_step(kind, m, name)
                    for kind, names in (("member", self.members(name)),
                                        ("input", self.inputs(name)))
                    for m in names if m not in self.records]
@@ -640,6 +662,9 @@ class ArtifactCache:
                     remake)
         if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
             return (WARNING, "its configuration record changed since it was made", remake)
+        dropped = self.members_dropped(name, entry)
+        if dropped:
+            return (WARNING, f"compiled with {', '.join(dropped)}, disabled since", remake)
         changed = self.members_changed(name, entry)
         if changed:
             return (WARNING, f"{', '.join(changed)} changed since it was compiled", remake)
@@ -726,6 +751,15 @@ class ArtifactCache:
         again with the same content has not changed."""
         return self._changed_since(self.members(name), entry, "artifacts")
 
+    def members_dropped(self, name, entry):
+        """The disabled members of store `name` it was compiled with (in
+        `entry`'s ``artifacts``): their rows are in it until it is compiled
+        again without them."""
+        kept = entry.get("artifacts")
+        if not isinstance(kept, dict):
+            return []
+        return [m for m in self.disabled_members(name) if m in kept]
+
     def input_versions(self, name):
         """`versions` of artifact `name`'s inputs: what its entry keeps of
         the inputs it was made from."""
@@ -780,7 +814,7 @@ class ArtifactCache:
                 "max_age_days": (rec or {}).get("maxAgeDays"),
                 "error_age_days": (rec or {}).get("errorAgeDays"),
                 "sources": source_names(rec) if rec is not None else [],
-                "artifacts": member_names(rec),
+                "artifacts": self.members(name) if rec is not None else [],
                 "inputs": input_names(rec),
             }
             if rec is None:
@@ -1007,7 +1041,7 @@ class ArtifactCache:
         to the generator for this run (``lux artifact --read``). Returns the
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress, params=params)
-        members = self.member_versions(name) if self.members(name) else None
+        members = self.member_versions(name) if member_names(self.record(name)) else None
         inputs = self.input_versions(name) if self.inputs(name) else None
         # beside where the files go, so moving them in is a rename: an
         # artifact all LMDB (a store) under indexes_dir
@@ -1036,7 +1070,7 @@ class ArtifactCache:
         for a made artifact), its entry's ``from`` the files' paths, md5s
         and modification times. Not for a store: compile it from its
         members. Returns the entry; the files given are left as they were."""
-        if self.members(name):
+        if member_names(self.record(name)):
             raise ArtifactError(f"artifact {name} is a store, compiled from "
                                 f"{', '.join(self.members(name))}: make it, not from a file")
         want = self.files(name)
