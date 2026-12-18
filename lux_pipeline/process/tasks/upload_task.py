@@ -1,0 +1,129 @@
+"""`UploadManager`: send what the selected upload records name, spread over
+the workers. The manager behind `lux upload`
+(`lux_pipeline.process.base.uploader`).
+
+`prepare_single(name)` builds the record's uploader in the driver and asks
+it for its uploads (`get_uploads`, which may make files first), each
+destination already filled in, into ``sources`` as ``("upload", name,
+upload)``. Worker `n` takes every ``max_workers``-th, so a record with
+many files is spread over the workers. An upload that fails is logged and
+counted and the worker carries on; `finish` then calls each uploader's
+`finish` whose uploads all arrived, and the command exits non-zero when
+any failed.
+"""
+
+import logging
+
+from lux_pipeline.process.base.uploader import make_uploader
+
+from ._task_manager import TaskManager
+
+logger = logging.getLogger("lux_pipeline")
+
+
+class UploadManager(TaskManager):
+
+    hide_idle_workers = True
+
+    def __init__(self, configs, max_workers=0, args=None):
+        super().__init__(configs, max_workers, args)
+        self.results = None
+        # {name: uploader} built in the driver (not sent to the workers)
+        self.uploaders = {}
+        # the uploads whose finish raised
+        self.finish_failed = []
+
+    # ----------------------------------------------------------- uploads
+
+    def prepare_single(self, name):
+        uploader = make_uploader(self.configs, name)
+        uploads = uploader.get_uploads()
+        self.uploaders[name] = uploader
+        for u in uploads:
+            self.sources.append(("upload", name, u))
+
+    def prepare_all(self):
+        for name in sorted(getattr(self.configs, "uploads", None) or {}):
+            self.prepare_single(name)
+
+    def my_uploads(self, n):
+        return self.sources[n::self.max_workers]
+
+    # ----------------------------------------------------------- driver
+
+    def process(self, engine="mp", prefix=None, view=None):
+        """Refuses to start with nothing to send; never more workers than
+        uploads; `finish` after."""
+        if not self.sources:
+            raise RuntimeError("nothing to upload")
+        if self.max_workers > len(self.sources):
+            self.max_workers = len(self.sources)
+        uploaders, self.uploaders = self.uploaders, {}
+        try:
+            self.results = super().process(engine, prefix, view)
+        finally:
+            self.uploaders = uploaders
+        self.finish()
+        return self.results
+
+    def failed_names(self):
+        out = set()
+        for r in self.results or []:
+            if isinstance(r, dict):
+                out.update(r.get("failed_names") or ())
+        return out
+
+    def finish(self):
+        """Each uploader's `finish`, given its uploads, when none of them
+        failed; one that raises is logged and counted as a failure."""
+        failed = self.failed_names()
+        self.finish_failed = []
+        for name, uploader in self.uploaders.items():
+            if name in failed:
+                logger.warning(f"upload {name}: not finished, an upload of it failed")
+                continue
+            mine = [u for _, n, u in self.sources if n == name]
+            try:
+                uploader.finish(mine)
+            except Exception as e:
+                logger.error(f"upload {name}: finishing failed: {type(e).__name__}: {e}",
+                             exc_info=True)
+                self.finish_failed.append(name)
+
+    def summary(self):
+        """``{"uploaded", "files", "bytes", "failed"}`` summed over the
+        workers that reported, plus a failed `finish`."""
+        out = {"uploaded": 0, "files": 0, "bytes": 0, "failed": 0}
+        for r in self.results or []:
+            if isinstance(r, dict):
+                for k in out:
+                    out[k] += r.get(k, 0)
+        out["failed"] += len(self.finish_failed)
+        return out
+
+    # ----------------------------------------------------------- workers
+
+    def _distributed(self, n, cfgs, progress):
+        mine = self.my_uploads(n)
+        counts = {"uploaded": 0, "files": 0, "bytes": 0, "failed": 0, "failed_names": []}
+        if not mine:
+            return counts
+        progress(phase="upload", total=len(mine), completed=0)
+        uploaders = {}
+        for _, name, u in mine:
+            try:
+                if name not in uploaders:
+                    uploaders[name] = make_uploader(cfgs, name)
+                uploader = uploaders[name].prepare(n, self.max_workers, progress=progress)
+                files, size = uploader.process(u)
+            except Exception as e:
+                logger.error(f"upload {name}: failed to send {u['src']} to {u['dest']}: "
+                             f"{type(e).__name__}: {e}", exc_info=True)
+                counts["failed"] += 1
+                if name not in counts["failed_names"]:
+                    counts["failed_names"].append(name)
+                continue
+            counts["uploaded"] += 1
+            counts["files"] += files
+            counts["bytes"] += size
+        return counts

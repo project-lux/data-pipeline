@@ -303,8 +303,9 @@ def env_values(names, environ=None):
 # The record types a "disabled": true takes out of the configuration: the
 # record is read but treated as not there (Config.handle_config_record),
 # so ``lux config set <key> disabled true`` (or a local override) switches
-# a source, map, store, artifact or rule off and ``unset`` brings it back.
-DISABLEABLE = ("internal", "external", "results", "map", "marklogic", "config", "artifact", "rule")
+# a source, map, store, artifact, rule or upload off and ``unset`` brings it back.
+DISABLEABLE = ("internal", "external", "results", "map", "marklogic", "config", "artifact", "rule",
+               "upload")
 
 # A record's key is shared by every store: one in a later store replaces
 # one of the same key read before, but only a record of the same kind (a
@@ -498,6 +499,10 @@ class Config(object):
         # (lux_pipeline.artifacts.rules) mappers apply, each reading a table of the
         # rule_tables store (docs/artifacts.md, "Record rules")
         self.rules = {}
+        # {record key: record} for "type": "upload" records: files sent off
+        # this machine, each to its own place (process/base/uploader.py);
+        # read, never instantiated
+        self.uploads = {}
         self.globals = {}
         self.globals_cfg = {}
         self.validator = None
@@ -775,6 +780,8 @@ class Config(object):
             self.artifacts[k] = rec
         elif typ == "rule":
             self.rules[k] = rec
+        elif typ == "upload":
+            self.uploads[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
 
@@ -805,7 +812,7 @@ class Config(object):
         store, of `rec`'s name) from where it was filed: a disabled record
         replaces it with nothing."""
         for where in (self.internal, self.external, self.results, self.artifacts, self.rules,
-                      self.subconfig_stores):
+                      self.uploads, self.subconfig_stores):
             where.pop(k, None)
         name = rec.get("name", k)
         if self.map_stores.get(name) is not None and rec.get("type") == "map":

@@ -13,7 +13,7 @@ The rest of the code is divided according to function:
 * runtime.py, log.py, progress.py: the per-process configuration, logging, and the progress protocol (below)
 * cli/: the `lux` command, one module per command
 * process/: the work itself
-  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler)
+  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `transfers.py` (how files move: HTTP, rsync, S3) and `uploader.py` (which files an upload record sends where)
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
   * identity_resolver: resolve the identity map from the assertions reconcile logs
