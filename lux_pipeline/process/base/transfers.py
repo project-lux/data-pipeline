@@ -1,8 +1,10 @@
 """Transfers: moving files over one protocol.
 
 A downloader (`lux_pipeline.process.base.downloader`) decides *which*
-files a source needs; a transfer is *how* one of them moves, and knows
-nothing of sources:
+files a source needs, and an uploader *which* files go where (an idmap
+backup, export files, distribution stores, each to its own place); a
+transfer is *how* one of them moves, and knows nothing of sources or
+uploads:
 
 * `HttpTransfer`: one URL streamed to one file (``remoteDumpFile``,
   ``input_files``);
@@ -18,8 +20,8 @@ fetched. Nothing a loader could read is left half written: a file arrives
 under a temporary name and is renamed into place when complete.
 
 A transfer that can write gives ``upload`` beside ``download``: S3 so far
-(`transfer_for` picks one for a destination URL). The caller knows which
-files go up -- there is no uploader deciding, as a downloader does.
+(`transfer_for` picks one for a destination URL), for an uploader to hand
+its files to.
 
 The entry transfers (`ENTRY_TRANSFERS`) are named by a source key
 (`Transfer.key`): `Transfer.specs` reads and checks a source's entries
