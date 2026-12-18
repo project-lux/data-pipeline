@@ -275,3 +275,17 @@ def test_identifier_text_with_other_actions_keeps_their_tables(run):
 def test_identifier_text_narrowed_by_cache(run):
     cfgs, _, _ = run("--identifier-text", "--cache", "datacache", source="aat")
     assert cfgs.log == [("identifier_text", "aat.datacache")]
+
+
+def test_expiring_yuids_says_the_idmap_needs_backing_up_again(run, caplog):
+    cfgs = StubConfigs()
+    cfgs.idmap_name = "idmap"
+    cfgs.uploads = {"idmap_backup": {"name": "idmap_backup", "type": "upload",
+                                     "uploaderClass": "lux_pipeline.process.base.uploader."
+                                                      "IdmapBackupUploader",
+                                     "dest": "s3://yale-lux-data/backup/{machine}/idmap/"}}
+    run("--expire-yuids", "0", "--dry-run", cfgs=cfgs)
+    assert "lux upload --type idmap_backup" not in caplog.text
+    run("--expire-yuids", "180", cfgs=cfgs)
+    assert "idmap has changed and its off-machine backup is now behind: lux upload --type " \
+           "idmap_backup" in caplog.text

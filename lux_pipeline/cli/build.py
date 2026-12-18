@@ -70,6 +70,17 @@ reconcile maps only the records its recordcache does not hold, so the rest
 would keep the old judgments, rules and fixes. Checked before the first
 phase and again after the artifacts phase. With no earlier build's record
 under ``log_dir``, or one naming no versions, nothing is compared.
+
+Uploads (`lux_pipeline.process.base.uploader`): when a phase is done, the
+build runs the upload records whose ``after`` names it, as one step,
+``lux upload --type A,B`` in ``<P>/upload-<phase>`` (the idmap's backup
+after identify). One that fails is logged and the build carries on (what
+it built is still good), then ends failed, naming it. Before the first
+phase, ``lux upload --build-check --phases ...`` (``<P>/upload-check``)
+refuses the build, unless ``--force``, when no upload backs up the idmap,
+or a ``required`` upload cannot write to its destination or is stale (the
+idmap changed since its latest backup: ``lux upload --type idmap_backup``
+first); another upload the build runs that cannot write is a warning.
 """
 
 import glob
@@ -329,6 +340,13 @@ class CommandHandler(BaseHandler):
             raise ValueError("--clear, but the clear phase is outside --from / --to / --skip")
         return out
 
+    def uploads_after(self, phase):
+        """The upload records the build runs when `phase` is done (their
+        ``after``), by name."""
+        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        return sorted(name for name, rec in (getattr(cfgs, "uploads", None) or {}).items()
+                      if rec.get("after") == phase)
+
     def sheet_configured(self):
         """Whether the configuration has the sheet's artifact record
         (``google_sheets``): none, no sheet, so the artifacts phase makes
@@ -424,7 +442,22 @@ class CommandHandler(BaseHandler):
             elif phase == "export":
                 out.append((phase, self.lux(args, "export", "--type", "marklogic",
                                             prefix=prefix)))
+            names = self.uploads_after(phase)
+            if names:
+                out.append((phase, self.lux(args, "upload", "--type", ",".join(names),
+                                            workers="count", prefix=prefix,
+                                            name=f"upload-{phase}")))
         return out
+
+    def upload_check(self, args, prefix=None):
+        """argv of the check before the first phase (`cli/upload.build_check`)."""
+        return self.lux(args, "upload", "--build-check", "--phases", ",".join(self.phases(args)),
+                        workers=False, prefix=prefix, name="upload-check")
+
+    @staticmethod
+    def is_upload(argv):
+        n = len(lux_argv())
+        return len(argv) > n and argv[n] == "upload"
 
     @staticmethod
     def step_prefix(argv):
@@ -446,6 +479,27 @@ class CommandHandler(BaseHandler):
     def run_step(self, argv):
         """Run one step in the foreground; its exit status."""
         return subprocess.run(argv, env=self.step_env()).returncode
+
+    def run_check(self, argv):
+        """Run the uploads' check (`upload_check`); its exit status."""
+        return subprocess.run(argv, env=self.step_env()).returncode
+
+    def check_uploads(self, args, prefix, status_file):
+        """Refuse the build, unless ``--force``, when the uploads are not
+        ready for it (`cli/upload.build_check`)."""
+        check = self.upload_check(args, prefix)
+        logger.info(f"checking the uploads: {shlex.join(check)}")
+        if self.run_check(check) == 0:
+            return
+        where = os.path.join(prefix, "upload-check", "driver.log")
+        if not args.force:
+            self.record(status_file, "[Error] The uploads are not ready (the idmap backup)")
+            raise RuntimeError(f"the uploads are not ready for this build ({where} says why: "
+                               f"no idmap backup configured, the idmap changed since its latest "
+                               f"backup, or a destination this machine cannot write to); "
+                               f"--force builds anyway")
+        logger.warning(f"the uploads are not ready for this build ({where}); --force, so it "
+                       f"goes on")
 
     def record_step(self, phase, argv):
         """Add a step to the build's record as it starts; returns its entry."""
@@ -510,6 +564,7 @@ class CommandHandler(BaseHandler):
             status_file = os.path.join(cfgs.log_dir, "pipeline_process_status.txt")
 
         if args.dry_run:
+            print(f"[check] {shlex.join(self.upload_check(args, prefix))}")
             for phase, step in steps:
                 print(f"[{phase}] {shlex.join(step)}")
             return steps
@@ -522,6 +577,7 @@ class CommandHandler(BaseHandler):
         # phase may have made the stores again
         if "reconcile" in self.phases(args):
             check_mapped_versions(cfgs, args, artifact_versions(cfgs), exclude=prefix)
+        self.check_uploads(args, prefix, status_file)
         self.build_prefix = prefix
         self.run_prefix = None      # a build has no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed
@@ -531,6 +587,7 @@ class CommandHandler(BaseHandler):
                                     extra={**run_extra(), "phases": self.phases(args),
                                            "current": None, "steps": [],
                                            "artifacts": artifact_versions(cfgs)}).start()
+        failed_uploads = []
         try:
             current = None
             for phase, step in steps:
@@ -556,10 +613,21 @@ class CommandHandler(BaseHandler):
                 if code != 0 and phase == ALL_ARTIFACTS and self.artifacts_usable(cfgs, args.force,
                                                                                   step):
                     continue
+                if code != 0 and self.is_upload(step):
+                    # what the phase built is good: carry on, end failed
+                    logger.error(f"the uploads after {phase} failed ({shlex.join(step)} exited "
+                                 f"with {code}); the build carries on and will end failed")
+                    self.record(status_file, f"[Error] Upload after {phase} failed")
+                    failed_uploads.append(phase)
+                    continue
                 if code != 0:
                     self.record(status_file, f"[Error] Error in {phase}")
                     raise RuntimeError(f"build stopped in {phase}: {shlex.join(step)} "
                                        f"exited with {code}")
+            if failed_uploads:
+                raise RuntimeError(f"build finished, but the uploads after "
+                                   f"{', '.join(failed_uploads)} failed: lux upload --type ... "
+                                   f"again (see each upload-<phase>/driver.log)")
         except BaseException as e:
             finish_record(self.run_record, e)
             raise

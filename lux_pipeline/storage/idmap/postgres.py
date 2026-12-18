@@ -1407,6 +1407,37 @@ class IdMap(object):
         finally:
             conn.close()
 
+    def change_marker(self):
+        """What the two tables have been through, as Postgres counts it:
+        ``{table: {"oid", "filenode", "ins", "upd", "del"}}`` from
+        ``pg_stat_all_tables`` and ``pg_class``. Any write to either table
+        changes it, at no cost to the writes: an INSERT, UPDATE or DELETE
+        moves a counter, a TRUNCATE, ``restore`` or VACUUM FULL gives the
+        table a new file node, dropping and making it again a new oid. So
+        the marker read as a backup starts, compared with one read later,
+        says whether the idmap may have changed since (the idmap backup
+        upload, `process.base.uploader.IdmapBackupUploader`). It errs only
+        towards "changed": a statistics reset (``pg_stat_reset``, a crash)
+        or a VACUUM FULL changes it with nothing written. A table missing
+        is absent."""
+        conn = self._own_connection()
+        try:
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                # the statistics are a snapshot per transaction otherwise
+                cur.execute("SELECT pg_stat_clear_snapshot()")
+                cur.execute(
+                    "SELECT c.relname, c.oid::bigint, pg_relation_filenode(c.oid)::bigint, "
+                    "COALESCE(s.n_tup_ins, 0), COALESCE(s.n_tup_upd, 0), COALESCE(s.n_tup_del, 0) "
+                    "FROM pg_class c LEFT JOIN pg_stat_all_tables s ON s.relid = c.oid "
+                    "WHERE c.oid IN (to_regclass(%s), to_regclass(%s)) ORDER BY c.relname",
+                    (self.table, self.yuid_table))
+                rows = cur.fetchall()
+        finally:
+            conn.close()
+        return {name: {"oid": oid, "filenode": node, "ins": ins, "upd": upd, "del": dele}
+                for name, oid, node, ins, upd, dele in rows}
+
     @_changes_members
     def restore(self, src_dir, entry, progress=null_progress):
         """Both tables replaced in one transaction, indexes rebuilt as they

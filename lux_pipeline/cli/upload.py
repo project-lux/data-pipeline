@@ -4,6 +4,7 @@
     lux upload --all                            # every upload record
     lux upload --type marklogic_export --list   # what would go where, nothing sent
     lux upload --all --check                    # can this machine write to each destination?
+    lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
 
 An upload record (``"type": "upload"``) names an uploader, which decides
 which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
@@ -11,12 +12,20 @@ which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
 (an instance role, ``~/.aws``, ``AWS_*``), never the configuration's. An
 upload that fails is logged and the rest still go; the command exits
 non-zero at the end if any failed.
+
+``--check`` also says whether what an upload sends has changed since it
+was last sent (`BaseUploader.stale`: the idmap backup's). ``--build-check
+--phases P,...`` is what ``lux build`` runs before its first phase
+(`build_check`): an error, exit 1, when no upload backs up the idmap, or a
+``required`` upload cannot write or is stale; for the other uploads those
+phases run, a warning.
 """
 
 import logging
 import os
 
-from lux_pipeline.process.base.uploader import make_uploader
+from lux_pipeline import runtime
+from lux_pipeline.process.base.uploader import BUILD_PHASES, idmap_backups, make_uploader
 from lux_pipeline.process.tasks.upload_task import UploadManager
 
 from ._handler import BaseHandler, CommandHandler as CH
@@ -67,24 +76,69 @@ def _size(path):
     return sum(os.path.getsize(os.path.join(r, n)) for r, _, ns in os.walk(path) for n in ns)
 
 
+def check_upload(cfgs, name):
+    """``(problem, stale, dest)`` for one upload: why this machine cannot
+    write to its destination (None: it can), why what it sends is stale
+    (None: it is not, or the uploader cannot tell; not asked when it
+    cannot write), and the destination (None when it has none)."""
+    try:
+        uploader = make_uploader(cfgs, name)
+        problem = uploader.check_writable()
+        dest = uploader.destination() if problem is None else None
+        stale = uploader.stale() if problem is None else None
+    except Exception as e:
+        return f"upload {name}: {type(e).__name__}: {e}", None, None
+    return problem, stale, dest
+
+
 def check_lines(cfgs, names):
-    """``(lines, failed)``: each named upload's destination written to, or why not."""
+    """``(lines, failed)``: each named upload's destination written to, or
+    why not, and whether what it sends is stale (a failure too)."""
     lines, failed = [], 0
     for name in names:
-        try:
-            uploader = make_uploader(cfgs, name)
-            problem = uploader.check_writable()
-        except Exception as e:
-            problem = f"upload {name}: {e}"
+        problem, stale, dest = check_upload(cfgs, name)
         if problem:
             failed += 1
             lines.append(f"✗ {problem}")
-        else:
-            lines.append(f"✓ {name}: can write to {uploader.destination()}")
+            continue
+        lines.append(f"✓ {name}: can write to {dest}")
+        if stale:
+            failed += 1
+            lines.append(f"✗ {stale}")
     return lines, failed
 
 
+def build_check(cfgs, phases):
+    """``(errors, warnings)`` before a build running `phases`: no upload
+    backing up the idmap is an error; each ``required`` upload that cannot
+    write or is stale is an error, any other upload those phases run
+    (``after``) that cannot write a warning."""
+    errors, warnings = [], []
+    uploads = getattr(cfgs, "uploads", None) or {}
+    if not idmap_backups(cfgs):
+        idmap = getattr(cfgs, "idmap_name", None) or "the idmap"
+        disabled = [n for n, t in (getattr(cfgs, "disabled", None) or {}).items() if t == "upload"]
+        errors.append(f"no upload backs up {idmap} (an upload record whose uploaderClass is "
+                      f"IdmapBackupUploader)" + (f"; disabled uploads: {', '.join(disabled)}"
+                                                 if disabled else "")
+                      + ": without one, losing the idmap changes every URI")
+    for name in sorted(uploads):
+        rec = uploads[name]
+        required = rec.get("required") is True
+        if not required and rec.get("after") not in phases:
+            continue
+        problem, stale, _ = check_upload(cfgs, name)
+        for p in (problem, stale if required else None):
+            if p:
+                (errors if required else warnings).append(p)
+    return errors, warnings
+
+
 class CommandHandler(CH):
+    # the configuration is read, not every component built; the idmap
+    # backup opens only its map
+    needs_configs = False
+
     def add_args(self, ap):
         which = ap.add_mutually_exclusive_group()
         which.add_argument("--type", metavar="NAME[,NAME...]",
@@ -94,7 +148,14 @@ class CommandHandler(CH):
                         help="Say what would be sent where, and send nothing")
         ap.add_argument("--check", action="store_true",
                         help="Put one small object at each destination to check this machine "
-                             "can write there, and send nothing; exit 1 if one cannot")
+                             "can write there, and whether what it sends changed since it was "
+                             "last sent; send nothing; exit 1 if either")
+        ap.add_argument("--build-check", dest="build_check", action="store_true",
+                        help="What lux build checks before it starts: an upload backing up "
+                             "the idmap, and each required upload (and, as warnings, those "
+                             "--phases run); exit 1 on an error")
+        ap.add_argument("--phases", default="",
+                        help="With --build-check: the build's phases, separated by commas")
         self.extra_args = {}
 
     def resolve_sources(self, args):
@@ -105,6 +166,23 @@ class CommandHandler(CH):
 
     def process(self, args, rest):
         BaseHandler.process(self, args, rest)
+        if self.configs is None:
+            self.configs = runtime.get_configs(instantiate=False)
+        if args.build_check:
+            phases = [p.strip() for p in args.phases.split(",") if p.strip()]
+            unknown = [p for p in phases if p not in BUILD_PHASES]
+            if unknown:
+                raise ValueError(f"--phases: {', '.join(unknown)} not a build phase "
+                                 f"({', '.join(BUILD_PHASES)})")
+            errors, warnings = build_check(self.configs, phases)
+            for w in warnings:
+                logger.warning(w)
+            for e in errors:
+                logger.error(e)
+            if errors:
+                raise SystemExit(1)
+            logger.info("uploads: ready for the build")
+            return None
         if args.list or args.check:
             names = upload_names(self.configs, args)
             if args.list:

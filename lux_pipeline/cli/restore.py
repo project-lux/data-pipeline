@@ -19,6 +19,7 @@ while a ``lux`` build is running (``--force``). Restoring the idmap does
 not touch ``idmap_update_token.txt``.
 """
 
+import logging
 import os
 
 from lux_pipeline.storage import backup as bk
@@ -26,6 +27,8 @@ from lux_pipeline.storage import backup as bk
 from . import _targets as targets
 from ._handler import BaseHandler, refuse_while_building
 from .backup import add_target_args, index_file
+
+logger = logging.getLogger("lux_pipeline")
 
 
 def is_empty(store):
@@ -157,7 +160,12 @@ class CommandHandler(BaseHandler):
         if problems:
             raise ValueError("nothing restored:\n  " + "\n  ".join(problems))
 
+        from lux_pipeline.process.base.uploader import backup_reminder
         for entry, store in plan:
             n = bk.restore(store, src, entry)
             print(f"{describe(entry)}: {n:,} rows restored ({entry['format']})")
+            if entry["kind"] == "map":
+                reminder = backup_reminder(self.configs, entry["name"])
+                if reminder:
+                    logger.warning(reminder)
         return plan

@@ -1,0 +1,309 @@
+"""The idmap's backup off the machine (`IdmapBackupUploader`), the checks
+`lux build` makes before it starts (`cli/upload.build_check`) and the
+uploads it runs after a phase. Postgres and S3 are fakes here; the change
+marker against a real Postgres was checked by hand (PR description)."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+from lux_pipeline.cli import build
+from lux_pipeline.cli.upload import build_check, check_lines
+from lux_pipeline.config_store import upload_problems
+from lux_pipeline.process.base import uploader as uploader_mod
+from lux_pipeline.process.base.uploader import (IdmapBackupUploader, backup_reminder,
+                                                idmap_backups, make_uploader)
+from lux_pipeline.process.tasks.upload_task import UploadManager
+
+IDMAP_BACKUP = "lux_pipeline.process.base.uploader.IdmapBackupUploader"
+DEST = "s3://yale-lux-data/backup/{machine}/idmap/"
+
+
+class FakeIdMap:
+    """What the uploader asks of the Postgres idmap."""
+
+    update_token = "__20261218__"
+
+    def __init__(self):
+        self.marker = {"idmap": {"oid": 1, "filenode": 1, "ins": 10, "upd": 0, "del": 0}}
+
+    def change_marker(self):
+        return json.loads(json.dumps(self.marker))
+
+    def backup(self, dest_dir, stem, progress=None):
+        fn = f"{stem}.idmap.copy.gz"
+        with open(os.path.join(dest_dir, fn), "w") as fh:
+            fh.write("rows\n")
+        return {"format": "pg-copy", "files": [fn], "rows": 1}
+
+    def backup_size(self):
+        return 10
+
+
+class FakeS3:
+    """`S3Transfer` with a dict for a bucket."""
+
+    def __init__(self, writable=True):
+        self.objects, self.uploads, self.writable = {}, [], writable
+
+    def upload(self, src, dest, progress, label, last=(), region=None):
+        names = sorted(os.listdir(src))
+        names = [n for n in names if n not in last] + [n for n in names if n in last]
+        for n in names:
+            self.objects[dest + n] = open(os.path.join(src, n), "rb").read()
+        self.uploads.append((src, dest, names))
+        return len(names), 1
+
+    def write_object(self, url, body, region=None):
+        self.objects[url] = body.encode() if isinstance(body, str) else body
+
+    def read_object(self, url, region=None):
+        return self.objects.get(url)
+
+    def check_writable(self, dest, region=None):
+        return None if self.writable else f"cannot write to {dest}: AccessDenied"
+
+
+class Cfgs:
+    def __init__(self, tmp_path, uploads=None, alias="prod"):
+        self.idmap_name = "idmap"
+        self.machine_alias = alias
+        self.backup_dir = str(tmp_path / "backups")
+        self.disabled = {}
+        self.idmap = FakeIdMap()
+        self.uploads = uploads if uploads is not None else {
+            "idmap_backup": {"name": "idmap_backup", "type": "upload", "uploaderClass": IDMAP_BACKUP,
+                             "dest": DEST, "after": "identify", "required": True}}
+
+    def instantiate_map(self, name):
+        assert name == "idmap"
+        return {"store": self.idmap}
+
+
+@pytest.fixture
+def s3(monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    return fake
+
+
+def send(cfgs, *names):
+    """`lux upload --type NAMES` in this process: the driver's part, the
+    one worker's, the driver's finish."""
+    m = UploadManager(cfgs, max_workers=1)
+    for n in names:
+        m.prepare_single(n)
+    m.results = [m._distributed(0, cfgs, lambda **kw: None)]
+    m.finish()
+    return m
+
+
+def test_a_backup_is_made_sent_with_its_manifest_last_and_pointed_at(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    m = send(cfgs, "idmap_backup")
+    assert m.summary()["failed"] == 0
+    (src, dest, names), = s3.uploads
+    label = os.path.basename(src)
+    assert label.startswith("idmap-") and label.endswith("Z")
+    assert src == os.path.join(cfgs.backup_dir, "offsite", "idmap_backup", label)
+    assert dest == f"s3://yale-lux-data/backup/prod/idmap/{label}/"
+    assert names[-1] == "manifest.json"
+    manifest = json.loads(s3.objects[dest + "manifest.json"])
+    assert manifest["change_marker"] == cfgs.idmap.marker
+    assert manifest["update_token"] == "__20261218__" and manifest["machine"] == "prod"
+    assert manifest["entries"][0]["name"] == "idmap" and manifest["entries"][0]["kind"] == "map"
+    latest = json.loads(s3.objects["s3://yale-lux-data/backup/prod/idmap/latest-idmap.json"])
+    assert latest["url"] == dest and latest["backup"] == label
+    assert latest["change_marker"] == cfgs.idmap.marker and latest["token"] == "__20261218__"
+
+
+def test_stale_until_backed_up_then_again_after_any_write(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    up = make_uploader(cfgs, "idmap_backup")
+    assert "has never been backed up to s3://yale-lux-data/backup/prod/idmap/" in up.stale()
+    send(cfgs, "idmap_backup")
+    assert make_uploader(cfgs, "idmap_backup").stale() is None
+    cfgs.idmap.marker["idmap"]["upd"] += 1
+    assert "has changed since its latest backup" in make_uploader(cfgs, "idmap_backup").stale()
+
+
+def test_a_failed_upload_points_at_nothing(tmp_path, monkeypatch):
+    cfgs = Cfgs(tmp_path)
+    fake = FakeS3()
+
+    def refuse(*a, **kw):
+        raise IOError("connection reset")
+
+    fake.upload = refuse
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    m = send(cfgs, "idmap_backup")
+    assert m.summary()["failed"] == 1
+    assert not any(k.endswith("latest-idmap.json") for k in fake.objects)
+
+
+def test_local_copies_are_pruned_to_keep(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    top = Path(cfgs.backup_dir) / "offsite" / "idmap_backup"
+    for stamp in ("20261201T000000Z", "20261202T000000Z", "20261203T000000Z"):
+        (top / f"idmap-{stamp}").mkdir(parents=True)
+        (top / f"idmap-{stamp}" / "manifest.json").write_text("{}")
+    (top / "idmap-unfinished").mkdir()
+    (top / "other").mkdir()
+    send(cfgs, "idmap_backup")
+    left = sorted(os.listdir(top))
+    assert len([d for d in left if d.startswith("idmap-2")]) == 2
+    assert "idmap-20261203T000000Z" in left and "idmap-20261201T000000Z" not in left
+    assert "idmap-unfinished" in left and "other" in left
+
+
+def test_a_map_that_cannot_be_backed_up_this_way(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    cfgs.idmap.backup_refused = lambda: "a subsidiary idmap is a partial view of its master"
+    with pytest.raises(ValueError, match="partial view"):
+        make_uploader(cfgs, "idmap_backup").get_uploads()
+    cfgs.idmap = object()
+    with pytest.raises(ValueError, match="cannot say what has changed"):
+        make_uploader(cfgs, "idmap_backup").get_uploads()
+
+
+def test_no_alias_no_backup(tmp_path, s3):
+    cfgs = Cfgs(tmp_path, alias=None)
+    with pytest.raises(ValueError, match="LUX_MACHINE_ALIAS"):
+        make_uploader(cfgs, "idmap_backup").get_uploads()
+
+
+def test_idmap_backups_and_the_reminder(tmp_path):
+    cfgs = Cfgs(tmp_path)
+    cfgs.uploads["files"] = {"name": "files", "type": "upload", "dest": "s3://b/", "from": "exports_dir"}
+    cfgs.uploads["sam"] = {"name": "sam", "type": "upload", "uploaderClass": IDMAP_BACKUP,
+                           "dest": DEST, "map": "idmap_sam"}
+    assert idmap_backups(cfgs) == ["idmap_backup"]
+    assert idmap_backups(cfgs, "idmap_sam") == ["sam"]
+    assert "lux upload --type idmap_backup" in backup_reminder(cfgs, "idmap")
+    assert backup_reminder(cfgs, "networkmap") is None
+
+
+def test_upload_record_checks():
+    ok = {"name": "idmap_backup", "type": "upload", "uploaderClass": IDMAP_BACKUP, "dest": DEST,
+          "after": "identify", "required": True, "keep": 3}
+    assert upload_problems("idmap_backup", ok) == []
+    assert "after should be a lux build phase" in " ".join(
+        upload_problems("idmap_backup", {**ok, "after": "identfy"}))
+    assert "required should be true or false" in " ".join(
+        upload_problems("idmap_backup", {**ok, "required": "yes"}))
+    assert "keep should be a whole number" in " ".join(
+        upload_problems("idmap_backup", {**ok, "keep": 0}))
+
+
+def test_build_phases_are_the_builds():
+    assert uploader_mod.BUILD_PHASES == build.PHASES
+
+
+# --- what lux build checks first -------------------------------------------------------
+
+
+def test_build_check(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    errors, warnings = build_check(cfgs, ["reconcile", "identify"])
+    assert len(errors) == 1 and "has never been backed up" in errors[0] and not warnings
+    send(cfgs, "idmap_backup")
+    assert build_check(cfgs, ["reconcile", "identify"]) == ([], [])
+    # a required upload is checked whatever the phases
+    cfgs.idmap.marker["idmap"]["del"] += 5
+    errors, _ = build_check(cfgs, ["merge"])
+    assert "has changed since its latest backup" in errors[0]
+
+
+def test_build_check_without_an_idmap_backup_and_other_uploads(tmp_path, monkeypatch):
+    fake = FakeS3(writable=False)
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest: fake)
+    files = {"name": "ml", "type": "upload", "dest": "s3://b/ml/", "from": "exports_dir",
+             "after": "export"}
+    cfgs = Cfgs(tmp_path, uploads={"ml": files})
+    cfgs.disabled = {"idmap_backup": "upload"}
+    errors, warnings = build_check(cfgs, ["merge", "export"])
+    assert len(errors) == 1 and "no upload backs up idmap" in errors[0]
+    assert "disabled uploads: idmap_backup" in errors[0]
+    assert warnings == ["upload ml: cannot write to s3://b/ml/: AccessDenied"]
+    # an upload this build does not run is not checked
+    assert build_check(cfgs, ["merge"])[1] == []
+    # nor is a required one that cannot write asked whether it is stale
+    cfgs = Cfgs(tmp_path)
+    errors, _ = build_check(cfgs, ["identify"])
+    assert errors == ["upload idmap_backup: cannot write to s3://yale-lux-data/backup/prod/idmap/: "
+                      "AccessDenied"]
+
+
+def test_check_lines_report_stale_as_a_failure(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    lines, failed = check_lines(cfgs, ["idmap_backup"])
+    assert failed == 1 and lines[0].startswith("✓ idmap_backup: can write to")
+    assert "never been backed up" in lines[1]
+
+
+# --- the build ---------------------------------------------------------------------------
+
+
+from test_cli_build import make, name_of, run  # noqa: E402
+
+
+def with_uploads(hdlr, **uploads):
+    hdlr.configs.uploads = uploads
+    return hdlr
+
+
+def test_the_build_runs_the_uploads_after_their_phase(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = with_uploads(make(tmp_path),
+                        idmap_backup={"after": "identify"}, ml={"after": "export"},
+                        manual={})
+    run(hdlr, ["--prefix", str(tmp_path / "b")])
+    names = [name_of(a) for a in hdlr.ran]
+    assert names == ["artifact", "reconcile", "identify", "metatypes", "write-refs", "upload",
+                     "merge", "portal", "export", "upload"]
+    first, second = [a for a in hdlr.ran if name_of(a) == "upload"]
+    assert first[first.index("--type") + 1] == "idmap_backup"
+    assert first[first.index("--prefix") + 1] == str(tmp_path / "b" / "upload-identify")
+    assert second[second.index("--type") + 1] == "ml"
+
+
+def test_a_failed_upload_does_not_stop_the_build_but_fails_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = with_uploads(make(tmp_path, results={"upload": 1}), idmap_backup={"after": "identify"})
+    with pytest.raises(RuntimeError, match="the uploads after identify failed"):
+        run(hdlr, ["--prefix", str(tmp_path / "b")])
+    assert name_of(hdlr.ran[-1]) == "export"
+    status = open(os.path.join(hdlr.configs.log_dir, "pipeline_process_status.txt")).read()
+    assert "[Error] Upload after identify failed" in status and "[Success]" not in status
+
+
+def test_the_build_refuses_when_the_uploads_are_not_ready_unless_forced(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    checked = []
+    monkeypatch.setattr(build.CommandHandler, "run_check",
+                        lambda self, argv: checked.append(argv) or 1)
+    hdlr = make(tmp_path)
+    with pytest.raises(RuntimeError, match="the uploads are not ready for this build"):
+        run(hdlr, ["--prefix", str(tmp_path / "b")])
+    assert hdlr.ran == []
+    argv = checked[0]
+    assert argv[argv.index("upload") + 1:argv.index("upload") + 4] == \
+        ["--build-check", "--phases", "artifacts,reconcile,identify,merge,portal,export"]
+    hdlr = make(tmp_path / "again")
+    run(hdlr, ["--prefix", str(tmp_path / "c"), "--force"])
+    assert hdlr.ran
+
+
+def test_dry_run_shows_the_check(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    hdlr = with_uploads(make(tmp_path), idmap_backup={"after": "identify"})
+    run(hdlr, ["--dry-run", "--from", "identify", "--to", "identify"])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("[check] ") and "--build-check --phases identify" in out[0]
+    assert out[-1].startswith("[identify] ") and " upload --type idmap_backup" in out[-1]

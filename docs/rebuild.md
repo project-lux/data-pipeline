@@ -82,10 +82,53 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 
 ### 1.5. Back up the identifier map
 
-* If we lose the identifier map, we have a big problem!
+* If we lose the identifier map, we have a big problem: every YUID, and so
+  every published URI, is in it and nowhere else.
 * `lux backup --map idmap` copies it (and `lux backup --all` every cache,
   map and index) to `backup_dir`; `lux restore <dir> --map idmap --force`
-  puts it back. Check the free space first.
+  puts it back. Check the free space first. That copy is on the same
+  machine, so it is not enough on its own: see "Backing up the idmap".
+
+#### Backing up the idmap
+
+The production build server's idmap is the canonical one. Every machine
+backs up its own to `s3://yale-lux-data/backup/<machine alias>/idmap/`,
+through the upload record `idmap_backup` (pipeline-configs
+`subs/uploads_cache/`, `IdmapBackupUploader`):
+
+* **Set up once per machine.** A machine alias, `LUX_MACHINE_ALIAS` in its
+  `.env` (`lux initialize` asks for it); AWS credentials that can write to
+  the bucket (an instance role, `~/.aws`, `AWS_*`: never the
+  configuration); boto3, `pip install -e '.[s3]'`. Then
+  `lux upload --type idmap_backup --check` says whether it can write there,
+  and `lux upload --type idmap_backup` makes the first backup.
+* **Every build.** `lux build` runs `lux upload --type idmap_backup` after
+  the identify phase, the only phase that writes the idmap. It makes a
+  native backup (both tables, one snapshot, gzipped) in
+  `<backup_dir>/offsite/idmap_backup/idmap-<UTC time>/`, sends the
+  directory to `<dest>idmap-<UTC time>/` with `manifest.json` last (a
+  backup in the bucket without one did not finish), then writes
+  `<dest>latest-idmap.json` pointing at it. Two local copies are kept
+  (`keep`); the bucket keeps what its own rules say. An upload that fails
+  does not stop the build, which carries on and ends failed.
+* **Before every build.** `lux build` refuses to start (`--force` builds
+  anyway) when no upload backs up the idmap, when this machine cannot write
+  to the bucket, or when the idmap has changed since its latest backup.
+  "Changed" is Postgres's own count of the rows inserted, updated and
+  deleted in the two tables, and their file nodes (a TRUNCATE, a restore),
+  read as the backup starts and kept in the pointer: it costs the writes
+  nothing, and errs only towards "changed" (after a statistics reset or a
+  crash). So after `lux restore ... --map idmap` or
+  `lux pg-maintain --expire-yuids`, both of which say so, run
+  `lux upload --type idmap_backup`.
+* **Restoring from the bucket.** Copy a backup's directory down (for
+  example `aws s3 sync s3://yale-lux-data/backup/<alias>/idmap/<backup>/
+  <dir>/`; `latest-idmap.json` names the latest), then
+  `lux restore <dir> --map idmap --force`.
+* A development machine sharing the configuration backs up under its own
+  alias. One that should not back up at all disables the record locally:
+  `lux config set idmap_backup disabled true --local` (its builds then need
+  `--force`).
 
 ### 1.6. Regenerate sameAs / differentFrom tables as needed
 
