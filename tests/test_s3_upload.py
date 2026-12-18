@@ -162,6 +162,9 @@ def test_the_write_check():
 
 def test_writing_needs_credentials(monkeypatch):
     class Session:
+        def __init__(self, profile_name=None):
+            pass
+
         def get_credentials(self):
             return None
 
@@ -179,3 +182,88 @@ def test_transfer_for():
         transfer_for("rsync://host/module/")
     with pytest.raises(NotImplementedError, match="RsyncTransfer cannot upload"):
         transfers.RsyncTransfer().upload()
+
+
+# --- LUX_AWS_PROFILE -----------------------------------------------------------------
+
+
+@pytest.fixture
+def aws_files(tmp_path, monkeypatch):
+    """~/.aws as two files with a [default] and a [lux] profile, keys in the
+    environment too, and no instance metadata to ask."""
+    boto3 = pytest.importorskip("boto3")
+    (tmp_path / "credentials").write_text(
+        "[default]\naws_access_key_id = DEFAULTKEY\naws_secret_access_key = x\n\n"
+        "[lux]\naws_access_key_id = PROFILEKEY\naws_secret_access_key = y\n")
+    (tmp_path / "config").write_text("[default]\nregion = us-east-1\n")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "credentials"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ENVKEY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "z")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "envtoken")
+    monkeypatch.setenv("AWS_PROFILE", "default")
+    return boto3
+
+
+def test_the_profile_wins_over_aws_variables_in_the_environment(aws_files, caplog):
+    from lux_pipeline.process.base.transfers import S3Transfer
+    caplog.set_level("INFO", logger="lux_pipeline")
+    client = S3Transfer.make_client({"source": "s3://b/x/"}, writing=True, profile="lux")
+    creds = client._request_signer._credentials
+    assert creds.access_key == "PROFILEKEY" and creds.token is None
+    assert "AWS credentials from shared-credentials-file (LUX_AWS_PROFILE lux)" in caplog.text
+    # without it, boto3's chain: the environment's keys
+    client = S3Transfer.make_client({"source": "s3://b/x/"}, writing=True)
+    assert client._request_signer._credentials.access_key == "ENVKEY"
+    assert "AWS credentials from env" in caplog.text
+
+
+def test_a_profile_that_is_not_there(aws_files):
+    from lux_pipeline.process.base.transfers import S3Transfer
+    with pytest.raises(RuntimeError, match="LUX_AWS_PROFILE is 'nope'.*no such profile"):
+        S3Transfer.make_client({"source": "s3://b/x/"}, writing=True, profile="nope")
+
+
+def test_the_transfers_take_the_profile_from_the_machine_settings(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from lux_pipeline.process.base import transfers
+    from lux_pipeline.process.base.transfers import (HttpTransfer, RsyncTransfer, S3Transfer,
+                                                     transfer_for)
+    cfgs = SimpleNamespace(aws_profile="lux")
+    assert transfer_for("s3://b/x/", cfgs).profile == "lux"
+    assert transfer_for("s3://b/x/").profile is None
+    assert S3Transfer.for_configs(SimpleNamespace()).profile is None
+    assert isinstance(RsyncTransfer.for_configs(cfgs), RsyncTransfer)
+    seen = []
+    monkeypatch.setattr(S3Transfer, "make_client",
+                        staticmethod(lambda spec, writing=False, profile=None:
+                                     seen.append((writing, profile)) or WritableS3()))
+    transfer_for("s3://lux-backups/x/", cfgs).write_object("s3://lux-backups/x/o", "body")
+    assert seen == [(True, "lux")]
+
+
+def test_a_downloader_s3_entry_uses_the_profile(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from lux_pipeline.process.base.downloader import BaseDownloader
+    from lux_pipeline.process.base.transfers import S3Transfer
+    used = []
+
+    def download(self, spec, dest, progress, label, overwrite=True):
+        used.append(self.profile)
+        return 0, 0
+
+    monkeypatch.setattr(S3Transfer, "download", download)
+    cfgs = SimpleNamespace(dumps_dir=str(tmp_path), aws_profile="lux")
+    dl = BaseDownloader({"name": "src", "all_configs": cfgs, "s3": "s3://b/prefix/"})
+    for u in dl.get_urls():
+        dl.process(u)
+    assert used == ["lux"]
+
+
+def test_aws_profile_is_a_machine_setting(monkeypatch, tmp_path):
+    from lux_pipeline.config import Config, ENV_SETTINGS
+    from test_config_records import todays_layout
+    assert ENV_SETTINGS["LUX_AWS_PROFILE"] == "aws_profile"
+    monkeypatch.setenv("LUX_AWS_PROFILE", "lux-backup")
+    assert Config(basepath=todays_layout(tmp_path)).aws_profile == "lux-backup"

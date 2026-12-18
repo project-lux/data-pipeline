@@ -123,8 +123,9 @@ the same files over public HTTPS are not::
     globs would have copied (default false).
 ``unsigned``
     Ask without credentials (a public bucket). Without it the usual AWS
-    credentials are used (an instance role, ``~/.aws``, the environment),
-    and a machine with none asks unsigned.
+    credentials are used (an instance role, ``~/.aws``, the environment;
+    the machine setting ``LUX_AWS_PROFILE`` names a profile of ``~/.aws``
+    instead), and a machine with none asks unsigned.
 ``region``
     The bucket's region, when the default one cannot reach it.
 ``type``
@@ -143,7 +144,10 @@ Uploading
 
 `S3Transfer.upload` copies a file or a directory to ``s3://bucket/prefix/``
 with the machine's own AWS credentials (never unsigned; the configuration
-names only the place, never a key). Every object is sent with a SHA-256
+names only the place, never a key): boto3's chain (``AWS_*`` variables,
+``AWS_PROFILE`` or ``[default]`` in ``~/.aws``, the instance role), or
+the profile the machine setting ``LUX_AWS_PROFILE`` names
+(`Transfer.for_configs`), so it does not depend on the shell. Every object is sent with a SHA-256
 checksum, which S3 checks as it arrives (and which a bucket with Object
 Lock requires), and its size read back after. Files named in ``last`` go
 after the rest, so a marker written last (a backup's ``manifest.json``)
@@ -224,6 +228,12 @@ class Transfer:
         """Copy local files to the destination; ``(files, bytes)`` sent.
         Only a transfer that can write has one (`transfer_for`)."""
         raise NotImplementedError(f"{type(self).__name__} cannot upload")
+
+    @classmethod
+    def for_configs(cls, cfgs):
+        """The transfer as this machine's settings (`cfgs`, a `Config` or
+        None) have it: a plain one here; S3's takes the AWS profile."""
+        return cls()
 
 
 # --- HTTP --------------------------------------------------------------------------------------
@@ -533,8 +543,16 @@ class S3Transfer(Transfer):
                            "type"})
     list_keys = ("include", "exclude")
 
-    def __init__(self, client=None):
+    def __init__(self, client=None, profile=None):
         self.client = client
+        # the AWS profile the credentials come from (LUX_AWS_PROFILE); None:
+        # boto3's own chain (AWS_* variables, AWS_PROFILE or [default] in
+        # ~/.aws, the instance role)
+        self.profile = profile or None
+
+    @classmethod
+    def for_configs(cls, cfgs):
+        return cls(profile=getattr(cfgs, "aws_profile", None))
 
     @classmethod
     def check_spec(cls, item, name):
@@ -565,22 +583,41 @@ class S3Transfer(Transfer):
         return not matches(spec.get("exclude") or [])
 
     @staticmethod
-    def make_client(spec, writing=False):
+    def make_client(spec, writing=False, profile=None):
         """A boto3 S3 client for `spec`: unsigned when it says so, or when
         there are no credentials on this machine. `writing` needs
-        credentials: without any it raises, never asks unsigned."""
+        credentials: without any it raises, never asks unsigned. With
+        `profile` (``LUX_AWS_PROFILE``) the credentials are that profile's
+        in ``~/.aws``, even when ``AWS_ACCESS_KEY_ID`` / ``AWS_SECRET_ACCESS_KEY``
+        / ``AWS_SESSION_TOKEN`` or ``AWS_PROFILE`` are in the environment
+        (botocore leaves its environment provider out of the chain for a
+        profile named explicitly); a profile it does not have raises.
+        Writing logs where the credentials came from (botocore's
+        ``method``: ``env``, ``shared-credentials-file``, ``iam-role``,
+        ...)."""
         try:
             import boto3
             from botocore import UNSIGNED
             from botocore.config import Config as BotoConfig
         except ImportError as e:
             raise RuntimeError(f"boto3 is not installed ({e}); pip install -e '.[s3]'") from e
-        session = boto3.session.Session()
+        try:
+            session = boto3.session.Session(profile_name=profile or None)
+        except Exception as e:
+            if type(e).__name__ == "ProfileNotFound":
+                raise RuntimeError(f"LUX_AWS_PROFILE is {profile!r}, and ~/.aws/config and "
+                                   f"~/.aws/credentials have no such profile") from e
+            raise
         if writing:
-            if session.get_credentials() is None:
+            creds = session.get_credentials()
+            if creds is None:
+                where = (f"profile {profile!r} gives none" if profile
+                         else "an instance role, ~/.aws, AWS_* variables or LUX_AWS_PROFILE")
                 raise RuntimeError(f"no AWS credentials on this machine, so nothing can be "
-                                   f"written to {spec['source']} (an instance role, ~/.aws or "
-                                   f"AWS_* variables)")
+                                   f"written to {spec['source']} ({where})")
+            logger.info(f"writing to {spec['source']} with AWS credentials from "
+                        f"{getattr(creds, 'method', None) or 'an unknown source'}"
+                        + (f" (LUX_AWS_PROFILE {profile})" if profile else ""))
             return session.client("s3", region_name=spec.get("region"))
         unsigned = bool(spec.get("unsigned"))
         if not unsigned and session.get_credentials() is None:
@@ -661,7 +698,7 @@ class S3Transfer(Transfer):
         reporting to `progress`; returns ``(files, bytes)`` fetched. A file
         is written to ``<name>.part`` and renamed into place when complete;
         a failure removes the part."""
-        client = self.client or self.make_client(spec)
+        client = self.client or self.make_client(spec, profile=self.profile)
         bucket, _ = self.split_source(spec["source"])
         Path(dest).mkdir(parents=True, exist_ok=True)
         fetch, objects = self.plan(client, spec, dest, overwrite)
@@ -709,7 +746,8 @@ class S3Transfer(Transfer):
     # --- writing -------------------------------------------------------------------------
 
     def _writer(self, url, region=None):
-        return self.client or self.make_client({"source": url, "region": region}, writing=True)
+        return self.client or self.make_client({"source": url, "region": region}, writing=True,
+                                               profile=self.profile)
 
     @staticmethod
     def object_key(prefix, rel):
@@ -821,11 +859,12 @@ def error_code(e):
     return None
 
 
-def transfer_for(dest):
-    """The transfer that can upload to the URL `dest`; ValueError for one
+def transfer_for(dest, cfgs=None):
+    """The transfer that can upload to the URL `dest`, as this machine's
+    settings (`cfgs`) have it (`Transfer.for_configs`); ValueError for one
     no transfer can write to (only ``s3://`` so far)."""
     if isinstance(dest, str) and dest.startswith("s3://"):
-        return S3Transfer()
+        return S3Transfer.for_configs(cfgs)
     raise ValueError(f"cannot upload to {dest!r}: only s3:// destinations are supported")
 
 

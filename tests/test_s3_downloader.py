@@ -220,10 +220,10 @@ def test_unsigned_when_asked_or_without_credentials(monkeypatch):
             made.update(name=name, region=region_name,
                         unsigned=config is not None and config.signature_version is UNSIGNED)
 
-    monkeypatch.setattr(boto3.session, "Session", lambda: Session(None))
+    monkeypatch.setattr(boto3.session, "Session", lambda profile_name=None: Session(None))
     S3Transfer.make_client({"source": "s3://lux/", "region": "us-east-1"})
     assert made == {"name": "s3", "region": "us-east-1", "unsigned": True}
-    monkeypatch.setattr(boto3.session, "Session", lambda: Session(object()))
+    monkeypatch.setattr(boto3.session, "Session", lambda profile_name=None: Session(object()))
     S3Transfer.make_client({"source": "s3://lux/"})
     assert made["unsigned"] is False
     S3Transfer.make_client({"source": "s3://lux/", "unsigned": True})
@@ -234,7 +234,7 @@ def test_unsigned_when_asked_or_without_credentials(monkeypatch):
 
 def test_lux_download_reports_the_transfer_in_the_status_file(tmp_path, stub_runtime, monkeypatch):  # noqa: F811 (fixture)
     c = FakeS3(bucket())
-    monkeypatch.setattr(S3Transfer, "make_client", staticmethod(lambda spec: c))
+    monkeypatch.setattr(S3Transfer, "make_client", staticmethod(lambda spec, writing=False, profile=None: c))
     dl = downloader(tmp_path, {"source": "s3://lux/sources/aat/", "include": ["export_*"]})
     cfgs = stub_runtime(StubConfigs(aat=dl))
     m = run_command(cfgs, [], tmp_path, source="aat", workers=1)
