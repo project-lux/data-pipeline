@@ -98,6 +98,10 @@ BASE = {
                              "less three. LUX_MAX_WORKERS."),
     "idmap_name": _k("str", "The name of the map record that is the identity map. "
                             "LUX_IDMAP_NAME."),
+    "machine_alias": _k("str", "This machine's short name where machines share a place: an "
+                               "upload's {machine} (backups go under backup/<alias>/). "
+                               "LUX_MACHINE_ALIAS: one per machine, so in its .env (lux "
+                               "initialize asks for it)."),
     "google_sheet_id": _k("str", "The curators' Google Sheet, which the google_sheets artifact "
                                  "is made from. LUX_GOOGLE_SHEET_ID: keep it in the .env, not "
                                  "a public configuration."),
@@ -249,8 +253,8 @@ UPLOAD = {
     "uploaderClass": _k("class", "The uploader: which files go (lux_pipeline.process.base."
                                  "uploader).",
                         default="lux_pipeline.process.base.uploader.FileUploader"),
-    "dest": _k("str", "Where they go: s3://bucket/prefix/. {name}, {host}, {date} and {token} "
-                      "are filled in when the upload starts. Only the place: credentials are "
+    "dest": _k("str", "Where they go: s3://bucket/prefix/. {name}, {machine} (machine_alias), "
+                      "{host}, {date} and {token} are filled in when the upload starts. Only the place: credentials are "
                       "the machine's own.", required=True),
     "region": _k("str", "The bucket's region, when the default one cannot reach it."),
     "note": _k("str", "What the upload is for, for people."),

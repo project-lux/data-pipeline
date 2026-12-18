@@ -100,6 +100,7 @@ def with_(cfgs, key, **changes):
     ("aat", {"indexes": {"reconcile_label": {"path": "x.lmdb", "indexClass": "storage.nope.Index"}}}, "indexes: "),
     ("base", {"max_workers": "24"}, "max_workers should be int, not str ('24')"),
     ("base", {"max_workers": 0}, "max_workers should be at least 1, not 0"),
+    ("base", {"machine_alias": "No Good"}, "machine_alias 'No Good' should be lower-case"),
     ("base", {"path_types": {"dumpFilePath": "dumps_dir", "x": "nowhere_dir"}}, "path_types maps x to nowhere_dir"),
     ("map_networkmap", {"name": "idmap"}, "name 'idmap' is also the name of map_idmap"),
     ("map_idmap", {"storeClass": None}, "storeClass is empty"),

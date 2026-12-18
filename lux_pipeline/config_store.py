@@ -337,6 +337,10 @@ class ConfigCache(FsCache):
             # (a value that is not an integer at all is the schema's)
             if isinstance(mw, int) and not isinstance(mw, bool) and mw < 1:
                 problems.append(f"max_workers should be at least 1, not {mw}")
+            if data.get("machine_alias") is not None:
+                problem = _config.machine_alias_problem(data["machine_alias"])
+                if problem:
+                    problems.append(problem)
             # a directory may come from this machine's .env instead (LUX_*)
             from_env = _config.env_values(_config.ENV_SETTINGS)
             env_var = {key: var for var, key in _config.ENV_SETTINGS.items()}
