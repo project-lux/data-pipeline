@@ -848,6 +848,37 @@ hand once no build reads it: `DROP TABLE marklogic_merged_record_cache`
 (and the empty `marklogic_data_cache`, `marklogic_rewritten_record_cache`
 are there from every source getting all three).
 
+### 3.14 Merge reads a snapshot of the idmap, not Postgres
+
+The same build's merge spent 56% of its worker time in `prefetch_yuid` and
+`prefetch_cluster`, random reads of the 29 GB map at the disk's ~3,200
+IOPS. Nothing writes the map after identify, so identify now copies it
+into a read-only LMDB file, `<indexes_dir>/idmap/<map>.lmdb`
+(`lux_pipeline/storage/idmap/snapshot.py`), and write-refs, merge (the
+prefetches, reidentifier and final mapper) and portal read that. Merge's
+driver makes it when it is missing or stale and reads it once into the
+page cache before the workers start; `lux merge --live-idmap` reads
+Postgres.
+
+Measured on databox_dev against the 51.8M-row map (2026-12-17):
+
+| | |
+|---|---|
+| build | 12m 21s: dump 110 s, encode 349 s, sort 96 s, write 185 s |
+| file | 4.53 GB (14.0 GB as plain text keys: internal URIs and YUIDs packed) |
+| prewarm, page cache dropped | 36 s (128 MB/s) |
+| `get_cluster` after prewarm | 25.6 us |
+| Postgres, page cache dropped, batches of 500 | 1,578 us forward, 2,271 us with the cluster |
+| agreement with Postgres | 49,451 keys, 42,631 YUIDs, 5,000 clusters: no differences |
+
+The encode pass is one Python process; parallel over the dump it would
+take the build to about 7 minutes, if it is ever worth it.
+
+**Verify on the next build:** merge's `prefetch_yuid`, `prefetch_cluster`,
+`idmap_cluster` and `idmap_equivs` should be microseconds a call, merge's
+iowait should fall, and the driver's log should say it read the snapshot
+into memory rather than made it (identify made it).
+
 ---
 
 ## 4. Backlog

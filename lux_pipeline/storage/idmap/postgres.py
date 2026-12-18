@@ -26,6 +26,7 @@ lock.
 """
 
 import datetime
+import functools
 import logging
 import os
 import random
@@ -226,6 +227,20 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
 """
 
 
+def _changes_members(method):
+    """Mark an `IdMap` method that writes the member table: the map's
+    snapshot (`storage/idmap/snapshot`) is discarded before it runs, so
+    nothing reads a copy the map no longer agrees with."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kw):
+        # expire_yuids(cutoff, dry_run) only counts when dry_run is set
+        if method.__name__ == "expire_yuids" and kw.get("dry_run", args[1] if len(args) > 1 else False):
+            return method(self, *args, **kw)
+        self._members_changing()
+        return method(self, *args, **kw)
+    return wrapper
+
+
 class IdMap(object):
     # True when the table is the map's name for want of a tableName
     _table_from_name = False
@@ -239,6 +254,8 @@ class IdMap(object):
         self._table_from_name = not config.get("tableName")
         self.table = config.get("tableName") or config.get("name") or "idmap"
         self.yuid_table = f"{self.table}_yuid"
+        # names the snapshot (storage/idmap/snapshot) a write discards
+        self.map_name = config.get("name")
 
         self.prefix_map_out = {"yuid": self.configs.internal_uri}
         for cf in self.configs.external.values():
@@ -461,6 +478,33 @@ class IdMap(object):
 
     _manage_value_in = _manage_key_in
     _manage_value_out = _manage_key_out
+
+    # -------------------------------------------------------------- snapshot
+
+    # whether this process has discarded the snapshot since it was last made
+    _snapshot_discarded = False
+
+    def _members_changing(self):
+        """Discard the map's snapshot before the first write to its member
+        table in this process (`_changes_members`); `snapshot.build` makes
+        it again and resets the flag. A map that cannot have a snapshot,
+        or a test double with no configuration, has nothing to discard."""
+        if self._snapshot_discarded:
+            return
+        self._snapshot_discarded = True
+        name = getattr(self, "map_name", None)
+        if not name or not getattr(self.configs, "indexes_dir", None):
+            return
+        from lux_pipeline.storage.idmap import snapshot
+        path = snapshot.snapshot_path(self.configs, name)
+        try:
+            if snapshot.discard(path):
+                logger.info(f"idmap {name} is being written: discarded its snapshot {path}")
+        except OSError as e:
+            # the token check still refuses a snapshot from an earlier
+            # build; one from this build would be read as current
+            logger.error(f"idmap {name} is being written but its snapshot {path} "
+                         f"could not be removed ({e}): remove it by hand")
 
     # --------------------------------------------------------------- caching
 
@@ -693,6 +737,7 @@ class IdMap(object):
 
     # ----------------------------------------------------------------- writes
 
+    @_changes_members
     def mint(self, key, slug, typ=""):
         """Assign a new YUID to a key, or adopt the one another worker just
         assigned.
@@ -740,6 +785,7 @@ class IdMap(object):
             self.memory_cache[ikey] = value
         return value
 
+    @_changes_members
     def set(self, key, value, typ=""):
         """Assign key to an existing YUID, merging whatever class it was in.
 
@@ -816,6 +862,7 @@ class IdMap(object):
             self.memory_cache[ikey] = value
         return True
 
+    @_changes_members
     def assign_bulk(self, items):
         """Assign whole clusters at once: the identity phase's write path.
 
@@ -985,6 +1032,7 @@ class IdMap(object):
             n, oldest = cur.fetchone()
         return n, oldest
 
+    @_changes_members
     def expire_yuids(self, cutoff, dry_run=False, chunk=1000):
         """Delete the YUIDs that went missing before the `cutoff` token
         (`expiry_token`), member rows and registry rows both -- a record
@@ -1036,6 +1084,7 @@ class IdMap(object):
                 dead += cur.rowcount
         return dead
 
+    @_changes_members
     def _add(self, key, *values):
         """Put values into a YUID's class directly. Kept for the callers that
         use it; prefer set(), which handles the merge."""
@@ -1056,6 +1105,7 @@ class IdMap(object):
                 raise ValueError(f"_add expects a YUID, got {key}")
         return len(ivalues)
 
+    @_changes_members
     def _remove(self, key, value):
         """Take one member out of a class. The update token is a column now,
         so a token is never a member and this only ever removes real ones."""
@@ -1080,6 +1130,7 @@ class IdMap(object):
             del self.memory_cache[ivalue]
             del self.memory_cache[ikey]
 
+    @_changes_members
     def delete(self, key, typ=""):
         if typ in self.configs.ok_record_types:
             key = self.configs.make_qua(key, typ)
@@ -1335,6 +1386,7 @@ class IdMap(object):
         # autocommit: every write has already landed
         pass
 
+    @_changes_members
     def clear(self):
         with self._cursor() as cur:
             cur.execute(f"TRUNCATE {self.table}, {self.yuid_table}")
@@ -1355,6 +1407,7 @@ class IdMap(object):
         finally:
             conn.close()
 
+    @_changes_members
     def restore(self, src_dir, entry, progress=null_progress):
         """Both tables replaced in one transaction, indexes rebuilt as they
         were. The update token file is not touched."""
@@ -1389,6 +1442,7 @@ class IdMap(object):
                 yield (self._manage_value_out(yuid), token,
                        minted.isoformat() if minted is not None else None, missing)
 
+    @_changes_members
     def load_portable(self, members, registry, progress=null_progress):
         """Replace both tables from a portable backup, in one transaction
         with the indexes rebuilt after the COPY; the member count. Registry
@@ -1428,6 +1482,7 @@ class IdMap(object):
                 state[self._manage_key_out(uri)] = self._manage_value_out(yuid)
         return state
 
+    @_changes_members
     def _import_state(self, state):
         self.clear()
         with self._cursor() as cur:

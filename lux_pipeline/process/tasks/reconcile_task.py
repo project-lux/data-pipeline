@@ -17,7 +17,8 @@ The driver tail, unless skipped, is what `run-all.sh` does between
 reconcile and merge, in its order:
 
 1. `IdentityResolver.resolve_identity()`, then `idmap.optimize()`
-   (`run-identify.py`);
+   (`run-identify.py`), then the map's read-only snapshot
+   (`phases/identify.make_snapshot`);
 2. `ReferenceManager.merge_metatypes()` (`merge-metatypes.py` and the
    ``mv`` into the data directory);
 3. `ReferenceManager.write_done_refs()` and clearing the done-refs queue
@@ -37,7 +38,9 @@ import logging
 
 from lux_pipeline.process.base.reconciler import unusable_indexes
 from lux_pipeline.process.identity_resolver import assertions_pattern
-from lux_pipeline.process.phases.identify import report_lines, resolve_identity, vacuum_idmap
+from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
+                                                  vacuum_idmap)
+from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
@@ -219,8 +222,8 @@ class ReconcileManager(TaskManager):
         return self.results
 
     def finish(self):
-        """The driver tail, in `run-all.sh`'s order: resolve identity and
-        vacuum the map, merge the metatypes, write the referenced URIs and
+        """The driver tail, in `run-all.sh`'s order: resolve identity,
+        vacuum the map and make its snapshot, merge the metatypes, write the referenced URIs and
         clear the queue. Returns ``{"identify": <resolver stats>,
         "metatypes": <keys>}``, also kept as ``finish_stats``."""
         cfgs = self.configs
@@ -235,8 +238,11 @@ class ReconcileManager(TaskManager):
         if hasattr(idmap, "optimize"):
             logger.info("Vacuuming the identity map")
         vacuum_idmap(idmap)
+        logger.info("Making the idmap snapshot")
+        make_snapshot(cfgs, idmap)
 
-        ref_mgr = ReferenceManager(cfgs, idmap)
+        # write-refs only reads the map: the snapshot just made, else live
+        ref_mgr = ReferenceManager(cfgs, snapshot.reader(cfgs, idmap, "write-refs", quiet=True))
         logger.info("Merging metatypes")
         metatypes = ref_mgr.merge_metatypes()
         logger.info("Writing the referenced URIs")

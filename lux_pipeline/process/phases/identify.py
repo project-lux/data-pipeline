@@ -4,7 +4,8 @@ Runs once, in one process, after every reconcile slice has finished:
 `resolve_identity` aggregates the ``assertions-*.tsv`` files the slices
 wrote, clusters them under the differentFrom constraints and rewrites the
 identity map (see `IdentityResolver.resolve_identity`); `vacuum_idmap`
-then clears the litter that left in the map's tables. It is a streaming
+then clears the litter that left in the map's tables, and `make_snapshot`
+copies the map into the read-only snapshot the later steps read. It is a streaming
 unix ``sort`` pipeline and is never sliced.
 
 Called by `ReconcileManager.finish` and ``lux identify``.
@@ -14,6 +15,7 @@ import logging
 import time
 
 from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.storage.idmap import snapshot
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -45,6 +47,20 @@ def report_lines(stats):
                      f"(lux pg-maintain --expire-yuids DAYS drops the long-missing)")
     lines.append(f"done in {stats.get('seconds')}s")
     return lines
+
+
+def make_snapshot(cfgs, idmap):
+    """Make the map's read-only snapshot (`storage/idmap/snapshot`) for
+    write-refs, merge and portal, now that identify has finished writing
+    it. A failure is logged, not raised: identity is resolved, and merge
+    makes the snapshot itself when it finds none. Returns its meta, or
+    None."""
+    try:
+        return snapshot.build(cfgs, idmap)
+    except Exception as e:
+        logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
+                     f"merge will make it before it starts")
+        return None
 
 
 def vacuum_idmap(idmap):
