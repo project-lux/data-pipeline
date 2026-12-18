@@ -62,3 +62,14 @@ def machine_settings(monkeypatch, tmp_path):
                        "LUX_DUMPS_DIR": "input", "LUX_INDEXES_DIR": "indexes"}.items():
         monkeypatch.setenv(var, value)
     return base
+
+
+@pytest.fixture(autouse=True)
+def _uploads_ready(monkeypatch):
+    """`lux build` checks the uploads before its first phase by running
+    ``lux upload --build-check`` (`CommandHandler.run_check`), which no
+    test installation passes (none backs up its idmap to S3): ready, in
+    every test but those of the check (tests/test_idmap_backup.py), which
+    put it back."""
+    from lux_pipeline.cli import build
+    monkeypatch.setattr(build.CommandHandler, "run_check", lambda self, argv: 0)

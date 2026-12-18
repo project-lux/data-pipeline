@@ -176,7 +176,10 @@ def _run_worker(manager, n, prefix, log_level="INFO", capture_output=False):
             sys.stdout = LogStream(logging.INFO)
             sys.stderr = LogStream(logging.WARNING)
     try:
-        cfgs = runtime.get_configs() if manager.needs_configs else None
+        cfgs = None
+        if manager.needs_configs:
+            cfgs = (runtime.get_configs() if getattr(manager, "instantiate_configs", True)
+                    else runtime.get_configs(instantiate=False))
         return manager._distributed(n, cfgs, progress)
     except BaseException as e:
         logger.error(f"worker {n} failed: {type(e).__name__}: {e}", exc_info=True)
@@ -219,6 +222,9 @@ class TaskManager:
     # False for a manager whose workers do not need the pipeline
     # configuration (tests); workers then get cfgs=None
     needs_configs = True
+    # False for a manager whose workers need the configuration read, not
+    # every component built (upload)
+    instantiate_configs = True
     # True when workers beyond len(sources) have nothing to do and the view
     # should hide them (harvest, download)
     hide_idle_workers = False

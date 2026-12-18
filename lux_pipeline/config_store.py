@@ -546,6 +546,7 @@ def upload_problems(key, data):
     for k in cls.required_keys:
         if data.get(k) in schema.EMPTY:
             problems.append(f"{k} is required by {cls.__name__}")
+    problems.extend(cls.common_problems(data))
     problems.extend(cls.record_problems(data))
     known = set(COMMON_KEYS) | set(cls.required_keys) | set(cls.optional_keys)
     for k in data:

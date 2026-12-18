@@ -24,6 +24,8 @@ logger = logging.getLogger("lux_pipeline")
 class UploadManager(TaskManager):
 
     hide_idle_workers = True
+    # the workers read the upload records and send files: no component built
+    instantiate_configs = False
 
     def __init__(self, configs, max_workers=0, args=None):
         super().__init__(configs, max_workers, args)

@@ -36,6 +36,16 @@ needs; the transfer for the destination (`transfers.transfer_for`:
     The bucket's region, when the default one cannot reach it.
 ``note``
     What it is for, for people.
+``after``
+    A ``lux build`` phase (`BUILD_PHASES`): the build runs this upload when
+    that phase is done (``lux upload --type`` the step ``<P>/upload-<phase>``).
+    One that fails is reported, the build carries on, and ends failed.
+``required``
+    ``true``: ``lux build`` refuses to start (``--force`` overrides) when
+    this machine cannot write to ``dest``, or when what it uploads has
+    changed since it was last uploaded (`BaseUploader.stale`: the idmap
+    backup's). Without it either is a warning, and only for an upload the
+    build will run.
 
 A record with ``"disabled": true`` is not uploaded, so a machine that should
 not upload it at all disables it with a local override (`lux config set
@@ -52,8 +62,10 @@ destination (`check_writable`).
 
 import datetime
 import fnmatch
+import json
 import logging
 import os
+import shutil
 import socket
 
 from lux_pipeline.process.base.transfers import transfer_for
@@ -65,7 +77,11 @@ DEFAULT_UPLOADER = "lux_pipeline.process.base.uploader.FileUploader"
 
 # the keys every upload record may carry (the catalogue's UPLOAD); an
 # uploader's own are its required_keys and optional_keys
-COMMON_KEYS = ("name", "type", "uploaderClass", "dest", "region", "note", "disabled")
+COMMON_KEYS = ("name", "type", "uploaderClass", "dest", "region", "note", "disabled", "after",
+               "required")
+
+# the phases of `lux build` an upload may run after (cli/build.PHASES)
+BUILD_PHASES = ("clear", "artifacts", "reconcile", "identify", "merge", "portal", "export")
 
 # what `dest` may name ({placeholder: what it is})
 PLACEHOLDERS = {
@@ -150,6 +166,19 @@ class BaseUploader(Sliced):
         """Problems with `record` this class finds beyond the common keys'."""
         return []
 
+    @classmethod
+    def common_problems(cls, record):
+        """``after`` a build phase, ``required`` true or false."""
+        problems = []
+        after = record.get("after")
+        if after is not None and after not in BUILD_PHASES:
+            problems.append(f"after should be a lux build phase ({', '.join(BUILD_PHASES)}), "
+                            f"not {after!r}")
+        required = record.get("required")
+        if required is not None and not isinstance(required, bool):
+            problems.append(f"required should be true or false, not {required!r}")
+        return problems
+
     # --- where -----------------------------------------------------------------
 
     def placeholders(self):
@@ -220,6 +249,12 @@ class BaseUploader(Sliced):
     def finish(self, uploads):
         """Run in the driver once every one of `uploads` has arrived (never
         after a failure): a pointer to what was sent, say. Nothing here."""
+        return None
+
+    def stale(self):
+        """None when what this uploads has not changed since it was last
+        uploaded, else why: ``lux build`` asks a ``required`` upload
+        before it starts. Nothing here can tell, so None."""
         return None
 
 
@@ -300,3 +335,191 @@ class FileUploader(BaseUploader):
             raise FileNotFoundError(f"upload {self.name}: no file below {top} matches "
                                     f"{self.record.get('include') or 'anything'}")
         return out
+
+
+# the pointer to an idmap's latest backup, below the upload's dest
+LATEST = "latest-{map}.json"
+
+
+class IdmapBackupUploader(BaseUploader):
+    """The identity map, backed up and sent off the machine: losing it
+    would change every published URI (docs/rebuild.md, "Backing up the
+    idmap")::
+
+        {
+            "name": "idmap_backup", "type": "upload",
+            "uploaderClass": "lux_pipeline.process.base.uploader.IdmapBackupUploader",
+            "dest": "s3://yale-lux-data/backup/{machine}/idmap/",
+            "after": "identify",
+            "required": true
+        }
+
+    ``map`` names the map (default: the machine's ``idmap_name``), ``keep``
+    how many backups stay on this machine (default 2; the bucket keeps
+    them all, as its own rules say).
+
+    `get_uploads` reads the idmap's `change_marker`, then makes a native
+    backup (`storage.backup.backup`: both tables COPYed in one snapshot,
+    gzipped) in ``<backup_dir>/offsite/<name>/<map>-<UTC time>/`` with its
+    ``manifest.json`` (which carries the marker and the update token); the
+    directory goes to ``<dest><map>-<time>/``, the manifest last, so a
+    backup in the bucket with no manifest did not finish. `finish` then
+    puts ``<dest>latest-<map>.json``, the pointer to it with the marker,
+    and leaves the newest ``keep`` local copies. `stale` compares the
+    idmap's marker now with the pointer's: anything written to either
+    table since (a counter, a TRUNCATE, a restore) makes it stale, and so
+    does no pointer at all."""
+
+    optional_keys = {"map": None, "keep": 2}
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = []
+        keep = record.get("keep")
+        if keep is not None and (isinstance(keep, bool) or not isinstance(keep, int) or keep < 1):
+            problems.append(f"keep should be a whole number of backups, at least 1, not {keep!r}")
+        name = record.get("map")
+        if name is not None and not (isinstance(name, str) and name):
+            problems.append(f"map should be the name of a map record, not {name!r}")
+        return problems
+
+    def map_name(self):
+        name = self.record.get("map") or getattr(self.configs, "idmap_name", None)
+        if not name:
+            raise ValueError(f"upload {self.name}: no map, and this machine has no idmap_name")
+        return name
+
+    def open_idmap(self):
+        """The map, instantiated; ValueError when it cannot say what has
+        changed (not a Postgres idmap)."""
+        store = self.configs.instantiate_map(self.map_name())["store"]
+        if not callable(getattr(store, "change_marker", None)):
+            raise ValueError(f"upload {self.name}: map {self.map_name()} is a "
+                             f"{type(store).__name__}, which cannot say what has changed; "
+                             f"only the Postgres idmap is backed up this way")
+        return store
+
+    def local_dir(self):
+        base = getattr(self.configs, "backup_dir", None)
+        if not base:
+            raise ValueError(f"upload {self.name}: no backup_dir on this machine")
+        return os.path.join(base, "offsite", self.name)
+
+    def latest_url(self):
+        return self.destination() + LATEST.format(map=self.map_name())
+
+    def get_uploads(self):
+        from lux_pipeline.storage import backup as bk
+        idmap = self.open_idmap()
+        name = self.map_name()
+        why = bk.refused(idmap)
+        if why:
+            raise ValueError(f"upload {self.name}: {why}")
+        marker = idmap.change_marker()
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        label = f"{name}-{stamp}"
+        out = os.path.join(self.local_dir(), label)
+        if os.path.exists(out):
+            raise FileExistsError(f"upload {self.name}: {out} is there already")
+        os.makedirs(out)
+        size = getattr(idmap, "backup_size", None)
+        if callable(size):
+            need = size()
+            free = shutil.disk_usage(out).free
+            if need and need > free:
+                shutil.rmtree(out, ignore_errors=True)
+                raise OSError(f"upload {self.name}: the idmap's tables are {need / 1e9:.1f} GB "
+                              f"and {self.local_dir()} has {free / 1e9:.1f} GB free")
+        logger.info(f"upload {self.name}: backing up {name} to {out}")
+        try:
+            entry = bk.backup(idmap, "map", name, out)
+            manifest = bk.new_manifest(label)
+            manifest["entries"].append(entry)
+            manifest["change_marker"] = marker
+            manifest["update_token"] = getattr(idmap, "update_token", None)
+            manifest["machine"] = getattr(self.configs, "machine_alias", None)
+            bk.write_manifest(out, manifest)
+        except BaseException:
+            shutil.rmtree(out, ignore_errors=True)
+            raise
+        return [{"src": out, "dest": f"{self.destination()}{label}/", "last": [bk.MANIFEST],
+                 "label": f"{self.name}/{label}", "backup": label, "map": name,
+                 "marker": marker, "token": manifest["update_token"],
+                 "rows": entry.get("rows"), "bytes": entry.get("bytes")}]
+
+    def finish(self, uploads):
+        """The pointer, then the local copies pruned."""
+        for u in uploads:
+            pointer = {"backup": u["backup"], "url": u["dest"], "map": u["map"],
+                       "token": u["token"], "change_marker": u["marker"],
+                       "rows": u["rows"], "bytes": u["bytes"],
+                       "machine": getattr(self.configs, "machine_alias", None),
+                       "host": socket.gethostname(),
+                       "uploaded": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                           timespec="seconds")}
+            self.transfer().write_object(self.latest_url(), json.dumps(pointer, indent=2) + "\n",
+                                         region=self.region)
+            logger.info(f"upload {self.name}: {u['dest']} is the latest backup of {u['map']} "
+                        f"({self.latest_url()})")
+        self.prune()
+
+    def prune(self):
+        """Remove all but the newest ``keep`` finished backups of this map
+        from `local_dir` (only those named as `get_uploads` names them)."""
+        keep = self.record.get("keep") or 2
+        top = self.local_dir()
+        prefix = f"{self.map_name()}-"
+        if not os.path.isdir(top):
+            return []
+        done = sorted(d for d in os.listdir(top) if d.startswith(prefix)
+                      and os.path.exists(os.path.join(top, d, "manifest.json")))
+        gone = done[:-keep]
+        for d in gone:
+            shutil.rmtree(os.path.join(top, d), ignore_errors=True)
+            logger.info(f"upload {self.name}: removed the local copy {d}")
+        return gone
+
+    def latest(self):
+        """The pointer to the latest backup in the bucket, or None."""
+        body = self.transfer().read_object(self.latest_url(), region=self.region)
+        return json.loads(body) if body else None
+
+    def stale(self):
+        try:
+            latest = self.latest()
+        except Exception as e:
+            return f"upload {self.name}: cannot read {self.latest_url()}: {type(e).__name__}: {e}"
+        if latest is None:
+            return (f"upload {self.name}: {self.map_name()} has never been backed up to "
+                    f"{self.destination()}: lux upload --type {self.name}")
+        marker = self.open_idmap().change_marker()
+        if marker != latest.get("change_marker"):
+            return (f"upload {self.name}: {self.map_name()} has changed since its latest "
+                    f"backup, {latest.get('url')} ({latest.get('uploaded')}): "
+                    f"lux upload --type {self.name}")
+        return None
+
+
+def idmap_backups(cfgs, map_name=None):
+    """The upload records backing up `map_name` (default the machine's
+    ``idmap_name``) with an `IdmapBackupUploader`, by name."""
+    map_name = map_name or getattr(cfgs, "idmap_name", None)
+    out = []
+    for name, rec in sorted((getattr(cfgs, "uploads", None) or {}).items()):
+        cls, _ = uploader_class(rec)
+        if cls is not None and issubclass(cls, IdmapBackupUploader) \
+                and (rec.get("map") or getattr(cfgs, "idmap_name", None)) == map_name:
+            out.append(name)
+    return out
+
+
+def backup_reminder(cfgs, map_name):
+    """What to log after a command changed `map_name` outside a build (a
+    restore, expired YUIDs): the uploads to run, or None when none backs
+    it up."""
+    names = idmap_backups(cfgs, map_name)
+    if not names:
+        return None
+    return (f"{map_name} has changed and its off-machine backup is now behind: "
+            f"lux upload --type {','.join(names)} (lux build refuses to start until it is "
+            f"backed up, unless --force)")

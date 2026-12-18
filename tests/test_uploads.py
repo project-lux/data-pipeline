@@ -292,3 +292,12 @@ def test_machine_alias_comes_from_the_env(tmp_path, monkeypatch):
     from test_config_records import todays_layout
     monkeypatch.setenv("LUX_MACHINE_ALIAS", "prod-build")
     assert Config(basepath=todays_layout(tmp_path)).machine_alias == "prod-build"
+
+
+def test_lux_upload_build_check(installation, capsys, caplog):
+    with pytest.raises(SystemExit) as e:
+        run("--build-check", "--phases", "identify")
+    assert e.value.code == 1
+    assert "no upload backs up idmap" in caplog.text
+    assert run("--build-check", "--phases", "identfy") != 0
+    assert "identfy not a build phase" in capsys.readouterr().err

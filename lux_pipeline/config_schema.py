@@ -258,6 +258,14 @@ UPLOAD = {
                       "the machine's own.", required=True),
     "region": _k("str", "The bucket's region, when the default one cannot reach it."),
     "note": _k("str", "What the upload is for, for people."),
+    "after": _k("str", "A lux build phase: the build runs this upload when that phase is done "
+                       "(the idmap backup: identify)."),
+    "required": _k("bool", "true: lux build refuses to start (--force overrides) when this "
+                           "machine cannot write to dest or what it uploads changed since it "
+                           "was last uploaded."),
+    "map": _k("str", "IdmapBackupUploader: the map backed up (default: idmap_name)."),
+    "keep": _k("int", "IdmapBackupUploader: backups kept on this machine, in "
+                      "<backup_dir>/offsite/<name>/ (default 2)."),
     "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
                       "nt_dir, distribution_dir, ...)."),
     "path": _k("str", "FileUploader: a directory below from (default: from itself)."),

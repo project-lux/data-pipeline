@@ -193,6 +193,11 @@ class CommandHandler(BaseHandler):
         verb = "would delete" if dry_run else "deleted"
         print(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
               f"and their {got['members']:,} member rows")
+        if not dry_run and (got["yuids"] or got["members"]):
+            from lux_pipeline.process.base.uploader import backup_reminder
+            reminder = backup_reminder(self.configs, getattr(self.configs, "idmap_name", None))
+            if reminder:
+                logger.warning(reminder)
         return got
 
     def vacuum(self, tables, maps, skipped):
