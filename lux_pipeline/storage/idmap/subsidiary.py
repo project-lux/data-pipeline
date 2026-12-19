@@ -652,6 +652,11 @@ class IdMap(postgres.IdMap):
     def supports_member_dump(self):
         return self._dumpable_master() is not None
 
+    # Identify keeps no member presence here: the member dump is the master
+    # overlaid with this map's rows, and a mark could only be written to
+    # this map's own, a partial view. The master's identify keeps its own.
+    member_presence = False
+
     # The registry the same way, for identify's presence step: the local
     # registry plus every master registry row for a YUID the master has
     # never been asked about. Dumped alone, the local registry holds only

@@ -55,7 +55,8 @@ Two findings worth keeping:
 ```sql
 CREATE TABLE idmap (
     uri   TEXT PRIMARY KEY,
-    yuid  TEXT NOT NULL
+    yuid  TEXT NOT NULL,
+    missing_since TEXT       -- the first build that put it in no cluster; NULL while current
 );
 CREATE INDEX idmap_yuid_idx ON idmap (yuid);
 
@@ -76,9 +77,17 @@ once afterwards and writes only the differences: newly missing YUIDs get the
 build token in `missing_since`, YUIDs that came back have it cleared. The
 member rows of a missing YUID stay, so a returning record claims the identity
 it had. `lux pg-maintain --expire-yuids DAYS` deletes YUIDs missing since
-before `DAYS` days ago, member rows and all. An existing map gets the column
-the first time the map is opened after the upgrade (`ALTER TABLE ... ADD
-COLUMN`, attempted only when the catalog says it is missing).
+before `DAYS` days ago, member rows and all. The member table has the same
+column for a member URI no cluster took while its YUID lives on through
+other members (its record gone): marked from the map dump identify's prior
+lookup already takes, cleared if it comes back, deleted by the same
+`--expire-yuids` (and a YUID left with no member then goes too). Without
+it nothing ever reached such a row. Reads are unchanged: a marked member
+still answers `get` and `get_cluster`. A portable (`idmap-jsonl`) backup
+does not carry the members' column; restored from one, the next identify
+marks them again. An existing map gets each column the first time the map
+is opened after the upgrade (`ALTER TABLE ... ADD COLUMN`, attempted only
+when the catalog says it is missing).
 
 The reverse direction is **not stored**. A YUID's members are the rows carrying
 it, so the forward pointer and the member set cannot disagree, and the union

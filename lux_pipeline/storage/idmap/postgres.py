@@ -195,7 +195,8 @@ def _refs_connection(kw, config):
 TABLES = """
 CREATE TABLE IF NOT EXISTS {idmap} (
     uri   TEXT PRIMARY KEY,
-    yuid  TEXT NOT NULL
+    yuid  TEXT NOT NULL,
+    missing_since TEXT
 );
 CREATE TABLE IF NOT EXISTS {yuids} (
     yuid    TEXT PRIMARY KEY,
@@ -215,6 +216,16 @@ CREATE TABLE IF NOT EXISTS {yuids} (
 # first build that did *not* see the YUID, NULL while it is current -- so
 # the writes are proportional to what changed. `token` keeps the build
 # that registered the YUID.
+#
+# The member table carries the same column for the same reason, one URI at
+# a time: a member no cluster took this build (its record gone, while the
+# YUID lives on through the cluster's other members) is marked missing as
+# of that build, cleared if it comes back, and deleted by `expire_yuids`
+# once it has been missing long enough. Without it such a row stayed
+# forever: its YUID is current, so neither the YUID's expiry nor the
+# dead-YUID sweep ever reached it. Marking a member changes nothing a
+# reader sees -- `get`, `get_cluster` and the snapshot still answer with
+# it -- so a returning record still votes for the identity it had.
 PRESENCE_COLUMN = "missing_since"
 
 # (yuid, uri), not (yuid): get_cluster()'s member scan reads uri for every
@@ -326,18 +337,20 @@ class IdMap(object):
                             f"name). A table 'idmap' exists; if this map should use it, "
                             f'set "tableName": "idmap" on the map record')
                 return
-            # A map from before the presence column. ADD COLUMN of a
-            # nullable column with no default is a catalog change, but it
-            # still takes the table's ACCESS EXCLUSIVE lock for a moment,
-            # so it is only attempted when the catalog says it is missing
-            # -- the 24 merge workers must not all queue on it.
-            cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) "
-                        "AND attname = %s AND NOT attisdropped",
-                        (self.yuid_table, PRESENCE_COLUMN))
-            if cur.fetchone() is None:
-                logger.info(f"{self.yuid_table}: adding the {PRESENCE_COLUMN} column")
-                cur.execute(f"ALTER TABLE {self.yuid_table} ADD COLUMN IF NOT EXISTS "
-                            f"{PRESENCE_COLUMN} TEXT")
+            # A map from before the presence column (the registry's, then
+            # the members'). ADD COLUMN of a nullable column with no default
+            # is a catalog change, but it still takes the table's ACCESS
+            # EXCLUSIVE lock for a moment, so it is only attempted when the
+            # catalog says it is missing -- the 24 merge workers must not
+            # all queue on it.
+            for table in (self.yuid_table, self.table):
+                cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) "
+                            "AND attname = %s AND NOT attisdropped",
+                            (table, PRESENCE_COLUMN))
+                if cur.fetchone() is None:
+                    logger.info(f"{table}: adding the {PRESENCE_COLUMN} column")
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
+                                f"{PRESENCE_COLUMN} TEXT")
             cur.execute("SELECT 1 FROM pg_index x JOIN pg_class i "
                         "ON i.oid = x.indexrelid JOIN pg_class t "
                         "ON t.oid = x.indrelid WHERE t.relname = %s "
@@ -559,9 +572,16 @@ class IdMap(object):
     # map says no, because its table is a partial view of the master.
     supports_member_dump = True
 
-    def dump_members(self, fh):
+    # Whether identify keeps the member table's `missing_since`
+    # (PRESENCE_COLUMN): it asks dump_members for the column and hands
+    # back the differences (`record_member_presence`). The subsidiary map
+    # says no: its table is a partial view of the master.
+    member_presence = True
+
+    def dump_members(self, fh, presence=False):
         """Stream the whole member table to `fh` as `uri<TAB>yuid`, internal
-        short form both sides, and return the row count.
+        short form both sides, and return the row count. With `presence`,
+        a third column, the member's `missing_since` (blank when current).
 
         For the caller that wants the prior YUID of *most* of the map at once.
         Doing that a thousand keys at a time costs one btree descent into
@@ -574,9 +594,10 @@ class IdMap(object):
         COPY text format, so a literal tab, newline or backslash inside a uri
         would come back escaped. The rest of the phase writes and reads raw
         TSV on the same assumption."""
+        cols = f"uri, yuid, coalesce({PRESENCE_COLUMN}, '')" if presence else "uri, yuid"
         with self._cursor() as cur:
             cur.copy_expert(
-                f"COPY (SELECT uri, yuid FROM {self.table}) TO STDOUT", fh)
+                f"COPY (SELECT {cols} FROM {self.table}) TO STDOUT", fh)
             return cur.rowcount
 
     def get_cluster(self, key, typ=""):
@@ -1013,6 +1034,28 @@ class IdMap(object):
                 counts["new"] += max(cur.rowcount, 0)
         return counts
 
+    def record_member_presence(self, missing=(), returned=(), chunk=1000):
+        """The members' presence diff, as `record_presence` is the
+        registry's: `missing` are member keys this build put in no cluster
+        (`missing_since` becomes the current token, if not already set),
+        `returned` are ones it did that were marked (cleared). Keys as
+        stored -- internal short form, as `dump_members` writes them,
+        which is where identify found them. A count of rows changed per
+        kind. Not `_changes_members`: the snapshot holds no presence."""
+        counts = {"missing": 0, "returned": 0}
+        t, col = self.table, PRESENCE_COLUMN
+        for batch in _chunked(missing, chunk):
+            with self._cursor() as cur:
+                cur.execute(f"UPDATE {t} SET {col} = %s WHERE uri = ANY(%s) "
+                            f"AND {col} IS NULL", (self.update_token, batch))
+                counts["missing"] += cur.rowcount
+        for batch in _chunked(returned, chunk):
+            with self._cursor() as cur:
+                cur.execute(f"UPDATE {t} SET {col} = NULL WHERE uri = ANY(%s) "
+                            f"AND {col} IS NOT NULL", (batch,))
+                counts["returned"] += cur.rowcount
+        return counts
+
     @staticmethod
     def expiry_token(days, now=None):
         """The build token `days` before `now` (a date or datetime; default
@@ -1024,6 +1067,18 @@ class IdMap(object):
         day = now - datetime.timedelta(days=days)
         return f"__{day.year}{day.month:02d}{day.day:02d}__"
 
+    def missing_member_summary(self):
+        """``(count, oldest token)`` of the member rows currently missing
+        whose YUID is not: what `expire_yuids` deletes one URI at a time.
+        A scan of the member table."""
+        y, col = self.yuid_table, PRESENCE_COLUMN
+        with self._cursor() as cur:
+            cur.execute(f"SELECT count(*), min(m.{col}) FROM {self.table} m "
+                        f"WHERE m.{col} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {y} "
+                        f"WHERE {y}.yuid = m.yuid AND {y}.{col} IS NOT NULL)")
+            n, oldest = cur.fetchone()
+        return n, oldest
+
     def missing_summary(self):
         """``(count, oldest token)`` of the YUIDs currently missing."""
         with self._cursor() as cur:
@@ -1034,35 +1089,54 @@ class IdMap(object):
 
     @_changes_members
     def expire_yuids(self, cutoff, dry_run=False, chunk=1000):
-        """Delete the YUIDs that went missing before the `cutoff` token
-        (`expiry_token`), member rows and registry rows both -- a record
-        that comes back after this mints afresh. The member rows are what
-        kept its old identity reachable (the prior lookup still found
-        them), so they go with it; `delete_empty_yuids` never reaches a
-        YUID whose members stayed. ``{"yuids", "members", "cutoff"}``;
-        with `dry_run` the counts only."""
-        y, col = self.yuid_table, PRESENCE_COLUMN
-        out = {"yuids": 0, "members": 0, "cutoff": cutoff}
+        """Delete what went missing before the `cutoff` token
+        (`expiry_token`). First the YUIDs, member rows and registry rows
+        both -- a record that comes back after this mints afresh. The
+        member rows are what kept its old identity reachable (the prior
+        lookup still found them), so they go with it; `delete_empty_yuids`
+        never reaches a YUID whose members stayed. Then the member rows
+        missing since before `cutoff` under a YUID that is not (`uris`):
+        records gone whose clusters live on through other members, which
+        neither of those ever reached; a YUID left with no member at all
+        goes too (`delete_empty_yuids`). ``{"yuids", "members", "uris",
+        "cutoff"}``; with `dry_run` the counts only."""
+        t, y, col = self.table, self.yuid_table, PRESENCE_COLUMN
+        out = {"yuids": 0, "members": 0, "uris": 0, "cutoff": cutoff}
         if dry_run:
             with self._cursor() as cur:
                 cur.execute(f"SELECT count(*) FROM {y} WHERE {col} < %s", (cutoff,))
                 out["yuids"] = cur.fetchone()[0]
-                cur.execute(f"SELECT count(*) FROM {self.table} m JOIN {y} "
+                cur.execute(f"SELECT count(*) FROM {t} m JOIN {y} "
                             f"ON m.yuid = {y}.yuid WHERE {y}.{col} < %s", (cutoff,))
                 out["members"] = cur.fetchone()[0]
+                cur.execute(f"SELECT count(*) FROM {t} m WHERE m.{col} < %s "
+                            f"AND NOT EXISTS (SELECT 1 FROM {y} WHERE {y}.yuid = m.yuid "
+                            f"AND {y}.{col} < %s)", (cutoff, cutoff))
+                out["uris"] = cur.fetchone()[0]
             return out
-        # the list first, in full: deleting from the table a cursor is
+        # each list first, in full: deleting from the table a cursor is
         # reading is not something to lean on
         with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as cur:
             cur.execute(f"SELECT yuid FROM {y} WHERE {col} < %s", (cutoff,))
             dead = [row[0] for row in cur]
         for batch in _chunked(dead, chunk):
             with self._cursor() as cur:
-                cur.execute(f"DELETE FROM {self.table} WHERE yuid = ANY(%s)", (batch,))
+                cur.execute(f"DELETE FROM {t} WHERE yuid = ANY(%s)", (batch,))
                 out["members"] += cur.rowcount
                 cur.execute(f"DELETE FROM {y} WHERE yuid = ANY(%s)", (batch,))
                 out["yuids"] += cur.rowcount
-        if dead:
+        with self._streaming(f"idmap_expire_uris_{id(self) & 0xffff:x}") as cur:
+            cur.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s", (cutoff,))
+            stale = [(row[0], row[1]) for row in cur]
+        for batch in _chunked(stale, chunk):
+            with self._cursor() as cur:
+                cur.execute(f"DELETE FROM {t} WHERE uri = ANY(%s) AND {col} < %s",
+                            ([u for u, _ in batch], cutoff))
+                out["uris"] += cur.rowcount
+        if stale:
+            out["yuids"] += self.delete_empty_yuids(
+                sorted({self._manage_value_out(v) for _, v in stale}))
+        if dead or stale:
             self.memory_cache.clear()
         return out
 

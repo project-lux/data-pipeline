@@ -58,13 +58,16 @@ class IdMap:
     def missing_summary(self):
         return 12, "__20260901__"
 
+    def missing_member_summary(self):
+        return 30, "__20260801__"
+
     @staticmethod
     def expiry_token(days, now=None):
         return f"__days{days}__"
 
     def expire_yuids(self, cutoff, dry_run=False):
         self.log.append(("expire", cutoff, dry_run))
-        return {"yuids": 5, "members": 9, "cutoff": cutoff}
+        return {"yuids": 5, "members": 9, "uris": 3, "cutoff": cutoff}
 
 
 class StubConfigs:
@@ -150,17 +153,21 @@ def test_actions_run_in_order(run):
 def test_expire_yuids_reports_and_deletes(run, capsys):
     cfgs, out, refused = run("--expire-yuids", "180")
     assert cfgs.log == [("expire", "__days180__", False)]
-    assert out["expired"] == {"yuids": 5, "members": 9, "cutoff": "__days180__"}
+    assert out["expired"] == {"yuids": 5, "members": 9, "uris": 3, "cutoff": "__days180__"}
     text = capsys.readouterr().out
     assert "12 YUIDs missing, the oldest since __20260901__" in text
+    assert "30 member URIs missing under a current YUID, the oldest since __20260801__" in text
     assert "deleted 5 YUIDs missing since before __days180__ and their 9 member rows" in text
+    assert "deleted 3 member URIs missing since before __days180__ under YUIDs still current" in text
     assert refused == [("pg-maintain", False)]
 
 
 def test_expire_yuids_dry_run(run, capsys):
     cfgs, _, _ = run("--expire-yuids", "0", "--dry-run")
     assert cfgs.log == [("expire", "__days0__", True)]
-    assert "would delete 5 YUIDs" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "would delete 5 YUIDs" in text
+    assert "would delete 3 member URIs" in text
 
 
 def test_expire_yuids_needs_the_postgres_idmap_and_a_sane_number(run):
