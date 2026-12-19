@@ -266,6 +266,21 @@ class AbstractCache(object):
         for row in self.iter_records():
             yield str(row[self.key]), row
 
+    def iter_keys_with_type(self, mySlice=-1, maxSlice=-1):
+        """``(key, type)`` for every record, or slice `mySlice` of
+        `maxSlice` (as `iter_records_slice`) when `maxSlice` is over 1:
+        the data's top-level ``type``, None when it has none. For a caller
+        that needs only the two, such as finding a record's ``##qua`` key
+        (`process/phases/portal.roots_of`); a backend that can read them
+        without the whole record does (`PooledCache`)."""
+        rows = (self.iter_records_slice(mySlice, maxSlice) if maxSlice > 1
+                else self.iter_records())
+        for row in rows:
+            if not row:
+                continue
+            data = row.get("data")
+            yield row[self.key], (data.get("type") if isinstance(data, dict) else None)
+
     @staticmethod
     def _type_matches(row, t):
         typ = row["data"].get("type") if isinstance(row.get("data"), dict) else None

@@ -107,24 +107,25 @@ def roots_of(cfgs, source, my_slice=-1, max_slice=-1, batch=1000):
     """``(uuids, unplaced)``: the YUIDs (bare UUIDs, the merged cache's
     keys) of `source`'s records, slice `my_slice` of `max_slice` (-1: all),
     and how many records have none. Each record is looked up as merge looks
-    it up, ``<namespace><identifier>##qua<type>``, `batch` keys per idmap
+    it up, ``<namespace><identifier>##qua<type>``, from its identifier and
+    type alone (`iter_keys_with_type`), `batch` keys per idmap
     query, from the map's snapshot when identify or merge made one
     (`storage/idmap/snapshot`)."""
     src = cfgs.internal[source]
     rc = src["recordcache"]
     live = cfgs.get_idmap()
     idmap = snapshot.reader(cfgs, live, "portal", quiet=True)
-    rows = rc.iter_records_slice(my_slice, max_slice) if max_slice > 1 else rc.iter_records()
+    # the identifier and type are all the key needs: reading the records
+    # whole (and parsing them) was most of this step's time
+    rows = rc.iter_keys_with_type(my_slice, max_slice)
     uuids, unplaced = set(), 0
     for chunk in in_batches(rows, batch):
         keys = []
-        for rec in chunk:
-            data = rec.get("data")
-            typ = data.get("type") if isinstance(data, dict) else None
+        for identifier, typ in chunk:
             if typ not in cfgs.ok_record_types:
                 unplaced += 1
                 continue
-            keys.append(cfgs.make_qua(f"{src['namespace']}{rec['identifier']}", typ))
+            keys.append(cfgs.make_qua(f"{src['namespace']}{identifier}", typ))
         found = idmap.get_multi(keys) if keys else {}
         for k in keys:
             full = found.get(k)
