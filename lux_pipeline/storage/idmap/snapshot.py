@@ -411,17 +411,6 @@ def problem(cfgs, idmap, path=None):
     return None
 
 
-def prewarm(path):
-    """Read the file once, in order, so the page cache holds it before the
-    workers' random reads start: on databox_dev's disk a sequential read
-    is 126 MB/s against a random read's ~1 ms. Returns the seconds."""
-    started = time.time()
-    with open(path, "rb", buffering=0) as fh:
-        while fh.read(64 * 1024 * 1024):
-            pass
-    return time.time() - started
-
-
 # ------------------------------------------------------------------- reading
 
 class ReadOnlyIdMapError(RuntimeError):

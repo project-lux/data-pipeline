@@ -365,16 +365,11 @@ def index_unusable(cache, name):
     return state[1]
 
 
-def unusable_indexes(cfgs):
-    """``[(source, "name"|"id", artifact, why)]``: the indexes the
-    configured reconcilers would open that are missing or out of date
-    (`index_unusable`). Read from the configuration and the artifacts'
-    manifest, nothing instantiated, so the driver can say so before any
-    worker starts -- a reconciler raises on the first record that needs a
-    missing index (see LazyIndexes). The sources the reconciler uses:
-    external and results."""
-    out = []
-    cache = cfgs.artifacts_cache
+def reconciler_indexes(cfgs):
+    """``(source, "name"|"id", index, artifact)`` for every index the
+    configured reconcilers would open: the sources' with a `LazyIndexes`
+    reconciler (external and results), each index that has an artifact
+    record. Read from the configuration, nothing instantiated."""
     for group in (cfgs.external, cfgs.results):
         for source, cfg in group.items():
             r = cfg.get("reconciler")
@@ -385,11 +380,23 @@ def unusable_indexes(cfgs):
                 continue
             for which, index in INDEX_KINDS:
                 name = index_artifact_name(source, index)
-                if name not in cfgs.artifacts:
-                    continue
-                why = index_unusable(cache, name)
-                if why:
-                    out.append((source, which, name, why))
+                if name in cfgs.artifacts:
+                    yield source, which, index, name
+
+
+def unusable_indexes(cfgs):
+    """``[(source, "name"|"id", artifact, why)]``: the indexes the
+    configured reconcilers would open (`reconciler_indexes`) that are
+    missing or out of date (`index_unusable`). Read from the configuration
+    and the artifacts' manifest, nothing instantiated, so the driver can
+    say so before any worker starts -- a reconciler raises on the first
+    record that needs a missing index (see LazyIndexes)."""
+    out = []
+    cache = cfgs.artifacts_cache
+    for source, which, _index, name in reconciler_indexes(cfgs):
+        why = index_unusable(cache, name)
+        if why:
+            out.append((source, which, name, why))
     return out
 
 

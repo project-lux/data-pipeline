@@ -27,7 +27,14 @@ reconcile and merge, in its order:
 The same three steps are the commands `lux identify`, `lux metatypes` and
 `lux write-refs`, for a run that skipped them.
 
-It runs only when every worker succeeded, and not at all after a run that
+While the workers run, the driver holds the LMDB files every worker reads
+at random in memory (`reconcile_files`, `storage/pinned`): the stores
+applied as each record is mapped, the pairs store and the reconcilers'
+indexes. Read in once at the start, they were evicted part way through the
+phase and their lookups became random disk reads (about 600 major page
+faults a second on databox_dev). Released before the tail.
+
+The tail runs only when every worker succeeded, and not at all after a run that
 cannot have reconciled everything: ``--no-finish``, ``--my-worker`` (one
 slice of many), ``--recid`` or ``--baseline``. Identity resolved from a
 fraction of the assertions would rewrite the identity map from a fraction
@@ -35,8 +42,10 @@ of the evidence, and delete the YUIDs it no longer saw.
 """
 
 import logging
+import os
 
-from lux_pipeline.process.base.reconciler import unusable_indexes
+from lux_pipeline.process.base.reconciler import (index_unusable, reconciler_indexes,
+                                                   unusable_indexes)
 from lux_pipeline.process.identity_resolver import assertions_pattern
 from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
                                                   vacuum_idmap)
@@ -45,9 +54,36 @@ from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_s
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
 from lux_pipeline.progress import distance_log_path
+from lux_pipeline.storage.pinned import pinned
 from ._task_manager import TaskManager, remove_stale
 
 logger = logging.getLogger("lux_pipeline")
+
+# The stores read as records are mapped and reconciled: the three applied in
+# `Mapper.post_mapping` (entity judgments, rule tables, record fixes) and
+# the pairs `GlobalReconciler` reads. Held first, before the indexes: every
+# record reads them.
+RECONCILE_STORES = ("entity_judgments", "rule_tables", "record_fixes", "pairs")
+
+
+def reconcile_files(cfgs):
+    """The LMDB files a reconcile worker reads at random, in the order to
+    hold them in memory (`storage/pinned`): the `RECONCILE_STORES` that
+    are configured, then every usable index the reconcilers open
+    (`reconciler_indexes`; one missing or out of date is skipped, as the
+    workers skip it). Only files that are there."""
+    cache = cfgs.artifacts_cache
+    out = []
+    for name in RECONCILE_STORES:
+        if name in (cfgs.artifacts or {}):
+            out.extend(cache.file_path(rel) for rel in cache.files(name)
+                       if rel.endswith(".lmdb"))
+    for source, _which, index, name in reconciler_indexes(cfgs):
+        if not index_unusable(cache, name):
+            out.append(cfgs.index_path(source, index))
+    seen = set()
+    return [p for p in out if p and os.path.isfile(p) and not (p in seen or seen.add(p))]
+
 
 # --baseline only writes assertions; the global terms have no YUIDs until
 # identify reads them, and the next reconcile over every slice removes them
@@ -210,7 +246,10 @@ class ReconcileManager(TaskManager):
         self.clear_stale()
         if self.new_token:
             new_update_token(self.configs, self.configs.get_idmap())
-        self.results = super().process(engine, prefix, view)
+        # not for a few chosen records: reading gigabytes in is the slow part
+        files = [] if self.recids else reconcile_files(self.configs)
+        with pinned(files, "reconcile: stores and indexes"):
+            self.results = super().process(engine, prefix, view)
         skip = self.why_not_finish()
         if skip:
             logger.info(f"Not finishing the phase ({skip}): identify, metatypes and "

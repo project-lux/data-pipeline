@@ -11,7 +11,9 @@ their tags joined with ``|``, which is how the MarkLogic and QLever
 mappers read ``change``. Runs after merge, before export.
 
 A portal source's records are distance 0: the YUIDs the idmap gives the
-records in its recordcache, found in parallel (`source_roots`). Their
+records in its recordcache, found in parallel (`source_roots`), from the
+map's snapshot, which the driver holds in memory meanwhile
+(`snapshot_held`). Their
 merged records are walked in parallel for the records they reference
 (distance 1); from those the walk carries on in this process, to
 distance 5. ``equivalent``, ``access_point`` and ``conforms_to`` are
@@ -27,6 +29,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from lux_pipeline import runtime
 from lux_pipeline.process.merge_batch import in_batches
 from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.pinned import pinned
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -217,6 +220,23 @@ def portal_distances(cfgs, source, workers=None):
     return all_distances
 
 
+def snapshot_held(cfgs):
+    """The idmap's snapshot to hold in memory while `roots_of` reads it:
+    ``[path]`` when there is one the workers will use (`snapshot.problem`
+    says nothing against it), else ``[]`` (they read the live map)."""
+    try:
+        idmap = cfgs.get_idmap()
+        if not snapshot.supported(idmap):
+            return []
+        path = snapshot.snapshot_path(cfgs)
+        if snapshot.problem(cfgs, idmap, path) is not None:
+            return []
+        return [path]
+    except Exception as e:
+        logger.info(f"portal: not holding the idmap snapshot in memory ({type(e).__name__}: {e})")
+        return []
+
+
 def tag_portal(cfgs, workers=None, sources=None):
     """The whole step, for `sources` (``{source: tag}``; default: every
     source configured with ``portal``). Returns ``(records in reach,
@@ -227,10 +247,11 @@ def tag_portal(cfgs, workers=None, sources=None):
         logger.warning(f"No source has '{PORTAL_KEY}' set; nothing to tag")
         return 0, 0
     tags = {}
-    for source, tag in sorted(sources.items()):
-        logger.info(f"Portal {tag!r} from source {source}")
-        for yuid in portal_distances(cfgs, source, workers):
-            tags.setdefault(yuid, set()).add(tag)
+    with pinned(snapshot_held(cfgs), "portal: the idmap snapshot"):
+        for source, tag in sorted(sources.items()):
+            logger.info(f"Portal {tag!r} from source {source}")
+            for yuid in portal_distances(cfgs, source, workers):
+                tags.setdefault(yuid, set()).add(tag)
     tagged = [(yuid, "|".join(sorted(t))) for yuid, t in tags.items()]
     logger.info(f"Setting metadata: {workers} processes, {len(tagged)}")
     done = sum(_parallel(set_portal, chunks(tagged, workers), workers))
