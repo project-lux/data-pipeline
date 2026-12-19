@@ -260,6 +260,11 @@ Identify's last step copies the map into a read-only snapshot,
 `<indexes_dir>/idmap/<map>.lmdb` (`lux_pipeline/storage/idmap/snapshot.py`):
 write-refs, merge and portal read it instead of Postgres, a few
 microseconds a lookup where Postgres takes milliseconds of random reads.
+Merge's and portal's drivers hold it in memory while their workers read it,
+as reconcile's driver holds the stores and indexes (`lux_pipeline/storage/pinned.py`:
+locked with `mlock`, up to `ulimit -l`; `LUX_PIN_FILES=0` only reads them in once):
+read in once and left, its pages were evicted part way through merge and
+each lookup became a disk read again.
 It takes about 9 minutes on the 52M-row map; `lux identify --no-snapshot`
 leaves it out. Any write to the map discards it (`lux identify`, `lux
 pg-maintain --expire-yuids`, `lux restore`, `lux clear`), and one made

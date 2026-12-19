@@ -27,8 +27,10 @@ Then it makes sure the workers can read the idmap's snapshot
 (`prepare_snapshot`, `lux_pipeline.storage.idmap.snapshot`): identify
 normally made it; when it is missing or stale (the map written since, a new
 token) the driver makes it, about 9 minutes on the 52M-row map against the
-hours of Postgres reads it saves, and reads the file once so the page cache
-holds it. ``--live-idmap`` reads Postgres instead. Not for ``--recid`` or
+hours of Postgres reads it saves. While the workers run the driver holds the
+file in memory (`storage/pinned`: read in once, then locked), or the
+lookups that land on pages the kernel evicted are random disk reads again:
+611 us against 1.7 us, measured. ``--live-idmap`` reads Postgres instead. Not for ``--recid`` or
 one ``--my-worker`` slice, which use a snapshot that is there and never make
 one. A worker that cannot open it reads the live map, with a warning.
 
@@ -42,6 +44,7 @@ import os
 from lux_pipeline.process.phases.merge import merge_slice, read_update_token, select_sources
 from lux_pipeline.process.reference_manager import references_path
 from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.pinned import pinned
 from ._task_manager import TaskManager
 
 logger = logging.getLogger("lux_pipeline")
@@ -141,12 +144,17 @@ class MergeManager(TaskManager):
         if self.recids and not self.no_refs:
             logger.info("Not running the references pass for --recid")
 
+    # the snapshot the workers will read, set by prepare_snapshot
+    snapshot_file = None
+
     def prepare_snapshot(self):
-        """Make the idmap's snapshot when it is missing or stale, then read
-        it into the page cache. Returns what it did: ``"live"`` (asked for,
-        or a map with none), ``"skipped"`` (``--recid``, one ``--my-worker``
-        slice), ``"made"``, ``"current"`` or ``"failed"`` (logged; the
-        workers read the live map)."""
+        """Make the idmap's snapshot when it is missing or stale, and note
+        it (``snapshot_file``) for `process` to hold in memory while the
+        workers run. Returns what it did: ``"live"`` (asked for, or a map
+        with none), ``"skipped"`` (``--recid``, one ``--my-worker`` slice),
+        ``"made"``, ``"current"`` or ``"failed"`` (logged; the workers read
+        the live map)."""
+        self.snapshot_file = None
         if self.live_idmap:
             logger.info("--live-idmap: the workers read the identity map in Postgres")
             return "live"
@@ -169,8 +177,7 @@ class MergeManager(TaskManager):
                 logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
                              f"the workers read the live map")
                 return "failed"
-        secs = snapshot.prewarm(path)
-        logger.info(f"Read the idmap snapshot {path} into memory in {secs:.0f}s")
+        self.snapshot_file = path
         return did
 
     # ----------------------------------------------------------- workers
@@ -203,5 +210,7 @@ class MergeManager(TaskManager):
         results."""
         self.check()
         self.prepare_snapshot()
-        self.results = super().process(engine, prefix, view)
+        files = [self.snapshot_file] if self.snapshot_file else []
+        with pinned(files, "merge: the idmap snapshot"):
+            self.results = super().process(engine, prefix, view)
         return self.results
