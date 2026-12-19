@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 from lux_pipeline.cli import portal as portal_cli
 from lux_pipeline.process import sheets
 from lux_pipeline.process.phases import portal
+from lux_pipeline.storage.cache.abstract import AbstractCache
 
 # --- the spreadsheet process ------------------------------------------------
 
@@ -479,15 +480,20 @@ class Merged(dict):
 
 
 class Records:
-    """A portal source's recordcache: its records' identifiers and types."""
+    """A portal source's recordcache: its records' identifiers and types,
+    read through the cache API's `iter_keys_with_type` (the default, over
+    these rows), never whole."""
+
+    key = "identifier"
+    iter_keys_with_type = AbstractCache.iter_keys_with_type
 
     def __init__(self, idents, typ="Type"):
         self.rows = [{"identifier": i, "data": {"type": typ}} for i in idents]
 
-    def iter_records(self):
+    def iter_records(self, raw=False):
         return iter(self.rows)
 
-    def iter_records_slice(self, my_slice, max_slice):
+    def iter_records_slice(self, my_slice, max_slice, raw=False):
         return iter(self.rows[my_slice::max_slice])
 
 
@@ -590,6 +596,29 @@ def test_portal_sources_from_configuration(caplog):
         assert portal.portal_sources(cfgs) == {"peabody": "ypm", "ycba": "ycba", "pmc": "pmc"}
     assert "wikidata" in caplog.text and "pmc" in caplog.text
     assert portal.portal_tags(cfgs) == {"ypm", "ycba", "pmc"}
+
+
+def test_roots_read_only_identifiers_and_types(pool):
+    """Reading the records whole was most of the step's time; the key needs
+    the identifier and the type alone."""
+    class KeysOnly:
+        def __init__(self):
+            self.asked = []
+
+        def iter_keys_with_type(self, my_slice=-1, max_slice=-1):
+            self.asked.append((my_slice, max_slice))
+            return iter([("p", "Type"), ("untyped", None), ("z", "Type")])
+
+        def iter_records(self, raw=False):
+            raise AssertionError("not the whole records")
+
+        iter_records_slice = iter_records
+
+    rc = KeysOnly()
+    cfgs = portal_cfgs(pool, ypm={"namespace": "https://src/", "recordcache": rc})
+    assert portal.roots_of(cfgs, "ypm", 1, 3) == ({"p", "z"}, 1)
+    assert portal.roots_of(cfgs, "ypm") == ({"p", "z"}, 1)
+    assert rc.asked == [(1, 3), (-1, -1)]
 
 
 def test_tag_portal_renamed_source_keeps_its_tag(pool):

@@ -179,6 +179,17 @@ def test_slices_partition_the_records(fs):
         list(fs.iter_keys_slice(3, 3))
 
 
+def test_keys_with_their_types(fs):
+    fill(fs, 4)
+    fs.set([1, 2], identifier="list")          # data with no type
+    got = dict(fs.iter_keys_with_type())
+    assert got == {"30000/x": "Place", "30001/x": "Type", "30002/x": "Place",
+                   "30003/x": "Type", "list": None}
+    sliced = [dict(fs.iter_keys_with_type(n, 3)) for n in range(3)]
+    assert sorted(k for part in sliced for k in part) == sorted(got)
+    assert [k for k, _ in fs.iter_keys_with_type(1, 3)] == list(fs.iter_keys_slice(1, 3))
+
+
 def test_records_by_type(fs):
     fill(fs, 6)
     fs.set({"id": "aat:9", "type": "Language"}, identifier="lang")

@@ -153,6 +153,18 @@ def test_iter_records_slice_passes_raw_through():
     assert "hashtext" in qs[0]
 
 
+def test_keys_with_type_reads_two_columns():
+    """portal's roots: the key and the type, never the record, parsed or not."""
+    c = cache()
+    c.conn.rows = [{"yuid": "a", "type": "Person"}, {"yuid": "b", "type": None}]
+    assert list(c.iter_keys_with_type(3, 24)) == [("a", "Person"), ("b", None)]
+    assert list(c.iter_keys_with_type()) == [("a", "Person"), ("b", None)]
+    qs = [q for q, _ in c.conn.queries if "information_schema" not in q]
+    assert qs[0] == (f"SELECT yuid, data->>'type' AS type FROM {c.name} "
+                     f"WHERE (hashtext(yuid::text) & 2147483647) % 24 = 3")
+    assert qs[1] == f"SELECT yuid, data->>'type' AS type FROM {c.name}"
+
+
 # --- has_multi ---------------------------------------------------------------
 #
 # merge's claim_member() walked every internal member of a cluster to find the

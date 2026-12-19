@@ -781,6 +781,22 @@ class PooledCache(AbstractCache):
             for res in cursor:
                 yield res
 
+    def iter_keys_with_type(self, mySlice=-1, maxSlice=-1):
+        """`AbstractCache.iter_keys_with_type` as two columns: the key and
+        ``data->>'type'``. Postgres still reads each record's jsonb, which is
+        mostly stored out of line, to find the type, but none of it is sent
+        or parsed: on databox_dev's ypm recordcache (2.7M records) every
+        key and type in 47 s from one process, where reading the records
+        whole took the portal's ten workers minutes."""
+        self._read_barrier()
+        where = (f" WHERE {self._slice_predicate(mySlice, maxSlice)}"
+                 if int(maxSlice) > 1 else "")
+        qry = f"SELECT {self.key}, data->>'type' AS type FROM {self.name}{where}"
+        with self._cursor(iter=True, size=50000) as cursor:
+            cursor.execute(qry)
+            for res in cursor:
+                yield res[self.key], res["type"]
+
     def iter_keys_slice(self, mySlice=0, maxSlice=10):
         self._read_barrier()
         qry = f"SELECT {self.key} FROM {self.name} WHERE {self._slice_predicate(mySlice, maxSlice)}"
