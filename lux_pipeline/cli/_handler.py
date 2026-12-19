@@ -283,6 +283,10 @@ class BaseHandler:
     # to mean something else (watch) or are not runs (serve, help).
     uses_prefix = True
     own_record = False
+    # True: the command is always a run with a directory of its own, given
+    # `default_prefix` when no --prefix is (`_entry.run`): its reports go
+    # there, never to the working directory (`lux identify`)
+    always_a_run = False
 
     def __init__(self, cfgs):
         self.configs = cfgs

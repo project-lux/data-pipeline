@@ -16,7 +16,7 @@ from argparse import ArgumentParser, RawDescriptionHelpFormatter
 
 from lux_pipeline import events, runtime
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, command_argv, ensure_driver_log, exit_code,
-                                       finish_record, run_extra)
+                                       finish_record, free_prefix, run_extra)
 from lux_pipeline.progress import RunRecord
 
 logger = logging.getLogger("lux_pipeline")
@@ -195,6 +195,9 @@ def run(argv=None):
     # record for a command that writes none of its own (a one-shot step of
     # a build, a command the web UI started), finished here on the way out
     own = None
+    if (not args.prefix and cfgs is not None and getattr(hdlr, "always_a_run", False)
+            and getattr(hdlr, "uses_prefix", True)):
+        args.prefix = free_prefix(cfgs, args.command)
     if args.prefix and getattr(hdlr, "uses_prefix", True):
         ensure_driver_log(args.prefix, args.log)
         if not getattr(hdlr, "own_record", False):

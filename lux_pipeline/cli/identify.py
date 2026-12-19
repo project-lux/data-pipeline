@@ -8,9 +8,11 @@ The first of the three steps between reconcile and merge that `lux
 reconcile` runs itself unless told not to (``--no-finish``,
 ``--my-worker``): ``lux identify``, then ``lux metatypes``, then ``lux
 write-refs``. ``lux build`` runs them as its ``identify`` phase. The
-assertions are read from ``temp_dir``, so it may be run from any directory;
-refused conflicts go to ``identity_conflicts.jsonl`` in the working
-directory.
+assertions are read from ``temp_dir``, so it may be run from any directory.
+It is always a run with a directory of its own (``<log_dir>/identify-<time>/``
+unless ``--prefix`` names one; `always_a_run`): its log, timing and the links
+it refused, each a ``diffs`` event in ``errors/diffs-driver.jsonl``, go there
+and never to the working directory.
 
 Runs in this process, never sliced: it is a streaming unix ``sort``
 pipeline over every slice's assertions. It refuses while a ``lux`` build is
@@ -37,6 +39,8 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(BaseHandler):
+    always_a_run = True
+
     def add_args(self, ap):
         ap.add_argument("--no-vacuum", "--no_vacuum", dest="no_vacuum", action="store_true",
                         help="Do not vacuum the identity map afterwards")

@@ -112,7 +112,7 @@ def test_sort_assertions_merges_presorted_slices(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(IdentityResolver, "_sort", spy)
 
     r = IdentityResolver(cfgs, FakeIdMap(cfgs))
-    r.resolve_identity(conflicts_file=str(tmp_path / "c.jsonl"), work_dir=str(tmp_path), keep_temp=True)
+    r.resolve_identity(work_dir=str(tmp_path), keep_temp=True)
     assert calls[0] == ("assertions.sorted", (), True)
     merged = next(tmp_path.glob("identity-*/assertions.sorted")).read_text().splitlines()
     assert merged == sorted(merged)
@@ -124,7 +124,7 @@ def test_sort_assertions_merges_presorted_slices(tmp_path, monkeypatch, caplog):
     calls.clear()
     with caplog.at_level("INFO", logger="lux_pipeline"):
         IdentityResolver(cfgs, FakeIdMap(cfgs)).resolve_identity(
-            conflicts_file=str(tmp_path / "c.jsonl"), work_dir=str(tmp_path), keep_temp=True)
+            work_dir=str(tmp_path), keep_temp=True)
     assert calls[0] == ("assertions.sorted", (), False)
     assert "not presorted" in caplog.text
 
@@ -147,7 +147,7 @@ def test_only_the_sorts_whose_order_is_not_the_line_keep_keys(tmp_path, monkeypa
     monkeypatch.delenv("LUX_PRIOR_PROBE", raising=False)
 
     IdentityResolver(cfgs, FakeIdMap(cfgs)).resolve_identity(
-        conflicts_file=str(tmp_path / "c.jsonl"), work_dir=str(tmp_path))
+        work_dir=str(tmp_path))
     assert calls == {
         "assertions.sorted": (),
         "edges.byvote": ("-k3,3nr", "-k1,1", "-k2,2"),

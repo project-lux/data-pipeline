@@ -54,8 +54,8 @@ import glob
 from collections import defaultdict
 from contextlib import contextmanager
 
-import ujson as json
 
+from lux_pipeline.events import event
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.config import CONTROL_CHARS
 
@@ -1157,8 +1157,23 @@ class IdentityResolver(object):
             flush()
         return counts
 
-    def resolve_identity(self, conflicts_file="identity_conflicts.jsonl",
-                        work_dir=None, keep_temp=False):
+    def report_conflicts(self, conflicts):
+        """Each refused link as a ``diffs`` event (`lux_pipeline.events`):
+        the run's ``errors/diffs-driver.jsonl``, beside its log, where
+        reconcile's refused predictions go too. Used to be
+        ``identity_conflicts.jsonl`` in whatever directory ``lux`` was
+        started from. A line keeps what that file had: the pair, its votes,
+        the two clusters' sizes and the records that asserted it."""
+        for c in conflicts:
+            a, b = c["pair"]
+            sizes = c.get("cluster_sizes") or [None, None]
+            event("diffs",
+                  f"identify refused {a} = {b}: a different-from pair spans their "
+                  f"clusters ({sizes[0]} and {sizes[1]} members, {c.get('votes')} vote(s))",
+                  failure="refused_link", pair=[a, b], votes=c.get("votes"),
+                  cluster_sizes=sizes, asserters=c.get("asserters"))
+
+    def resolve_identity(self, work_dir=None, keep_temp=False):
         """Resolve the identity map from the assertion logs, streaming through
         unix ``sort`` so peak memory scales with the non-singleton subgraph
         rather than the total record count. Returns stats.
@@ -1239,10 +1254,7 @@ class IdentityResolver(object):
                     ["-k3,3nr", "-k1,1", "-k2,2"], td)
                 conflicts = self._build_clusters(dsu_nodes, diffs)
                 self._attach_asserters(conflicts)
-                if conflicts_file:
-                    with open(conflicts_file, "w") as fh:
-                        for c in conflicts:
-                            fh.write(json.dumps(c) + "\n")
+                self.report_conflicts(conflicts)
             self._say(f"      {len(conflicts):,} conflicts")
 
             with self._step("add_singletons"):

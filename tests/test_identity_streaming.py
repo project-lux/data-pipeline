@@ -19,6 +19,7 @@ moved and the tests move with them:
 
 import glob
 import json
+import logging
 import pytest
 import random
 import sys
@@ -271,8 +272,7 @@ def streaming_partition(idmap):
 
 def resolve(cfgs, idmap, work, **kw):
     r = IdentityResolver(cfgs, idmap)
-    return r.resolve_identity(conflicts_file=str(Path(work) / "conf.jsonl"),
-                              work_dir=str(work), **kw)
+    return r.resolve_identity(work_dir=str(work), **kw)
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +427,7 @@ def test_stream_minority_moves_and_old_set_cleaned(tmp_path):
     assert stats["deleted_yuids"] == 1
 
 
-def test_stream_differentfrom_keeps_separate(tmp_path, monkeypatch):
+def test_stream_differentfrom_keeps_separate(tmp_path, monkeypatch, caplog):
     """A chain A-B-C-D with differentFrom(A, D): the link that would connect
     A and D transitively is refused, so A and D land in different clusters.
 
@@ -450,15 +450,20 @@ def test_stream_differentfrom_keeps_separate(tmp_path, monkeypatch):
     monkeypatch.setattr(IdentityResolver, "load_diff_pairs",
                         lambda self, nodes: {pair})
 
-    stats = resolve(cfgs, idmap, tmp_path)
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline.diffs"):
+        stats = resolve(cfgs, idmap, tmp_path)
 
     fwd = idmap.forward()
     assert fwd[qua(a)] != fwd[qua(d)]
     assert stats["conflicts"] == 1
-    conf = (tmp_path / "conf.jsonl").read_text().strip().splitlines()
-    assert len(conf) == 1
-    # the refused link is reported with its asserter(s)
-    assert json.loads(conf[0])["asserters"]
+    # the refused link is a `diffs` event, with its asserter(s)
+    [rec] = [r for r in caplog.records if r.name == "lux_pipeline.diffs"]
+    ev = rec.lux_event
+    assert ev["failure"] == "refused_link" and ev["asserters"]
+    assert ev["votes"] >= 1 and len(ev["pair"]) == 2 and len(ev["cluster_sizes"]) == 2
+    assert rec.getMessage().startswith("identify refused ")
+    # and nothing is written to the working directory any more
+    assert not list(Path.cwd().glob("identity_conflicts.jsonl"))
 
 
 def test_single_file_matches_sliced(tmp_path):
