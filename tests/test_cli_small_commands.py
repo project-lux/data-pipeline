@@ -301,7 +301,7 @@ def test_identify_resolves_logs_and_vacuums(tmp_path, cwd, resolver, caplog):
     # logged, so they are in the step's log a build's watch shows
     out = [r.getMessage() for r in caplog.records]
     assert out[:5] == ["nodes=5 pairs=4 diff_pairs=1 clusters=2",
-                       "conflicts=0 (see identity_conflicts.jsonl)",
+                       "conflicts=0 (each in the run's errors/diffs-driver.jsonl)",
                        f"done in {stats['seconds']}s",
                        "Vacuuming the identity map", "Vacuumed"]
     # then the snapshot, which a map that is not Postgres's cannot have

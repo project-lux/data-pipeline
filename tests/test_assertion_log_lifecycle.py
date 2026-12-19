@@ -131,5 +131,5 @@ def test_no_assertions_at_all_now_raises(tmp_path):
     cfgs = StubConfigs(tmp_path)
     r = IdentityResolver(cfgs, StubIdmap(cfgs))
     with pytest.raises(ValueError, match="No assertions"):
-        r.resolve_identity(conflicts_file=str(tmp_path / "conf.jsonl"),
+        r.resolve_identity(
                            work_dir=str(tmp_path))

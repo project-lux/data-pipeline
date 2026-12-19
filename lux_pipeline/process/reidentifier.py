@@ -273,9 +273,9 @@ class Reidentifier(object):
                 #
                 # The disagreement is not exotic: identify
                 # (IdentityResolver._build_clusters) refuses assertions that
-                # violate a differentFrom (resolve_identity logs them to
-                # identity_conflicts.jsonl in the working directory), so a record's equivalents
-                # spanning two clusters is a designed-for outcome.
+                # violate a differentFrom (each a `diffs` event in identify's
+                # run directory), so a record's equivalents spanning two
+                # clusters is a designed-for outcome.
                 uus = set(equiv_map.values())
                 uu = equiv_map.get(recid)
                 if uu is None:

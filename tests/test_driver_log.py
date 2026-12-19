@@ -30,7 +30,7 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import runtime
+from lux_pipeline import events, runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import BaseHandler, CommandHandler, ensure_driver_log
 from lux_pipeline.cli._view import BuildView
@@ -198,6 +198,57 @@ def test_without_a_prefix_a_one_shot_command_leaves_no_files(tmp_path, one_shot,
     monkeypatch.chdir(tmp_path)
     assert entry.run(["one-shot"]) == 0
     assert list(tmp_path.iterdir()) == []
+
+
+class AlwaysARun(BaseHandler):
+    """A one-shot command that is always a run (`lux identify`): its report
+    is an event, which goes to its run's directory."""
+    always_a_run = True
+
+    def process(self, args, rest):
+        super().process(args, rest)
+        LOGGER.info("resolving")
+        events.event("diffs", "refused a = b", failure="refused_link", pair=["a", "b"])
+
+
+@pytest.fixture
+def always_a_run(monkeypatch, tmp_path):
+    mod = types.ModuleType("lux_pipeline.cli.always_run")
+    mod.CommandHandler = AlwaysARun
+    monkeypatch.setitem(sys.modules, "lux_pipeline.cli.always_run", mod)
+    cfgs = types.SimpleNamespace(log_dir=str(tmp_path / "logs"))
+    monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: cfgs)
+    monkeypatch.chdir(tmp_path)
+    state = events.events_state()
+    yield cfgs
+    events.restore_events(state)
+
+
+def test_a_command_that_is_always_a_run_gets_a_directory_without_a_prefix(tmp_path, always_a_run):
+    assert entry.run(["always-run"]) == 0
+    [run_dir] = list((tmp_path / "logs").iterdir())
+    assert run_dir.name.startswith("always-run-")
+    rec = read_run(str(run_dir))
+    assert rec["command"] == "always-run" and rec["exit"] == 0
+    assert "resolving" in Path(driver_log_path(str(run_dir))).read_text()
+    # its report is in the run's event log, nothing in the working directory
+    [line] = (run_dir / "errors" / "diffs-driver.jsonl").read_text().splitlines()
+    assert '"failure":"refused_link"' in line
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["logs"]
+
+
+def test_given_a_prefix_it_uses_that_one(tmp_path, always_a_run):
+    prefix = str(tmp_path / "build-1" / "identify")
+    assert entry.run(["always-run", "--prefix", prefix]) == 0
+    assert read_run(prefix)["command"] == "always-run"
+    assert (Path(prefix) / "errors" / "diffs-driver.jsonl").exists()
+    assert not (tmp_path / "logs").exists()
+
+
+def test_identify_is_always_a_run():
+    from lux_pipeline.cli import identify
+    assert identify.CommandHandler.always_a_run is True
+    assert BaseHandler.always_a_run is False
 
 
 def test_watch_takes_the_prefix_as_the_run_to_watch_not_its_own(tmp_path, monkeypatch, capsys):

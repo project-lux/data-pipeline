@@ -109,7 +109,7 @@ class PresenceFakeIdMap(FakeIdMap):
 
 def resolve(cfgs, idmap, work):
     r = IdentityResolver(cfgs, idmap)
-    return r.resolve_identity(conflicts_file=str(Path(work) / "conf.jsonl"), work_dir=str(work))
+    return r.resolve_identity(work_dir=str(work))
 
 
 def test_a_vanished_record_leaves_its_yuid_marked_missing_and_kept(tmp_path):

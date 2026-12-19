@@ -23,9 +23,9 @@ logger = logging.getLogger("lux_pipeline")
 def resolve_identity(cfgs, idmap):
     """Resolve the identity map from the reconcile slices' assertions.
     Returns the resolver's stats (``nodes``, ``pairs``, ``diff_pairs``,
-    ``clusters``, ``conflicts``) plus ``seconds``. Refused (conflicting)
-    assertions go to ``identity_conflicts.jsonl`` in the working
-    directory."""
+    ``clusters``, ``conflicts``) plus ``seconds``. Each refused
+    (conflicting) link is a ``diffs`` event: in the run's
+    ``errors/diffs-driver.jsonl`` (`IdentityResolver.report_conflicts`)."""
     resolver = IdentityResolver(cfgs, idmap)
     start = time.time()
     stats = resolver.resolve_identity()
@@ -41,7 +41,7 @@ def report_lines(stats):
     URIs no cluster took, ones that came back) when it records those."""
     lines = [f"nodes={stats.get('nodes')} pairs={stats.get('pairs')} "
              f"diff_pairs={stats.get('diff_pairs')} clusters={stats.get('clusters')}",
-             f"conflicts={stats.get('conflicts')} (see identity_conflicts.jsonl)"]
+             f"conflicts={stats.get('conflicts')} (each in the run's errors/diffs-driver.jsonl)"]
     if "yuids_missing" in stats:
         lines.append(f"yuids missing={stats.get('yuids_missing')} "
                      f"returned={stats.get('yuids_returned')} new={stats.get('yuids_new')} "
