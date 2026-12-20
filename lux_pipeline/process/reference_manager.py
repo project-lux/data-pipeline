@@ -77,6 +77,18 @@ class ReferenceManager(object):
         # phase is over -- see _wait_for_refs().
         self.ref_idle_timeout = getattr(configs, "reference_idle_timeout", 60)
         self.ref_idle_poll = getattr(configs, "reference_idle_poll", 2)
+        # The queue's length is read for _claim_size at most this often
+        # (seconds): counting reads past every claimed row vacuum has not
+        # removed yet, and the answer only matters at the end of the phase.
+        self.ref_count_every = 2.0
+        self._queue_count = None
+        # references found again at a shorter distance than they were done
+        # at, so put back on the queue and done again (resolve_refs)
+        self.requeued_shorter = 0
+        # the claim index, made while the queue is still empty (postgres)
+        prepare = getattr(self.all_refs, "prepare_queue", None)
+        if callable(prepare):
+            prepare()
 
     def write_metatypes(self, my_slice):
         # write out our slice of metatypes, under temp_dir
@@ -271,14 +283,20 @@ class ReferenceManager(object):
         if self.ref_workers <= 1:
             return self.ref_batch
         ceiling = self.ref_batch * self.ref_workers
-        try:
-            if hasattr(self.all_refs, "queue_length"):
-                remaining = self.all_refs.queue_length(ceiling)
-            else:
-                remaining = len(self.all_refs)
-        except Exception:
-            # never let a bookkeeping query stop the phase
-            return self.ref_batch
+        now = time.monotonic()
+        cached = getattr(self, "_queue_count", None)
+        if cached is not None and now - cached[0] < getattr(self, "ref_count_every", 0):
+            remaining = cached[1]
+        else:
+            try:
+                if hasattr(self.all_refs, "queue_length"):
+                    remaining = self.all_refs.queue_length(ceiling)
+                else:
+                    remaining = len(self.all_refs)
+            except Exception:
+                # never let a bookkeeping query stop the phase
+                return self.ref_batch
+            self._queue_count = (now, remaining)
         return max(1, min(self.ref_batch, remaining // self.ref_workers))
 
     def _wait_for_refs(self):
@@ -422,6 +440,7 @@ class ReferenceManager(object):
             self.all_refs.merge_refs(to_merge)
         if to_undone:
             self.done_refs.delete_multi(to_undone)
+            self.requeued_shorter = getattr(self, "requeued_shorter", 0) + len(to_undone)
         return refs
 
     def add_ref(self, ref, refs, distance, ctype):

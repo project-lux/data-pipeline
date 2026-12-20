@@ -1058,6 +1058,39 @@ the vacuuming those settings ask for.
 `did_ref` (`:267`) is one `INSERT ... ON CONFLICT` per reference and could be
 buffered, but at 0.48 wh it is not worth touching until the claim is fixed.
 
+**2026-12-19 builds (code at #541):** `claim` was 39% of production's refs
+phase (6.68 of 17.1 wh, 42.8 min) and 43% of databox_dev's (12.81 of 29.7
+wh, 137 min, up from 3.50 wh in the 2026-12-18 run), and its share climbed
+steadily through the phase, 4% in the first minutes to over 40% by the end,
+with Postgres on 14 cores (production) for 6.4 cpu-hours of workers. The
+claim was a sequential scan from the start of the table, so every claim
+passed every row claimed so far that vacuum had not removed (worker 0: 420k
+calls, about 8,400 of them claims from Postgres, 1,006 s, so ~120 ms a
+claim on average, rising through the phase while it still ran at 150-180
+references/s). It looks flat locally only because a table bigger than a
+quarter of `shared_buffers` gets synchronized scans, each starting where the
+last stopped; production's `shared_buffers` is large enough that the queue
+never does. With `synchronize_seqscans=off`, 1M references drained by 8
+processes (each finding 0.3 new ones per reference, 20 ms of "work" per
+claim) while another session holds a snapshot: the old claim 4.4, 4.4, 7.2,
+20.6, 61.0 ms by fifth of the run (547 s of claims); this change 1.4, 1.3,
+1.3, 1.3, 4.0 ms (53 s); merge_refs 16 s to 24 s, the second index's cost
+(a distance lowered on a queued reference is no longer a HOT update). With
+no snapshot held, autovacuum's lag alone does it: the old claim 3.6 to 30.0
+ms (277 s), this change 1.0 to 2.6 ms (40 s). So no session holding the
+horizon is needed to explain the builds.
+
+Changed: the claim goes through a `(dist, uri)` index from where the
+process's last claim ended (`ReferenceMap.popitems`, `prepare_queue` makes
+the index on the empty queue), back to the start past the end; nearest
+first, as the table's insertion order roughly was. `_claim_size` counts the
+queue at most every 2 s. The refs phase's timing gains `requeued_shorter`
+(references done again for being found nearer): production processed
+9,990,988 references for 6,783,857 distinct done ones, 3.2M repeats, and
+this count says how many of them were distance drops; the rest were claimed
+twice (a claimed reference is deleted from `all_refs` before it is in
+`done_refs`, and another worker can queue it again in between).
+
 ### 4.6 Is `recordcache2` needed for every source? — merge, 8.28 wh (17.8%) — REMOVED
 
 Answered 2026-12-17: for no source. Merge never read it (it merges the
