@@ -65,9 +65,14 @@ class IdMap:
     def expiry_token(days, now=None):
         return f"__days{days}__"
 
-    def expire_yuids(self, cutoff, dry_run=False):
-        self.log.append(("expire", cutoff, dry_run))
+    def expire_yuids(self, cutoff, dry_run=False, **scope):
+        self.log.append(("expire", cutoff, dry_run, *([scope] if scope else [])))
         return {"yuids": 5, "members": 9, "uris": 3, "cutoff": cutoff}
+
+    def expiry_prefixes(self, entries):
+        if "nonsense" in entries:
+            raise ValueError("'nonsense' is neither a source")
+        return [f"{e}:" for e in entries]
 
 
 class StubConfigs:
@@ -296,3 +301,29 @@ def test_expiring_yuids_says_the_idmap_needs_backing_up_again(run, caplog):
     run("--expire-yuids", "180", cfgs=cfgs)
     assert "idmap has changed and its off-machine backup is now behind: lux upload --type " \
            "idmap_backup" in caplog.text
+
+
+def test_expire_yuids_narrowed_to_namespaces(run, capsys):
+    cfgs, _, _ = run("--expire-yuids", "0", "--namespace", "parser, viaf", "--dry-run")
+    assert cfgs.log == [("expire", "__days0__", True, {"only": ["parser:", "viaf:"]})]
+    assert "only member URIs under: parser:, viaf:" in capsys.readouterr().out
+
+
+def test_the_idmaps_keep_missing_is_never_expired(run, capsys):
+    cfgs = StubConfigs()
+    cfgs.idmap.keep_missing = ["gbif"]
+    run("--expire-yuids", "0", cfgs=cfgs)
+    assert cfgs.log == [("expire", "__days0__", False, {"keep": ["gbif:"]})]
+    assert "never expired (the idmap's keepMissing): gbif:" in capsys.readouterr().out
+
+
+def test_a_namespace_that_means_nothing_stops_it_before_anything_runs(run):
+    cfgs = StubConfigs()
+    with pytest.raises(ValueError, match="neither a source"):
+        run("--vacuum", "--expire-yuids", "0", "--namespace", "nonsense", cfgs=cfgs)
+    assert cfgs.log == []
+
+
+def test_namespace_goes_with_expire_yuids(run):
+    with pytest.raises(ValueError, match="--namespace goes with --expire-yuids"):
+        run("--vacuum", "--namespace", "gbif")

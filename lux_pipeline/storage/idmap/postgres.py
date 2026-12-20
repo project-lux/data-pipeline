@@ -267,6 +267,10 @@ class IdMap(object):
         self.yuid_table = f"{self.table}_yuid"
         # names the snapshot (storage/idmap/snapshot) a write discards
         self.map_name = config.get("name")
+        # source names or URI prefixes --expire-yuids never expires
+        # (`expiry_prefixes`): records out of this build for now that are
+        # to keep their YUIDs when they come back
+        self.keep_missing = list(config.get("keepMissing") or [])
 
         self.prefix_map_out = {"yuid": self.configs.internal_uri}
         for cf in self.configs.external.values():
@@ -1087,8 +1091,87 @@ class IdMap(object):
             n, oldest = cur.fetchone()
         return n, oldest
 
+    def expiry_prefixes(self, entries):
+        """The stored-key prefixes `entries` name, for `expire_yuids`'s
+        `only` and `keep`. An entry is a source name (an external source's
+        keys are stored ``<name>:...``, an internal one's under its
+        namespace), a URI prefix (as written, for keys stored whole, and as
+        each external source's ``<name>:`` whose namespace it covers, or
+        shortened when it is longer than one), or a stored prefix ending
+        in ``:`` (``viaf:``, keys a source no longer configured left).
+        ValueError for anything else: a typo must not widen nothing into
+        everything."""
+        external = {k for k in self.prefix_map_out if k != "yuid"}
+        internal = getattr(self.configs, "internal", None) or {}
+        out = set()
+        for entry in entries:
+            entry = entry.strip()
+            if not entry:
+                continue
+            if entry in external:
+                out.update((f"{entry}:", self.prefix_map_out[entry]))
+            elif entry in internal:
+                out.add(internal[entry]["namespace"])
+            elif entry.startswith(("http://", "https://")):
+                out.add(entry)
+                short = self._manage_key_in(entry)
+                if short != entry:
+                    out.add(short)
+                out.update(f"{name}:" for name in external
+                           if self.prefix_map_out[name].startswith(entry))
+            elif entry.endswith(":") and "/" not in entry:
+                out.add(entry)
+            else:
+                raise ValueError(f"{entry!r} is neither a source, a URI prefix "
+                                 f"(http...) nor a stored prefix ending ':'")
+        return sorted(out)
+
+    @staticmethod
+    def _like_any(prefixes):
+        """``LIKE ANY`` patterns matching keys that start with `prefixes`,
+        the wildcards in them escaped."""
+        return [p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                for p in prefixes]
+
+    def _expiry_filters(self, only, keep):
+        """The SQL each expiry statement adds for `only` / `keep` (stored
+        prefixes), as two functions of the alias of the row being chosen:
+        one for a YUID (kept when any member is under `keep`; with `only`,
+        taken only when every member is under it), one for a member row
+        (under `only`; not when its YUID has a member under `keep`). Each
+        returns ``(sql, params)``; both empty without prefixes, so the
+        statements are what they always were."""
+        t = self.table
+        keep_pats = self._like_any(keep) if keep else None
+        only_pats = self._like_any(only) if only else None
+
+        def for_yuid(alias):
+            sql, params = "", []
+            if keep_pats:
+                sql += (f" AND NOT EXISTS (SELECT 1 FROM {t} k WHERE k.yuid = {alias}.yuid "
+                        f"AND k.uri LIKE ANY(%s))")
+                params.append(keep_pats)
+            if only_pats:
+                sql += (f" AND NOT EXISTS (SELECT 1 FROM {t} o WHERE o.yuid = {alias}.yuid "
+                        f"AND NOT (o.uri LIKE ANY(%s)))")
+                params.append(only_pats)
+            return sql, params
+
+        def for_member(alias):
+            sql, params = "", []
+            if only_pats:
+                sql += f" AND {alias}.uri LIKE ANY(%s)"
+                params.append(only_pats)
+            if keep_pats:
+                sql += (f" AND NOT EXISTS (SELECT 1 FROM {t} k WHERE k.yuid = {alias}.yuid "
+                        f"AND k.uri LIKE ANY(%s))")
+                params.append(keep_pats)
+            return sql, params
+
+        return for_yuid, for_member
+
     @_changes_members
-    def expire_yuids(self, cutoff, dry_run=False, chunk=1000):
+    def expire_yuids(self, cutoff, dry_run=False, chunk=1000, only=(), keep=()):
         """Delete what went missing before the `cutoff` token
         (`expiry_token`). First the YUIDs, member rows and registry rows
         both -- a record that comes back after this mints afresh. The
@@ -1099,25 +1182,37 @@ class IdMap(object):
         records gone whose clusters live on through other members, which
         neither of those ever reached; a YUID left with no member at all
         goes too (`delete_empty_yuids`). ``{"yuids", "members", "uris",
-        "cutoff"}``; with `dry_run` the counts only."""
+        "cutoff"}``; with `dry_run` the counts only.
+
+        `only` and `keep` are stored-key prefixes (`expiry_prefixes`).
+        With `only`, a YUID expires only when every member it has is under
+        one, and a member URI only when it is; with `keep`, nothing
+        expires under one, and a YUID with any member under one is kept
+        whole, members and all. `keep` wins over `only`."""
         t, y, col = self.table, self.yuid_table, PRESENCE_COLUMN
         out = {"yuids": 0, "members": 0, "uris": 0, "cutoff": cutoff}
+        for_yuid, for_member = self._expiry_filters(list(only), list(keep))
+        y_sql, y_params = for_yuid(y)
         if dry_run:
+            m_sql, m_params = for_member("m")
             with self._cursor() as cur:
-                cur.execute(f"SELECT count(*) FROM {y} WHERE {col} < %s", (cutoff,))
+                cur.execute(f"SELECT count(*) FROM {y} WHERE {col} < %s{y_sql}",
+                            (cutoff, *y_params))
                 out["yuids"] = cur.fetchone()[0]
                 cur.execute(f"SELECT count(*) FROM {t} m JOIN {y} "
-                            f"ON m.yuid = {y}.yuid WHERE {y}.{col} < %s", (cutoff,))
+                            f"ON m.yuid = {y}.yuid WHERE {y}.{col} < %s{y_sql}",
+                            (cutoff, *y_params))
                 out["members"] = cur.fetchone()[0]
-                cur.execute(f"SELECT count(*) FROM {t} m WHERE m.{col} < %s "
+                cur.execute(f"SELECT count(*) FROM {t} m WHERE m.{col} < %s{m_sql} "
                             f"AND NOT EXISTS (SELECT 1 FROM {y} WHERE {y}.yuid = m.yuid "
-                            f"AND {y}.{col} < %s)", (cutoff, cutoff))
+                            f"AND {y}.{col} < %s{y_sql})",
+                            (cutoff, *m_params, cutoff, *y_params))
                 out["uris"] = cur.fetchone()[0]
             return out
         # each list first, in full: deleting from the table a cursor is
         # reading is not something to lean on
         with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as cur:
-            cur.execute(f"SELECT yuid FROM {y} WHERE {col} < %s", (cutoff,))
+            cur.execute(f"SELECT yuid FROM {y} WHERE {col} < %s{y_sql}", (cutoff, *y_params))
             dead = [row[0] for row in cur]
         for batch in _chunked(dead, chunk):
             with self._cursor() as cur:
@@ -1126,7 +1221,9 @@ class IdMap(object):
                 cur.execute(f"DELETE FROM {y} WHERE yuid = ANY(%s)", (batch,))
                 out["yuids"] += cur.rowcount
         with self._streaming(f"idmap_expire_uris_{id(self) & 0xffff:x}") as cur:
-            cur.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s", (cutoff,))
+            m_sql, m_params = for_member(t)
+            cur.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s{m_sql}",
+                        (cutoff, *m_params))
             stale = [(row[0], row[1]) for row in cur]
         for batch in _chunked(stale, chunk):
             with self._cursor() as cur:

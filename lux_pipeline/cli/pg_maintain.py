@@ -9,6 +9,7 @@
     lux pg-maintain --identifier-text                # one-off DDL: VARCHAR(n) identifier columns to text
     lux pg-maintain --idmap-indexes [--keep-old-index]           # one-off DDL: covering (yuid, uri) index
     lux pg-maintain --expire-yuids 180 [--dry-run]   # drop YUIDs and member URIs no build has seen for 180 days
+    lux pg-maintain --expire-yuids 0 --namespace https://linkedart.parser.yale.edu/ --dry-run
 
 The Postgres counterpart of ``lux pg-tune``: that one says how the server
 should be set, this one tidies the tables. Replaces ``manage-data.py``'s
@@ -30,6 +31,15 @@ on through other members (the member table's ``missing_since``). This
 deletes the YUIDs that have been missing since before ``DAYS`` days ago,
 with their member rows, then the member URIs missing since before then;
 ``--dry-run`` only counts.
+
+``--namespace`` narrows the expiry to member URIs under the names given
+(comma separated): a source name, a URI prefix, or a stored prefix ending
+``:`` (``viaf:``, the keys a source no longer configured left). A missing
+YUID then expires only when every member it has is under one of them.
+The idmap record's ``keepMissing`` list (the same kinds of name) is never
+expired, with or without ``--namespace``: a YUID with any member under
+one is kept whole, members and all. Records out of the build for now
+that should get their YUIDs back when they return go there.
 
 Without ``--source`` / ``--cache``, the tables are every source's
 ``datacache`` and ``recordcache`` and the results' ``recordcache``, as
@@ -99,6 +109,10 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--expire-yuids", dest="expire_yuids", type=int, metavar="DAYS",
                         help="Delete the idmap's YUIDs (and their member rows), and the "
                              "member URIs, that no build has seen for more than DAYS days")
+        ap.add_argument("--namespace", type=str, metavar="NAMES",
+                        help="With --expire-yuids: only member URIs under these, separated "
+                             "by commas (source names, URI prefixes, or stored prefixes "
+                             "ending ':')")
         ap.add_argument("--dry-run", dest="dry_run", action="store_true",
                         help="With --expire-yuids: count what would be deleted, delete nothing")
         ap.add_argument("--cache", type=str,
@@ -184,11 +198,32 @@ class CommandHandler(BaseHandler):
                 print(f"Rewriting {name} {t}")
                 cache.rewrite()
 
-    def expire_yuids(self, days, dry_run):
+    def expiry_scope(self, namespaces=None):
+        """``(idmap, kw)``: the idmap whose YUIDs expire and the `only` /
+        `keep` prefixes its `expire_yuids` takes (`--namespace`, the
+        record's ``keepMissing``), resolved before any action runs, so a
+        name that means nothing stops the command before it touches
+        anything."""
         idmap = self.configs.get_idmap()
         if not callable(getattr(idmap, "expire_yuids", None)):
             raise ValueError(f"the idmap ({type(idmap).__name__}) is not the Postgres one; "
                              f"it records no missing YUIDs to expire")
+        kw = {}
+        if namespaces:
+            kw["only"] = idmap.expiry_prefixes(targets.split(namespaces))
+            if not kw["only"]:
+                raise ValueError("--namespace names nothing")
+        keep = getattr(idmap, "keep_missing", None) or []
+        if keep:
+            kw["keep"] = idmap.expiry_prefixes(keep)
+        return idmap, kw
+
+    def expire_yuids(self, days, dry_run, scope):
+        idmap, kw = scope
+        if kw.get("only"):
+            print(f"only member URIs under: {', '.join(kw['only'])}")
+        if kw.get("keep"):
+            print(f"never expired (the idmap's keepMissing): {', '.join(kw['keep'])}")
         n, oldest = idmap.missing_summary()
         print(f"{n:,} YUIDs missing" + (f", the oldest since {oldest}" if oldest else ""))
         member_summary = getattr(idmap, "missing_member_summary", None)
@@ -197,7 +232,7 @@ class CommandHandler(BaseHandler):
             print(f"{n:,} member URIs missing under a current YUID"
                   + (f", the oldest since {oldest}" if oldest else ""))
         cutoff = idmap.expiry_token(days)
-        got = idmap.expire_yuids(cutoff, dry_run=dry_run)
+        got = idmap.expire_yuids(cutoff, dry_run=dry_run, **kw)
         verb = "would delete" if dry_run else "deleted"
         print(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
               f"and their {got['members']:,} member rows")
@@ -238,6 +273,8 @@ class CommandHandler(BaseHandler):
             raise ValueError("--expire-yuids takes a number of days, 0 or more")
         if getattr(args, "dry_run", False) and days is None:
             raise ValueError("--dry-run goes with --expire-yuids")
+        if getattr(args, "namespace", None) and days is None:
+            raise ValueError("--namespace goes with --expire-yuids")
         if args.rewrite:
             which = getattr(args, "source", None)
             if not which or which in ("all", *targets.GROUPS):
@@ -250,6 +287,7 @@ class CommandHandler(BaseHandler):
 
         # resolve everything before touching anything, so a typo does nothing
         tables = self.tables(args)
+        scope = self.expiry_scope(getattr(args, "namespace", None)) if days is not None else None
         id_tables = self.tables(args, IDENTIFIER_CACHES) if args.identifier_text else []
         maps = self.maps(args)
         skipped = []
@@ -265,7 +303,7 @@ class CommandHandler(BaseHandler):
             self.rewrite(tables, skipped)
         expired = None
         if days is not None:
-            expired = self.expire_yuids(days, getattr(args, "dry_run", False))
+            expired = self.expire_yuids(days, getattr(args, "dry_run", False), scope)
         if args.vacuum:
             self.vacuum(tables, maps, skipped)
         skipped = sorted(set(skipped))

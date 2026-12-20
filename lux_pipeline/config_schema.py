@@ -163,6 +163,9 @@ MAP = {
                      default="storage.idmap.redis.IdMap"),
     "tableName": _k("str", "Postgres maps: the table (default the map's name)."),
     "masterMap": _k("str", "A subsidiary idmap: the map it is a partial view of."),
+    "keepMissing": _k("list", "Postgres idmap: source names or URI prefixes `lux pg-maintain "
+                              "--expire-yuids` never expires; a YUID with any member under "
+                              "one is kept whole."),
     "prefix_map_out": _k("dict", "Short prefix -> namespace for the keys the map stores."),
     "base_dir": _k("path", "Filesystem maps: the directory the map's file is in."),
     "host": _k("str", "Redis maps: the host."),
