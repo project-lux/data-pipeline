@@ -252,7 +252,14 @@ identity; drop the ones that have been missing long enough with `lux
 pg-maintain --expire-yuids 180` (`--dry-run` counts first). That is what
 keeps the map to the records the sources still have: a key with a record
 gets its row from identify, one without loses it once its retention
-window has passed. Identify's sorts take `25%` of memory by
+window has passed. `--namespace NAMES` narrows it to member URIs under
+some sources or URI prefixes (`--expire-yuids 0 --namespace
+https://linkedart.parser.yale.edu/` drops a retired namespace now, its
+YUIDs only where every member is under it), and the idmap record's
+`keepMissing` lists the sources and prefixes it never expires, a YUID
+with any member under one kept whole: records out of the build for now
+(another build's records, a source between two versions) that are to
+get their YUIDs back. Identify's sorts take `25%` of memory by
 default (`LUX_SORT_BUFFER=40G` to say otherwise) and merge the slices'
 files, which each slice sorts as it finishes.
 

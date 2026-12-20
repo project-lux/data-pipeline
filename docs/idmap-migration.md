@@ -81,7 +81,9 @@ before `DAYS` days ago, member rows and all. The member table has the same
 column for a member URI no cluster took while its YUID lives on through
 other members (its record gone): marked from the map dump identify's prior
 lookup already takes, cleared if it comes back, deleted by the same
-`--expire-yuids` (and a YUID left with no member then goes too). Without
+`--expire-yuids` (and a YUID left with no member then goes too;
+`--namespace` narrows it to some sources or URI prefixes, and the map
+record's `keepMissing` names those it never expires). Without
 it nothing ever reached such a row. Reads are unchanged: a marked member
 still answers `get` and `get_cluster`. A portable (`idmap-jsonl`) backup
 does not carry the members' column; restored from one, the next identify
