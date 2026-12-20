@@ -1743,6 +1743,10 @@ CREATE TABLE IF NOT EXISTS {table} (
 ) WITH (""" + REF_STORAGE + """);
 """
 
+# The queue's claim order (ReferenceMap.popitems): nearest first, then by
+# URI, so a claim can carry on from where the last one ended.
+REF_CLAIM_INDEX = "{table}_dist_uri_idx"
+
 
 class ReferenceMap(object):
     """The reference queue and distance map, on postgres.
@@ -1785,6 +1789,44 @@ class ReferenceMap(object):
         self.conn = _refs_connection(self._conn_kw, config)
         with self.conn.cursor() as cur:
             cur.execute(REF_SCHEMA.format(table=self.table))
+        # where this process's next claim starts: (dist, uri) of the last
+        # reference it claimed, None for the beginning (popitems)
+        self._claim_after = None
+        self._claim_index = None
+
+    def prepare_queue(self):
+        """Make sure the claim index is there, on the map used as the queue
+        (`ReferenceManager` calls it on all_refs, never done_refs, whose
+        distance updates would stop being HOT). Built only on an empty
+        table: every build clears the queue first, and building it under a
+        full one would hold every worker's inserts. True when it is there;
+        without it `popitems` claims the old way and says so once."""
+        index = REF_CLAIM_INDEX.format(table=self.table)
+        there = self._has_claim_index()
+        with self.conn.cursor() as cur:
+            if not there:
+                cur.execute(f"SELECT NOT EXISTS (SELECT 1 FROM {self.table})")
+                if cur.fetchone()[0]:
+                    try:
+                        cur.execute(f"CREATE INDEX IF NOT EXISTS {index} "
+                                    f"ON {self.table} (dist, uri)")
+                    except (psycopg2.errors.UniqueViolation,
+                            psycopg2.errors.DuplicateTable):
+                        # another worker made it in the same moment
+                        pass
+                    there = self._has_claim_index()
+            self._claim_index = there
+        if not self._claim_index:
+            logger.warning(f"{self.table}: no {index} index and the queue is not empty; "
+                           f"claiming by sequential scan, which slows as the queue "
+                           f"drains (lux clear --refs, and the next reconcile makes it)")
+        return self._claim_index
+
+    def _has_claim_index(self):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT to_regclass(%s)",
+                        (REF_CLAIM_INDEX.format(table=self.table),))
+            return cur.fetchone()[0] is not None
 
     def shutdown(self):
         # shared connection: left open deliberately, see _connect()
@@ -1896,9 +1938,62 @@ class ReferenceMap(object):
         Returns [(key, {field: value}), ...]; an empty list means the map is
         empty, which is what ends the caller's loop. Unlike the redis version
         this is exact rather than approximate -- LIMIT is a limit, where SCAN's
-        COUNT was a hint that could overshoot."""
+        COUNT was a hint that could overshoot.
+
+        Nearest first, through the (dist, uri) index, from where this
+        process's last claim ended; past the last reference, back to the
+        beginning, and empty only when that finds nothing too. The claim
+        this replaced (``SELECT uri ... LIMIT n`` with no order) was a
+        sequential scan from the start of the table every time, over every
+        row claimed so far that vacuum had not yet removed: as the queue
+        drained it took longer per claim, to 39% of the 2026-12-19
+        production refs phase (120 ms a claim on average) with Postgres on
+        14 cores. (Locally it can look flat: a table bigger than a quarter
+        of shared_buffers gets synchronized scans, each starting where the
+        last stopped; production's shared_buffers is large enough that its
+        queue never does.) Here each claim starts where the last one stopped, so a
+        claimed row is passed at most once a lap, and the order still
+        follows distance, as the table's insertion order roughly did."""
         if count <= 0:
             return []
+        if self._claim_index is None:
+            # only the queue's owner makes the index (prepare_queue); any
+            # other map claimed from uses it if it is there
+            self._claim_index = self._has_claim_index()
+        if not self._claim_index:
+            return self._popitems_unordered(count)
+        got = self._claim_from(self._claim_after, count)
+        if not got and self._claim_after is not None:
+            # past the end: references added behind the cursor are next
+            self._claim_after = None
+            got = self._claim_from(None, count)
+        return got
+
+    def _claim_from(self, after, count):
+        t = self.table
+        where = "WHERE (dist, uri) > (%s, %s) " if after is not None else ""
+        params = (*after, count) if after is not None else (count,)
+        # the last row in claim order comes back with every row: python's
+        # string order is not the database's collation, so the cursor is
+        # taken from postgres rather than worked out here
+        with self.conn.cursor() as cur:
+            cur.execute(
+                f"WITH c AS (SELECT dist, uri FROM {t} {where}"
+                f"ORDER BY dist, uri LIMIT %s FOR UPDATE SKIP LOCKED), "
+                f"last AS (SELECT dist, uri FROM c ORDER BY dist DESC, uri DESC LIMIT 1) "
+                f"DELETE FROM {t} WHERE uri IN (SELECT uri FROM c) "
+                f"RETURNING uri, dist, ctype, (SELECT dist FROM last), (SELECT uri FROM last)",
+                params)
+            rows = cur.fetchall()
+        if rows:
+            last_dist, last_uri = rows[0][3], rows[0][4]
+            # a reference with no distance sorts last and cannot be compared
+            # past: start over after it
+            self._claim_after = (last_dist, last_uri) if last_dist is not None else None
+        return [(uri, self._fields(dist, ctype)) for (uri, dist, ctype, _, _) in rows]
+
+    def _popitems_unordered(self, count):
+        """The claim without the index: any `count` rows."""
         with self.conn.cursor() as cur:
             cur.execute(
                 f"DELETE FROM {self.table} WHERE uri IN ("

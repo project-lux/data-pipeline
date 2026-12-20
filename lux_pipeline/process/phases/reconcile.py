@@ -193,6 +193,19 @@ class DistanceLog:
                         f"not reconciled{where}")
 
 
+def _count_requeued(timer, ref_mgr):
+    """Put the references the phase sent back to the queue, found again at
+    a shorter distance than they were done at, into its timing as a count
+    (``requeued_shorter``, no time of its own): each is processed again,
+    so the refs phase's records less the distinct references done less
+    this is what was done twice for being claimed twice."""
+    n = getattr(ref_mgr, "requeued_shorter", 0)
+    if n:
+        timer.add("requeued_shorter", 0.0, calls=n)
+        logger.info(f"{n:,} references re-queued at a shorter distance")
+    ref_mgr.requeued_shorter = 0
+
+
 def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                     do_references=True, progress=null_progress,
                     distance_log=None, skip_missing_indexes=False, fresh=False):
@@ -337,6 +350,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
 
     if do_references:
         logger.info("\nProcessing References...")
+        _count_requeued(timer, ref_mgr)
         records_summary = timer.finish()
         # A second phase, not more of the first: it claims from a shared queue
         # rather than walking a slice, so its rate means something different.
@@ -420,6 +434,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                 logger.warning(f"Failed to acquire {rectype} reference: {source['name']}:{recid}")
                 timer.skip()
 
+    _count_requeued(timer, ref_mgr)
     summary = timer.finish()
     if do_references:
         references_summary = summary
