@@ -1739,13 +1739,17 @@ REF_SCHEMA = """
 CREATE TABLE IF NOT EXISTS {table} (
     uri    TEXT PRIMARY KEY,
     dist   INTEGER,
-    ctype  TEXT
+    ctype  TEXT,
+    claimed BOOLEAN
 ) WITH (""" + REF_STORAGE + """);
 """
 
 # The queue's claim order (ReferenceMap.popitems): nearest first, then by
 # URI, so a claim can carry on from where the last one ended.
 REF_CLAIM_INDEX = "{table}_dist_uri_idx"
+# Set on a reference while the worker that claimed it is processing it; not
+# indexed, so setting it is a HOT update (REF_STORAGE's fillfactor).
+REF_CLAIMED = "claimed"
 
 
 class ReferenceMap(object):
@@ -1766,7 +1770,9 @@ class ReferenceMap(object):
 
     *   POP_REF_LUA -- read-and-delete so exactly one worker gets a reference
         -- is DELETE ... FOR UPDATE SKIP LOCKED RETURNING, the standard
-        postgres work queue. No SCAN cursor to carry between calls, no window
+        postgres work queue (on a queue prepared for it, an UPDATE marking
+        the rows `claimed` instead, and the delete once they are done:
+        popitems, finish_claims). No SCAN cursor to carry between calls, no window
         for a concurrent merge to slip a shorter distance into a row that is
         about to vanish, and workers step over each other's claims rather than
         queueing behind them.
@@ -1793,20 +1799,32 @@ class ReferenceMap(object):
         # reference it claimed, None for the beginning (popitems)
         self._claim_after = None
         self._claim_index = None
+        # True when a claim marks its rows rather than deleting them
+        # (popitems, finish_claims): needs the index and the column
+        self._marking = None
 
     def prepare_queue(self):
-        """Make sure the claim index is there, on the map used as the queue
-        (`ReferenceManager` calls it on all_refs, never done_refs, whose
-        distance updates would stop being HOT). Built only on an empty
-        table: every build clears the queue first, and building it under a
-        full one would hold every worker's inserts. True when it is there;
-        without it `popitems` claims the old way and says so once."""
+        """Make sure the claim index and the `claimed` column are there, on
+        the map used as the queue (`ReferenceManager` calls it on all_refs,
+        never done_refs, whose distance updates would stop being HOT). Made
+        only on an empty table: every build clears the queue first, and
+        building the index under a full one would hold every worker's
+        inserts. True when the index is there; without it `popitems` claims
+        the old way and says so once. `marks_claims` says whether claims
+        are marked (both there)."""
         index = REF_CLAIM_INDEX.format(table=self.table)
-        there = self._has_claim_index()
-        with self.conn.cursor() as cur:
-            if not there:
+        there, column = self._has_claim_index(), self._has_claimed_column()
+        if not (there and column):
+            with self.conn.cursor() as cur:
                 cur.execute(f"SELECT NOT EXISTS (SELECT 1 FROM {self.table})")
-                if cur.fetchone()[0]:
+                empty = cur.fetchone()[0]
+                if empty and not column:
+                    try:
+                        cur.execute(f"ALTER TABLE {self.table} "
+                                    f"ADD COLUMN IF NOT EXISTS {REF_CLAIMED} BOOLEAN")
+                    except psycopg2.errors.DuplicateColumn:
+                        pass
+                if empty and not there:
                     try:
                         cur.execute(f"CREATE INDEX IF NOT EXISTS {index} "
                                     f"ON {self.table} (dist, uri)")
@@ -1814,19 +1832,49 @@ class ReferenceMap(object):
                             psycopg2.errors.DuplicateTable):
                         # another worker made it in the same moment
                         pass
-                    there = self._has_claim_index()
-            self._claim_index = there
+                if empty:
+                    there, column = self._has_claim_index(), self._has_claimed_column()
+        self._claim_index = there
+        self._marking = there and column
         if not self._claim_index:
             logger.warning(f"{self.table}: no {index} index and the queue is not empty; "
                            f"claiming by sequential scan, which slows as the queue "
                            f"drains (lux clear --refs, and the next reconcile makes it)")
         return self._claim_index
 
+    @property
+    def marks_claims(self):
+        """Whether a claim marks its rows `claimed` and leaves them in the
+        queue until `finish_claims` (ReferenceManager then batches did_ref
+        through `mark_done`)."""
+        self._queue_state()
+        return bool(self._marking)
+
+    def _queue_state(self):
+        """What this table has, found once: maps nobody prepared (done_refs,
+        a process that only claims) use what is there and make nothing."""
+        if getattr(self, "_claim_index", None) is None:
+            self._claim_index = self._has_claim_index()
+        if getattr(self, "_marking", None) is None:
+            self._marking = self._claim_index and self._has_claimed_column()
+
+    def _marks(self):
+        """Whether claims are marked, as far as this process has found out
+        (prepare_queue, popitems); never asks the database."""
+        return getattr(self, "_marking", None) is True
+
     def _has_claim_index(self):
         with self.conn.cursor() as cur:
             cur.execute("SELECT to_regclass(%s)",
                         (REF_CLAIM_INDEX.format(table=self.table),))
             return cur.fetchone()[0] is not None
+
+    def _has_claimed_column(self):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = "
+                        "to_regclass(%s) AND attname = %s AND NOT attisdropped)",
+                        (self.table, REF_CLAIMED))
+            return bool(cur.fetchone()[0])
 
     def shutdown(self):
         # shared connection: left open deliberately, see _connect()
@@ -1901,10 +1949,19 @@ class ReferenceMap(object):
         # is most of them -- and each rewrite holds a row lock that 23 other
         # workers queue behind. Callers filter too (resolve_refs), but two
         # workers can still decide to write the same unchanged row at once.
+        # Marking claims: a reference found nearer than the distance it was
+        # claimed at is let go, so it is claimed again at the new one (the
+        # claimer's finish_claims then leaves the row, its distance changed).
+        # Known once prepare_queue has run, as it has on the queue any
+        # worker merges into (ReferenceManager).
+        unclaim = (f", {REF_CLAIMED} = CASE WHEN {self.table}.dist IS NULL "
+                   f"OR EXCLUDED.dist < {self.table}.dist THEN NULL "
+                   f"ELSE {self.table}.{REF_CLAIMED} END") if self._marks() else ""
         sql = (f"INSERT INTO {self.table} (uri, dist, ctype) VALUES %s "
                f"ON CONFLICT (uri) DO UPDATE SET "
                f"dist = least({self.table}.dist, EXCLUDED.dist), "
-               f"ctype = coalesce({self.table}.ctype, EXCLUDED.ctype) "
+               f"ctype = coalesce({self.table}.ctype, EXCLUDED.ctype)"
+               f"{unclaim} "
                f"WHERE {self.table}.dist IS DISTINCT FROM "
                f"       least({self.table}.dist, EXCLUDED.dist) "
                f"   OR {self.table}.ctype IS DISTINCT FROM "
@@ -1956,10 +2013,9 @@ class ReferenceMap(object):
         follows distance, as the table's insertion order roughly did."""
         if count <= 0:
             return []
-        if self._claim_index is None:
-            # only the queue's owner makes the index (prepare_queue); any
-            # other map claimed from uses it if it is there
-            self._claim_index = self._has_claim_index()
+        # only the queue's owner makes the index (prepare_queue); any other
+        # map claimed from uses it if it is there
+        self._queue_state()
         if not self._claim_index:
             return self._popitems_unordered(count)
         got = self._claim_from(self._claim_after, count)
@@ -1971,8 +2027,22 @@ class ReferenceMap(object):
 
     def _claim_from(self, after, count):
         t = self.table
-        where = "WHERE (dist, uri) > (%s, %s) " if after is not None else ""
+        conds = []
+        if after is not None:
+            conds.append("(dist, uri) > (%s, %s)")
+        if self._marks():
+            conds.append(f"{REF_CLAIMED} IS NOT TRUE")
+        where = f"WHERE {' AND '.join(conds)} " if conds else ""
         params = (*after, count) if after is not None else (count,)
+        # Marking leaves the row in the queue until finish_claims, so a
+        # worker that finds the reference again meanwhile sees it there and
+        # does not queue it as new; deleting it here let it be claimed and
+        # done twice.
+        take = (f"UPDATE {t} SET {REF_CLAIMED} = true FROM c WHERE {t}.uri = c.uri "
+                f"RETURNING {t}.uri, {t}.dist, {t}.ctype, "
+                if self._marks() else
+                f"DELETE FROM {t} WHERE uri IN (SELECT uri FROM c) "
+                f"RETURNING uri, dist, ctype, ")
         # the last row in claim order comes back with every row: python's
         # string order is not the database's collation, so the cursor is
         # taken from postgres rather than worked out here
@@ -1981,8 +2051,7 @@ class ReferenceMap(object):
                 f"WITH c AS (SELECT dist, uri FROM {t} {where}"
                 f"ORDER BY dist, uri LIMIT %s FOR UPDATE SKIP LOCKED), "
                 f"last AS (SELECT dist, uri FROM c ORDER BY dist DESC, uri DESC LIMIT 1) "
-                f"DELETE FROM {t} WHERE uri IN (SELECT uri FROM c) "
-                f"RETURNING uri, dist, ctype, (SELECT dist FROM last), (SELECT uri FROM last)",
+                f"{take}(SELECT dist FROM last), (SELECT uri FROM last)",
                 params)
             rows = cur.fetchall()
         if rows:
@@ -2004,6 +2073,77 @@ class ReferenceMap(object):
     def popitem(self):
         got = self.popitems(1)
         return got[0] if got else None
+
+    def finish_claims(self, items, chunk=1000):
+        """Take out of the queue the references this process claimed and is
+        finished with, `[(uri, dist claimed at)]`, done or not: each row
+        still claimed at that distance. One found nearer meanwhile has been
+        let go (merge_refs) and stays, to be claimed again there. Locked in
+        URI order, as merge_refs and delete_multi lock, so the three cannot
+        deadlock each other; a deadlock with anything else is retried.
+        Returns how many rows went."""
+        rows = sorted(set(items), key=lambda r: r[0])
+        t = self.table
+        sql = (f"DELETE FROM {t} WHERE uri IN ("
+               f"SELECT a.uri FROM {t} a "
+               f"JOIN unnest(%s::text[], %s::int[]) AS h(uri, dist) ON a.uri = h.uri "
+               f"WHERE a.{REF_CLAIMED} AND a.dist IS NOT DISTINCT FROM h.dist "
+               f"ORDER BY a.uri FOR UPDATE OF a)")
+        gone = 0
+        for i in range(0, len(rows), chunk):
+            page = rows[i:i + chunk]
+            gone += self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
+                                   f"finishing {len(page)} claimed references")
+        return gone
+
+    def mark_done(self, items, chunk=1000):
+        """Record references as done, `[(uri, dist)]`, in one statement: the
+        batched did_ref. The distance kept is the nearest: two workers can
+        each have done a reference, at different distances, when it was
+        found nearer while the first had it, and the farther one may finish
+        last."""
+        folded = {}
+        for (uri, dist) in items:
+            d = None if dist is None else int(dist)
+            prev = folded.get(uri)
+            folded[uri] = d if prev is None else (prev if d is None else min(prev, d))
+        rows = sorted(folded.items())
+        t = self.table
+        sql = (f"INSERT INTO {t} (uri, dist) "
+               f"SELECT uri, dist FROM unnest(%s::text[], %s::int[]) AS h(uri, dist) "
+               f"ORDER BY uri "
+               f"ON CONFLICT (uri) DO UPDATE SET dist = least({t}.dist, EXCLUDED.dist) "
+               f"WHERE {t}.dist IS DISTINCT FROM least({t}.dist, EXCLUDED.dist)")
+        for i in range(0, len(rows), chunk):
+            page = rows[i:i + chunk]
+            self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
+                           f"marking {len(page)} references done")
+
+    def release_claims(self):
+        """Let go of every claimed reference: the claims a worker that
+        stopped left behind, which nothing else would let go. Only while no
+        worker is running (ReconcileManager, before the workers start).
+        Returns how many."""
+        self._queue_state()
+        if not self._marking:
+            return 0
+        with self.conn.cursor() as cur:
+            cur.execute(f"UPDATE {self.table} SET {REF_CLAIMED} = NULL WHERE {REF_CLAIMED}")
+            return cur.rowcount
+
+    def _retrying(self, sql, params, what):
+        """One statement, retried on a deadlock as merge_refs retries.
+        Returns its row count."""
+        for attempt in range(DEADLOCK_RETRIES):
+            try:
+                with self.conn.cursor() as cur:
+                    cur.execute(sql, params)
+                    return cur.rowcount
+            except psycopg2.errors.DeadlockDetected:
+                if attempt == DEADLOCK_RETRIES - 1:
+                    logger.error(f"{self.table}: deadlocked {DEADLOCK_RETRIES} times {what}")
+                    raise
+                time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
 
     # -------------------------------------------------------------- the rest
 
@@ -2194,8 +2334,10 @@ class ReferenceMap(object):
         claim -- and reltuples is no use here: it is only as fresh as the
         last ANALYZE, and this queue fills and drains within a phase."""
         with self.conn.cursor() as cur:
-            cur.execute(f"SELECT count(*) FROM (SELECT 1 FROM {self.table} LIMIT %s) t",
-                        (ceiling,))
+            # claimed references are being processed, not waiting
+            waiting = f"WHERE {REF_CLAIMED} IS NOT TRUE " if self._marks() else ""
+            cur.execute(f"SELECT count(*) FROM (SELECT 1 FROM {self.table} {waiting}"
+                        f"LIMIT %s) t", (ceiling,))
             return cur.fetchone()[0]
 
     def __len__(self):
