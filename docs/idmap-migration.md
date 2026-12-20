@@ -233,7 +233,8 @@ has been handled and is flushed to `reference_uris.txt` for merge.
 CREATE TABLE all_refs (
     uri    TEXT PRIMARY KEY,
     dist   INTEGER,
-    ctype  TEXT
+    ctype  TEXT,
+    claimed BOOLEAN
 ) WITH (fillfactor = 70,
         autovacuum_vacuum_scale_factor = 0.02,
         autovacuum_vacuum_threshold = 5000,
@@ -275,6 +276,29 @@ No SCAN cursor to carry between calls, no window for a concurrent merge to slip
 a shorter distance into a row about to vanish, and workers step over each
 other's claims rather than queueing. Verified with 12 workers claiming
 concurrently: 20,000 claimed, 20,000 distinct, zero duplicates, zero missing.
+
+That was the claim until 2026-12. Two things changed it (`ReferenceMap.popitems`):
+
+- **Nearest first, from where the last claim ended.** The `LIMIT` scan started
+  at the beginning of the table each time and passed every claimed row vacuum
+  had not removed yet, slower with every claim (39% of production's refs phase
+  on 2026-12-19). The claim now goes through an index on `(dist, uri)` from the
+  `(dist, uri)` of this process's last claim, back to the beginning past the
+  end.
+- **Marked, not deleted, until done.** A deleted claim was in neither table
+  until the worker wrote `done_refs`, so a worker finding the reference
+  meanwhile queued it as new and it was done twice. The claim sets `claimed`;
+  `ReferenceManager` writes a claim's worth of done references at once
+  (`mark_done`, keeping the nearest distance) and then deletes the claimed rows
+  still at the distance claimed (`finish_claims`). A reference found nearer
+  meanwhile has had `claimed` cleared by `merge_refs` and is claimed again
+  there. `lux reconcile` lets go of claims an earlier run left
+  (`release_claims`) before its workers start.
+
+`prepare_queue` adds the index and the column to an empty `all_refs` (every
+build clears it first); on a full one without them the claim falls back and
+says so. `done_refs` gets neither index nor marking: an index on `dist` would
+stop its updates being HOT.
 
 ### Three things that only appear under real concurrency
 

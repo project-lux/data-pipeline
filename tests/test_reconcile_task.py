@@ -6,6 +6,7 @@ skipped, `merge_metatypes` and `new_update_token` for real, and the
 command end to end on the null engine."""
 
 import json
+import logging
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -649,3 +650,37 @@ def test_fresh_reaches_the_workers(harness, given):
     h = harness
     h.manager(workers=1, fresh=given, no_finish=True).process("null")
     assert h.fresh is given and len(h.slice_calls) == 1
+
+
+class ClaimedStore:
+    def __init__(self, log, n):
+        self.log, self.n = log, n
+
+    def release_claims(self):
+        self.log.append(("release_claims",))
+        return self.n
+
+
+def test_a_full_run_lets_go_of_claims_an_earlier_run_left(harness, tmp_path, caplog):
+    h = harness
+    cfgs = h.configure()
+    cfgs.stores["all_refs"] = ClaimedStore(h.log, 3)
+    m = h.manager(workers=2)
+    m.finish = lambda: None
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        m.process("null")
+    names = h.names()
+    # before any worker claims anything
+    assert names.index("release_claims") < names.index("reconcile_slice")
+    assert "3 references an earlier run claimed" in caplog.text
+
+
+@pytest.mark.parametrize("options", [dict(my_worker=1), dict(recid="a,b"), dict(baseline=True),
+                                     dict(no_refs=True)])
+def test_a_partial_run_leaves_the_claims(harness, tmp_path, options):
+    h = harness
+    cfgs = h.configure()
+    cfgs.stores["all_refs"] = ClaimedStore(h.log, 3)
+    m = h.manager(sources=("ycba",), workers=1 if "my_worker" not in options else 2, **options)
+    assert m.release_claims() == 0
+    assert "release_claims" not in h.names()

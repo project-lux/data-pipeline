@@ -237,6 +237,25 @@ class ReconcileManager(TaskManager):
             return 0
         return remove_stale(metatypes_pattern(self.configs), assertions_pattern(self.configs))
 
+    def release_claims(self):
+        """Before a run over every slice: let go of references a worker of
+        an earlier run claimed and never finished (it stopped), which would
+        otherwise stay claimed and never be done. Not for one slice: the
+        others may be running. Returns how many."""
+        if self.my_slice > -1 or self.recids or self.baseline or self.no_refs:
+            return 0
+        try:
+            store = self.configs.instantiate_map("all_refs")["store"]
+        except Exception as e:
+            logger.warning(f"Could not open all_refs to let go of old claims: {e}")
+            return 0
+        release = getattr(store, "release_claims", None)
+        n = release() if callable(release) else 0
+        if n:
+            logger.warning(f"all_refs: {n} references an earlier run claimed and never "
+                           f"finished are back in the queue")
+        return n
+
     def process(self, engine="mp", prefix=None, view=None):
         """Check the selection, mint the token if asked, clear what an
         earlier run left, run every worker, then finish the phase unless
@@ -244,6 +263,7 @@ class ReconcileManager(TaskManager):
         results."""
         self.check()
         self.clear_stale()
+        self.release_claims()
         if self.new_token:
             new_update_token(self.configs, self.configs.get_idmap())
         # not for a few chosen records: reading gigabytes in is the slow part

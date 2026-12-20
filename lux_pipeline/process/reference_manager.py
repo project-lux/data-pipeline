@@ -89,6 +89,17 @@ class ReferenceManager(object):
         prepare = getattr(self.all_refs, "prepare_queue", None)
         if callable(prepare):
             prepare()
+        # A queue that marks its claims keeps each reference in all_refs
+        # until this worker has done it, so nobody queues it again meanwhile
+        # (it was deleted when claimed and only in done_refs after acquire:
+        # in between, a worker finding it saw it in neither and queued it
+        # as new). pop_ref notes what it hands out and did_ref what was
+        # done; both go to the store a claim's worth at a time
+        # (_finish_claims), in place of one did_ref write per reference.
+        self.marking = (getattr(self.all_refs, "marks_claims", False) is True
+                        and callable(getattr(self.done_refs, "mark_done", None)))
+        self._handed = {}
+        self._done = {}
 
     def write_metatypes(self, my_slice):
         # write out our slice of metatypes, under temp_dir
@@ -330,17 +341,42 @@ class ReferenceManager(object):
 
     def pop_ref(self):
         if not self._ref_buffer:
+            self._finish_claims()
             self._ref_buffer = self.all_refs.popitems(self._claim_size())
             if not self._ref_buffer:
                 self._ref_buffer = self._wait_for_refs()
             if not self._ref_buffer:
                 return None
-        return self._ref_buffer.pop()
+        item = self._ref_buffer.pop()
+        if getattr(self, "marking", False):
+            self._handed[item[0]] = item[1].get("dist")
+        return item
+
+    def _finish_claims(self):
+        """Done with every reference pop_ref has handed out: write the ones
+        did_ref was told of to done_refs, then take them all out of the
+        queue, done or not (a reference beyond max_distance, or one that
+        could not be acquired, goes as it did when the claim deleted it).
+        In that order: a crash between the two does a reference twice
+        rather than losing it."""
+        if not getattr(self, "_handed", None):
+            return
+        if self._done:
+            self.done_refs.mark_done(list(self._done.items()))
+        self.all_refs.finish_claims(list(self._handed.items()))
+        self._handed = {}
+        self._done = {}
 
     def pop_done_ref(self):
         return self.done_refs.popitem()
 
     def did_ref(self, uri, distance):
+        handed = getattr(self, "_handed", None)
+        if handed and uri in handed:
+            # written with the rest of the claim (_finish_claims)
+            prev = self._done.get(uri)
+            self._done[uri] = distance if prev is None else min(prev, distance)
+            return
         self.done_refs[uri] = {"dist": distance}
 
     def delete_done_ref(self, eq):

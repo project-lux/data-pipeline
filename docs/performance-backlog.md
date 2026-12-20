@@ -1080,6 +1080,16 @@ no snapshot held, autovacuum's lag alone does it: the old claim 3.6 to 30.0
 ms (277 s), this change 1.0 to 2.6 ms (40 s). So no session holding the
 horizon is needed to explain the builds.
 
+**Claimed twice (next PR):** a claim deleted its references from `all_refs`,
+and a reference was in `done_refs` only after the worker acquired it (and, with
+claims of 50, after it had waited for the ones before it). Meanwhile a worker
+finding it saw it in neither table and queued it as new. Now a claim marks its
+rows `claimed`, they leave `all_refs` once done, and `done_refs` is written a
+claim at a time (one statement in place of a `did_ref` round trip a
+reference, 0.48 wh in production). Live, 8 processes, 100k seeds and a shared
+pool of 30k references found again and again: 466 references done twice
+deleting claims, none marking them, and 13.2 s against 10.1 s.
+
 Changed: the claim goes through a `(dist, uri)` index from where the
 process's last claim ended (`ReferenceMap.popitems`, `prepare_queue` makes
 the index on the empty queue), back to the start past the end; nearest
