@@ -16,6 +16,10 @@ run-export.py's body: the merged records through the MarkLogic mapper,
 every record transformed as it is read, as `export_nt_slice` does; there
 is no cache of MarkLogic documents. `export_nt_slice` (manage-data.py's
 ``--nt``) maps Linked Art records to N-Triples with `QleverMapper`.
+`export_refs_slice` writes the merged records' reference graph as
+N-Triples (`lux_pipeline.process.refgraph_triples`): what each references,
+its members, whether it has an internal one; the data an incremental update
+asks which records are still reachable.
 `export_used` writes the datacache records a source's recordcache was
 built from (``--used``). `export_lmdb_runs` is the worker's half of
 ``--format lmdb`` (see `lux_pipeline.storage.distribution`): the records of
@@ -48,6 +52,7 @@ import ujson
 
 from lux_pipeline import events
 from lux_pipeline.process.merge_batch import in_batches
+from lux_pipeline.process.refgraph_triples import LUX_DATA, refgraph_triples
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
@@ -286,6 +291,71 @@ def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=Tr
 
     logger.info(f"{written:,} records -> {', '.join(paths)}")
     return {"records": summary, "written": written, "paths": paths}
+
+
+def export_refs_slice(cfgs, my_slice, max_slice, out_dir=None, gz=True,
+                      gzip_level=GZIP_LEVEL, progress=null_progress):
+    """Slice `my_slice` of `max_slice` of the merged records (``-1``:
+    unsliced) as their reference graph, `refgraph_triples`, to
+    ``export_merged_recordcache_refs[_<n>].nt[.gz]`` in `out_dir`
+    (``cfgs.exports_dir``): for each record its type, the merged records
+    it references, its members and whether one is internal; no labels, no
+    text. The data an incremental update (``lux update``) loads into QLever
+    to ask which merged records are still reachable from an internal
+    record. A record that raises is an ``exports`` event and is skipped;
+    an IRI that is not usable is left out and counted.
+
+    Returns ``{"records": <summary>, "written": n, "paths": [fn],
+    "triples": n, "skipped_iris": n}``.
+    """
+    if out_dir is None:
+        out_dir = cfgs.exports_dir
+    os.makedirs(out_dir, exist_ok=True)
+    rc = cfgs.results["merged"]["recordcache"]
+    prefix = getattr(cfgs, "internal_uri", None) or LUX_DATA
+    namespaces = tuple(src["namespace"] for src in (getattr(cfgs, "internal", None) or {}).values()
+                       if src.get("namespace"))
+
+    timer = PhaseTimer("export-refs", slice_n=my_slice, max_slice=max_slice,
+                       out_dir=timing_out_dir(cfgs),
+                       progress=progress)
+    progress(total=_estimate(rc) // max(max_slice, 1))
+    fn = export_path(out_dir, export_stem("merged", "recordcache", "refs"), "nt", gz,
+                     my_slice, max_slice)
+    written = triples = skipped_iris = 0
+
+    with _open(fn, gz, gzip_level) as fh:
+        # whole records from the cursor, as export_nt_slice: never
+        # keys-then-fetch
+        itr = rc.iter_records() if my_slice == -1 else rc.iter_records_slice(my_slice, max_slice)
+        for rec in itr:
+            try:
+                lines, skipped = refgraph_triples(rec["data"], namespaces, prefix)
+            except Exception as e:
+                events.event("exports", f"*** {row_key(rec) or '?'} failed in the refs export: {e}",
+                             failure="record", mapper="refs", key=row_key(rec),
+                             error=f"{type(e).__name__}: {e}")
+                timer.skip()
+                continue
+            skipped_iris += skipped
+            if lines:
+                # one write per record, as export_nt_slice
+                fh.write("\n".join(lines))
+                fh.write("\n")
+                triples += len(lines)
+            written += 1
+            timer.step()
+
+    summary = timer.finish()
+
+    # force all postgres connections to close
+    poolman = PoolManager.get_instance()
+    poolman.put_all("localsocket")
+
+    logger.info(f"{written:,} records, {triples:,} triples -> {fn}"
+                + (f"; {skipped_iris:,} unusable IRIs left out" if skipped_iris else ""))
+    return {"records": summary, "written": written, "paths": [fn], "triples": triples,
+            "skipped_iris": skipped_iris}
 
 
 def used_identifiers(cfgs, rc, progress=null_progress):

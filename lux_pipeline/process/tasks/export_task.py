@@ -9,8 +9,10 @@ results), so ``lux export`` alone writes the merged records. Then:
 * ``mapper`` (``--type``) maps each record first: ``marklogic`` the merged
   records into MarkLogic documents (`export_slice`; nothing stores them),
   ``nt`` any Linked Art records into
-  N-Triples (`export_nt_slice`). No mapper writes the records as they are
-  (`export_cache_slice`).
+  N-Triples (`export_nt_slice`), ``refs`` the merged records' reference
+  graph as N-Triples (`export_refs_slice`: what each references, its
+  members, whether one is internal; for incremental updates). No mapper
+  writes the records as they are (`export_cache_slice`).
 * ``format`` (``--format``): ``jsonl`` (the record per line, the default),
   ``tabjson`` (``<key><TAB>{"data": <record>}``, what ``lux load``'s
   ``tabjson`` format reads back) or ``lmdb`` (a distribution store). A
@@ -31,8 +33,9 @@ source between workers (each identifier once, from a recordcache that has
 it once per type): worker ``n`` takes every ``max_workers``-th source
 starting at the ``n``-th, and there are never more workers than sources.
 
-Files go to ``exports_dir``, N-Triples to ``nt_dir`` (which falls back to
-``exports_dir``); ``out_dir`` sends everything a run writes to one place.
+Files go to ``exports_dir``, N-Triples (``nt``, ``refs``) to ``nt_dir``
+(which falls back to ``exports_dir``); ``out_dir`` sends everything a run
+writes to one place.
 
 ``format = "lmdb"`` builds one LMDB distribution store per cache
 (`lux_pipeline.storage.distribution`) instead of files,
@@ -54,7 +57,8 @@ import os
 
 from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, cache_records,
                                                 export_cache_slice, export_lmdb_runs,
-                                                export_nt_slice, export_slice, export_stem,
+                                                export_nt_slice, export_refs_slice,
+                                                export_slice, export_stem,
                                                 export_used, stale_patterns, used_records)
 from lux_pipeline.storage.distribution import KEY_FORMATS, build_store, missing_workers
 from ._task_manager import TaskManager, remove_stale
@@ -62,7 +66,13 @@ from ._task_manager import TaskManager, remove_stale
 logger = logging.getLogger("lux_pipeline")
 
 # --type: the mapper the records go through, if any
-MAPPERS = ("marklogic", "nt")
+MAPPERS = ("marklogic", "nt", "refs")
+
+# The mappers whose output is N-Triples, written to nt_dir
+NT_MAPPERS = ("nt", "refs")
+
+# The mappers that take only the merged records
+MERGED_ONLY = ("marklogic", "refs")
 
 FORMATS = ("jsonl", "tabjson", "lmdb")
 
@@ -148,11 +158,11 @@ class ExportManager(TaskManager):
         if m == "marklogic":
             if fmt != "jsonl":
                 raise ValueError(f"--type marklogic writes JSONL, not --format {fmt}")
-            if caches != [DEFAULT_CACHE]:
-                raise ValueError("--type marklogic maps the merged records: --source merged "
-                                 "--cache recordcache")
         elif fmt != "jsonl":
-            raise ValueError(f"--type nt writes N-Triples; --format {fmt} does not apply")
+            raise ValueError(f"--type {m} writes N-Triples; --format {fmt} does not apply")
+        if m in MERGED_ONLY and caches != [DEFAULT_CACHE]:
+            raise ValueError(f"--type {m} maps the merged records: --source merged "
+                             f"--cache recordcache")
 
     @property
     def lmdb(self):
@@ -166,12 +176,13 @@ class ExportManager(TaskManager):
 
     def maybe_add(self, which, cfg):
         """Any source, but only the merged records for ``--type
-        marklogic``, and never the marklogic results (the MarkLogic
-        mapper's configuration, no records) for ``--type nt``. What each
+        marklogic`` and ``--type refs``, and never the marklogic results
+        (the MarkLogic mapper's configuration, no records) for ``--type
+        nt``. What each
         has is checked in `check`."""
         name = cfg["name"]
-        if self.mapper == "marklogic" and (which, name) != MERGED:
-            raise ValueError(f"--type marklogic maps the merged records, not {name}")
+        if self.mapper in MERGED_ONLY and (which, name) != MERGED:
+            raise ValueError(f"--type {self.mapper} maps the merged records, not {name}")
         if self.mapper == "nt" and (which, name) == ("results", "marklogic"):
             raise ValueError("--type nt maps Linked Art records; the marklogic results are "
                              "the MarkLogic mapper's configuration and hold none")
@@ -227,12 +238,12 @@ class ExportManager(TaskManager):
     def outputs(self):
         """``[(directory, stem, format)]``: the files a run over every
         slice writes, for `clear_stale`."""
-        if self.mapper == "nt":
+        if self.mapper in NT_MAPPERS:
             out_dir = self.out_dir or getattr(self.configs, "nt_dir", None) \
                 or self.configs.exports_dir
         else:
             out_dir = self.out_dir or self.configs.exports_dir
-        fmt = "nt" if self.mapper == "nt" else self.format
+        fmt = "nt" if self.mapper in NT_MAPPERS else self.format
         return [(out_dir, export_stem(name, c, self.mapper, self.used), fmt)
                 for _, name, c in self.targets]
 
@@ -268,6 +279,10 @@ class ExportManager(TaskManager):
             out_dir = self.out_dir or getattr(cfgs, "nt_dir", None)
             return export_nt_slice(cfgs, sl, ms, targets=self.targets, out_dir=out_dir,
                                    progress=progress, **self._gzip_kw())
+        if self.mapper == "refs":
+            out_dir = self.out_dir or getattr(cfgs, "nt_dir", None)
+            return export_refs_slice(cfgs, sl, ms, out_dir=out_dir, progress=progress,
+                                     **self._gzip_kw())
         return export_cache_slice(cfgs, self.targets, sl, ms, fmt=self.format,
                                   out_dir=self.out_dir, progress=progress, **self._gzip_kw())
 

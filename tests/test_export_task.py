@@ -25,7 +25,8 @@ from lux_pipeline.process.tasks._task_manager import WorkerFailed
 from lux_pipeline.process.tasks.export_task import ExportManager
 from lux_pipeline.progress import StatusWriter, null_progress
 
-PHASES = ("export_slice", "export_nt_slice", "export_used", "export_cache_slice")
+PHASES = ("export_slice", "export_nt_slice", "export_refs_slice", "export_used",
+          "export_cache_slice")
 
 MERGED = ("results", "merged", "recordcache")
 
@@ -197,6 +198,31 @@ def test_nt_of_sources_record_caches(harness):
         ("external", "aat", "recordcache"), ("internal", "ycba", "recordcache")]
 
 
+def test_refs_goes_to_the_nt_dir_one_slice_a_worker(harness):
+    h = harness
+    m = h.manager(workers=2, export_type="refs")
+    h.run_all(m)
+    assert [(c[0], c[2]) for c in h.calls] == [("export_refs_slice", (0, 2)),
+                                                ("export_refs_slice", (1, 2))]
+    assert h.calls[0][3] == dict(out_dir=h.cfgs.nt_dir, progress=null_progress, **GZ)
+
+
+def test_refs_with_one_worker_is_unsliced_and_takes_out_dir(harness):
+    h = harness
+    m = h.manager(workers=1, export_type="refs", out_dir="/x", no_gz=True)
+    m.run_single()
+    fname, _, args, kw = h.calls[0]
+    assert (fname, args, kw["out_dir"], kw["gz"]) == ("export_refs_slice", (-1, -1), "/x", False)
+
+
+def test_refs_falls_back_to_the_phase_default_without_an_nt_dir(harness):
+    h = harness
+    h.configure(nt_dir=False)
+    m = h.manager(workers=1, export_type="refs")
+    m.run_single()
+    assert h.calls[0][3]["out_dir"] is None
+
+
 def test_used_shares_sources_out_and_caps_the_workers(harness):
     h = harness
     m = h.manager(sources=["aat", "ulan", "lcsh", "tgn", "wikidata"], workers=2,
@@ -256,6 +282,9 @@ def test_a_worker_failure_is_raised(harness):
     (dict(export_type="marklogic", cache="recordcache,other"), "maps the merged records"),
     (dict(export_type="nt", format="tabjson"), "--format tabjson does not apply"),
     (dict(export_type="nt", format="lmdb"), "--format lmdb does not apply"),
+    (dict(export_type="refs", format="tabjson"), "--type refs writes N-Triples"),
+    (dict(export_type="refs", cache="datacache"), "a datacache holds the source's own records"),
+    (dict(export_type="refs", cache="recordcache,other"), "--type refs maps the merged records"),
 ])
 def test_options_that_do_not_go_together(harness, options, match):
     with pytest.raises(ValueError, match=match):
@@ -265,6 +294,8 @@ def test_options_that_do_not_go_together(harness, options, match):
 @pytest.mark.parametrize("export_type, source, match", [
     ("marklogic", "ycba", "maps the merged records, not ycba"),
     ("nt", "marklogic", "the MarkLogic mapper.s configuration"),
+    ("refs", "ycba", "--type refs maps the merged records, not ycba"),
+    ("refs", "aat", "--type refs maps the merged records, not aat"),
 ])
 def test_sources_a_mapper_cannot_take(harness, export_type, source, match):
     m = harness.manager(sources=[], export_type=export_type)
@@ -457,6 +488,24 @@ def test_command_options(harness, tmp_path):
     assert h.calls[0][0] == "export_slice"
 
 
+def test_command_refs(harness, tmp_path):
+    h = harness
+    h.configure()
+    h.patch()
+    m = run_command(h.cfgs, ["--type", "refs"], tmp_path, workers=1)
+    assert (m.mapper, m.sources) == ("refs", [("results", "merged")])
+    fname, _, args, kw = h.calls[0]
+    assert (fname, args, kw["out_dir"]) == ("export_refs_slice", (-1, -1), h.cfgs.nt_dir)
+
+
+def test_command_refs_refuses_another_source(harness, tmp_path):
+    h = harness
+    h.configure()
+    with pytest.raises(ValueError, match="maps the merged records, not ycba"):
+        run_command(h.cfgs, ["--type", "refs"], tmp_path, source="ycba")
+    assert h.calls == []
+
+
 def test_command_used(harness, tmp_path):
     h = harness
     h.configure()
@@ -562,6 +611,21 @@ def test_nt_clears_in_the_nt_dir(harness):
     exports = earlier_export(cfgs.exports_dir)
     assert h.manager(workers=2, export_type="nt").clear_stale() == 2
     assert [p.name for p in nt.iterdir()] == ["lux_0.nt.gz"]
+    assert left(exports) == []
+
+
+def test_refs_clears_its_own_in_the_nt_dir(harness):
+    h = harness
+    cfgs = h.configure()
+    nt = Path(cfgs.nt_dir)
+    nt.mkdir(parents=True)
+    for fn in ("export_merged_recordcache_refs_0.nt.gz", "export_merged_recordcache_refs_31.nt.gz",
+               "export_merged_recordcache_refs.nt", "export_merged_recordcache_nt_0.nt.gz"):
+        (nt / fn).write_text("")
+    exports = earlier_export(cfgs.exports_dir)
+    assert h.manager(workers=2, export_type="refs").clear_stale() == 3
+    # the nt export's files are another name's
+    assert [p.name for p in nt.iterdir()] == ["export_merged_recordcache_nt_0.nt.gz"]
     assert left(exports) == []
 
 

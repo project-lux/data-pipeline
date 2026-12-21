@@ -269,7 +269,7 @@ reconcile   lux reconcile --source all --no-finish [--fresh]
 identify    lux identify; lux metatypes; lux write-refs
 merge       lux merge --source all
 portal      lux portal
-export      lux export --type marklogic
+export      lux export --type marklogic; lux export --type refs
 ```
 
 **Picking up after a failure.**
@@ -535,6 +535,7 @@ lux export --max-workers 24                      # merged records: export_merged
 lux export --type marklogic --max-workers 24     # MarkLogic documents
 lux export --type nt --max-workers 24            # N-Triples for QLever, in nt_dir
 lux export --type nt --source aat                # one source's Linked Art records as N-Triples
+lux export --type refs --max-workers 24          # the merged records' reference graph, in nt_dir
 lux export --source wikidata --cache datacache --format tabjson --max-workers 24
 lux export --source external --cache datacache --used --format tabjson   # the external records the build used
 lux export --format lmdb --max-workers 24        # export_merged_recordcache.lmdb in distribution_dir
@@ -560,7 +561,7 @@ command plus `--merge-only`.
 
 | Option | Meaning |
 |---|---|
-| `--type marklogic\|nt` | Map first: `marklogic` (merged records only) or `nt` (N-Triples of any Linked Art records, never a datacache). |
+| `--type marklogic\|nt\|refs` | Map first: `marklogic` (merged records only), `nt` (N-Triples of any Linked Art records, never a datacache) or `refs` (the merged records' reference graph as N-Triples, `export_merged_recordcache_refs[_<n>].nt.gz` in `nt_dir`: each record's type, the merged records it references, its member URIs, whether one is internal). |
 | `--cache C` | The caches to export, separated by commas (default `recordcache`). |
 | `--format F` | `jsonl` (default: one record per line), `tabjson` (`<key><TAB>{"data": record}`, which `lux load --file` reads back) or `lmdb`. |
 | `--used` | With `--cache datacache`: only the records each source's recordcache was built from. One worker per source. |

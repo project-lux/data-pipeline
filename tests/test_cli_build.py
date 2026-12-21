@@ -80,7 +80,7 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     run(hdlr, [])
     assert [name_of(a) for a in hdlr.ran] == ["artifact", "reconcile", "identify",
                                               "metatypes", "write-refs", "merge", "portal",
-                                              "export"]
+                                              "export", "export"]
     # every stale artifact and the sheet, whether or not it is stale, in one
     # lux artifact: a store compiled from both is compiled once
     assert hdlr.ran[0][5:] == ["--stale", "--type", "google_sheets", "--prefix",
@@ -94,6 +94,11 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     assert "--source" not in export
     # plain lux export is the merged records as they are: the build wants MarkLogic's
     assert export[5:7] == ["--type", "marklogic"]
+    # then the reference graph an incremental update reads, a run of its own
+    refs = [a for a in hdlr.ran if name_of(a) == "export"][1]
+    assert "--source" not in refs
+    assert refs[5:7] == ["--type", "refs"]
+    assert refs[refs.index("--prefix") + 1] == os.path.join(hdlr.build_prefix, "export-refs")
 
 
 def test_clear_runs_first(tmp_path, monkeypatch):
@@ -258,6 +263,7 @@ def test_dry_run_runs_nothing(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert hdlr.ran == []
     assert "[clear]" in out and "new-token" in out and "[portal]" in out
+    assert "export --type marklogic" in out and "export --type refs" in out
     assert not Path(hdlr.configs.log_dir, "pipeline_process_status.txt").exists()
 
 
@@ -273,7 +279,11 @@ def test_the_build_records_its_phases_and_steps(tmp_path, monkeypatch):
     assert rec["phases"] == ["reconcile", "identify", "merge", "export"] and rec["current"] == "export"
     assert [(s["phase"], s["command"], s["exit"]) for s in rec["steps"]] == [
         ("reconcile", "reconcile", 0), ("identify", "identify", 0), ("identify", "metatypes", 0),
-        ("identify", "write-refs", 0), ("merge", "merge", 0), ("export", "export", 0)]
+        ("identify", "write-refs", 0), ("merge", "merge", 0), ("export", "export", 0),
+        ("export", "export", 0)]
+    assert [s["prefix"] for s in rec["steps"][-2:]] == [
+        str(tmp_path / "logs" / "b1" / "export"), str(tmp_path / "logs" / "b1" / "export-refs")]
+    assert rec["steps"][-1]["argv"][:4] == ["lux", "export", "--type", "refs"]
     assert rec["steps"][4]["prefix"] == str(tmp_path / "logs" / "b1" / "merge")
     assert rec["steps"][4]["argv"][:2] == ["lux", "merge"]
     assert all(s["started"] <= s["finished"] for s in rec["steps"])
@@ -550,7 +560,7 @@ def test_a_build_without_reconcile_is_not_checked(tmp_path, monkeypatch, now_rea
     now_reads.set(versions(entity_judgments="new"))
     hdlr = make(tmp_path)
     run(hdlr, ["--from", "merge"])
-    assert [name_of(a) for a in hdlr.ran] == ["merge", "portal", "export"]
+    assert [name_of(a) for a in hdlr.ran] == ["merge", "portal", "export", "export"]
 
 
 def test_mapping_stores_are_the_stores_mapping_applies():
@@ -572,3 +582,21 @@ def test_reconcile_is_fresh_after_this_builds_clear(tmp_path, monkeypatch, argv,
     run(hdlr, [*argv, "--to", "reconcile", "--skip", "artifacts"])
     reconcile = next(a for a in hdlr.ran if name_of(a) == "reconcile")
     assert ("--fresh" in reconcile) is fresh
+
+
+def test_a_failed_refs_export_fails_the_build(tmp_path, monkeypatch):
+    """The reference graph is part of every build: its step failing fails
+    the build as any step's does."""
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+
+    def run_step(argv):
+        hdlr.ran.append(argv)
+        return 4 if argv[5:7] == ["--type", "refs"] else 0
+
+    hdlr.run_step = run_step
+    with pytest.raises(RuntimeError, match=r"build stopped in export: .* exited with 4"):
+        run(hdlr, ["--from", "export", "--prefix", str(tmp_path / "logs" / "b3")])
+    rec = read_run(str(tmp_path / "logs" / "b3"))
+    assert [(s["phase"], s["prefix"].rsplit(os.sep, 1)[-1], s["exit"]) for s in rec["steps"]] == [
+        ("export", "export", 0), ("export", "export-refs", 4)]

@@ -479,3 +479,86 @@ def test_nt_without_gzip_is_plain(harness):
     assert result["paths"][0].endswith("export_merged_recordcache_nt.nt")
     with open(result["paths"][0]) as fh:
         assert fh.readline().startswith(f"<{LUX}Y1>")
+
+
+# --- export_refs_slice: the merged records' reference graph -----------------
+
+
+NS = "https://lux.collections.yale.edu/ns/"
+YCBA = "https://ycba.example/"
+
+
+def refs_row(yuid, refs=(), members=(), rectype="Person"):
+    data = {"id": f"{LUX}{yuid}", "type": rectype,
+            "member_of": [{"id": f"{LUX}{r}", "type": "Set"} for r in refs],
+            "equivalent": [{"id": m, "type": rectype} for m in members]}
+    return {"yuid": yuid, "identifier": yuid, "data": data}
+
+
+def refs_configs(h, rows):
+    cfgs = h.configure(merged=rows)
+    cfgs.internal_uri = LUX
+    cfgs.internal = {"ycba": {"name": "ycba", "namespace": YCBA}}
+    return cfgs
+
+
+def test_each_merged_record_becomes_its_reference_triples(harness):
+    h = harness
+    refs_configs(h, [refs_row("Y1", ["Y2"], [f"{YCBA}obj/1", f"{AAT}300001"]),
+                     refs_row("Y2", members=[f"{AAT}300002"], rectype="Set")])
+    result = phase.export_refs_slice(h.cfgs, -1, -1, gz=False)
+    assert h.only("iter_records") == [("iter_records", "merged", False)]
+    assert result["paths"] == [os.path.join(h.cfgs.exports_dir,
+                                            "export_merged_recordcache_refs.nt")]
+    assert h.lines(result["paths"][0]) == [
+        f'<{LUX}Y1> <{NS}recordType> "Person" .',
+        f"<{LUX}Y1> <{NS}refs> <{LUX}Y2> .",
+        f"<{LUX}Y1> <{NS}member> <{YCBA}obj/1> .",
+        f"<{LUX}Y1> <{NS}member> <{AAT}300001> .",
+        f'<{LUX}Y1> <{NS}internal> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .',
+        f'<{LUX}Y2> <{NS}recordType> "Set" .',
+        f"<{LUX}Y2> <{NS}member> <{AAT}300002> ."]
+    assert (result["written"], result["triples"], result["skipped_iris"]) == (2, 7, 0)
+    assert set(result) == {"records", "written", "paths", "triples", "skipped_iris"}
+    assert result["records"]["phase"] == "export-refs"
+
+
+def test_a_sliced_refs_run_reads_its_slice_and_names_its_file(harness, tmp_path):
+    h = harness
+    refs_configs(h, [refs_row(f"Y{i}") for i in range(4)])
+    out = tmp_path / "nt"
+    result = phase.export_refs_slice(h.cfgs, 1, 2, out_dir=str(out))
+    assert h.only("iter_records_slice") == [("iter_records_slice", "merged", 1, 2, False)]
+    assert result["paths"] == [str(out / "export_merged_recordcache_refs_1.nt.gz")]
+    assert [l.split()[0] for l in h.lines(result["paths"][0])] == [f"<{LUX}Y1>", f"<{LUX}Y3>"]
+    assert h.log[-1] == ("put_all", "localsocket")
+
+
+def test_unusable_iris_are_counted(harness):
+    h = harness
+    refs_configs(h, [refs_row("Y1", members=["not an iri", f"{AAT}300001"])])
+    result = phase.export_refs_slice(h.cfgs, -1, -1)
+    assert result["skipped_iris"] == 1
+    assert [l for l in h.lines(result["paths"][0]) if f"<{NS}member>" in l] == [
+        f"<{LUX}Y1> <{NS}member> <{AAT}300001> ."]
+
+
+def test_a_record_that_raises_is_an_exports_event_and_skipped(harness, tmp_path, monkeypatch):
+    from lux_pipeline import events
+    prefix = str(tmp_path / "export-run")
+    events.send_events_to(prefix, "w0")
+    h = harness
+    refs_configs(h, [refs_row("Y1"), refs_row("Y2")])
+
+    real = phase.refgraph_triples
+
+    def boom(data, *a):
+        if data["id"].endswith("Y1"):
+            raise ValueError("bad record")
+        return real(data, *a)
+    monkeypatch.setattr(phase, "refgraph_triples", boom)
+    result = phase.export_refs_slice(h.cfgs, -1, -1)
+    assert result["written"] == 1 and result["records"]["skipped"] == 1
+    (got,) = [ujson.loads(line) for line in
+              Path(prefix, "errors", "exports-w0.jsonl").read_text().splitlines()]
+    assert (got["failure"], got["mapper"], got["key"]) == ("record", "refs", "Y1")
