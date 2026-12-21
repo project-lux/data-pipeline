@@ -71,5 +71,7 @@ def _uploads_ready(monkeypatch):
     test installation passes (none backs up its idmap to S3): ready, in
     every test but those of the check (tests/test_idmap_backup.py), which
     put it back."""
-    from lux_pipeline.cli import build
+    from lux_pipeline.cli import build, update
     monkeypatch.setattr(build.CommandHandler, "run_check", lambda self, argv: 0)
+    # lux update runs the same check before its first step
+    monkeypatch.setattr(update.CommandHandler, "run_check", lambda self, argv: 0)

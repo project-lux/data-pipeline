@@ -501,3 +501,81 @@ def test_listed_by_help_and_a_phase():
 def test_a_form_never_shows_the_step_options():
     from lux_pipeline.cli._introspect import HIDDEN
     assert {"step", "work_dir"} <= HIDDEN
+
+
+# --- the uploads ----------------------------------------------------------------
+
+
+UPLOADER = "lux_pipeline.process.base.uploader"
+
+
+def with_uploads(hdlr, **uploads):
+    hdlr.configs.uploads = {k: {"name": k, "type": "upload", **v} for k, v in uploads.items()}
+    hdlr.configs.idmap_name = "idmap"
+    return hdlr
+
+
+def test_the_uploads_run_after_identify_and_export(tmp_path):
+    hdlr = with_uploads(
+        make(tmp_path),
+        idmap_backup={"uploaderClass": f"{UPLOADER}.IdmapBackupUploader", "after": "identify"},
+        patch={"uploaderClass": f"{UPLOADER}.UpdatePatchUploader", "after": "update"},
+        ml={"after": "export"},       # a build's, not an update's
+        by_hand={})
+    run(hdlr, ["--prefix", str(tmp_path / "u")])
+    assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify", "upload",
+                                              "merge", "cascade", "export", "upload"]
+    first, second = [a for a in hdlr.ran if name_of(a) == "upload"]
+    assert first[first.index("--type") + 1] == "idmap_backup"
+    assert first[first.index("--prefix") + 1] == str(tmp_path / "u" / "upload-identify")
+    assert second[second.index("--type") + 1] == "patch"
+    assert second[second.index("--prefix") + 1] == str(tmp_path / "u" / "upload-export")
+    rec = read_run(str(tmp_path / "u"))
+    assert [(s["phase"], s["command"]) for s in rec["steps"]][3] == ("identify", "upload")
+    assert [(s["phase"], s["command"]) for s in rec["steps"]][-1] == ("export", "upload")
+    assert rec["exit"] == 0 and rec["counts"]["exported"] == 2
+
+
+def test_a_failed_upload_carries_on_and_fails_the_update(tmp_path):
+    hdlr = with_uploads(
+        make(tmp_path, results={"upload": 3}),
+        idmap_backup={"uploaderClass": f"{UPLOADER}.IdmapBackupUploader", "after": "identify"},
+        patch={"uploaderClass": f"{UPLOADER}.UpdatePatchUploader", "after": "update"})
+    with pytest.raises(RuntimeError, match=r"uploads after identify, export failed"):
+        run(hdlr, ["--prefix", str(tmp_path / "u")])
+    # every step ran, the uploads included, and the export's counts are there
+    assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify", "upload",
+                                              "merge", "cascade", "export", "upload"]
+    rec = read_run(str(tmp_path / "u"))
+    assert rec["exit"] == 1 and rec["counts"]["exported"] == 2
+    assert [s["exit"] for s in rec["steps"] if s["command"] == "upload"] == [3, 3]
+
+
+def test_the_upload_check_runs_first_and_refuses_unless_forced(tmp_path):
+    hdlr = make(tmp_path)
+    checks = []
+
+    def run_check(argv):
+        checks.append(argv)
+        return 1
+
+    hdlr.run_check = run_check
+    with pytest.raises(RuntimeError, match=r"uploads are not ready .*--force"):
+        run(hdlr, ["--prefix", str(tmp_path / "u")])
+    assert hdlr.ran == [] and len(checks) == 1
+    assert name_of(checks[0]) == "upload"
+    assert checks[0][checks[0].index("--build-check") + 1:][:2] == ["--phases", "update"]
+    assert checks[0][checks[0].index("--prefix") + 1] == str(tmp_path / "u" / "upload-check")
+    run(hdlr, ["--prefix", str(tmp_path / "u2"), "--force"])
+    assert [name_of(a) for a in hdlr.ran] == list(update.STEPS) and len(checks) == 2
+
+
+def test_a_dry_run_lists_the_check_and_the_upload_steps(tmp_path, capsys):
+    hdlr = with_uploads(make(tmp_path),
+                        patch={"uploaderClass": f"{UPLOADER}.UpdatePatchUploader",
+                               "after": "update"})
+    run(hdlr, ["--dry-run", "--prefix", str(tmp_path / "u")])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("[check] ") and "upload --build-check --phases update" in out[0]
+    assert out[-1].startswith("[export] ") and "upload --type patch" in out[-1]
+    assert hdlr.ran == []

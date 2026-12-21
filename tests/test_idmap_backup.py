@@ -354,7 +354,7 @@ def test_the_build_runs_the_uploads_after_their_phase(tmp_path, monkeypatch):
     run(hdlr, ["--prefix", str(tmp_path / "b")])
     names = [name_of(a) for a in hdlr.ran]
     assert names == ["artifact", "reconcile", "identify", "metatypes", "write-refs", "upload",
-                     "merge", "portal", "export", "export", "upload"]
+                     "merge", "portal", "export", "export", "export", "export", "upload"]
     first, second = [a for a in hdlr.ran if name_of(a) == "upload"]
     assert first[first.index("--type") + 1] == "idmap_backup"
     assert first[first.index("--prefix") + 1] == str(tmp_path / "b" / "upload-identify")

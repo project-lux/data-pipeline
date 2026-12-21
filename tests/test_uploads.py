@@ -311,3 +311,81 @@ def test_lux_upload_build_check(installation, capsys, caplog):
     assert "no upload backs up idmap" in caplog.text
     assert run("--build-check", "--phases", "identfy") != 0
     assert "identfy not a build phase" in capsys.readouterr().err
+
+
+# --- the update's patch files ---------------------------------------------------------
+
+
+from lux_pipeline.process.base.uploader import PARENT_RUN_ENV, UpdatePatchUploader  # noqa: E402
+
+
+def update_run(tmp_path, missing=False):
+    """An update's prefix with its ``work/export.json`` naming four files."""
+    prefix = tmp_path / "logs" / "update-2026-12-21-101010"
+    (prefix / "work").mkdir(parents=True)
+    out = tmp_path / "exports" / "updates"
+    out.mkdir(parents=True)
+    files = {}
+    for what, name in (("manifest", "update_2026-12-21-101010.json"),
+                       ("marklogic", "update_2026-12-21-101010.jsonl.gz"),
+                       ("deletes", "update_2026-12-21-101010_deletes.txt"),
+                       ("discovery", "update_2026-12-21-101010.ru"),
+                       ("refs", "update_2026-12-21-101010_refs.ru")):
+        files[what] = str(out / name)
+        if not (missing and what == "refs"):
+            (out / name).write_text(name)
+    (prefix / "work" / "export.json").write_text(json.dumps(
+        {"files": files, "exported": 2, "deleted": 1}))
+    return prefix, files
+
+
+def patch_uploader(tmp_path):
+    cfgs = cfgs_with(tmp_path, update_export={
+        "uploaderClass": "lux_pipeline.process.base.uploader.UpdatePatchUploader",
+        "dest": "s3://b/exports/updates/", "after": "update"})
+    return make_uploader(cfgs, "update_export")
+
+
+def test_update_patch_uploader_sends_the_export_files(tmp_path, monkeypatch):
+    prefix, files = update_run(tmp_path)
+    up = patch_uploader(tmp_path)
+    # every file export.json names, in name order, the manifest last
+    expected = [files[k] for k in ("deletes", "discovery", "marklogic", "refs", "manifest")]
+    for where in (prefix, prefix / "work", prefix / "work" / "export.json"):
+        got = up.uploads_from(str(where))
+        assert [u["src"] for u in got] == expected
+        assert {u["dest"] for u in got} == {"s3://b/exports/updates/"}
+        assert got[0]["label"] == "update_export/update_2026-12-21-101010_deletes.txt"
+    # run by lux update, the parent run names the update
+    monkeypatch.delenv(PARENT_RUN_ENV, raising=False)
+    with pytest.raises(ValueError, match=r"run by lux update .*--file"):
+        up.get_uploads()
+    monkeypatch.setenv(PARENT_RUN_ENV, str(prefix))
+    assert [u["src"] for u in up.get_uploads()] == expected
+
+
+def test_update_patch_uploader_refuses_a_missing_file_or_record(tmp_path):
+    prefix, _files = update_run(tmp_path, missing=True)
+    up = patch_uploader(tmp_path)
+    with pytest.raises(FileNotFoundError, match=r"names refs as .* not there"):
+        up.uploads_from(str(prefix))
+    with pytest.raises(FileNotFoundError, match=r"no export.json"):
+        up.uploads_from(str(tmp_path / "nowhere"))
+    bad = tmp_path / "bad.json"
+    bad.write_text("[1, 2]")
+    with pytest.raises(ValueError, match=r"not an update's export.json"):
+        up.uploads_from(str(bad))
+
+
+def test_after_update_is_a_phase_and_the_bad_value_names_it():
+    rec = {"name": "u", "type": "upload", "dest": "s3://b/p/", "from": "exports_dir",
+           "after": "update"}
+    assert upload_problems("u", rec) == []
+    rec["after"] = "updates"
+    assert any("'update', not 'updates'" in p for p in upload_problems("u", rec))
+
+
+def test_lux_upload_build_check_takes_the_update_phase(installation, caplog):
+    with pytest.raises(SystemExit) as e:
+        run("--build-check", "--phases", "update")
+    assert e.value.code == 1 and "no upload backs up" in caplog.text

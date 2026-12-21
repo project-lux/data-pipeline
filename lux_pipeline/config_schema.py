@@ -271,7 +271,8 @@ UPLOAD = {
     "region": _k("str", "The bucket's region, when the default one cannot reach it."),
     "note": _k("str", "What the upload is for, for people."),
     "after": _k("str", "A lux build phase: the build runs this upload when that phase is done "
-                       "(the idmap backup: identify)."),
+                       "(the idmap backup: identify); or update: lux update runs it after "
+                       "its export step (its patch files)."),
     "required": _k("bool", "true: lux build refuses to start (--force overrides) when this "
                            "machine cannot write to dest or what it uploads changed since it "
                            "was last uploaded."),

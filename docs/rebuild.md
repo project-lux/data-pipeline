@@ -305,7 +305,7 @@ one. A worker that cannot use it reads the live map and says so.
 ### 2.5. Move the previous dataset
 
 `lux build`'s last phase, `export` (`lux export --type marklogic`, then
-`lux export --type refs`), first removes the previous
+`--type refs`, `--type nt` and `--format lmdb`), first removes the previous
 `export_merged_recordcache_marklogic*` files (and the older
 `export_full_*`) from `exports_dir`, and the previous
 `export_merged_recordcache_refs*` from `nt_dir`, so do this before starting the
@@ -322,7 +322,15 @@ build (or build `--to portal`, move it, then `lux build --from export`).
 lux export --type marklogic --max-workers 24   # MarkLogic JSONL in exports_dir
 lux export --type nt --max-workers 24          # N-Triples in nt_dir, for QLever
 lux export --type refs --max-workers 24        # the reference graph, N-Triples in nt_dir
+lux export --format lmdb --max-workers 24      # the LMDB distribution store in distribution_dir
 ```
+
+`lux build`'s export phase runs these four, as the steps `export`,
+`export-refs`, `export-nt` and `export-lmdb`, and then the upload records
+whose `after` is `export` (pipeline-configs `subs/uploads_cache/`:
+`nt_export` sends the N-Triples, `lmdb_export` the LMDB store, both to
+S3). An incremental update sends only its patch files (docs/update.md,
+"The uploads").
 
 An export is the `--cache` caches (default `recordcache`) of each
 `--source` (default `merged`), so `lux export` alone writes the merged
