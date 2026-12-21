@@ -170,7 +170,7 @@ builds thousands of records, not millions.
 
 ### The export files
 
-Four files in `<exports_dir>/updates/`, beside the build's exports, all
+Six files in `<exports_dir>/updates/`, beside the build's exports, all
 written every time, empty or not; `<label>` is the update's own label,
 the `<label>` of its prefix `<log_dir>/update-<label>` (the time now when
 the prefix is named otherwise):
@@ -178,9 +178,11 @@ the prefix is named otherwise):
 | File | What it holds | What to do with it |
 |---|---|---|
 | `update_<label>.jsonl.gz` | every built record through the MarkLogic mapper, one document a line, exactly as `lux export --type marklogic` writes them | load into MarkLogic, as a full export's JSONL is |
-| `update_<label>_deletes.txt` | every deleted YUID, one URI a line, sorted | remove these documents from MarkLogic |
+| `update_<label>_records.jsonl.gz` | every built record as it is, one JSON line each: the merged recordcache row's `data`, exactly the text `lux export` (merged, jsonl) writes and an LMDB distribution store (`lux export --format lmdb`) holds for it, written before either mapper has its copy | upsert into the QLever middle tier's record store: zlib-compress each line and store it under `uuid.UUID(<last path segment of its "id">).bytes` |
+| `update_<label>_deletes.txt` | every deleted YUID, one URI a line, sorted | remove these documents from MarkLogic; delete these keys from the record store (each URI's last path segment is the UUID, the key its 16 bytes) |
 | `update_<label>.ru` | SPARQL Update for the discovery QLever: a `DELETE { ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }` of the deleted records, then, a batch of 1,000 records at a time, a `DELETE` of the built records' subjects and an `INSERT DATA` of their triples from the QLever mapper (`QleverMapper.transform`, as `lux export --type nt`); operations separated by `;` | send to the discovery QLever (an `application/sparql-update` POST with its access token) |
 | `update_<label>_refs.ru` | the same patch for the reference graph: the requests the cascade sent it (`ReferenceGraph.remove` of the deleted, `replace` of the built records' lines, each request with its `PREFIX`), built by the same functions (`storage/refgraph.py` `remove_updates`, `replace_updates`) | nothing after a normal update (the cascade already applied it); replay it on a reference graph rebuilt from the last full export's refs files to bring it up to date |
+| `update_<label>.json` | the manifest, written last: `{"label", "created" (UTC, ISO 8601), "files": {what: name}, "sizes": {what: bytes}, "exported", "export_failures", "discovery_failures", "deleted", "missing"}`, the five other files by their names in this directory, not itself | read it first: once it is there the set is complete, and the sizes say each file arrived whole (an upload sends it last for the same reason) |
 
 A record the MarkLogic mapper cannot transform is an `exports` event
 (`failure: record`, `mapper: marklogic`) and is left out of the JSONL
@@ -194,9 +196,11 @@ IRI as its subject (no blank nodes or nested subjects), so deleting the
 subject removes everything an earlier export wrote for it. The same holds
 for the reference graph's lines (`refgraph_triples`).
 
-Each file is written to `<name>.tmp` and renamed into place once all four
-are complete; a failure removes the `.tmp` files and leaves the change
-logs taken. Only then are the taken change-log files (`changes.json`'s
+Each file is written to `<name>.tmp` and renamed into place once all five
+are complete, then the manifest from their sizes, renamed into place last;
+a rerun removes an earlier manifest before it replaces the files, so a
+manifest never stands beside files it does not describe. A failure removes
+the `.tmp` files and leaves the change logs taken. Only then are the taken change-log files (`changes.json`'s
 `taken`) moved to `changes/done/`: an update that stops before this
 leaves them for the next update to take up again. A rerun of the step
 writes the files again and finds a log an earlier attempt already moved
@@ -219,7 +223,7 @@ build's files and an update's never meet:
 | `cascade-plan.json` | cascade | `{"d0": [...], "candidates": [...]}`, written before the graph is changed |
 | `cascade.jsonl` | cascade | one line a decision: `{yuid, decision: kept\|deleted, reason, targets}` (`targets` for a deletion: what it referenced) |
 | `cascade.json` | cascade | `{"deleted": [...], "kept": n, "iterations": n, "candidates": n, "absorbed": n, "emptied": n, "built": n, "not_built": [...]}` |
-| `export.json` | export | `{"files": {"marklogic", "deletes", "discovery", "refs": path}, "exported": n, "export_failures": n, "discovery_failures": n, "deleted": n, "missing": n, "change_logs_done": [paths]}` |
+| `export.json` | export | `{"files": {"marklogic", "records", "deletes", "discovery", "refs", "manifest": path}, "exported": n, "export_failures": n, "discovery_failures": n, "deleted": n, "missing": n, "change_logs_done": [paths]}` |
 
 `P/run.json` has the update's `steps` and `current` step as a build's
 record does, `changes` (changed and deleted records per source),
@@ -227,7 +231,7 @@ record does, `changes` (changed and deleted records per source),
 (changed), touched, new_yuids, absorbed, refused, clusters_built,
 cascade_deleted, cascade_kept, cascade_iterations, exported,
 export_failures, discovery_failures, export_missing, files), `exports`
-(the four files' paths) and `change_logs`: the files taken, which stay in
+(the six files' paths) and `change_logs`: the files taken, which stay in
 `<data_dir>/changes/` until the export step moves them to `done/` (an
 update that stops before then leaves them for the next to take up again),
 and `done`, where the export step moved them.

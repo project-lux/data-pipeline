@@ -183,7 +183,12 @@ def test_lux_update(tmp_path, monkeypatch, server):
     assert f"<{y9}>" in discovery and "INSERT DATA" in discovery
     assert f"<{y1}> <https://lux.collections.yale.edu/ns/refs> <{yc}> ." in \
         Path(rec["exports"]["refs"]).read_text()
-    assert rec["counts"]["exported"] == 3 and rec["counts"]["files"] == 4
+    with gzip.open(rec["exports"]["records"], "rt") as fh:
+        records = [json.loads(line) for line in fh]
+    assert sorted(r["id"] for r in records) == sorted([y1, y2, yc])
+    manifest = json.loads(Path(rec["exports"]["manifest"]).read_text())
+    assert manifest["exported"] == 3 and manifest["deleted"] == 2
+    assert rec["counts"]["exported"] == 3 and rec["counts"]["files"] == 6
     assert log.taken() == [] and len(rec["change_logs"]["done"]) == 1
     assert Path(rec["change_logs"]["done"][0]).exists()
 

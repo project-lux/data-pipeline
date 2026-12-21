@@ -387,7 +387,7 @@ cascade did not delete and whose merged recordcache row exists (one with
 no row is logged and counted `missing`); *deleted* = `cascade.json`'s
 list exactly.
 
-Four files, written every time, empty or not, into `<exports_dir>/updates/`
+Six files, written every time, empty or not, into `<exports_dir>/updates/`
 (not the step's run directory under `log_dir`: deliverables live beside
 the build's exports), `<label>` the update run's own label (`P` is
 `<log_dir>/update-<label>`; the time now when the prefix is named
@@ -398,8 +398,15 @@ otherwise):
   load). A record the mapper cannot transform is an `exports` event
   (`failure: record`, `mapper: marklogic`), left out and counted
   (`export_failures`).
+- `update_<label>_records.jsonl.gz`: every built record as it is, one
+  line each, `dumps` of the merged recordcache row's `data` (written
+  before either mapper has its copy: the MarkLogic mapper changes what it
+  is given): the text `lux export` (merged, jsonl) writes and an LMDB
+  distribution store holds, to upsert into the QLever middle tier's record
+  store (zlib each line, key `uuid.UUID(<last path segment of "id">).bytes`).
 - `update_<label>_deletes.txt`: the deleted YUIDs, one URI a line,
-  sorted: the documents to remove from MarkLogic.
+  sorted: the documents to remove from MarkLogic, and the record store's
+  keys to delete (each URI's last path segment its UUID).
 - `update_<label>.ru`: SPARQL Update for the discovery QLever: a `DELETE {
   ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }` of the deleted subjects
   (the batched form, not one `DELETE WHERE` a subject), then per batch of
@@ -416,13 +423,20 @@ otherwise):
   `delete_operation`, `remove_updates`, `replace_updates`), each with its
   `PREFIX`, over `cascade.built_lines`; to replay on a graph rebuilt from
   the last full export.
+- `update_<label>.json`: the manifest, `{"label", "created" (UTC ISO
+  8601), "files": {what: basename}, "sizes": {what: bytes}, "exported",
+  "export_failures", "discovery_failures", "deleted", "missing"}` (not
+  itself in `files` / `sizes`), written from the other five's final sizes
+  after they are renamed into place: a reader that sees it knows the set
+  is complete, and an upload sends it last.
 
-Each file is written to `<name>.tmp` and renamed once all four are
-complete; a failure removes the temporaries and leaves the change logs
+Each file is written to `<name>.tmp` and renamed once all five are
+complete, the manifest after them (a rerun removes an earlier manifest
+first); a failure removes the temporaries and leaves the change logs
 taken, so a rerun writes the files again. Only then are the taken
 change-log files moved to `changes/done/` (`ChangeLog.done`; one an
 earlier attempt moved is found there and listed). `P/work/export.json`:
-`{"files": {marklogic, deletes, discovery, refs}, "exported", "export_failures",
+`{"files": {marklogic, records, deletes, discovery, refs, manifest}, "exported", "export_failures",
 "discovery_failures", "deleted", "missing", "change_logs_done"}`. The
 driver's `after_step("export")` puts `exported`, `export_failures`,
 `discovery_failures`, `export_missing` and `files` into the record's
@@ -432,8 +446,11 @@ absorbed, cascade_deleted, exported, files), the paths in `exports`, and
 sending the `.ru` to the discovery QLever are the operator's steps.
 
 Tests (`tests/test_update_export.py`, the real MarkLogic and QLever
-mappers on the W00 installation): the four files and names; the JSONL is
-the mapper's documents; the deletes file is the cascade's list; the
+mappers on the W00 installation): the six files and names; the JSONL is
+the mapper's documents; the records file the merged rows' `data` (gzipped,
+keys derivable from `id`, nothing deleted); the manifest committed last
+with the files' names, sizes and the counts, and the change logs waiting
+for it; the deletes file is the cascade's list; the
 discovery patch's subjects and triples and its operation count at
 `batch_size=2`; the refs patch byte for byte what `ReferenceGraph` sends;
 missing records; mapper failures; change logs moved only after the files

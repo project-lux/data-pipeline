@@ -128,9 +128,13 @@ is the contract its PRs are written against.
    QLever, a SPARQL Update file that deletes every triple of the
    subjects touched and inserts their new triples; the same patch for
    the reference graph, to replay on one rebuilt from a full export.
-   Four files in `<exports_dir>/updates/` (docs/update.md, "The export
-   files"); the taken change logs move to `done/` once they are written.
-   The LMDB distribution stores are a full-build output only.
+   For the QLever middle tier's record store, the built records as they
+   are (the text an LMDB distribution store holds) to upsert, with the
+   deletes file as the keys to delete. Six files in
+   `<exports_dir>/updates/` (docs/update.md, "The export files"), a
+   manifest written last; the taken change logs move to `done/` once they
+   are written. The LMDB distribution stores themselves are a full-build
+   output only.
 
 The run's record carries the change set's size, the clusters rebuilt,
 the records deleted and the cascade's iterations. Rerunning an update
