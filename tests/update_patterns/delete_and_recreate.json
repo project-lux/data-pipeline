@@ -1,0 +1,22 @@
+{
+  "scenario": "a delete and recreate in one change set",
+  "description": "object/1 is deleted in one harvest and created again, now with another concept, in the next; one update follows both. The change log folds them into one changed record: object/1 keeps its YUID and merged record, its old concept goes, its new one is built.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "another painting"},
+    "aat:300000101": {"type": "Type", "_label": "oil paintings"},
+    "aat:300000102": {"type": "Type", "_label": "tempera paintings"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}],
+                  [{"change": "create", "record": "ycba:object/1",
+                    "body": {"type": "HumanMadeObject", "_label": "a painting, recatalogued",
+                             "classified_as": [{"id": "aat:300000102", "type": "Type", "_label": "tempera paintings"}]}}]]}
+  ],
+  "expect": {
+    "deleted": ["aat:300000101"],
+    "kept": ["ycba:object/1", "ycba:object/2"],
+    "created": ["aat:300000102"]
+  }
+}

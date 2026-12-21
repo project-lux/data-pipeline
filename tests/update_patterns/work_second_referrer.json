@@ -1,0 +1,19 @@
+{
+  "scenario": "delete an object whose work only it references, the same with a second referrer",
+  "description": "object/1 and object/2 both carry the same text. Deleting object/1 leaves the text reached from object/2: only object/1 goes.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a manuscript",
+                      "carries": [{"id": "lcnaf:n2001000001", "type": "LinguisticObject", "_label": "a text"}]},
+    "yuag:object/2": {"type": "HumanMadeObject", "_label": "a second copy",
+                      "carries": [{"id": "lcnaf:n2001000001", "type": "LinguisticObject", "_label": "a text"}]},
+    "lcnaf:n2001000001": {"type": "LinguisticObject", "_label": "a text"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1"],
+    "kept": ["yuag:object/2", "lcnaf:n2001000001"],
+    "removed": ["ycba:object/1"]
+  }
+}

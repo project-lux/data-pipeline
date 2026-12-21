@@ -1,0 +1,20 @@
+{
+  "scenario": "a global referenced only by a deleted record",
+  "description": "The configuration's primaryName global is aat 300404670, which only object/1 references. Deleting object/1 deletes the object; the global's record is never deleted, whatever the graph says. A full build would not build it (nothing reaches it), so the oracle leaves the globals out.",
+  "globals": {"primaryName": "300404670"},
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "classified_as": [{"id": "aat:300404670", "type": "Type", "_label": "preferred terms"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "another painting"},
+    "aat:300404670": {"type": "Type", "_label": "preferred terms"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1"],
+    "kept": ["ycba:object/2"],
+    "globals_kept": ["aat:300404670"],
+    "removed": ["ycba:object/1"]
+  }
+}

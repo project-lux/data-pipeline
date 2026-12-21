@@ -1,0 +1,21 @@
+{
+  "scenario": "delete the only internal member of a cluster with external members, referenced",
+  "description": "ycba:person/1 is the same person as ulan 500000001, whom object/2 says made it. Deleting the ycba record leaves a cluster of the ulan record alone, still reached from object/2: it is rebuilt from the ulan record and kept.",
+  "records": {
+    "ycba:person/1": {"type": "Person", "_label": "an artist",
+                      "equivalent": [{"id": "ulan:500000001", "type": "Person"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "a painting",
+                      "produced_by": {"type": "Production",
+                                      "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}},
+    "ulan:500000001": {"type": "Person", "_label": "an artist"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:person/1"}]]}
+  ],
+  "expect": {
+    "deleted": [],
+    "kept": ["ycba:object/2", "ulan:500000001"],
+    "removed": ["ycba:person/1"],
+    "clusters": [["ulan:500000001"]]
+  }
+}

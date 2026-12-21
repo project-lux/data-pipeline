@@ -1,0 +1,23 @@
+{
+  "scenario": "two externals referencing each other, reached only through a deleted object",
+  "description": "object/1 was made by ulan 500000001, a member of group 500000002, which was formed by 500000001: the two reference each other. Deleting object/1 leaves both referenced (by each other) but reached from no internal record: both go.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "produced_by": {"type": "Production",
+                                      "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "another painting"},
+    "ulan:500000001": {"type": "Person", "_label": "an artist",
+                       "member_of": [{"id": "ulan:500000002", "type": "Group", "_label": "a workshop"}]},
+    "ulan:500000002": {"type": "Group", "_label": "a workshop",
+                       "formed_by": {"type": "Formation",
+                                     "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1", "ulan:500000001", "ulan:500000002"],
+    "kept": ["ycba:object/2"],
+    "removed": ["ycba:object/1"]
+  }
+}
