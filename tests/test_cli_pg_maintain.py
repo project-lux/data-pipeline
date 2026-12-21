@@ -3,6 +3,7 @@ actions run in, the guards on --rewrite, the build-in-progress refusal,
 and non-Postgres stores being skipped -- against stub configurations whose
 stores record what was asked of them."""
 
+import logging
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -94,6 +95,12 @@ class StubConfigs:
         return self.idmap
 
 
+@pytest.fixture(autouse=True)
+def _info(caplog):
+    # what the command reports is logged, so it is in the run's driver.log
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+
+
 @pytest.fixture
 def run(monkeypatch):
     refused = []
@@ -108,7 +115,7 @@ def run(monkeypatch):
     return run
 
 
-def test_vacuum_walks_the_tables_manage_data_did(run, capsys):
+def test_vacuum_walks_the_tables_manage_data_did(run, caplog):
     cfgs, out, refused = run("--vacuum")
     # every source's datacache / recordcache, the results' recordcache;
     # the merged datacache is not among them
@@ -117,7 +124,7 @@ def test_vacuum_walks_the_tables_manage_data_did(run, capsys):
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
         "merged.recordcache"]
     assert all(x[0] == "vacuum" for x in cfgs.log)
-    assert "skipped, not Postgres tables: lcnaf datacache" in capsys.readouterr().out
+    assert "skipped, not Postgres tables: lcnaf datacache" in caplog.text
     assert out["skipped"] == ["lcnaf datacache"]
     assert refused == [("pg-maintain", False)]
 
@@ -135,12 +142,12 @@ def test_source_and_cache_narrow_it(run):
     assert cfgs.log == [("vacuum", "ycba.datacache")]
 
 
-def test_maps_join_vacuum_and_bloat(run, capsys):
+def test_maps_join_vacuum_and_bloat(run, caplog):
     cfgs, out, _ = run("--vacuum", "--bloat", "--map", "idmap,all_refs", "--cache", "datacache",
                        source="aat")
     assert cfgs.log == [("bloat", "aat.datacache"), ("vacuum", "aat.datacache"),
                         ("vacuum", "idmap")]
-    text = capsys.readouterr().out
+    text = caplog.text
     assert "map idmap: idmap_pkey 5.0GB, idmap_yuid_idx 3.0GB" in text
     assert out["skipped"] == ["map all_refs"]
 
@@ -155,11 +162,11 @@ def test_actions_run_in_order(run):
                                         "covering", "rewrite", "expire", "vacuum"]
 
 
-def test_expire_yuids_reports_and_deletes(run, capsys):
+def test_expire_yuids_reports_and_deletes(run, caplog):
     cfgs, out, refused = run("--expire-yuids", "180")
     assert cfgs.log == [("expire", "__days180__", False)]
     assert out["expired"] == {"yuids": 5, "members": 9, "uris": 3, "cutoff": "__days180__"}
-    text = capsys.readouterr().out
+    text = caplog.text
     assert "12 YUIDs missing, the oldest since __20260901__" in text
     assert "30 member URIs missing under a current YUID, the oldest since __20260801__" in text
     assert "deleted 5 YUIDs missing since before __days180__ and their 9 member rows" in text
@@ -167,10 +174,10 @@ def test_expire_yuids_reports_and_deletes(run, capsys):
     assert refused == [("pg-maintain", False)]
 
 
-def test_expire_yuids_dry_run(run, capsys):
+def test_expire_yuids_dry_run(run, caplog):
     cfgs, _, _ = run("--expire-yuids", "0", "--dry-run")
     assert cfgs.log == [("expire", "__days0__", True)]
-    text = capsys.readouterr().out
+    text = caplog.text
     assert "would delete 5 YUIDs" in text
     assert "would delete 3 member URIs" in text
 
@@ -186,10 +193,10 @@ def test_expire_yuids_needs_the_postgres_idmap_and_a_sane_number(run):
         run("--vacuum", "--dry-run")
 
 
-def test_bloat_alone_never_refuses(run, capsys):
+def test_bloat_alone_never_refuses(run, caplog):
     _, _, refused = run("--bloat")
     assert refused == []
-    assert "ycba.datacache: 1 live rows" in capsys.readouterr().out
+    assert "ycba.datacache: 1 live rows" in caplog.text
 
 
 def test_force_reaches_the_refusal(run):
@@ -224,10 +231,10 @@ def test_rewrite_named(run):
     assert cfgs.log == [("rewrite", "aat.datacache"), ("rewrite", "ycba.datacache")]
 
 
-def test_drop_time_indexes(run, capsys):
+def test_drop_time_indexes(run, caplog):
     cfgs, _, _ = run("--drop-time-indexes", source="aat")
     assert [x[0] for x in cfgs.log] == ["drop_time_index", "drop_time_index"]
-    assert "dropped 1 insert_time index(es)" in capsys.readouterr().out
+    assert "dropped 1 insert_time index(es)" in caplog.text
 
 
 def test_idmap_indexes_and_keep_old(run):
@@ -263,7 +270,7 @@ def test_listed():
     assert dict(list_commands())["pg-maintain"].startswith("Maintain the Postgres tables")
 
 
-def test_identifier_text_reaches_every_cache_with_an_identifier(run, capsys):
+def test_identifier_text_reaches_every_cache_with_an_identifier(run, caplog):
     cfgs, _, refused = run("--identifier-text")
     # unlike --vacuum's list: the results' datacache has an identifier
     # column too
@@ -271,7 +278,7 @@ def test_identifier_text_reaches_every_cache_with_an_identifier(run, capsys):
         "ycba.datacache", "ycba.recordcache",
         "aat.datacache", "aat.recordcache", "lcnaf.recordcache",
         "merged.datacache", "merged.recordcache")]
-    text = capsys.readouterr().out
+    text = caplog.text
     assert "made 6 identifier column(s) text" in text
     assert "skipped, not Postgres tables: lcnaf datacache" in text
     assert refused == [("pg-maintain", False)]
@@ -303,18 +310,18 @@ def test_expiring_yuids_says_the_idmap_needs_backing_up_again(run, caplog):
            "idmap_backup" in caplog.text
 
 
-def test_expire_yuids_narrowed_to_namespaces(run, capsys):
+def test_expire_yuids_narrowed_to_namespaces(run, caplog):
     cfgs, _, _ = run("--expire-yuids", "0", "--namespace", "parser, viaf", "--dry-run")
     assert cfgs.log == [("expire", "__days0__", True, {"only": ["parser:", "viaf:"]})]
-    assert "only member URIs under: parser:, viaf:" in capsys.readouterr().out
+    assert "only member URIs under: parser:, viaf:" in caplog.text
 
 
-def test_the_idmaps_keep_missing_is_never_expired(run, capsys):
+def test_the_idmaps_keep_missing_is_never_expired(run, caplog):
     cfgs = StubConfigs()
     cfgs.idmap.keep_missing = ["gbif"]
     run("--expire-yuids", "0", cfgs=cfgs)
     assert cfgs.log == [("expire", "__days0__", False, {"keep": ["gbif:"]})]
-    assert "never expired (the idmap's keepMissing): gbif:" in capsys.readouterr().out
+    assert "never expired (the idmap's keepMissing): gbif:" in caplog.text
 
 
 def test_a_namespace_that_means_nothing_stops_it_before_anything_runs(run):
@@ -327,3 +334,35 @@ def test_a_namespace_that_means_nothing_stops_it_before_anything_runs(run):
 def test_namespace_goes_with_expire_yuids(run):
     with pytest.raises(ValueError, match="--namespace goes with --expire-yuids"):
         run("--vacuum", "--namespace", "gbif")
+
+
+def test_it_is_always_a_run():
+    """Hours on the live tables: its log is <log_dir>/pg-maintain-<time>/driver.log
+    even when no --prefix is given."""
+    assert CommandHandler.always_a_run is True
+
+
+def test_each_action_logs_its_start_and_duration(run, caplog):
+    run("--expire-yuids", "180", "--vacuum")
+    text = caplog.text
+    assert "pg-maintain --expire-yuids: starting" in text
+    assert "pg-maintain --expire-yuids: done in 0s" in text
+    assert "pg-maintain --vacuum: done in" in text
+    assert text.index("--expire-yuids: done") < text.index("--vacuum: starting")
+
+
+def test_a_failing_action_logs_how_long_it_ran(run, caplog):
+    cfgs = StubConfigs()
+
+    def broken():
+        raise RuntimeError("lock timeout")
+    cfgs.idmap.optimize = broken
+    with pytest.raises(RuntimeError):
+        run("--vacuum", "--map", "idmap", cfgs=cfgs)
+    assert "pg-maintain --vacuum: failed after 0s" in caplog.text
+
+
+def test_elapsed_reads_easily():
+    assert pg_maintain._elapsed(42) == "42s"
+    assert pg_maintain._elapsed(125) == "2m05s"
+    assert pg_maintain._elapsed(3 * 3600 + 7 * 60 + 9) == "3h07m"
