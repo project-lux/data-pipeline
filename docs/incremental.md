@@ -63,9 +63,12 @@ It is deliberately not an inbound-reference count: two orphans that
 reference only each other have inbound references and would live
 forever under a count, and a record kept alive by a referrer at the edge
 of the distance would be one hop further than a rebuild allows. The
-check is one property-path query per candidate, `ASK { ?root L:internal
-true . ?root L:refs{1,N} <candidate> }` with `N = max_distance`, run
-after a cheap direct-inbound check.
+check is one query per candidate (or one per batch of candidates, in a
+`VALUES` clause): a `UNION` of one explicit chain per distance, written
+from the candidate outwards, `{ ?h0 L:refs <candidate> . ?h1 L:refs ?h0
+. ?h1 L:internal true }` and so on to `N = max_distance`, after a cheap
+direct-inbound check. Not the property path `L:refs{1,N}`: see the spike
+results for why.
 
 Never deleted, whatever the graph says: the configuration's `globals`
 and the MarkLogic mapper's `ref_ctr_excludes` (heavily referenced
@@ -187,6 +190,75 @@ scenarios that dataset must contain:
    patch export.
 5. `lux dataset extract`, the file-backed harvester, the scenario run.
 
-## Spike results
+## Spike results (databox_dev, 2026-12-21)
 
-Filled in as the spike completes (2026-12-21).
+The merged records of build-2026-12-19-192554, walked by a standalone
+script with the export's rules (12 workers, IO-bound at ~1,150 records a
+second each, 53 minutes wall):
+
+| | |
+|---|---|
+| merged records | 44,213,626 |
+| `refs` edges | 761,513,207 |
+| `member` links | 51,778,984 |
+| records with an internal member | 43,753,122 |
+| unusable IRIs | 0 |
+| N-Triples, gzipped | 6.4 GB |
+
+So the graph is about 900M triples, and all but ~460k merged records are
+internal roots: the cascade's candidates are the external-only records
+and the reachability question is asked of those.
+
+### QLever on the full graph
+
+The 901M triples indexed by `qlever index` (QLever 0.7.0 native, 16
+threads, `num-triples-per-batch` 10M), then queried on a server with 16 GB
+for queries, 4 GB cache; each latency is the client's wall time over
+HTTP, the first 200 subjects a random sample of records, "heavy" the
+most-referenced records (44M inbound edges at the top), and every
+reachability time measured with the server's cache cleared first:
+
+| | |
+|---|---|
+| index build, wall | 25 min 22 s |
+| index build, peak memory | 9.4 GB |
+| index on disk | 11 GB |
+| `COUNT(*)` over the graph | 0.1 s |
+| outbound / inbound / record SELECT, direct-internal ASK | 43 to 47 ms, p95 47 ms |
+| the same on the heaviest records | 44 to 72 ms |
+| `INSERT DATA` / `DELETE DATA`, 1,000 triples | 190 / 145 ms |
+| `DELETE WHERE` 100 subjects, reinsert 1,962 triples | 112 / 165 ms |
+| point queries after the updates | unchanged |
+| property path `?r L:refs{1,3} <y> . ?r L:internal true`, cold | 8.9 to 9.3 s a record |
+| the same, any pattern order, `^L:refs{1,3}` from `<y>`, path alone, or a record that does not exist | 8.9 to 9.1 s |
+| explicit chains, one per distance, UNION, from `<y>` outwards, cold | 54 to 68 ms a record |
+| the chains on a record with 14M / 44M inbound edges | 36 s / 108 s |
+| 100 candidates' chains in one `VALUES` query | stopped after 10 min |
+
+So the point queries and updates are cheap and the graph fits the build
+box easily, but the property path is unusable as the per-candidate
+check: QLever evaluates `L:refs{1,N}` over the whole `refs` predicate
+whichever side is bound, a fixed 9 s a query (a repeat of the same
+record is 45 ms from its cache, which hid this in the first comparison).
+The explicit union of chains written from the candidate outwards is the
+same question answered in about 60 ms, and `ReferenceGraph.reachable`
+asks it that way (`reach_pattern`). The chains are expensive only on a
+record with millions of referrers, and every such record has a direct
+internal referrer (no record with more than 500 inbound edges lacks one),
+so the direct check that runs first settles them in 45 ms. Candidates
+are checked one at a time: the batched form over a `VALUES` clause
+evaluates the chains over the whole predicate first.
+
+At the feeds' volumes (below) a day's cascade is tens of thousands of
+checks at most, minutes of queries.
+
+### The feeds, 7 days to 2026-12-21
+
+| source | updates | creates | deletes |
+|---|---|---|---|
+| ycba | 2,301 | 9 | 0 |
+| ypm | 8,413 | | 3,789 |
+| yuag | 16,513 (16,143 on 12-21) | | 30 |
+| ils | 0 (stream last published 2026-04-05) | | |
+| aat | 49,788 (one day, 12-19) | | |
+| getty_museum | 0 | | |

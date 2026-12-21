@@ -103,6 +103,26 @@ def _write_private(path, text):
         fh.write(text)
 
 
+def reach_pattern(node, max_distance, start=1):
+    """The graph pattern "an internal record reaches `node` (an IRI or a
+    variable) in `start`..`max_distance` ``refs`` edges": one explicit
+    chain a distance, joined by UNION, each written from `node` outwards
+    (``?h0 lux:refs <node> . ?h1 lux:refs ?h0 . ?h1 lux:internal true``).
+
+    Not a property path: on the 900M-triple graph QLever 0.7 evaluates
+    ``?r lux:refs{1,3} <node>`` (either way round, however the patterns
+    are ordered) in 9 s, a fixed cost the size of the ``refs`` predicate,
+    where this union takes ~60 ms (docs/incremental.md, "Spike results")."""
+    terms = []
+    for d in range(start, int(max_distance) + 1):
+        hops = [f"?h{i}" for i in range(d)]
+        chain = [f"{hops[0]} lux:refs {node}"]
+        chain += [f"{hops[i]} lux:refs {hops[i - 1]}" for i in range(1, d)]
+        chain.append(f"{hops[-1]} lux:internal true")
+        terms.append("{ " + " . ".join(chain) + " }")
+    return " UNION ".join(terms)
+
+
 def _batches(items, size):
     batch = []
     for item in items:
@@ -289,8 +309,9 @@ class ReferenceGraph:
         (default ``max_distance`` of the configuration) ``refs`` edges.
         Not a count of inbound references: two records referencing only
         each other are not reachable. A direct check first (most records
-        kept are referenced by an internal one), the bounded property path
-        only when it fails."""
+        kept are referenced by an internal one, and a record with millions
+        of referrers always is), the longer chains (`reach_pattern`) only
+        when it fails."""
         if max_distance is None:
             max_distance = getattr(self.configs, "max_distance", None)
             if max_distance is None:
@@ -299,19 +320,18 @@ class ReferenceGraph:
         node = iri(yuid)
         if max_distance < 1:
             return self.is_internal(yuid)
-        if self.ask(f"ASK {{ {{ {node} lux:internal true }} UNION "
-                    f"{{ ?r lux:internal true . ?r lux:refs {node} }} }}"):
+        if self.ask(f"ASK {{ {{ {node} lux:internal true }} UNION {reach_pattern(node, 1)} }}"):
             return True
         if max_distance == 1:
             return False
-        return self.ask(f"ASK {{ ?r lux:internal true . ?r lux:refs{{1,{int(max_distance)}}} "
-                        f"{node} }}")
+        return self.ask(f"ASK {{ {reach_pattern(node, max_distance, start=2)} }}")
 
     def reachable_many(self, yuids, max_distance=None):
-        """``{yuid: reachable}`` for each of `yuids`."""
-        # one request per record for now; a VALUES-batched form of the
-        # direct check (which settles most) is the obvious optimisation
-        # once the cascade's volumes are known
+        """``{yuid: reachable}`` for each of `yuids`, one query a record.
+        Not batched: with the candidates in a VALUES clause QLever 0.7
+        evaluates the chains over the whole ``refs`` predicate first (a
+        batch of 100 ran for minutes on the full graph), where one
+        record's query takes ~60 ms."""
         return {y: self.reachable(y, max_distance) for y in yuids}
 
     def stats(self):
