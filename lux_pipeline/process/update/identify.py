@@ -10,7 +10,7 @@ each assigned the YUID most of its members held (a new one only where
 none held any), written with `assign_bulk`. The idmap is written through
 `assign_bulk` and `delete` alone; no YUID leaves the registry and no
 cluster is split. What happened is ``P/work/identity.json``, which the
-later steps (merge, cascade: PR 5b) read.
+later steps (merge, cascade) read.
 
 Not `resolve_identity`: that resolves the whole map from a complete
 assertion set and then records presence; this applies a partial set to

@@ -513,6 +513,7 @@ it first.
 | `--only-refs` | Only the references pass; ignores `--source`. |
 | `--resume` | Skip records and references the merged cache already holds (after a merge that stopped). |
 | `--live-idmap` | Read the identity map in Postgres, not its snapshot. |
+| `--work-dir DIR` | An update's merge (`lux update` runs it): work out the clusters the update affected from `DIR` (`DIR/to_merge.txt`) and build them, internally based ones as each source's record list sliced across the workers, the rest by the references pass reading `DIR/reference_uris.txt`, not `temp_dir`'s; always the live idmap. Ignores `--source`; not with `--recid`, `--only-refs`, `--no-refs`, `--resume`. |
 | `--profile` | Profile every worker with cProfile. |
 
 ### lux portal
@@ -704,11 +705,14 @@ Apply what `lux harvest` logged to the built dataset, without a full
 build: [update.md](update.md) is the full description. The steps, each a
 run in `<P>/<step>`: `changes` (take the change logs, fold them, resolve
 the deletes), `reconcile` (`lux reconcile --work-dir P/work`), `identify`
-(apply the assertions and deletions to the live idmap), then `merge`,
-`cascade` and `export`, which are not implemented yet and fail at once.
+(apply the assertions and deletions to the live idmap), `merge` (`lux
+merge --work-dir P/work --live-idmap`: build the affected clusters again),
+`cascade` (update the reference graph, delete the merged records no
+internal record reaches any more), then `export`, which is not
+implemented yet and fails at once.
 
 ```
-lux update --to identify                   # what works so far
+lux update --to cascade                    # what works so far
 lux update --dry-run                       # print the steps, run nothing
 lux update --from reconcile --prefix P     # take up the update at P again
 ```

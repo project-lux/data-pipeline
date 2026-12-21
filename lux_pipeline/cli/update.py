@@ -1,14 +1,14 @@
 """Apply the change logs to a built dataset: an incremental update.
 
     lux update                                 # every step, in order
-    lux update --to identify                   # change set, reconcile, identify (what works so far)
+    lux update --to cascade                    # every step that works so far (export: PR 5c)
     lux update --dry-run                       # print the steps, run nothing
     lux update --from reconcile --prefix P     # take up the update at P again from its reconcile
-    lux update --max-workers 8 --no-ui         # global options go to the reconcile step
+    lux update --max-workers 8 --no-ui         # worker options go to the reconcile and merge steps
 
 What `lux harvest` logged (`<data_dir>/changes/<source>.jsonl`) becomes
-changes to the identity map and, in later versions, to the merged records
-and the published exports, without a full build (docs/incremental.md,
+changes to the identity map and the merged records and, in a later
+version, to the published exports, without a full build (docs/incremental.md,
 docs/update.md). The steps, in order, each a `lux` process and a run of
 its own in ``<P>/<step>``:
 
@@ -24,8 +24,13 @@ its own in ``<P>/<step>``:
     identify   lux update --step identify: apply those assertions and the
                deletions to the live idmap (assign_bulk and delete only);
                P/work/identity.json
-    merge      not implemented yet (PR 5b): fails at once
-    cascade    not implemented yet (PR 5b): fails at once
+    merge      lux merge --work-dir P/work --live-idmap: work out the clusters to
+               build again (changed, a changed record's, a deleted member's with
+               members left, an absorbed YUID's referrers), P/work/to_merge.txt,
+               and build them into the merged recordcache as a build does
+    cascade    lux update --step cascade: apply the built records to the
+               reference graph, then delete the merged records no internal
+               record reaches any more; P/work/cascade.jsonl, cascade.json
     export     not implemented yet (PR 5c): fails at once; moves the taken
                change logs to done when it is
 
@@ -59,10 +64,10 @@ logger = logging.getLogger("lux_pipeline")
 
 STEPS = ("changes", "reconcile", "identify", "merge", "cascade", "export")
 # the steps this version cannot run yet, and the change that brings each
-NOT_YET = {"merge": "PR 5b", "cascade": "PR 5b", "export": "PR 5c"}
+NOT_YET = {"export": "PR 5c"}
 # the steps `lux update --step` runs in its own process (reconcile is `lux
-# reconcile --work-dir`)
-OWN_STEPS = ("changes", "identify", *NOT_YET)
+# reconcile --work-dir`, merge `lux merge --work-dir`)
+OWN_STEPS = ("changes", "identify", "cascade", *NOT_YET)
 
 WORK = "work"
 CHANGE_LOG_NOTE = ("the taken change-log files stay in <data_dir>/changes/ until the "
@@ -177,6 +182,9 @@ class CommandHandler(BaseHandler):
                 if args.skip_missing_indexes:
                     opts.append("--skip-missing-indexes")
                 out.append((step, self.lux(args, prefix, step, *opts, workers=True)))
+            elif step == "merge":
+                out.append((step, self.lux(args, prefix, step, "merge", "--work-dir", work,
+                                           "--live-idmap", workers=True)))
             else:
                 out.append((step, self.lux(args, prefix, step, "update", "--step", step,
                                            "--work-dir", work)))
@@ -214,8 +222,10 @@ class CommandHandler(BaseHandler):
     def after_step(self, step, work):
         """What a finished step left for the record; True when the update
         has nothing more to do."""
+        from lux_pipeline.process.update.cascade import CASCADE_FILE
         from lux_pipeline.process.update.changes import CHANGES_FILE, DELETED_FILE, read_json
         from lux_pipeline.process.update.identify import IDENTITY_FILE
+        from lux_pipeline.process.update.merge import read_merge_list
         rec = self.run_record
         if step == "changes":
             data = read_json(os.path.join(work, CHANGES_FILE))
@@ -241,6 +251,17 @@ class CommandHandler(BaseHandler):
                           new_yuids=len(ident.get("new_yuids") or ()),
                           absorbed=len(ident.get("absorbed") or {}),
                           refused=ident.get("refused", 0))
+            rec.update(counts=counts)
+        elif step == "merge":
+            counts = dict(rec.data.get("counts") or {})
+            counts.update(clusters_built=len(read_merge_list(work)))
+            rec.update(counts=counts)
+        elif step == "cascade":
+            casc = read_json(os.path.join(work, CASCADE_FILE))
+            counts = dict(rec.data.get("counts") or {})
+            counts.update(cascade_deleted=len(casc.get("deleted") or ()),
+                          cascade_kept=casc.get("kept", 0),
+                          cascade_iterations=casc.get("iterations", 0))
             rec.update(counts=counts)
         return False
 
@@ -342,5 +363,14 @@ class CommandHandler(BaseHandler):
             result = apply_assertions(cfgs, cfgs.get_idmap(), work, deleted)
             for line in report_lines(result):
                 logger.info(line)
+            return result
+        if step == "cascade":
+            from lux_pipeline.process.update.cascade import run_cascade
+            from lux_pipeline.storage.refgraph import ReferenceGraph
+            result = run_cascade(cfgs, ReferenceGraph(cfgs), cfgs.get_idmap(), work)
+            if self.run_record is not None:
+                self.run_record.update(counts={"deleted": len(result["deleted"]),
+                                               "kept": result["kept"],
+                                               "iterations": result["iterations"]})
             return result
         raise ValueError(f"unknown update step {step}")

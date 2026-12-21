@@ -16,6 +16,31 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class MlMapper(Mapper):
+    # Heavily referenced records that are not globals: never counted as a
+    # refCtr reference (ref_ctr_excludes, with the globals). A class attribute
+    # so `lux update`'s cascade can read it without building a mapper
+    # (process/update/cascade.py: never deleted)
+    NON_GLOBAL_EXTERNALS = (
+        "http://vocab.getty.edu/aat/300264578##quaType",
+        "http://vocab.getty.edu/aat/300435704##quaType",
+        "http://id.loc.gov/authorities/names/n80008747##quaGroup",
+        "http://vocab.getty.edu/aat/300133046##quaType",
+        "http://vocab.getty.edu/aat/300025883##quaType",
+        "http://vocab.getty.edu/aat/300435452##quaType",
+        "http://vocab.getty.edu/aat/300435430##quaType",
+        "http://vocab.getty.edu/aat/300202362##quaType",
+        "http://vocab.getty.edu/aat/300311706##quaType",
+        "http://vocab.getty.edu/aat/300404621##quaType",
+        "http://vocab.getty.edu/aat/300055665##quaType",
+        "http://vocab.getty.edu/aat/300027200##quaType",
+        "http://vocab.getty.edu/aat/300404333##quaType",
+        "http://id.loc.gov/authorities/names/n78015294##quaGroup",
+        "http://vocab.getty.edu/aat/300404264##quaType",
+        "http://vocab.getty.edu/aat/300417443##quaType",
+        "http://vocab.getty.edu/aat/300026497##quaType",
+        "http://vocab.getty.edu/aat/300215302##quaType",
+    )
+
     def make_export_filename(self, name, my_slice):
         """Not called by the export phase (phases/export.py names its own
         files); kept for tests."""
@@ -60,29 +85,9 @@ class MlMapper(Mapper):
         }
 
         self.ref_ctr_excludes = set([x[-36:] for x in list(self.configs.globals.values()) if x])
-        non_global_externals = [
-            "http://vocab.getty.edu/aat/300264578##quaType",
-            "http://vocab.getty.edu/aat/300435704##quaType",
-            "http://id.loc.gov/authorities/names/n80008747##quaGroup",
-            "http://vocab.getty.edu/aat/300133046##quaType",
-            "http://vocab.getty.edu/aat/300025883##quaType",
-            "http://vocab.getty.edu/aat/300435452##quaType",
-            "http://vocab.getty.edu/aat/300435430##quaType",
-            "http://vocab.getty.edu/aat/300202362##quaType",
-            "http://vocab.getty.edu/aat/300311706##quaType",
-            "http://vocab.getty.edu/aat/300404621##quaType",
-            "http://vocab.getty.edu/aat/300055665##quaType",
-            "http://vocab.getty.edu/aat/300027200##quaType",
-            "http://vocab.getty.edu/aat/300404333##quaType",
-            "http://id.loc.gov/authorities/names/n78015294##quaGroup",
-            "http://vocab.getty.edu/aat/300404264##quaType",
-            "http://vocab.getty.edu/aat/300417443##quaType",
-            "http://vocab.getty.edu/aat/300026497##quaType",
-            "http://vocab.getty.edu/aat/300215302##quaType",
-        ]
         idmap = self.configs.get_idmap()
         # They might not exist yet if idmap is empty
-        non_global_excludes = [idmap[x][-36:] for x in non_global_externals if x in idmap]
+        non_global_excludes = [idmap[x][-36:] for x in self.NON_GLOBAL_EXTERNALS if x in idmap]
         self.ref_ctr_excludes.update(set(non_global_excludes))
 
         self.temp_collection_aat = "http://vocab.getty.edu/aat/300025976"

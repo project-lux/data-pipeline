@@ -70,8 +70,9 @@ def name_of(argv):
 
 def make(tmp_path, results=None, changes=None, deleted=(), identity=None, token=True):
     """A handler whose steps are recorded, not run: the changes step writes
-    `changes` (default: one changed record) and the identify step
-    `identity` into the work directory, as the real ones do."""
+    `changes` (default: one changed record), the identify step `identity`,
+    merge ``to_merge.txt`` and cascade ``cascade.json`` into the work
+    directory, as the real ones do."""
     hdlr = update.CommandHandler(Cfgs(tmp_path, token))
     hdlr.ran = []
 
@@ -91,6 +92,11 @@ def make(tmp_path, results=None, changes=None, deleted=(), identity=None, token=
             (work / "identity.json").write_text(json.dumps(identity or {
                 "changed_clusters": {"y1": ["a"], "y2": ["b"]}, "absorbed": {"y3": "y1"},
                 "deleted_members": {}, "new_yuids": ["y2"], "refused": 1}))
+        if name == "merge":
+            (work / "to_merge.txt").write_text("y1\ta\ny2\tb\ny4\t\n")
+        if name == "cascade":
+            (work / "cascade.json").write_text(json.dumps(
+                {"deleted": ["y3", "y5"], "kept": 4, "iterations": 5}))
         return (results or {}).get(name, 0)
 
     hdlr.run_step = run_step
@@ -118,10 +124,16 @@ def test_the_steps_in_order(tmp_path):
     assert rec[4:8] == ["reconcile", "--work-dir", work, "--no-finish"]
     assert rec[rec.index("--max-workers") + 1] == "6" and "--no-ui" in rec
     assert rec[rec.index("--prefix") + 1] == str(tmp_path / "u" / "reconcile")
+    # merge is lux merge on the work directory, a worker step as reconcile is
+    mrg = argv["merge"]
+    assert mrg[4:8] == ["merge", "--work-dir", work, "--live-idmap"]
+    assert mrg[mrg.index("--max-workers") + 1] == "6" and "--no-ui" in mrg
+    assert mrg[mrg.index("--prefix") + 1] == str(tmp_path / "u" / "merge")
     # the one-shot steps take only the log level
     assert "--max-workers" not in argv["identify"]
-    for step in ("merge", "cascade", "export"):
-        assert argv[step][4:7] == ["update", "--step", step]
+    assert "--max-workers" not in argv["cascade"]
+    for step in ("cascade", "export"):
+        assert argv[step][4:9] == ["update", "--step", step, "--work-dir", work]
 
 
 def test_to_identify_runs_the_three_steps_and_records_them(tmp_path):
@@ -188,6 +200,27 @@ def test_a_failed_step_stops_the_update(tmp_path):
 
 
 def test_the_steps_not_implemented_yet_fail_the_update(tmp_path):
+    hdlr = make(tmp_path, results={"export": 1})
+    with pytest.raises(RuntimeError, match="update stopped in export"):
+        run(hdlr, ["--prefix", str(tmp_path / "u")])
+    assert [name_of(a) for a in hdlr.ran] == list(update.STEPS)
+
+
+def test_to_cascade_records_the_clusters_built_and_the_cascade(tmp_path):
+    hdlr = make(tmp_path)
+    prefix = str(tmp_path / "u")
+    run(hdlr, ["--to", "cascade", "--prefix", prefix])
+    assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify", "merge",
+                                              "cascade"]
+    rec = read_run(prefix)
+    assert rec["exit"] == 0 and rec["phases"][-1] == "cascade"
+    counts = rec["counts"]
+    assert counts["clusters_built"] == 3
+    assert (counts["cascade_deleted"], counts["cascade_kept"],
+            counts["cascade_iterations"]) == (2, 4, 5)
+
+
+def test_a_failed_merge_stops_before_the_cascade(tmp_path):
     hdlr = make(tmp_path, results={"merge": 1})
     with pytest.raises(RuntimeError, match="update stopped in merge"):
         run(hdlr, ["--prefix", str(tmp_path / "u")])
@@ -350,14 +383,14 @@ def test_a_step_does_not_refuse_its_own_run(tmp_path, monkeypatch):
 
 
 def test_a_step_not_implemented_yet_fails_at_once(tmp_path, caplog):
-    prefix = str(tmp_path / "u" / "merge")
+    prefix = str(tmp_path / "u" / "export")
     with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
-        code = entry.run(["update", "--step", "merge", "--work-dir", str(tmp_path / "u" / "work"),
+        code = entry.run(["update", "--step", "export", "--work-dir", str(tmp_path / "u" / "work"),
                           "--prefix", prefix])
     assert code == 1
-    assert "not implemented yet (PR 5b)" in caplog.text
+    assert "not implemented yet (PR 5c)" in caplog.text
     rec = read_run(prefix)
-    assert rec["step"] == "merge" and rec["exit"] == 1
+    assert rec["step"] == "export" and rec["exit"] == 1
     assert "not implemented yet" in Path(prefix, "driver.log").read_text()
 
 

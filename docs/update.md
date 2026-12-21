@@ -4,16 +4,16 @@
 built dataset, without a full build. The design is
 [incremental.md](incremental.md); the contract the code is written
 against is [incremental-update-spec.md](incremental-update-spec.md). This
-page describes the command as it is now: the first three steps work
-(PR 5a); merge, cascade and export are to come (PRs 5b and 5c), and fail
-at once with "not implemented yet".
+page describes the command as it is now: the first five steps work
+(PRs 5a and 5b); export is to come (PR 5c), and fails at once with "not
+implemented yet".
 
 ```
-lux update                                 # every step, in order (stops at merge for now)
-lux update --to identify                   # change set, reconcile, identify
+lux update                                 # every step, in order (stops at export for now)
+lux update --to cascade                    # everything but the export
 lux update --dry-run                       # print the steps, run nothing
 lux update --from reconcile --prefix P     # take up the update at P again from its reconcile
-lux update --max-workers 8 --no-ui         # worker options go to the reconcile step
+lux update --max-workers 8 --no-ui         # worker options go to the reconcile and merge steps
 ```
 
 ## The steps
@@ -29,8 +29,8 @@ takes it up again.
 | `changes` | `lux update --step changes --work-dir P/work` | Takes every internal source's change log (`<data_dir>/changes/<source>.jsonl`, renamed to `<source>.<time>.jsonl`), and every log an earlier update took and did not finish. Folds the entries per record: the newest change wins, so a delete after a create or update is a delete, and a create or update after a delete is a changed record. Resolves each deleted record's member key, YUID and the cluster's other members from the live idmap; one the map does not hold is an `identity` event (`failure: delete_unknown`) and is dropped. External sources' logs are taken and moved to `changes/done/` unread, with a count logged. When there is something to do, lets go of the reference queue's claims and empties both reference queues (`all_refs`, `done_refs`). |
 | `reconcile` | `lux reconcile --work-dir P/work --no-finish` | Maps each changed record again from its datacache row (the recordcache's copy is the old one), reconciles it, and walks its references to `max_distance` as a build does: new external records are fetched, mapped and reconciled; one already in the recordcache is taken from it. Each source's changed records are sliced across the workers (worker n takes records n, n + `--max-workers`, ...); the references pass shares one queue across them; `--engine null` is one worker. The queues are emptied again first, so a rerun reconciles the references again. No tail: the update's identify replaces it. |
 | `identify` | `lux update --step identify --work-dir P/work` | Applies this run's assertions and the deletions to the live idmap (below). |
-| `merge` | `lux update --step merge` | Not implemented yet (PR 5b). |
-| `cascade` | `lux update --step cascade` | Not implemented yet (PR 5b). |
+| `merge` | `lux merge --work-dir P/work --live-idmap` | Works out the clusters to build again and builds them into the merged recordcache, as a build does (below). |
+| `cascade` | `lux update --step cascade --work-dir P/work` | Puts the built records into the reference graph, then deletes the merged records no internal record reaches any more (below). |
 | `export` | `lux update --step export` | Not implemented yet (PR 5c). Moves the taken change logs to `done/` once it is. |
 
 An empty change set (no changed internal record and no deleted record the
@@ -82,6 +82,82 @@ Running it twice on the same files changes nothing the second time.
 the clusters it was changing listed for the rerun, which finds them
 unchanged. No snapshot is made: every write to the map discards it.
 
+## The merge step
+
+`lux merge --work-dir P/work` (`process/update/merge.py` `plan_merge`, in
+the merge driver before any worker starts) lists the clusters to build
+again, each once:
+
+- every cluster identify changed (`identity.json` `changed_clusters`);
+- the cluster of every changed record, its key looked up in the live map
+  now: its content changed even where its cluster did not;
+- every cluster a deleted member left that still has members, unless its
+  YUID was absorbed;
+- every record referencing an absorbed YUID (`ReferenceGraph.inbound`):
+  its references now resolve to the winner.
+
+A cluster with no member left is not built (the cascade deletes its
+record); an absorbed YUID is never built. Every idmap read is strict. Each
+cluster's base record is the one a build would use: the smallest internal
+member still in its recordcache (`claim_member`), else the first external
+member, by `merge_order`, in its recordcache. The list goes to
+`to_merge.txt`; a rerun adds to the earlier attempt's list.
+
+The workers then run `merge_slice` as a build's do, its loops unchanged,
+fed through their own inputs: the internally based clusters as each
+source's explicit record list (`--recid`'s path, one call a source, worker
+n taking records n, n + workers, ...), the externally based ones as lines
+of `P/work/reference_uris.txt` (`dist|yuid|uri`, as `lux write-refs`
+writes them), which the references pass reads (`merge_slice(work_dir=)`).
+Always the live idmap: identify has just written it. The merged records
+are written to the merged recordcache as a build writes them; nothing in
+`temp_dir` is read or written. `--work-dir` refuses `--recid`,
+`--only-refs`, `--no-refs`, `--resume` and `--my-worker`.
+
+## The cascade step
+
+`lux update --step cascade` (`process/update/cascade.py`) applies the
+orphan rule (incremental.md) to what the update changed:
+
+1. **Gone at once**: the clusters a deletion emptied (no member left in
+   the live map) and the absorbed YUIDs.
+2. **Candidates**: for every cluster built, the records it referenced in
+   the graph that its new merged record (read back from the merged
+   recordcache, `refgraph_triples`) no longer references; for every record
+   gone at once, everything it referenced; and every cluster built that no
+   longer has an internal member.
+3. **The graph first**: the records gone at once are removed, the built
+   records' lines put in place of theirs, so a reference the update added
+   protects its target.
+4. **Never deleted**: the globals' YUIDs (`Config.global_keys`, looked up
+   in the live map), the heavily referenced records the MarkLogic mapper
+   leaves out of its reference counts (`NON_GLOBAL_EXTERNALS` of the
+   class the `marklogic` results record names, read without building it),
+   and any record with an internal member.
+5. **The worklist**: each candidate is kept when never deleted, internal,
+   or reached by an internal record within `max_distance`
+   (`ReferenceGraph.reachable`, one query a record); otherwise it is
+   deleted from the graph and the records it referenced become candidates.
+6. The merged recordcache rows of everything deleted are deleted. The
+   idmap is not touched: the YUIDs stay (retention).
+
+Each decision is a line in the step's log with its reason (`kept:
+never-delete`, `kept: internal`, `kept: reachable`, `deleted:
+unreachable`, `deleted: no members left`, `deleted: absorbed into Y`) and
+a line of `cascade.jsonl`. The plan (step 1's records and the candidates)
+is written before the graph is touched, so a rerun after a failure, which
+finds the graph partly changed and the edges it diffed gone, takes it up
+with the earlier attempt's plan and deletions and reaches the same result.
+
+A reference to a record the cascade deleted stays in its referrer's
+merged record. The update matches a full build here: a full build's
+reconcile stops at `max_distance` and never asserts the target, but the
+target's URI keeps its YUID in the idmap (retention), and merge's
+reidentifier rewrites any reference whose URI has a YUID to that YUID,
+whether or not a merged record exists for it. The reference stays, after
+an update as after a full build, until `lux pg-maintain --expire-yuids`
+drops the YUID.
+
 ## Files
 
 Every file an update writes is under `P/work`, never `temp_dir`, so a
@@ -94,11 +170,17 @@ build's files and an update's never meet:
 | `assertions-<n>.tsv` | reconcile | each worker's assertion log, as a build's |
 | `metatypes-<n>.json` | reconcile | each worker's metatypes |
 | `identity.json` | identify | `{"changed_clusters": {yuid: [members]}, "touched": n, "clusters": {yuid: [members]} (every cluster touched, only when at most 1,000), "absorbed": {old: new}, "deleted_members": {qua: yuid}, "new_yuids": [...], "refused": n, "stats": {...}, "state": "applying"|"applied"}`; a rerun keeps the earlier attempt's `changed_clusters` (less any absorbed since), `absorbed`, `deleted_members` and `new_yuids` |
+| `to_merge.txt` | merge | the clusters built, `<yuid>\t<base member>` a line (the base empty when no member's record could be found) |
+| `reference_uris.txt` | merge | the externally based clusters for the references pass, `0\|<yuid>\|<base member>` |
+| `cascade-plan.json` | cascade | `{"d0": [...], "candidates": [...]}`, written before the graph is changed |
+| `cascade.jsonl` | cascade | one line a decision: `{yuid, decision: kept\|deleted, reason, targets}` (`targets` for a deletion: what it referenced) |
+| `cascade.json` | cascade | `{"deleted": [...], "kept": n, "iterations": n, "candidates": n, "absorbed": n, "emptied": n, "built": n, "not_built": [...]}` |
 
 `P/run.json` has the update's `steps` and `current` step as a build's
 record does, `changes` (changed and deleted records per source),
 `external_changes`, `counts` (changed, deleted, deleted_members, clusters
-(changed), touched, new_yuids, absorbed, refused) and `change_logs`: the files taken, which
+(changed), touched, new_yuids, absorbed, refused, clusters_built,
+cascade_deleted, cascade_kept, cascade_iterations) and `change_logs`: the files taken, which
 stay in `<data_dir>/changes/` until the export step moves them to
 `done/`; until then every update takes them up again.
 
