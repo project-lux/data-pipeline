@@ -21,7 +21,8 @@ Each step is a `lux` process and a run of its own in `<P>/<step>`, where
 `P` is `--prefix` or `<log_dir>/update-<timestamp>`; `lux watch` and the
 web UI follow them as they follow a build's. A step refuses to start when
 the one before it failed (the update stops), and `--from STEP --prefix P`
-takes it up again.
+takes it up again. Between them run the uploads (below): the idmap's
+backup after `identify`, the patch files after `export`.
 
 | Step | Command | What it does |
 |---|---|---|
@@ -202,6 +203,23 @@ leaves them for the next update to take up again. A rerun of the step
 writes the files again and finds a log an earlier attempt already moved
 in `done/`. `P/work/export.json` says what it did.
 
+## The uploads
+
+An update sends files off the machine as a build does (docs/rebuild.md,
+"Backing up the idmap"; the upload records in pipeline-configs
+`subs/uploads_cache/`), each as a step of its own:
+
+| Step | When | What |
+|---|---|---|
+| `upload-check` | before the first step | `lux upload --build-check --phases update`: refuses the update, unless `--force`, when no upload backs up the idmap, or a `required` upload cannot write where it sends to or is stale. |
+| `upload-identify` | after `identify` | `lux upload --type <the idmap backup records>`: the map changed, so it is backed up again. |
+| `upload-export` | after `export` | `lux upload --type <the records whose after is update>`: the patch files this update wrote, through `UpdatePatchUploader` (`lux_pipeline/process/base/uploader.py`), which reads `P/work/export.json` and sends exactly the files it names, each to its name below the record's `dest`. `lux upload --type NAME --file P` sends one update's files again by hand. |
+
+A build's uploads (`after` one of its phases) are not run by an update, nor
+an update's (`after: update`) by a build. An upload step that fails is
+logged, the update carries on, and ends failed once everything else is
+done: what the step would have sent is still there to send again.
+
 ## Files
 
 Every file an update writes is under `P/work`, never `temp_dir`, so a
@@ -221,7 +239,8 @@ build's files and an update's never meet:
 | `cascade.json` | cascade | `{"deleted": [...], "kept": n, "iterations": n, "candidates": n, "absorbed": n, "emptied": n, "built": n, "not_built": [...]}` |
 | `export.json` | export | `{"files": {"marklogic", "deletes", "discovery", "refs": path}, "exported": n, "export_failures": n, "discovery_failures": n, "deleted": n, "missing": n, "change_logs_done": [paths]}` |
 
-`P/run.json` has the update's `steps` and `current` step as a build's
+`P/run.json` has the update's `steps` (the upload steps among them, each
+with the step it follows as its `phase`) and `current` step as a build's
 record does, `changes` (changed and deleted records per source),
 `external_changes`, `counts` (changed, deleted, deleted_members, clusters
 (changed), touched, new_yuids, absorbed, refused, clusters_built,

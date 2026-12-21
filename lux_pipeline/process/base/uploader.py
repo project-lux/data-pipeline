@@ -41,6 +41,11 @@ needs; the transfer for the destination (`transfers.transfer_for`:
     A ``lux build`` phase (`BUILD_PHASES`): the build runs this upload when
     that phase is done (``lux upload --type`` the step ``<P>/upload-<phase>``).
     One that fails is reported, the build carries on, and ends failed.
+    Or ``update`` (`UPDATE_PHASE`): ``lux update`` runs it after its export
+    step, as ``<P>/upload-export`` (an `UpdatePatchUploader`: the update's
+    patch files). An update also runs the idmap's backup uploads
+    (`idmap_backups`) after its identify step, whatever their ``after``:
+    the map changed.
 ``required``
     ``true``: ``lux build`` refuses to start (``--force`` overrides) when
     this machine cannot write to ``dest``, or when what it uploads has
@@ -83,6 +88,13 @@ COMMON_KEYS = ("name", "type", "uploaderClass", "dest", "region", "note", "disab
 
 # the phases of `lux build` an upload may run after (cli/build.PHASES)
 BUILD_PHASES = ("clear", "artifacts", "reconcile", "identify", "merge", "portal", "export")
+# `after` for an upload `lux update` runs after its export step
+UPDATE_PHASE = "update"
+# every value `after` may take
+UPLOAD_AFTER = (*BUILD_PHASES, UPDATE_PHASE)
+# the run this process is a step of (cli/_handler.PARENT_RUN_ENV): an
+# update's prefix, where UpdatePatchUploader finds the update's files
+PARENT_RUN_ENV = "LUX_PARENT_RUN"
 
 # what `dest` may name ({placeholder: what it is})
 PLACEHOLDERS = {
@@ -169,12 +181,12 @@ class BaseUploader(Sliced):
 
     @classmethod
     def common_problems(cls, record):
-        """``after`` a build phase, ``required`` true or false."""
+        """``after`` a build phase or ``update``, ``required`` true or false."""
         problems = []
         after = record.get("after")
-        if after is not None and after not in BUILD_PHASES:
-            problems.append(f"after should be a lux build phase ({', '.join(BUILD_PHASES)}), "
-                            f"not {after!r}")
+        if after is not None and after not in UPLOAD_AFTER:
+            problems.append(f"after should be a lux build phase ({', '.join(BUILD_PHASES)}) "
+                            f"or {UPDATE_PHASE!r}, not {after!r}")
         required = record.get("required")
         if required is not None and not isinstance(required, bool):
             problems.append(f"required should be true or false, not {required!r}")
@@ -345,6 +357,73 @@ class FileUploader(BaseUploader):
             raise FileNotFoundError(f"upload {self.name}: no file below {top} matches "
                                     f"{self.record.get('include') or 'anything'}")
         return out
+
+
+# the key in an update's export.json ``files`` of the file sent last
+MANIFEST_FILE = "manifest"
+
+
+class UpdatePatchUploader(BaseUploader):
+    """The patch files one ``lux update`` wrote (`process/update/export.py`:
+    every file its ``export.json`` names, the MarkLogic JSONL, the deletes,
+    the SPARQL Update files, ...), each to its name below ``dest``, and
+    nothing else in ``<exports_dir>/updates/``; one named ``manifest`` goes
+    last, so a reader that sees it knows the rest arrived::
+
+        {
+            "name": "update_export", "type": "upload",
+            "uploaderClass": "lux_pipeline.process.base.uploader.UpdatePatchUploader",
+            "dest": "s3://yale-lux-data/exports/{machine}/updates/",
+            "after": "update"
+        }
+
+    Run as a step of ``lux update`` (``after: update``) it reads that
+    update's ``P/work/export.json`` (`PARENT_RUN_ENV` names ``P``); by
+    hand, ``lux upload --type NAME --file P`` (the update's prefix, its
+    work directory or its ``export.json``) sends one update's files
+    again. The files are named for the update, so one update's never
+    overwrite another's."""
+
+    def export_record(self, path):
+        """``(export.json's data, its path)`` for `path`: an update's
+        prefix, its work directory, or the file itself."""
+        from lux_pipeline.process.update.export import EXPORT_FILE
+        from lux_pipeline.process.update.changes import read_json
+        path = os.path.abspath(os.path.expanduser(path)).rstrip("/")
+        candidates = [path] if os.path.isfile(path) else [
+            os.path.join(path, "work", EXPORT_FILE), os.path.join(path, EXPORT_FILE)]
+        for c in candidates:
+            if os.path.isfile(c):
+                data = read_json(c)
+                if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+                    raise ValueError(f"upload {self.name}: {c} is not an update's {EXPORT_FILE}")
+                return data, c
+        raise FileNotFoundError(f"upload {self.name}: no {EXPORT_FILE} at {path} (an update's "
+                                f"prefix, its work directory or the file)")
+
+    def uploads_from(self, path):
+        data, where = self.export_record(path)
+        dest = self.destination()
+        out = []
+        files = data.get("files") or {}
+        order = sorted(files, key=lambda what: (what == MANIFEST_FILE, what))
+        for what in order:
+            src = files[what]
+            if not src or not os.path.isfile(src):
+                raise FileNotFoundError(f"upload {self.name}: {where} names {what} as {src}, "
+                                        f"which is not there")
+            out.append({"src": src, "dest": dest, "label": f"{self.name}/{os.path.basename(src)}"})
+        if not out:
+            raise ValueError(f"upload {self.name}: {where} names no file")
+        logger.info(f"upload {self.name}: {len(out)} file(s) of {where}")
+        return out
+
+    def get_uploads(self):
+        parent = os.environ.get(PARENT_RUN_ENV)
+        if not parent:
+            raise ValueError(f"upload {self.name}: run by lux update after its export step, "
+                             f"or by hand with --file <the update's prefix>")
+        return self.uploads_from(parent)
 
 
 # the pointer to an idmap's latest backup, below the upload's dest

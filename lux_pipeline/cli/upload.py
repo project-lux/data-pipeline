@@ -32,7 +32,7 @@ import logging
 import os
 
 from lux_pipeline import runtime
-from lux_pipeline.process.base.uploader import BUILD_PHASES, idmap_backups, make_uploader
+from lux_pipeline.process.base.uploader import BUILD_PHASES, UPLOAD_AFTER, idmap_backups, make_uploader
 from lux_pipeline.process.tasks.upload_task import UploadManager
 
 from ._handler import BaseHandler, CommandHandler as CH
@@ -116,10 +116,11 @@ def check_lines(cfgs, names):
 
 
 def build_check(cfgs, phases):
-    """``(errors, warnings)`` before a build running `phases`: no upload
-    backing up the idmap is an error; each ``required`` upload that cannot
-    write or is stale is an error, any other upload those phases run
-    (``after``) that cannot write a warning."""
+    """``(errors, warnings)`` before a build running `phases` (or an update:
+    ``["update"]``): no upload backing up the idmap is an error; each
+    ``required`` upload that cannot write or is stale is an error, any
+    other upload those phases run (``after``) that cannot write a
+    warning."""
     errors, warnings = [], []
     uploads = getattr(cfgs, "uploads", None) or {}
     if not idmap_backups(cfgs):
@@ -187,10 +188,10 @@ class CommandHandler(CH):
                                  "--build-check")
         if args.build_check:
             phases = [p.strip() for p in args.phases.split(",") if p.strip()]
-            unknown = [p for p in phases if p not in BUILD_PHASES]
+            unknown = [p for p in phases if p not in UPLOAD_AFTER]
             if unknown:
                 raise ValueError(f"--phases: {', '.join(unknown)} not a build phase "
-                                 f"({', '.join(BUILD_PHASES)})")
+                                 f"({', '.join(BUILD_PHASES)}) or update")
             errors, warnings = build_check(self.configs, phases)
             for w in warnings:
                 logger.warning(w)
