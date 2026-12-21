@@ -178,6 +178,20 @@ def test_global_options_go_to_the_phases(tmp_path, monkeypatch):
     assert by["portal"][5:] == ["--log", "DEBUG", "--max-workers", "8", "--prefix", "/logs/b1/portal"]
 
 
+
+def test_the_artifacts_phase_gets_the_worker_count(tmp_path, monkeypatch):
+    """lux artifact makes index artifacts over every worker (IndexManager):
+    without the build's --max-workers it used the configured count."""
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    run(hdlr, ["--to", "artifacts", "--max-workers", "28", "--engine", "ray", "--no-ui",
+               "--prefix", "/logs/b1"])
+    (art,) = [a for a in hdlr.ran if name_of(a) == "artifact"]
+    i = art.index("--max-workers")
+    assert art[i:i + 2] == ["--max-workers", "28"]
+    assert art[art.index("--prefix") + 1] == "/logs/b1/artifacts"
+    assert "--engine" not in art and "--no-ui" not in art
+
 # --- housekeeping, failure, status -------------------------------------------
 
 
