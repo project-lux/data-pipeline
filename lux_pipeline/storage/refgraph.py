@@ -62,6 +62,10 @@ DEFAULT_URL = "http://localhost:7019"
 TOKEN_FILE = "access_token"
 BUILT_FILE = "built.json"
 QLEVERFILE = "Qleverfile"
+# the refs files are linked here under their own names: qlever-control globs
+# INPUT_FILES as patterns relative to the Qleverfile, and refuses an
+# absolute path ("Non-relative patterns are unsupported")
+INPUT_DIR = "input"
 # Written into the Qleverfile's [server] section. The graph is small (no
 # labels, no text), so these are modest; edit the Qleverfile between
 # `lux refgraph build` and `start` to try others (build writes it again)
@@ -364,10 +368,29 @@ class ReferenceGraph:
         return sorted(os.path.join(self.nt_dir, n) for n in os.listdir(self.nt_dir)
                       if REFS_FILE.match(n))
 
-    def qleverfile_text(self, files):
+    def link_inputs(self, files):
+        """Link `files` into ``<dir>/input/`` under their own names, the
+        old links removed, and return the relative names the Qleverfile
+        uses (``input/<name>``)."""
+        d = self.path(INPUT_DIR)
+        os.makedirs(d, exist_ok=True)
+        for name in os.listdir(d):
+            if REFS_FILE.match(name):
+                os.remove(os.path.join(d, name))
+        names = []
         for f in files:
-            if re.search(r"[\s$]", f):
-                raise RefGraphError(f"cannot name {f!r} in the Qleverfile (whitespace or $)")
+            link = os.path.join(d, os.path.basename(f))
+            os.symlink(os.path.abspath(f), link)
+            names.append(f"{INPUT_DIR}/{os.path.basename(f)}")
+        return names
+
+    def qleverfile_text(self, files):
+        """The Qleverfile for `files`, named relative to the directory
+        (`link_inputs`)."""
+        for f in files:
+            if re.search(r"[\s$]", f) or os.path.isabs(f):
+                raise RefGraphError(f"cannot name {f!r} in the Qleverfile (whitespace, $ or "
+                                    f"an absolute path: qlever only takes relative patterns)")
         server = "\n".join(f"{k:<18} = {v}" for k, v in SERVER_SETTINGS.items())
         return (f"# Written by lux refgraph build (lux_pipeline/storage/refgraph.py), every\n"
                 f"# build: the reference graph from lux export --type refs. docs/refgraph.md\n"
@@ -389,11 +412,12 @@ class ReferenceGraph:
 
     def write_qleverfile(self, files=None):
         """Write ``<dir>/Qleverfile`` (0600: it holds the access token) for
-        `files` (default `input_files`). Returns its path."""
+        `files` (default `input_files`), linked into ``<dir>/input/`` and
+        named relatively (`link_inputs`). Returns its path."""
         files = self.input_files() if files is None else files
         os.makedirs(self.directory, exist_ok=True)
         fn = self.path(QLEVERFILE)
-        _write_private(fn, self.qleverfile_text(files))
+        _write_private(fn, self.qleverfile_text(self.link_inputs(files)))
         return fn
 
     def _run(self, *args):

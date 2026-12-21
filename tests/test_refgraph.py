@@ -387,7 +387,15 @@ def test_build_writes_the_qleverfile_runs_qlever_index_and_records_it(tmp_path, 
     assert "qlever: Building the index" in caplog.text and "\x1b" not in caplog.text
     assert not persisted.exists()                       # never replayed onto the new index
     text = (Path(g.directory) / "Qleverfile").read_text()
-    assert f"INPUT_FILES     = {' '.join(files)}" in text
+    # relative to the Qleverfile, through links: qlever-control globs
+    # INPUT_FILES as relative patterns and refuses absolute paths
+    names = [os.path.basename(f) for f in files]
+    assert f"INPUT_FILES     = {' '.join('input/' + n for n in names)}" in text
+    for f, n in zip(files, names):
+        link = Path(g.directory) / "input" / n
+        assert link.is_symlink() and os.path.realpath(link) == os.path.realpath(f)
+    with pytest.raises(RefGraphError):
+        g.qleverfile_text(files)                        # absolute paths refused
     assert "CAT_INPUT_FILES = gzip -cdf ${INPUT_FILES}" in text
     assert "NAME              = lux_refgraph" in text and "FORMAT            = nt" in text
     assert "PORT               = 7123" in text and f"ACCESS_TOKEN       = {g.token()}" in text
