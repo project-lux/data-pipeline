@@ -357,8 +357,9 @@ class CommandHandler(BaseHandler):
     def lux(self, args, command, *opts, phase=None, workers=True, prefix=None, name=None):
         """argv for one ``lux`` step, with the global options passed on:
         all of them to a phase run by workers, only the log level to a
-        one-shot step, and to ``portal`` (its own process pool) the
-        worker count too. Every step is a run, the directory
+        one-shot step, and to ``portal`` (its own process pool),
+        ``artifact`` (index artifacts are made over every worker) and the
+        uploads the worker count too. Every step is a run, the directory
         ``<prefix>/<name>`` in the build's (`name` defaults to the phase,
         then the command), so each is a run to follow: a worker phase's
         workers write their files in it, and every step's driver logs to
@@ -412,10 +413,12 @@ class CommandHandler(BaseHandler):
                 # sheet and from something stale is compiled once.
                 # Not --force: lux artifact's also replaces a file that shrank
                 # by more than its maxShrink. A refusal is judged by the build
-                # (artifacts_usable), which --force carries past
+                # (artifacts_usable), which --force carries past. The worker
+                # count: index artifacts are made over every worker
+                # (IndexManager)
                 sheet = ["--type", SHEET_ARTIFACT] if self.sheet_configured() else []
-                out.append((phase, self.lux(args, "artifact", "--stale", *sheet, workers=False,
-                                            prefix=prefix, name="artifacts")))
+                out.append((phase, self.lux(args, "artifact", "--stale", *sheet,
+                                            workers="count", prefix=prefix, name="artifacts")))
             elif phase == "reconcile":
                 opts = ["--source", source, "--no-finish"]
                 if args.clear:
