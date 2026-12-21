@@ -12,10 +12,21 @@ from lux_pipeline.progress import null_progress
 
 class IdMap(object):
 
+    # The Postgres map's member presence (postgres.PRESENCE_COLUMN), kept
+    # here so a test's rebuild has the same semantic: identify dumps the
+    # members (`dump_members`), marks the ones no cluster took and clears
+    # the ones that came back (`record_member_presence`); a marked member
+    # still answers its YUID but is left out of the YUID's member set.
+    supports_member_dump = True
+    member_presence = True
+    # the build token, set by `new_update_token`; None until then
+    update_token = None
+
     def __init__(self, config=None):
         # config is optional so tests can construct it bare; when given it
         # matches the redis IdMap constructor shape
         self.data = {}
+        self.missing = {}       # member (internal form) -> missing_since token
         self._restoring_data_state = False
         if config and "all_configs" in config:
             internal_uri = config["all_configs"].internal_uri
@@ -94,6 +105,7 @@ class IdMap(object):
 
     def load_portable(self, members, registry, progress=null_progress):
         self.data = {}
+        self.missing = {}
         self._restoring_data_state = True
         try:
             for yuid, token, _minted, *_rest in registry:
@@ -117,6 +129,7 @@ class IdMap(object):
     def _import_state(self, state):
         # reset internal data to state
         self.data = {}
+        self.missing = {}
         self._restoring_data_state = True
         for (k,v) in state.items():
             self.set(k, v)
@@ -176,6 +189,41 @@ class IdMap(object):
 
     def _dropdb(self):
         self.data = {}
+        self.missing = {}
+
+    # --- member presence (the Postgres map's, see the class comment) ---
+
+    def dump_members(self, fh, presence=False):
+        """``uri<TAB>yuid`` for every member, internal form, as the
+        Postgres map dumps its table; with `presence` a third column, the
+        member's missing_since (blank when current). The row count."""
+        n = 0
+        for k, v in list(self.data.items()):
+            if not isinstance(v, bytes):
+                continue
+            uri, yuid = k.decode("utf-8"), v.decode("utf-8")
+            if presence:
+                fh.write(f"{uri}\t{yuid}\t{self.missing.get(k, '')}\n")
+            else:
+                fh.write(f"{uri}\t{yuid}\n")
+            n += 1
+        return n
+
+    def record_member_presence(self, missing=(), returned=(), chunk=1000):
+        """Mark `missing` (members as dumped, in no cluster this build)
+        with the build token, unless marked already; clear `returned`.
+        Counts per kind, as the Postgres map's."""
+        counts = {"missing": 0, "returned": 0}
+        token = self.update_token or "__missing__"
+        for m in missing:
+            k = m.encode("utf-8")
+            if k in self.data and k not in self.missing:
+                self.missing[k] = token
+                counts["missing"] += 1
+        for m in returned:
+            if self.missing.pop(m.encode("utf-8"), None) is not None:
+                counts["returned"] += 1
+        return counts
 
     def mint(self, key, slug=""):
         # Make a new id of the form: yuid:{uuid}
@@ -196,7 +244,8 @@ class IdMap(object):
         elif type(val) == bytes:
             return self._manage_value_out(val)
         elif type(val) == set:
-            return {self._manage_value_out(x) for x in val}
+            # a YUID's members are the current ones
+            return {self._manage_value_out(x) for x in val if x not in self.missing}
         else:
             raise ValueError(f"Unknown key type {type(val)}")
 
@@ -225,6 +274,8 @@ class IdMap(object):
         ikey = self._manage_key_in(key)
         ivalue = self._manage_value_in(value)
         self.data[ikey] = ivalue
+        # written by this build, so seen by it
+        self.missing.pop(ikey, None)
 
     def delete(self, key):
         ikey = self._manage_key_in(key)
@@ -233,6 +284,7 @@ class IdMap(object):
             raise KeyError(key)
         elif type(val) == bytes:
             del self.data[ikey]
+            self.missing.pop(ikey, None)
             self._remove(self._manage_value_out(val), key)
         else:
             raise ValueError(f"{key} is a YUID and cannot be manually deleted")

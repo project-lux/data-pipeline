@@ -16,9 +16,13 @@ missing or stale (`MergeManager.prepare_snapshot`), and every step that
 reads it falls back to the live map, with a warning, when it cannot use it
 (`reader`). It holds three databases:
 
-* ``fwd``: key -> YUID, every row of the member table;
-* ``members``: YUID -> its members (each length-prefixed), every YUID with
-  a member -- a singleton too, since `idmap[yuid]` must still answer;
+* ``fwd``: key -> YUID, every row of the member table, a member marked
+  missing too (its record is gone, but `get(uri)` still answers its YUID
+  so a returning record claims it);
+* ``members``: YUID -> its current members (each length-prefixed), every
+  YUID with one -- a singleton too, since `idmap[yuid]` must still answer;
+  a marked member is left out, as the live map's `get_cluster` leaves it
+  out (`postgres.PRESENCE_COLUMN`);
 * ``meta``: ``{"meta": JSON}``: `FORMAT`, the map and table it was made
   from, the update token, counts, when, and the `Codec` tables.
 
@@ -303,23 +307,28 @@ def build(cfgs, idmap, path=None, work_dir=None):
     try:
         dump = os.path.join(td, "map.tsv")
         with open(dump, "w", buffering=16 * 1024 * 1024) as fh:
-            idmap.dump_members(fh)
+            # uri, yuid, missing_since (blank when current): every key
+            # answers its YUID, only the current ones are members
+            idmap.dump_members(fh, presence=True)
         t_dump = time.time()
 
         fwd_hex, rev_hex = os.path.join(td, "fwd.hex"), os.path.join(td, "rev.hex")
-        too_long, max_key = 0, 511
+        too_long, missing, max_key = 0, 0, 511
         with open(dump, encoding="utf-8", buffering=16 * 1024 * 1024) as fh, \
                 open(fwd_hex, "w", buffering=16 * 1024 * 1024) as ff, \
                 open(rev_hex, "w", buffering=16 * 1024 * 1024) as fr:
             for line in fh:
-                k, _, y = line.rstrip("\n").partition("\t")
+                k, y, marked = (line.rstrip("\n").split("\t") + [""])[:3]
                 ek, ey = codec.key(k).hex(), codec.yuid(y).hex()
                 if len(ek) > 2 * max_key:
                     # LMDB's limit: looked up in the live map instead
                     too_long += 1
                 else:
                     ff.write(f"{ek}\t{ey}\n")
-                fr.write(f"{ey}\t{ek}\n")
+                if marked:
+                    missing += 1
+                else:
+                    fr.write(f"{ey}\t{ek}\n")
         os.remove(dump)
         t_encode = time.time()
 
@@ -344,6 +353,7 @@ def build(cfgs, idmap, path=None, work_dir=None):
                 "rows": rows,
                 "yuids": yuids,
                 "too_long": too_long,
+                "missing": missing,
                 "made_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "seconds": {"dump": round(t_dump - started, 1),
                             "encode": round(t_encode - t_dump, 1),
@@ -482,7 +492,8 @@ class SnapshotIdMap:
         yuid = self.get(key, typ)
         if not yuid:
             return (None, None)
-        return (yuid, self._lookup(self._in(yuid)))
+        # a YUID with no current member: the live map's (yuid, set())
+        return (yuid, self._lookup(self._in(yuid)) or set())
 
     def get_multi(self, keys, chunk=1000):
         out = {}

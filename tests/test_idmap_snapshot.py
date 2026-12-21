@@ -57,17 +57,23 @@ class Configs:
         return f"{key}##qua{typ}"
 
 
-# (internal short form uri, internal short form yuid), as dump_members writes
+# (internal short form uri, internal short form yuid[, missing_since]), as
+# dump_members(presence=True) writes
 ROWS = [
     (f"{ILS}{U1}##quaPerson", f"yuid:person/{Y1}"),
     ("aat:500000001##quaPerson", f"yuid:person/{Y1}"),
     ("wikidata:Q1337342##quaPerson", f"yuid:person/{Y1}"),
     ("aat:300404670##quaType", f"yuid:concept/{Y2}"),
     ("wikidata:Q42##quaType", f"yuid:concept/{Y2}"),
+    # a member no cluster took in the last build (its record deleted at
+    # the source), marked by identify and kept: it still answers its YUID
+    # but is not one of the YUID's members
+    ("aat:300000001##quaType", f"yuid:concept/{Y2}", "__20261220__"),
     (f"{ILS}{U2}##quaGroup", f"yuid:group/{Y3}"),            # a singleton
     (f"{YCBA}object/123##quaGroup", f"yuid:group/{Y4}"),     # no UUID in it
     ("wikidata:Q99##quaGroup", f"yuid:group/{Y4}"),
 ]
+MARKED = f"{AAT}300000001##quaType"
 
 
 def make_map(cfgs, rows=ROWS, token=TOKEN):
@@ -83,9 +89,9 @@ def make_map(cfgs, rows=ROWS, token=TOKEN):
     m.prefix_map_in = {v: k for (k, v) in m.prefix_map_out.items()}
     m.memory_cache_enabled = False
 
-    def dump(fh):
-        for u, y in rows:
-            fh.write(f"{u}\t{y}\n")
+    def dump(fh, presence=False):
+        for u, y, *marked in rows:
+            fh.write(f"{u}\t{y}" + (f"\t{marked[0] if marked else ''}" if presence else "") + "\n")
         return len(rows)
 
     m.dump_members = dump
@@ -93,13 +99,15 @@ def make_map(cfgs, rows=ROWS, token=TOKEN):
 
 
 def expected(m, rows=ROWS):
-    """What the live map answers: full-form key -> full-form YUID, and
-    full-form YUID -> full-form members."""
+    """What the live map answers: full-form key -> full-form YUID (a
+    marked member too), and full-form YUID -> its current full-form
+    members."""
     fwd, members = {}, {}
-    for u, y in rows:
+    for u, y, *marked in rows:
         fu, fy = m._manage_key_out(u), m._manage_value_out(y)
         fwd[fu] = fy
-        members.setdefault(fy, set()).add(fu)
+        if not marked:
+            members.setdefault(fy, set()).add(fu)
     return fwd, members
 
 
@@ -162,6 +170,7 @@ def test_every_read_matches_the_live_map(built):
     live, reader, meta = built
     fwd, members = expected(live)
     assert meta["rows"] == len(ROWS) and meta["yuids"] == len(members)
+    assert meta["missing"] == 1
     for key, yuid in fwd.items():
         assert reader[key] == yuid
         assert reader.get(key) == yuid
@@ -172,6 +181,20 @@ def test_every_read_matches_the_live_map(built):
         assert reader.count(yuid) == len(ms)
     got = reader.get_multi(list(fwd) + list(members))
     assert got == {**fwd, **members}
+
+
+def test_a_marked_member_answers_its_yuid_but_is_not_a_member(built):
+    """As the live map after identify kept the deleted record's row:
+    `get` of the key finds the identity a returning record claims; the
+    cluster merge builds has only the records the sources still have."""
+    _, reader, _ = built
+    y2 = f"{INTERNAL}concept/{Y2}"
+    current = {f"{AAT}300404670##quaType", f"{WD}Q42##quaType"}
+    assert reader[MARKED] == y2
+    assert MARKED in reader
+    assert reader[y2] == current
+    assert reader.get_cluster(MARKED) == (y2, current)
+    assert reader.get_multi([MARKED, y2]) == {MARKED: y2, y2: current}
 
 
 def test_singletons_still_answer_their_yuid(built):

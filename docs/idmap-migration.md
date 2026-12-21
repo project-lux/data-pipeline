@@ -84,10 +84,16 @@ lookup already takes, cleared if it comes back, deleted by the same
 `--expire-yuids` (and a YUID left with no member then goes too;
 `--namespace` narrows it to some sources or URI prefixes, and the map
 record's `keepMissing` names those it never expires). Without
-it nothing ever reached such a row. Reads are unchanged: a marked member
-still answers `get` and `get_cluster`. A portable (`idmap-jsonl`) backup
-does not carry the members' column; restored from one, the next identify
-marks them again. An existing map gets each column the first time the map
+it nothing ever reached such a row. A marked member still answers its
+YUID (`get(uri)`, the snapshot's `fwd`), so a returning record claims the
+identity it had and a reference to its URI still resolves to the cluster;
+but it is left out of the YUID's member set (`get(yuid)`, `get_cluster`,
+`get_multi`, the snapshot's `members`), so merge builds the cluster from
+the records the sources still have and a deleted record's URI does not come
+back into the merged record's `equivalent`: a full build and an incremental
+update (`lux update`, which deletes the member's row outright) agree. A
+portable (`idmap-jsonl`) backup does not carry the members' column;
+restored from one, the next identify marks them again. An existing map gets each column the first time the map
 is opened after the upgrade (`ALTER TABLE ... ADD COLUMN`, attempted only
 when the catalog says it is missing).
 
