@@ -8,16 +8,18 @@
     lux reconcile --baseline                              # the global terms a new idmap needs;
                                                           # then lux identify, before anything else
     lux reconcile --source all --my-worker 3 --max-workers 24 --no-ui --no-finish   # one slice, shell-orchestrated
+    lux reconcile --work-dir P/work                       # an update's changed records (lux update runs it)
 
 Replaces `run-reconcile.py` and `reconcile_parallel.sh`, and, once every
 worker has finished, `run-identify.py`, `merge-metatypes.py` and
 `manage-data.py --write-refs`. `--source all` is every internal source, as
 `run-reconcile.py --all`: the external records are reached through
 references. See `lux_pipeline.process.tasks.reconcile_task` for when the
-finishing steps are skipped.
+finishing steps are skipped, and for ``--work-dir``, the reconcile step
+of `lux update`.
 """
 
-from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
+from lux_pipeline.process.tasks.reconcile_task import ReconcileManager, changed_records
 
 from ._handler import CommandHandler as CH
 from ._handler import add_profile_arg, enable_profiling
@@ -45,14 +47,23 @@ class CommandHandler(CH):
                              "without looking for it in the recordcache first (lux build "
                              "--clear passes it). Safe without, only slower: a record "
                              "already there is mapped again")
+        ap.add_argument("--work-dir", "--work_dir", dest="work_dir",
+                        help="An update's work directory (lux update runs this): reconcile "
+                             "the changed records its changes.json lists, each mapped again "
+                             "from the datacache, with the assertions and metatypes written "
+                             "there instead of temp_dir; empties the reference queues first, "
+                             "ignores --source, never runs the finishing steps")
         add_profile_arg(ap)
         self.extra_args = {"recid": "recid", "no_refs": "no_refs", "new_token": "new_token",
                            "baseline": "baseline", "no_finish": "no_finish",
-                           "skip_missing_indexes": "skip_missing_indexes", "fresh": "fresh"}
+                           "skip_missing_indexes": "skip_missing_indexes", "fresh": "fresh",
+                           "work_dir": "work_dir"}
 
     def resolve_sources(self, args):
         """``all`` is every internal source; the rest as for every
-        command."""
+        command. With ``--work-dir``, the sources whose records changed."""
+        if getattr(args, "work_dir", None):
+            return list(changed_records(args.work_dir))
         if (args.source or self.default_source) == "all":
             return list(self.configs.internal.keys())
         return super().resolve_sources(args)

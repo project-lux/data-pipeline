@@ -145,6 +145,10 @@ class IdMap(object):
         stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
         for yuid, members, prior in items:
             stats["clusters"] += 1
+            # register a YUID minted for this cluster before pointing members
+            # at it (set() refuses an unknown YUID), as the Postgres map
+            # inserts its registry row
+            self._add(yuid)
             for m in members:
                 old = (prior or {}).get(m)
                 if old and old != yuid:
@@ -200,6 +204,17 @@ class IdMap(object):
         # No network to batch, but callers (reidentifier.prefetch) test for
         # this method to decide whether batching is available
         return {k: self.get(k) for k in keys}
+
+    def get_cluster(self, key, typ=""):
+        """``(yuid, members)`` for `key`, or ``(None, None)`` when it is not
+        in the map: the Postgres map's one-round-trip lookup. Update tokens
+        are not members."""
+        yuid = self.get(key)
+        if not isinstance(yuid, str):
+            return (None, None)
+        members = {m for m in (self.get(yuid) or ())
+                   if not (m.startswith("__") and m.endswith("__"))}
+        return (yuid, members)
 
     def set(self, key, value):
         # key is external identifier

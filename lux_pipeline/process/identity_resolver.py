@@ -61,11 +61,30 @@ from lux_pipeline.config import CONTROL_CHARS
 
 logger = logging.getLogger("lux_pipeline")
 
-def assertions_pattern(configs):
+def assertions_pattern(configs, work_dir=None):
     """The glob matching every reconcile slice's assertion log,
     ``<temp_dir>/assertions-<n>.tsv``: what identify reads, and deletes
-    once it has succeeded."""
-    return os.path.join(glob.escape(configs.temp_dir), "assertions-*.tsv")
+    once it has succeeded. `work_dir` in place of ``temp_dir`` when given:
+    an update's ``P/work`` (`lux update`), which a build never reads."""
+    return os.path.join(glob.escape(work_dir or configs.temp_dir), "assertions-*.tsv")
+
+
+def live_cluster(idmap, key):
+    """``(yuid, members)`` of `key` (a full ``##qua`` URI) in the live map,
+    or ``(None, None)`` when the map does not hold it: `get_cluster` where
+    the map has it, else its YUID then the YUID's members. Members are
+    full URIs, `key` among them; update tokens are not members."""
+    get_cluster = getattr(idmap, "get_cluster", None)
+    if callable(get_cluster):
+        yuid, members = get_cluster(key)
+    else:
+        yuid = idmap.get_multi([key]).get(key)
+        members = idmap.get_multi([yuid]).get(yuid) if isinstance(yuid, str) else None
+    if not isinstance(yuid, str) or not yuid:
+        return None, None
+    members = {m for m in (members or ()) if not (m.startswith("__") and m.endswith("__"))}
+    members.add(key)
+    return yuid, members
 
 
 # ---------------------------------------------------------------------------
@@ -132,12 +151,19 @@ class IdentityResolver(object):
     # key and anything that reached here another way
     refused = 0
     refused_example = None
-    
-    def __init__(self, configs, idmap, my_slice=-1, max_slice=-1):
+    # where the assertion log is written instead of temp_dir (an update's
+    # ``P/work``), and the assertion files `apply_incremental` reads (None:
+    # `assertions_pattern`); `resolve_identity` reads neither
+    work_dir = None
+    files = None
+
+    def __init__(self, configs, idmap, my_slice=-1, max_slice=-1, work_dir=None, files=None):
         self.configs = configs
         self.idmap = idmap
         self.my_slice = my_slice
         self.max_slice = max_slice        
+        self.work_dir = work_dir
+        self.files = list(files) if files is not None else None
 
         self.batch_size = 5000
         # `sort -S`: a share of physical memory, not a fixed 1G. The inputs
@@ -184,7 +210,7 @@ class IdentityResolver(object):
             fn = f"assertions-{my_slice}.tsv"
         else:
             fn = "assertions-single.tsv"
-        fn = os.path.join(configs.temp_dir, fn)
+        fn = os.path.join(work_dir or configs.temp_dir, fn)
         self.filename = fn
         # opened on the first write, not here -- see _writer()
         self.fh = None
@@ -225,6 +251,8 @@ class IdentityResolver(object):
         no files at all and raises, instead of succeeding with an empty map.
         """
         if self.fh is None:
+            if self.work_dir:
+                os.makedirs(self.work_dir, exist_ok=True)
             self.fh = open(self.filename, "w", buffering=1024 * 1024)
         return self.fh
 
@@ -1157,7 +1185,7 @@ class IdentityResolver(object):
             flush()
         return counts
 
-    def report_conflicts(self, conflicts):
+    def report_conflicts(self, conflicts, **fields):
         """Each refused link as a ``diffs`` event (`lux_pipeline.events`):
         the run's ``errors/diffs-driver.jsonl``, beside its log, where
         reconcile's refused predictions go too. Used to be
@@ -1171,7 +1199,7 @@ class IdentityResolver(object):
                   f"identify refused {a} = {b}: a different-from pair spans their "
                   f"clusters ({sizes[0]} and {sizes[1]} members, {c.get('votes')} vote(s))",
                   failure="refused_link", pair=[a, b], votes=c.get("votes"),
-                  cluster_sizes=sizes, asserters=c.get("asserters"))
+                  cluster_sizes=sizes, asserters=c.get("asserters"), **fields)
 
     def resolve_identity(self, work_dir=None, keep_temp=False):
         """Resolve the identity map from the assertion logs, streaming through
@@ -1323,3 +1351,229 @@ class IdentityResolver(object):
                 else:
                     logger.warning(f"identify did not finish: kept the {len(files)} "
                                    f"assertion files for a rerun of lux identify")
+
+    # ---------------------------------------------------------------------------
+    # Incremental application (`lux update`, process/update/identify.py)
+    # ---------------------------------------------------------------------------
+    #
+    # `resolve_identity` rebuilds the whole map from a complete assertion set
+    # and then diffs presence. An update has only the assertions of the
+    # records it reconciled, so it applies them to the live map instead,
+    # under rules that protect it (docs/incremental-update-spec.md): never
+    # mint for a cluster that has a YUID, never remove a YUID from the
+    # registry, never move a member except by absorbing a whole cluster into
+    # another, never split a cluster; write only through `assign_bulk` and
+    # `delete`.
+
+    # votes of a live cluster's own links: above any an update's assertions
+    # can have, so they are taken first (and, being unioned before the
+    # constrained union runs, are never refused)
+    LIVE_VOTES = 1 << 60
+
+    def _incremental_files(self):
+        if self.files is not None:
+            return list(self.files)
+        return sorted(glob.glob(assertions_pattern(self.configs, self.work_dir)))
+
+    def _cluster_of(self, key):
+        return live_cluster(self.idmap, key)
+
+    def _yuid_has_members(self, yuid):
+        """Whether `yuid` holds members in the live map now."""
+        got = self.idmap.get_multi([yuid]).get(yuid)
+        if not isinstance(got, (set, frozenset, list, tuple)):
+            return False
+        return any(not (m.startswith("__") and m.endswith("__")) for m in got)
+
+    def _mint_free(self, members):
+        """`mint_yuid` of the cluster's key (its least member), unless that
+        YUID already holds members in the live map: a record that was the
+        least member of a cluster when the cluster's YUID was minted, and
+        has since left it and come back alone, would otherwise be put into
+        that cluster with no assertion joining them. Then the next member's
+        uuid5, in order, then the least member's with ``#update-<n>`` added
+        to its URI. Returns ``(yuid, collided)``."""
+        ordered = sorted(members)
+        for i, key in enumerate(ordered):
+            yuid = self.mint_yuid(key)
+            if not self._yuid_has_members(yuid):
+                return yuid, i > 0
+        uri, _, typ = ordered[0].partition("##qua")
+        n = 1
+        while True:
+            yuid = self.mint_yuid(f"{uri}#update-{n}##qua{typ}" if typ else f"{uri}#update-{n}")
+            if not self._yuid_has_members(yuid):
+                return yuid, True
+            n += 1
+
+    def apply_incremental(self, deleted_members=(), tmpdir=None):
+        """Apply this run's assertions (`files`, default every
+        ``assertions-*.tsv`` in `work_dir`) to the live map, after taking
+        the deleted members out of it. `deleted_members` is
+        ``[{"qua", "yuid", ...}]`` (the changes step's ``deleted.json``).
+
+        1. Each deleted member is deleted (`idmap.delete`); its YUID stays in
+           the registry, members or none.
+        2. The assertions are sorted and aggregated into voted edges as
+           `resolve_identity` does (`_sort`, `_aggregate_edges`); a deleted
+           member in them is left out.
+        3. Every node's live cluster joins it, whole, until no new YUID
+           appears; the live clusters are unioned first, then the run's
+           edges, most-voted first, under the different-from pairs over
+           the whole set (`load_diff_pairs`, `_constrained_union`): an edge
+           joining two clusters a pair spans is refused and reported
+           (``diffs``, ``failure: refused_link``, ``via: update``).
+        4. Each cluster keeps the YUID most of its members held
+           (`_best_claim`); the other YUIDs its members held are absorbed;
+           a cluster none of whose members held one mints (`mint_yuid`).
+        5. `assign_bulk` per cluster. Absorbed YUIDs keep their registry
+           rows, with no members.
+
+        Returns ``{"changed_clusters": {yuid: [members]}, "absorbed": {old:
+        new}, "deleted_members": {qua: yuid}, "new_yuids": [...],
+        "refused": n, "stats": <assign_bulk's counts>}``."""
+        idmap = self.idmap
+        out = {"changed_clusters": {}, "absorbed": {}, "deleted_members": {},
+               "new_yuids": [], "refused": 0}
+
+        # 1. deleted members out first
+        deleted_short = set()
+        for d in deleted_members or ():
+            qua = d["qua"]
+            deleted_short.add(self.shorten(qua))
+            now, _members = self._cluster_of(qua)
+            if now is not None:
+                idmap.delete(qua)
+            yuid = now or d.get("yuid")
+            out["deleted_members"][qua] = yuid
+            if now is None:
+                self._say(f"  {qua}: not in the map (deleted by an earlier attempt)")
+        if out["deleted_members"]:
+            self._say(f"  {len(out['deleted_members'])} deleted member(s) taken out of the map")
+
+        files = [f for f in self._incremental_files() if os.path.getsize(f) > 0]
+        td = tempfile.mkdtemp(prefix="identity-update-", dir=tmpdir or self.work_dir or
+                              self.configs.temp_dir)
+        p = lambda name: os.path.join(td, name)
+        try:
+            self.sorted_path = p("assertions.sorted")
+            self.edges_path = p("edges.tsv")
+            self.selfs_path = p("selfs.tsv")
+            self.edges_by_vote_path = p("edges.byvote")
+
+            # 2. sort and aggregate as resolve_identity does
+            edges = []
+            nodes = set()
+            if files:
+                with self._step("sort_assertions"):
+                    self._sort(files, self.sorted_path, [], td, merge=self._all_sorted(files))
+                with self._step("aggregate_edges"):
+                    dsu_nodes, n_edges = self._aggregate_edges()
+                    self._sort([self.edges_path], self.edges_by_vote_path,
+                               ["-k3,3nr", "-k1,1", "-k2,2"], td)
+                nodes.update(dsu_nodes)
+                for parts in self._iter_tsv(self.selfs_path):
+                    if parts and parts[0]:
+                        nodes.add(parts[0])
+                for parts in self._iter_tsv(self.edges_by_vote_path):
+                    if len(parts) == 3:
+                        edges.append((parts[0], parts[1], int(parts[2])))
+                self._say(f"      {n_edges:,} voted edges, {len(nodes):,} nodes")
+            else:
+                self._say("  no assertions to apply")
+            dropped = nodes & deleted_short
+            if dropped:
+                # the change set folded them: never a changed record, but an
+                # external record reached this run may still name one
+                logger.info(f"{len(dropped)} deleted member(s) named in this run's assertions "
+                            f"left out of its clusters")
+                nodes -= dropped
+                edges = [e for e in edges if e[0] not in dropped and e[1] not in dropped]
+
+            # 3. expand with the live clusters the nodes touch
+            prior = {}          # short member -> full YUID it holds
+            live = {}           # full YUID -> short members
+            todo = sorted(nodes)
+            while todo:
+                ask = [n for n in todo if n not in prior]
+                todo = []
+                for chunk in self._chunks(ask, self.batch_size):
+                    got = idmap.get_multi([self.expand(n) for n in chunk])
+                    for n in chunk:
+                        if n in prior:
+                            continue
+                        y = got.get(self.expand(n))
+                        if not isinstance(y, str) or not y or y in live:
+                            if isinstance(y, str) and y:
+                                prior[n] = y
+                            continue
+                        yuid, members = self._cluster_of(self.expand(n))
+                        if yuid is None:
+                            continue
+                        short = {self.shorten(m) for m in members} - deleted_short
+                        live[yuid] = short
+                        for m in short:
+                            prior[m] = yuid
+                            if m not in nodes:
+                                nodes.add(m)
+                                todo.append(m)
+            self._say(f"      {len(live):,} live cluster(s) touched, {len(nodes):,} nodes "
+                      f"with their members")
+
+            # 4. union: the live clusters whole, then this run's edges
+            dsu = DSU()
+            for n in nodes:
+                dsu.add(n)
+            for members in live.values():
+                ms = sorted(members)
+                for m in ms[1:]:
+                    dsu.union(ms[0], m)
+            with self._step("load_diff_pairs"):
+                diffs = self.load_diff_pairs(nodes) if nodes else set()
+            conflicts = self._constrained_union(dsu, iter(edges), diffs)
+            if conflicts and files:
+                self._attach_asserters(conflicts)
+            conflicts.sort(key=lambda c: (c["pair"][0], c["pair"][1]))
+            self.report_conflicts(conflicts, via="update")
+            out["refused"] = len(conflicts)
+
+            groups = defaultdict(list)
+            for n in nodes:
+                groups[dsu.find(n)].append(n)
+
+            # 5. assign: the winner keeps its YUID, the rest are absorbed;
+            # mint only where no member held one
+            batch = []
+            stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
+            for root in sorted(groups):
+                group = groups[root]
+                members = sorted(self.expand(m) for m in group)
+                claim = self._best_claim(prior.get(m) for m in group)
+                if claim:
+                    yuid = claim[0]
+                    for y in sorted({prior[m] for m in group if m in prior} - {yuid}):
+                        out["absorbed"][y] = yuid
+                else:
+                    yuid, collided = self._mint_free(members)
+                    if collided:
+                        logger.warning(f"{self.mint_yuid(members[0])} holds other members: "
+                                       f"minted {yuid} for the new cluster of {members[0]}")
+                    out["new_yuids"].append(yuid)
+                prior_map = {self.expand(m): prior[m] for m in group if m in prior}
+                batch.append((yuid, members, prior_map))
+                out["changed_clusters"][yuid] = members
+                if len(batch) >= self.batch_size:
+                    for k, v in idmap.assign_bulk(batch).items():
+                        stats[k] = stats.get(k, 0) + v
+                    batch = []
+            if batch:
+                for k, v in idmap.assign_bulk(batch).items():
+                    stats[k] = stats.get(k, 0) + v
+            out["stats"] = stats
+            out["new_yuids"].sort()
+            self._say(f"      {len(groups):,} cluster(s): {len(out['new_yuids']):,} new, "
+                      f"{len(out['absorbed']):,} YUID(s) absorbed, {out['refused']:,} link(s) "
+                      f"refused")
+            return out
+        finally:
+            shutil.rmtree(td, ignore_errors=True)

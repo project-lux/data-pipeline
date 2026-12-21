@@ -26,7 +26,8 @@ from lux_pipeline.log import send_timing_to, timing_logger
 from lux_pipeline import events
 from lux_pipeline.progress import (RUNNING_WINDOW, RunRecord, count_workers, driver_log_path,
                                    driver_timing_path, ensure_run_dir, read_run, run_exists,
-                                   status_file_run, stdout_path, unfinished_workers)
+                                   running_drivers, status_file_run, stdout_path,
+                                   unfinished_workers)
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -134,10 +135,20 @@ def finish_file(prefix, exit, error=None):
     return True
 
 
+# the commands that run other `lux` commands as their steps, and whose driver
+# is running for as long as they are, between its steps too
+DRIVER_COMMANDS = ("build", "update")
+
+
 def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now=None):
     """Raise ``RuntimeError`` when a ``lux`` build looks to be running:
     some worker under ``<log_dir>`` has not reported done and updated its
-    status within `window` seconds. ``force`` turns the refusal into a
+    status within `window` seconds, or the driver of a ``lux build`` or a
+    ``lux update`` (`DRIVER_COMMANDS`) is alive on this machine with its
+    record unfinished (between its steps it has no workers): one helper,
+    so a build refuses while an update runs and an update while a build
+    does. The run this process is a step of (``LUX_PARENT_RUN``) and this
+    process's own record do not count. ``force`` turns the refusal into a
     warning. Older unfinished workers are warned about (probably killed)
     and do not block. Returns the running builds' prefixes.
 
@@ -160,16 +171,30 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
         return "; ".join(f"{p}: {len(ages)} worker(s) not done, last update "
                          f"{int(min(ages) // 60)} min ago" for p, ages in builds.items())
 
+    parent = os.environ.get(PARENT_RUN_ENV)
+    drivers = [(p, rec) for p, rec in running_drivers(getattr(cfgs, "log_dir", None),
+                                                      DRIVER_COMMANDS, exclude=[parent])
+               # a step of a run that is a step itself (the parent's parent)
+               if not (parent and os.path.abspath(parent).startswith(os.path.abspath(p) + os.sep))]
+
     if stale:
         logger.warning(f"Unfinished workers with no update for over {window // 60} min, "
                        f"probably killed: {describe(stale)}")
-    if running:
-        msg = f"a build is running ({describe(running)})"
+    if running or drivers:
+        parts = []
+        if running:
+            parts.append(f"a build is running ({describe(running)})")
+        for p, rec in drivers:
+            what = "an update" if rec.get("command") == "update" else "a build"
+            parts.append(f"{what} is running ({p}: lux {rec.get('command')}, pid {rec.get('pid')})")
+        msg = "; ".join(parts)
         if not force:
             raise RuntimeError(f"{msg}; not running {command} during it. "
                                f"Wait for it to finish, or pass --force")
         logger.warning(f"{msg}; running {command} anyway (--force)")
-    return list(running)
+    out = list(running)
+    out.extend(p for p, _rec in drivers if p not in out)
+    return out
 
 
 def command_argv(args):

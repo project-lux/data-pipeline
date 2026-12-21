@@ -36,7 +36,7 @@ logger = logging.getLogger("lux_pipeline")
 
 GROUPS = {
     "phases": ("download", "harvest", "load", "reconcile", "merge", "export",
-               "portal", "upload", "build"),
+               "portal", "upload", "build", "update"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report",
@@ -72,6 +72,8 @@ CONFIRM = {
     "upload": "copies files off this machine to each upload record's destination",
     "refgraph": "rebuilds the reference graph from the refs files, dropping every update "
                 "made to it since it was last built",
+    "update": "applies the change logs to the live identity map and empties the reference "
+              "queues",
 }
 
 
@@ -81,6 +83,8 @@ def _unless(name, values):
         return not _truthy(values.get("clear"))
     if name == "refgraph":
         return values.get("action") != "build"
+    if name == "update":
+        return _truthy(values.get("dry_run"))
     if name == "upload":
         return _truthy(values.get("list")) or _truthy(values.get("check"))
     if name == "pg-maintain":
@@ -372,7 +376,9 @@ def values_from_argv(spec, argv):
 
 
 # what a form never shows: the runner sets them, or they make no sense from a page
-HIDDEN = frozenset({"no_ui", "prefix", "my_worker", "debug", "help", "env", "background"})
+HIDDEN = frozenset({"no_ui", "prefix", "my_worker", "debug", "help", "env", "background",
+                    # the steps `lux update` runs itself (`--step`, `--work-dir`)
+                    "step", "work_dir"})
 
 
 def confirm_reason(spec, values):

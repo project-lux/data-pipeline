@@ -213,10 +213,14 @@ make.
 ## 6. Safety: confirmations, `--force` and the build guard
 
 **The build guard.** Commands that change what a running build depends on
-refuse to start while a `lux` build looks to be running on this machine:
-`build` itself, `identify`, `metatypes`, `write-refs`, `new-token`,
-`portal`, `backup`, `restore`, `pg-maintain` (except `--bloat`),
-`config set|unset|edit|new|delete|revert`, and making artifacts.
+refuse to start while a `lux` build looks to be running on this machine
+(a worker not done, or the driver of a `lux build` or `lux update` alive
+with its run unfinished, between its steps too; a step of that run is not
+refused): `build` itself, `update`, `identify`, `metatypes`, `write-refs`,
+`new-token`, `portal`, `backup`, `restore`, `pg-maintain` (except
+`--bloat`), `config set|unset|edit|new|delete|revert`, and making
+artifacts. So a build refuses while an update runs, and an update while a
+build does.
 `lux clear` has no such check: do not clear stores a running build is
 using.
 `--force` overrides the guard. Use it only when you know the "running"
@@ -323,6 +327,7 @@ lux restore <backup dir> --map idmap --force
 | | [`export`](#lux-export) | Export records as JSONL, tabjson, N-Triples or LMDB. |
 | | [`upload`](#lux-upload) | Send files off this machine (S3), as the upload records say. |
 | | [`build`](#lux-build) | Run a whole build, phase by phase. |
+| | [`update`](#lux-update) | Apply the harvest's change logs to a built dataset (in progress). |
 | Steps | [`identify`](#lux-identify) | Resolve the identity map from reconcile's assertions. |
 | | [`metatypes`](#lux-metatypes) | Merge reconcile's metatypes files. |
 | | [`write-refs`](#lux-write-refs) | Write the referenced URIs for merge. |
@@ -476,6 +481,7 @@ The finishing steps are skipped with `--no-finish`, `--my-worker`,
 | `--no-finish` | Skip identify, metatypes and write-refs after the workers. |
 | `--skip-missing-indexes` | Reconcile without the indexes that are missing or out of date (a partial build). |
 | `--fresh` | The recordcaches were just cleared: map each record without first looking for it there. Safe to leave off, only slower. `lux build --clear` passes it. |
+| `--work-dir DIR` | An update's reconcile (`lux update` runs it): the changed records `DIR/changes.json` lists, each source's in one worker, mapped again from the datacache; assertions and metatypes in `DIR`, not `temp_dir`; the reference queues emptied first; no finishing steps. Ignores `--source`. |
 | `--profile` | Profile every worker with cProfile (section 4). |
 
 ### lux merge
@@ -691,6 +697,32 @@ build ends failed, naming it.
 | `--status-file FILE` | Append the outcome here (default `<log_dir>/pipeline_process_status.txt`). |
 | `--dry-run` | Print the steps and run nothing. |
 | `--force` | Run despite the checks above, or a build that looks to be running. Passed to new-token, identify and portal. |
+
+### lux update
+
+Apply what `lux harvest` logged to the built dataset, without a full
+build: [update.md](update.md) is the full description. The steps, each a
+run in `<P>/<step>`: `changes` (take the change logs, fold them, resolve
+the deletes), `reconcile` (`lux reconcile --work-dir P/work`), `identify`
+(apply the assertions and deletions to the live idmap), then `merge`,
+`cascade` and `export`, which are not implemented yet and fail at once.
+
+```
+lux update --to identify                   # what works so far
+lux update --dry-run                       # print the steps, run nothing
+lux update --from reconcile --prefix P     # take up the update at P again
+```
+
+| Option | Meaning |
+|---|---|
+| `--from STEP` | Start at this step, with the `--prefix` of the update to take up. |
+| `--to STEP` | Stop after this step. |
+| `--skip-missing-indexes` | Pass it to reconcile. |
+| `--dry-run` | Print the steps and run nothing. |
+| `--force` | Run although a build or another update looks to be running. |
+
+Refuses to start while a build runs, when the reference graph does not
+answer or is stale, or when there is no update token.
 
 ---
 

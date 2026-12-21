@@ -1,0 +1,104 @@
+# `lux update`: an incremental update
+
+`lux update` applies what `lux harvest` logged since the last build to the
+built dataset, without a full build. The design is
+[incremental.md](incremental.md); the contract the code is written
+against is [incremental-update-spec.md](incremental-update-spec.md). This
+page describes the command as it is now: the first three steps work
+(PR 5a); merge, cascade and export are to come (PRs 5b and 5c), and fail
+at once with "not implemented yet".
+
+```
+lux update                                 # every step, in order (stops at merge for now)
+lux update --to identify                   # change set, reconcile, identify
+lux update --dry-run                       # print the steps, run nothing
+lux update --from reconcile --prefix P     # take up the update at P again from its reconcile
+lux update --max-workers 8 --no-ui         # worker options go to the reconcile step
+```
+
+## The steps
+
+Each step is a `lux` process and a run of its own in `<P>/<step>`, where
+`P` is `--prefix` or `<log_dir>/update-<timestamp>`; `lux watch` and the
+web UI follow them as they follow a build's. A step refuses to start when
+the one before it failed (the update stops), and `--from STEP --prefix P`
+takes it up again.
+
+| Step | Command | What it does |
+|---|---|---|
+| `changes` | `lux update --step changes --work-dir P/work` | Takes every internal source's change log (`<data_dir>/changes/<source>.jsonl`, renamed to `<source>.<time>.jsonl`), and every log an earlier update took and did not finish. Folds the entries per record: the newest change wins, so a delete after a create or update is a delete, and a create or update after a delete is a changed record. Resolves each deleted record's member key, YUID and the cluster's other members from the live idmap; one the map does not hold is an `identity` event (`failure: delete_unknown`) and is dropped. External sources' logs are taken and moved to `changes/done/` unread, with a count logged. When there is something to do, lets go of the reference queue's claims and empties both reference queues (`all_refs`, `done_refs`). |
+| `reconcile` | `lux reconcile --work-dir P/work --no-finish` | Maps each changed record again from its datacache row (the recordcache's copy is the old one), reconciles it, and walks its references to `max_distance` as a build does: new external records are fetched, mapped and reconciled; one already in the recordcache is taken from it. Each source's changed records are one worker's list (a worker per source, up to `--max-workers`). The queues are emptied again first, so a rerun reconciles the references again. No tail: the update's identify replaces it. |
+| `identify` | `lux update --step identify --work-dir P/work` | Applies this run's assertions and the deletions to the live idmap (below). |
+| `merge` | `lux update --step merge` | Not implemented yet (PR 5b). |
+| `cascade` | `lux update --step cascade` | Not implemented yet (PR 5b). |
+| `export` | `lux update --step export` | Not implemented yet (PR 5c). Moves the taken change logs to `done/` once it is. |
+
+An empty change set (no changed internal record and no deleted record the
+map holds) ends the update after `changes`, successfully, with `"result":
+"nothing to do"` in its record; the logs it took (deletes of records the
+map never held, say) are moved to `done/` then, and nothing else is
+written.
+
+## The identify step
+
+The incremental identify (`process/update/identify.py`,
+`IdentityResolver.apply_incremental`) is not `lux identify`: that
+resolves the whole map from a complete assertion set and records
+presence; this applies a partial set to the live map, presence off. Its
+rules protect the one store a bad run cannot be rebuilt from:
+
+- the idmap is written through `assign_bulk` and `delete` only; no YUID is
+  removed from the registry;
+- a deleted member is deleted; its YUID stays, members or none (the next
+  full build's presence step marks it missing);
+- every node of this run's assertions brings its whole live cluster; the
+  live clusters are joined first, then this run's links, most-voted
+  first, under the different-from pairs: a link between two clusters a
+  pair spans is refused and reported (`diffs`, `failure: refused_link`,
+  `via: update`); a live cluster is never split;
+- each resulting cluster keeps the YUID most of its members held; the
+  others its members held are *absorbed* (their members move to the
+  winner, their registry rows stay, empty); a YUID is minted
+  (`mint_yuid`) only for a cluster none of whose members held one, and
+  never one that another cluster already holds.
+
+Running it twice on the same files changes nothing the second time. No
+snapshot is made: every write to the map discards it.
+
+## Files
+
+Every file an update writes is under `P/work`, never `temp_dir`, so a
+build's files and an update's never meet:
+
+| File | Written by | What |
+|---|---|---|
+| `changes.json` | changes | `{"changed": {source: [identifier]}, "deleted": {source: [{identifier, uri, type}]}, "taken": [paths], "external": {source: entries}, "counts": {...}, "label": ...}` |
+| `deleted.json` | changes | `[{qua, yuid, members_left}]`, the deleted members the map holds |
+| `assertions-<n>.tsv` | reconcile | each worker's assertion log, as a build's |
+| `metatypes-<n>.json` | reconcile | each worker's metatypes |
+| `identity.json` | identify | `{"changed_clusters": {yuid: [members]}, "absorbed": {old: new}, "deleted_members": {qua: yuid}, "new_yuids": [...], "refused": n, "stats": {...}}`; a rerun keeps the earlier attempt's `absorbed`, `deleted_members` and `new_yuids` |
+
+`P/run.json` has the update's `steps` and `current` step as a build's
+record does, `changes` (changed and deleted records per source),
+`external_changes`, `counts` (changed, deleted, deleted_members, clusters,
+new_yuids, absorbed, refused) and `change_logs`: the files taken, which
+stay in `<data_dir>/changes/` until the export step moves them to
+`done/`; until then every update takes them up again.
+
+## Refusals
+
+Before its first step `lux update` refuses to start:
+
+- while a `lux build` runs: a build's worker not done, or a `lux build`
+  driver alive with its record unfinished (between its steps). `lux build`
+  refuses while an update runs the same way: one guard,
+  `_handler.refuse_while_building`, which every command that changes what
+  a build depends on calls. `--force` runs anyway;
+- when the reference graph does not answer, was never built, or is stale
+  (built from refs files older than the last build's export): `lux
+  refgraph build` / `lux refgraph start`, docs/refgraph.md;
+- when there is no update token (`<data_dir>/idmap_update_token.txt`): an
+  update runs only on a built dataset.
+
+The reference queues are shared with a build's reconcile, which is why the
+two never run at once.
