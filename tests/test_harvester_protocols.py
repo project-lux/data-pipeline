@@ -118,12 +118,16 @@ def as_pages():
     }
 
 
+def no_idmap():
+    raise AssertionError("harvesting opened the idmap")
+
+
 def make_configs(tmp_path=None, **extra):
     cfgs = SimpleNamespace(
         internal={}, external={}, results={},
         data_dir=str(tmp_path) if tmp_path else "", temp_dir=str(tmp_path) if tmp_path else "",
         make_qua=lambda uri, typ: f"{uri}##qua{typ}",
-        get_idmap=lambda: {},
+        get_idmap=no_idmap,
     )
     for k, v in extra.items():
         setattr(cfgs, k, v)
@@ -135,6 +139,14 @@ def make_config(configs=None, **keys):
            "all_configs": configs or make_configs()}
     cfg.update(keys)
     return cfg
+
+
+def change_log(tmp_path, source="src"):
+    """The entries a harvest logged for `source`."""
+    path = tmp_path / "changes" / f"{source}.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in path.read_text().splitlines()]
 
 
 def make_as(pages=None, progress=None, **keys):
@@ -478,8 +490,9 @@ def test_process_applies_changes_through_update_manager(tmp_path):
     datacache["b"] = {"id": f"{NS}b", "type": "Person"}
     recordcache = DictCache()
     recordcache["b"] = {"id": "yuid-b"}
-    idmap = {f"{NS}b##quaPerson": "urn:yuid:1", "urn:yuid:1": [f"{NS}b##quaPerson", f"{NS}z##quaPerson"]}
-    cfgs = make_configs(tmp_path, get_idmap=lambda: idmap)
+    datacache["a"] = record("a")   # already harvested: an update
+    datacache.sets.clear()
+    cfgs = make_configs(tmp_path)
     cfg = make_config(cfgs, datacache=datacache, recordcache=recordcache, fetcher=RecordFetcher())
     cfgs.internal["src"] = cfg
     h = ASHarvester(cfg).prepare(0, 1)
@@ -490,14 +503,49 @@ def test_process_applies_changes_through_update_manager(tmp_path):
     assert datacache.sets[0] == ("c", T4)
     assert datacache["c"]["data"] == record("c")
     assert "b" not in datacache and "b" not in recordcache
-    assert f"{NS}b##quaPerson" not in idmap
-    entries = [json.loads(l) for l in (tmp_path / "pending_deletes.jsonl").read_text().splitlines()]
-    assert entries == [{
-        "action": "rebuild", "source": "src", "identifier": "b", "qua": f"{NS}b##quaPerson",
-        "yuid": "urn:yuid:1", "remaining": [f"{NS}z##quaPerson"], "has_internal": True, "changeTime": "",
-    }]
+    # the stream is walked newest first; the delete's uri and type are read
+    # from the datacache record before it goes
+    assert change_log(tmp_path) == [
+        {"change": "create", "identifier": "c", "uri": f"{NS}c", "type": "Person", "time": T4},
+        {"change": "delete", "identifier": "b", "uri": f"{NS}b", "type": "Person", "time": ""},
+        {"change": "update", "identifier": "a", "uri": f"{NS}a", "type": "Person", "time": T2},
+        {"change": "create", "identifier": "d", "uri": f"{NS}d", "type": "Person", "time": T1},
+    ]
+    assert h.change_counts == {"create": 2, "update": 1, "delete": 1}
     assert [c[1] for c in h.changed] == ["c", "a", "d"]
     assert isinstance(h.update_manager, harvester_mod.UpdateManager)
+    assert not hasattr(h, "idmap") and not hasattr(h.update_manager, "idmap")
+
+
+def test_an_external_delete_removes_the_recordcache_row_by_qua_key(tmp_path):
+    datacache, recordcache = DictCache(), DictCache()
+    datacache["b"] = {"id": f"{NS}b", "type": "Person"}
+    recordcache["b##quaPerson"] = {"id": "yuid-b"}
+    recordcache["b"] = {"id": "kept"}
+    cfg = make_config(make_configs(tmp_path), datacache=datacache, recordcache=recordcache,
+                      type="external")
+    h = ASHarvester(cfg)
+    h.process_change("delete", "b", {}, T3)
+    h.process_change("delete", "never", {}, T3)
+    assert "b" not in datacache and "b##quaPerson" not in recordcache and "b" in recordcache
+    # a record never harvested is logged without a uri or type
+    assert change_log(tmp_path) == [
+        {"change": "delete", "identifier": "b", "uri": f"{NS}b", "type": "Person", "time": T3},
+        {"change": "delete", "identifier": "never", "uri": None, "type": None, "time": T3},
+    ]
+
+
+def test_a_failed_store_is_not_logged(tmp_path, caplog):
+    class Broken(DictCache):
+        def set(self, data, identifier=None, record_time=None):
+            raise OSError("disk full")
+
+    cfg = make_config(make_configs(tmp_path), datacache=Broken(), recordcache=DictCache())
+    h = ASHarvester(cfg)
+    h.process_change("update", "a", {"data": record("a")}, T2)
+    assert change_log(tmp_path) == []
+    assert h.change_counts == {"create": 0, "update": 0, "delete": 0}
+    assert "Failed to process a" in caplog.text
 
 
 def test_process_overwrite_false_keeps_existing(tmp_path):
@@ -505,11 +553,14 @@ def test_process_overwrite_false_keeps_existing(tmp_path):
     datacache["a"] = {"old": True}
     cfg = make_config(make_configs(tmp_path), datacache=datacache, recordcache=DictCache(),
                       fetcher=RecordFetcher(), harvest_overwrite=False)
-    h = ASHarvester(cfg).prepare(idmap={})
+    h = ASHarvester(cfg).prepare()
     h.protocol.session = FakeSession(as_pages())
     h.process()
     assert datacache["a"]["data"] == {"old": True}
     assert [s[0] for s in datacache.sets] == ["c", "d"]
+    # the record kept is not a change; b was never harvested
+    assert [(e["change"], e["identifier"]) for e in change_log(tmp_path)] == [
+        ("create", "c"), ("delete", "b"), ("create", "d")]
 
 
 def test_get_record_list_writes_sorted_lists(tmp_path):
@@ -576,56 +627,60 @@ def test_harvest_from_list_takes_this_workers_share(tmp_path):
 
 
 def phase2_source(tmp_path, fetcher=None, **keys):
-    """A source with "b" in its datacache, recordcache and idmap, and
+    """A source with "b" in its datacache and recordcache, and
     phase-1 lists: a, c to fetch; b and x (never harvested) deleted."""
     datacache = DictCache()
     datacache["b"] = {"id": f"{NS}b", "type": "Person"}
     recordcache = DictCache()
     recordcache["b"] = {"id": "yuid-b"}
-    idmap = {f"{NS}b##quaPerson": "urn:yuid:1", "urn:yuid:1": [f"{NS}b##quaPerson"]}
-    cfgs = make_configs(tmp_path, get_idmap=lambda: idmap)
+    cfgs = make_configs(tmp_path)
     cfg = make_config(cfgs, datacache=datacache, recordcache=recordcache, **keys)
     if fetcher is not None:
         cfg["fetcher"] = fetcher
     cfgs.internal["src"] = cfg
     (tmp_path / "all_src_uris.txt").write_text(f"a\t{T2}\nc\t{T4}\n")
     (tmp_path / "deleted_src_uris.txt").write_text(f"b\t{T3}\nx\t{T1}\n")
-    return cfg, datacache, recordcache, idmap
+    return cfg, datacache, recordcache
 
 
 def test_harvest_from_list_applies_the_deletes_like_process(tmp_path):
-    cfg, datacache, recordcache, idmap = phase2_source(tmp_path, RecordFetcher())
+    cfg, datacache, recordcache = phase2_source(tmp_path, RecordFetcher())
+    datacache["c"] = record("c")    # harvested before, changed since: an update
     rec = Recorder()
-    h = ASHarvester(cfg).prepare(0, 1, progress=rec, idmap=idmap)
-    assert h.harvest_from_list() == 4  # two deletes (one a no-op), two stored
+    h = ASHarvester(cfg).prepare(0, 1, progress=rec)
+    assert h.harvest_from_list() == 4  # two deletes (one of a record never harvested), two stored
     assert sorted(datacache) == ["a", "c"]
-    assert "b" not in recordcache and f"{NS}b##quaPerson" not in idmap
-    entries = [json.loads(l) for l in (tmp_path / "pending_deletes.jsonl").read_text().splitlines()]
-    assert [(e["identifier"], e["action"], e["changeTime"]) for e in entries] == [
-        ("b", "delete-merged", T3)]
+    assert "b" not in recordcache
+    assert change_log(tmp_path) == [
+        {"change": "delete", "identifier": "b", "uri": f"{NS}b", "type": "Person", "time": T3},
+        {"change": "delete", "identifier": "x", "uri": None, "type": None, "time": T1},
+        {"change": "create", "identifier": "a", "uri": f"{NS}a", "type": "Person", "time": T2},
+        {"change": "update", "identifier": "c", "uri": f"{NS}c", "type": "Person", "time": T4},
+    ]
+    assert h.change_counts == {"create": 1, "update": 1, "delete": 2}
     assert rec.descriptions() == ["src/deletes", "src/list"]
 
 
 def test_each_worker_applies_its_share_of_the_deletes(tmp_path):
-    cfg, datacache, recordcache, idmap = phase2_source(tmp_path, RecordFetcher())
+    cfg, datacache, recordcache = phase2_source(tmp_path, RecordFetcher())
     # worker 1 of 2 takes the second line: x, which was never harvested
-    assert ASHarvester(cfg).prepare(1, 2, idmap=idmap).delete_from_list() == 1
+    assert ASHarvester(cfg).prepare(1, 2).delete_from_list() == 1
     assert "b" in datacache
-    assert ASHarvester(cfg).prepare(0, 2, idmap=idmap).delete_from_list() == 1
+    assert ASHarvester(cfg).prepare(0, 2).delete_from_list() == 1
     assert "b" not in datacache
 
 
 def test_no_delete_list_is_a_warning(tmp_path, caplog):
-    cfg, datacache, _, idmap = phase2_source(tmp_path, RecordFetcher())
+    cfg, datacache, _ = phase2_source(tmp_path, RecordFetcher())
     os.remove(tmp_path / "deleted_src_uris.txt")
-    assert ASHarvester(cfg).prepare(0, 1, idmap=idmap).harvest_from_list() == 2
+    assert ASHarvester(cfg).prepare(0, 1).harvest_from_list() == 2
     assert "b" in datacache
     assert "No delete list for src" in caplog.text
 
 
 def test_without_a_fetch_template_phase_2_fetches_namespace_urls(tmp_path, caplog):
-    cfg, datacache, _, idmap = phase2_source(tmp_path)
-    h = ASHarvester(cfg).prepare(0, 1, idmap=idmap)
+    cfg, datacache, _ = phase2_source(tmp_path)
+    h = ASHarvester(cfg).prepare(0, 1)
     h.protocol.session = FakeSession(as_pages())
     with caplog.at_level("INFO", logger="lux_pipeline"):
         assert h.harvest_from_list() == 4
@@ -638,7 +693,7 @@ def test_without_a_fetch_template_process_stores_records(tmp_path):
     # the old fallback yielded the bare JSON, which UpdateManager could not store
     datacache, recordcache = DictCache(), DictCache()
     cfg = make_config(make_configs(tmp_path), datacache=datacache, recordcache=recordcache)
-    h = ASHarvester(cfg).prepare(idmap={})
+    h = ASHarvester(cfg).prepare()
     h.protocol.session = FakeSession(as_pages())
     assert h.process() == 4
     assert [s[0] for s in datacache.sets] == ["c", "a", "d"]
@@ -646,8 +701,8 @@ def test_without_a_fetch_template_process_stores_records(tmp_path):
 
 
 def test_without_a_namespace_there_is_no_default_fetcher(tmp_path, caplog):
-    cfg, datacache, _, idmap = phase2_source(tmp_path, namespace="")
-    assert ASHarvester(cfg).prepare(0, 1, idmap=idmap).harvest_from_list() == 2  # the deletes
+    cfg, datacache, _ = phase2_source(tmp_path, namespace="")
+    assert ASHarvester(cfg).prepare(0, 1).harvest_from_list() == 2  # the deletes
     assert sorted(datacache) == []
     assert "no namespace to fetch records from" in caplog.text
 
@@ -684,7 +739,7 @@ def test_update_manager_entry_points_drive_the_new_harvester(tmp_path):
     cfgs.internal["src"] = cfg
     cfg["harvester"] = ASHarvester(cfg)
     cfg["harvester"].protocol.session = FakeSession(as_pages())
-    mgr = UpdateManager(cfgs, {})
+    mgr = UpdateManager(cfgs)
 
     # run-harvest.py: assign the page cache, then harvest_single -> harvest()
     cfg["harvester"].page_cache = cfgs.external["activitystreams"]["datacache"]

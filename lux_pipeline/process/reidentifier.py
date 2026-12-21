@@ -72,8 +72,8 @@ class Reidentifier(object):
     # from that batch. Two round trips per record instead of ~100.
     #
     # Only sound because nothing writes the idmap during merge (identify
-    # writes it; harvest deletes in UpdateManager.process_change remove
-    # members) -- see the note in process_entity. Do not reuse the batch in
+    # writes it; a harvest never touches it) -- see the note in
+    # process_entity. Do not reuse the batch in
     # a phase that mints.
 
     def _node_keys(self, node, qcls, top=False):
@@ -289,9 +289,8 @@ class Reidentifier(object):
                 elif not recid in equiv_map:
                     # recid not in idmap but its equivalents are: a gap in
                     # the identify phase. Nothing writes the idmap during
-                    # merge (identify writes it; harvest deletes in
-                    # UpdateManager.process_change remove members) --
-                    # writing here from 24 racing merge workers would
+                    # merge (identify writes it; a harvest never touches
+                    # it) -- writing here from 24 racing merge workers would
                     # reintroduce nondeterministic identity mutations. Use the resolved YUID for output and log
                     # the gap durably so identify can be fixed instead.
                     events.event("identity", f"IDMAP-GAP: {qrecid} resolved to {uu} only via "

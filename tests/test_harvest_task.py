@@ -17,10 +17,14 @@ from lux_pipeline.process.tasks import _task_manager
 from lux_pipeline.process.tasks.harvest_task import HarvestManager
 from lux_pipeline.progress import null_progress
 
-IDMAP = {"an": "idmap"}
 
 
 # --- stubs -------------------------------------------------------------------
+
+
+def counts(sources, records, failed, creates=0, updates=0, deletes=0):
+    return {"sources": sources, "records": records, "failed": failed,
+            "creates": creates, "updates": updates, "deletes": deletes}
 
 
 class FakeProtocol:
@@ -42,8 +46,8 @@ class FakeHarvester:
         if what in self.fail:
             raise ConnectionError(f"{self.name}: {what} broke")
 
-    def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress, until=None, idmap=None):
-        self.calls.append(("prepare", my_slice, max_slice, progress, until, idmap))
+    def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress, until=None):
+        self.calls.append(("prepare", my_slice, max_slice, progress, until))
         return self
 
     def process(self, refsonly=False):
@@ -98,8 +102,9 @@ class StubConfigs:
             (self.internal if name.startswith("y") else self.external)[name] = cfg
 
     def get_idmap(self):
+        # a harvest never opens the idmap
         self.idmap_calls += 1
-        return IDMAP
+        raise AssertionError("the harvest opened the idmap")
 
     def h(self, name):
         for group in (self.internal, self.external):
@@ -150,14 +155,13 @@ def test_only_harvesters_with_a_feed_are_added():
 def test_single_mode_each_worker_takes_every_max_workers_th_source():
     cfgs = StubConfigs(ycba=FakeHarvester("ycba"), ypm=FakeHarvester("ypm"), yuag=FakeHarvester("yuag"))
     m = manager(cfgs, ["ycba", "ypm", "yuag"], workers=2, until="2025-01-01T00:00:00")
-    assert m.run_single(0) == {"sources": 2, "records": 6, "failed": 0}
-    assert cfgs.h("ycba").calls == [("prepare", 0, 2, null_progress, "2025-01-01T00:00:00", IDMAP), ("process",)]
+    assert m.run_single(0) == counts(2, 6, 0)
+    assert cfgs.h("ycba").calls == [("prepare", 0, 2, null_progress, "2025-01-01T00:00:00"), ("process",)]
     assert cfgs.h("yuag").names() == ["prepare", "process"]
     assert cfgs.h("ypm").calls == []
-    assert m.run_single(1) == {"sources": 1, "records": 3, "failed": 0}
+    assert m.run_single(1) == counts(1, 3, 0)
     assert cfgs.h("ypm").names() == ["prepare", "process"]
-    # one idmap per worker run, shared by its drivers
-    assert cfgs.idmap_calls == 2
+    assert cfgs.idmap_calls == 0
 
 
 def test_no_overwrite_reaches_the_protocol():
@@ -171,7 +175,7 @@ def test_no_overwrite_reaches_the_protocol():
 def test_an_idle_worker_in_single_mode(caplog):
     cfgs = StubConfigs(ycba=FakeHarvester("ycba"))
     m = manager(cfgs, ["ycba"], workers=4)
-    assert m.run_single(2) == {"sources": 0, "records": 0, "failed": 0}
+    assert m.run_single(2) == counts(0, 0, 0)
     assert list(m.idle_workers()) == [1, 2, 3]
     assert m.hide_idle_workers is True
     assert cfgs.idmap_calls == 0
@@ -191,8 +195,8 @@ def test_pages_mode_every_worker_takes_its_share_of_every_source():
     cfgs = StubConfigs(ycba=FakeHarvester("ycba"), ypm=FakeHarvester("ypm"))
     m = manager(cfgs, ["ycba", "ypm"], workers=3, pages=True)
     assert m.mode == "pages" and m.hide_idle_workers is False
-    assert m.run_single(2) == {"sources": 2, "records": 0, "failed": 0}
-    assert cfgs.h("ycba").calls == [("prepare", 2, 3, null_progress, None, None), ("pages", 2, 3)]
+    assert m.run_single(2) == counts(2, 0, 0)
+    assert cfgs.h("ycba").calls == [("prepare", 2, 3, null_progress, None), ("pages", 2, 3)]
     assert cfgs.h("ypm").calls[-1] == ("pages", 2, 3)
     assert cfgs.idmap_calls == 0
 
@@ -208,25 +212,24 @@ def test_two_phase_lists_once_per_source_then_fetches_in_every_worker(stub_runti
     with caplog.at_level("INFO", logger="lux_pipeline"):
         results = m.process("null", None, view)
     # the null engine runs worker 0 of each phase
-    assert results == [{"sources": 1, "records": 3, "failed": 0},
-                       {"sources": 2, "records": 6, "failed": 0}]
+    assert results == [counts(1, 3, 0),
+                       counts(2, 6, 0)]
     assert m.results == results and m.max_workers == 4
-    # phase 2 applies deletes through the UpdateManager, so it gets the idmap
-    assert cfgs.h("ycba").calls == [("prepare", 0, 2, null_progress, None, None), ("list",),
-                                    ("prepare", 0, 4, null_progress, None, IDMAP), ("fetch", 0, 4)]
-    assert cfgs.h("ypm").calls == [("prepare", 0, 4, null_progress, None, IDMAP), ("fetch", 0, 4)]
+    assert cfgs.h("ycba").calls == [("prepare", 0, 2, null_progress, None), ("list",),
+                                    ("prepare", 0, 4, null_progress, None), ("fetch", 0, 4)]
+    assert cfgs.h("ypm").calls == [("prepare", 0, 4, null_progress, None), ("fetch", 0, 4)]
     # phase 1 hid the two spare workers, phase 2 showed them again
     assert view.visible == [(2, False), (3, False), (2, True), (3, True)]
     assert "Phase 1: listing records from 2 source(s) with 2 worker(s)" in caplog.text
     assert "Phase 2: fetching listed records with 4 worker(s)" in caplog.text
-    assert cfgs.idmap_calls == 1  # once per phase-2 worker, none in phase 1
+    assert cfgs.idmap_calls == 0
 
 
 def test_phase_2_worker_takes_its_share_of_every_source():
     cfgs = StubConfigs(ycba=FakeHarvester("ycba"), ypm=FakeHarvester("ypm"))
     m = manager(cfgs, ["ycba", "ypm"], workers=4, phase=2)
     assert m.phases == (2,) and m.hide_idle_workers is False
-    assert m.run_single(3) == {"sources": 2, "records": 6, "failed": 0}
+    assert m.run_single(3) == counts(2, 6, 0)
     assert cfgs.h("ycba").calls[-1] == ("fetch", 3, 4)
     assert cfgs.h("ypm").calls[-1] == ("fetch", 3, 4)
 
@@ -235,7 +238,7 @@ def test_phase_1_alone_uses_one_worker_per_source(stub_runtime):
     cfgs = stub_runtime(StubConfigs(ycba=FakeHarvester("ycba")))
     m = manager(cfgs, ["ycba"], workers=4, phase=1)
     assert m.phases == (1,) and m.hide_idle_workers is True
-    assert m.process("null") == [{"sources": 1, "records": 3, "failed": 0}]
+    assert m.process("null") == [counts(1, 3, 0)]
     assert cfgs.h("ycba").names() == ["prepare", "list"]
     assert m.max_workers == 4
 
@@ -254,7 +257,7 @@ def test_a_failing_source_is_counted_and_the_rest_still_run(caplog):
     cfgs = StubConfigs(ycba=FakeHarvester("ycba", fail=["process"]), ypm=FakeHarvester("ypm"))
     m = manager(cfgs, ["ycba", "ypm"], workers=1)
     with caplog.at_level("ERROR", logger="lux_pipeline"):
-        assert m.run_single(0) == {"sources": 1, "records": 3, "failed": 1}
+        assert m.run_single(0) == counts(1, 3, 1)
     assert cfgs.h("ypm").names() == ["prepare", "process"]
     assert "ycba: harvest (harvest) failed in worker 0: ConnectionError: ycba: process broke" in caplog.text
 
@@ -267,7 +270,40 @@ def test_process_refuses_with_nothing_to_harvest():
 def test_summary_sums_over_workers_and_phases():
     m = HarvestManager(StubConfigs(), 2)
     m.results = [{"sources": 1, "records": 5, "failed": 0}, None, {"sources": 2, "records": 1, "failed": 2}]
-    assert m.summary() == {"sources": 3, "records": 6, "failed": 2}
+    assert m.summary() == counts(3, 6, 2)
+
+
+class LoggingHarvester(FakeHarvester):
+    """Writes `changes` to the change log as it runs (a real driver's
+    `change_counts` grow as its UpdateManager logs), then maybe fails."""
+
+    def __init__(self, name, changes, **kw):
+        super().__init__(name, **kw)
+        self.changes = changes
+        self.change_counts = {"create": 0, "update": 0, "delete": 0}
+
+    def process(self, refsonly=False):
+        for k, v in self.changes.items():
+            self.change_counts[k] += v
+        return super().process(refsonly)
+
+
+def test_the_change_log_counts_reach_the_summary(tmp_path, stub_runtime, caplog):
+    ycba = LoggingHarvester("ycba", {"create": 2, "update": 1})
+    ypm = LoggingHarvester("ypm", {"delete": 3}, fail=["process"])
+    cfgs = stub_runtime(StubConfigs(ycba=ycba, ypm=ypm))
+    m = manager(cfgs, ["ycba", "ypm"], workers=1)
+    # a failed source's entries were written all the same, so they count
+    assert m.run_single(0) == counts(1, 3, 1, creates=2, updates=1, deletes=3)
+    # a second run of the same drivers counts only what it wrote
+    assert m.run_single(0) == counts(1, 3, 1, creates=2, updates=1, deletes=3)
+
+    ycba.changes = {"update": 4}
+    cfgs = stub_runtime(StubConfigs(ycba=ycba))
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        m = run_command(cfgs, [], tmp_path)
+    assert m.summary() == counts(1, 3, 0, updates=4)
+    assert "change log: 0 create(s), 4 update(s), 0 delete(s)" in caplog.text
 
 
 def test_defaults_without_args():
@@ -291,7 +327,7 @@ def test_command_single_mode_and_summary(tmp_path, stub_runtime, caplog):
         m = run_command(cfgs, ["--until", "2025-01-01T00:00:00", "--no-overwrite"], tmp_path)
     assert isinstance(m, HarvestManager)
     assert (m.mode, m.until, m.overwrite) == ("single", "2025-01-01T00:00:00", False)
-    assert m.summary() == {"sources": 2, "records": 5, "failed": 0}
+    assert m.summary() == counts(2, 5, 0)
     assert "harvested 5 record(s) over 2 source run(s), 0 failed" in caplog.text
     assert (tmp_path / "harvest" / "w0.status").exists()
 
