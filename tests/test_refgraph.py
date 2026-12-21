@@ -84,15 +84,18 @@ class Graph:
     def answer(self, q):
         q = re.sub(r"^PREFIX[^\n]*\n", "", q).strip()
         uri = r"<([^>]+)>"
+        # reachable's direct check: internal itself, or the one-hop chain
         m = re.fullmatch(rf"ASK \{{ \{{ {uri} lux:internal true \}} UNION "
-                         rf"\{{ \?r lux:internal true \. \?r lux:refs {uri} \}} \}}", q)
+                         rf"\{{ \?h0 lux:refs {uri} \. \?h0 lux:internal true \}} \}}", q)
         if m:
             t = m.group(1)
             return {"boolean": self.internal(t) or any(self.internal(s)
                                                        for s in self.subjects(REFS, t))}
-        m = re.fullmatch(rf"ASK \{{ \?r lux:internal true \. \?r lux:refs\{{1,(\d+)\}} {uri} \}}", q)
-        if m:
-            return {"boolean": self.within(m.group(2), int(m.group(1)))}
+        # reachable's longer chains: a UNION of one chain per distance, 2..N
+        m = re.fullmatch(rf"ASK \{{ (\{{ \?h0 lux:refs {uri} .*) \}}", q)
+        if m and "?h1 lux:refs ?h0" in q:
+            n = q.count("lux:internal true") + 1          # start=2
+            return {"boolean": self.within(m.group(2), n)}
         m = re.fullmatch(rf"ASK \{{ {uri} lux:internal true \}}", q)
         if m:
             return {"boolean": self.internal(m.group(1))}
@@ -230,7 +233,7 @@ def test_reachable_is_the_bounded_path_from_an_internal_record(graph, server):
     assert graph.reachable(y("object"))                  # internal itself
     assert graph.reachable(y("c"))
     assert graph.reachable(y("work"))                    # direct: the cheap check settles it
-    assert not any("{1," in q for q in server.queries)
+    assert not any("?h1" in q for q in server.queries)   # no longer chain asked
     assert graph.reachable(y("broader"))                 # 3 hops
     assert not graph.reachable(y("top"))                 # 4 hops, beyond max_distance 3
     assert graph.reachable(y("top"), max_distance=4)
@@ -238,6 +241,17 @@ def test_reachable_is_the_bounded_path_from_an_internal_record(graph, server):
     assert not graph.reachable(y("concept"), max_distance=1)
     assert graph.reachable_many([y("work"), y("top"), y("a")]) == \
         {y("work"): True, y("top"): False, y("a"): False}
+
+
+def test_reach_pattern_is_one_chain_a_distance_from_the_record_outwards():
+    # the shape measured at ~60 ms on the full graph (docs/incremental.md), not a property path
+    assert refgraph.reach_pattern("<y>", 3) == (
+        "{ ?h0 lux:refs <y> . ?h0 lux:internal true } UNION "
+        "{ ?h0 lux:refs <y> . ?h1 lux:refs ?h0 . ?h1 lux:internal true } UNION "
+        "{ ?h0 lux:refs <y> . ?h1 lux:refs ?h0 . ?h2 lux:refs ?h1 . ?h2 lux:internal true }")
+    assert refgraph.reach_pattern("<y>", 3, start=2).count("lux:internal true") == 2
+    assert refgraph.reach_pattern("<y>", 1, start=2) == ""
+    assert "{1," not in refgraph.reach_pattern("<y>", 5)
 
 
 def test_reads(graph, server):
