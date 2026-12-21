@@ -149,6 +149,36 @@ def test_the_rich_view_draws_the_same(tmp_path):
         assert said in text, said
 
 
+
+def test_a_step_first_is_red_only_for_an_error(tmp_path):
+    """✗ says a step is needed first, not how bad it is: a warning's (a
+    stand-in waiting for a load) is yellow, an error's red, and so are the
+    count and the footer line."""
+    from rich.console import Console
+    from lux_pipeline.cli._artifact_view import (BLOCKED_WARNING, MARK_STYLE, blocked_style,
+                                                 mark_style, render_status)
+    from lux_pipeline.cli.artifact import BLOCKED, left_result
+    assert mark_style(BLOCKED, "warning") == BLOCKED_WARNING
+    assert mark_style(BLOCKED, "error") == MARK_STYLE[BLOCKED] == "bold red"
+    install(tmp_path, record(sources=["aat"]))
+    rows = make_configs(tmp_path).artifacts_cache.status()
+    (row,) = rows
+    assert row["blocked"] and row["level"] == "error"
+    assert blocked_style(rows) == "bold red"
+    warned = [{**row, "level": "warning"}]
+    assert blocked_style(warned) == BLOCKED_WARNING
+    assert left_result(warned[0])["level"] == "warning"
+
+    def drawn(rows):
+        out = io.StringIO()
+        render_status(Console(file=out, force_terminal=True, color_system="standard",
+                              width=140, highlight=False), rows)
+        return out.getvalue()
+
+    red, yellow = "\x1b[1;31m", "\x1b[1;33m"
+    assert f"{red}✗" in drawn(rows) and f"{yellow}✗" not in drawn(rows)
+    assert f"{yellow}✗" in drawn(warned) and f"{red}✗" not in drawn(warned)
+
 # --- after making -----------------------------------------------------------------------------
 
 

@@ -1,8 +1,9 @@
 """`lux artifact`'s listing and its summary after making, drawn with Rich:
 the nodes `cli/artifact.status_sections` gives as a `rich.tree.Tree` per
 section (long states wrap under the guides), coloured by level (red an
-error, yellow a warning), the mark by what it needs, the steps under an
-artifact in cyan; `make_summary` in a panel. ``--no-ui`` prints the same
+error, yellow a warning), the mark by what it needs (✗, a step first, in
+its level's colour: a stand-in waiting for a load is a warning, not an
+error), the steps under an artifact in cyan; `make_summary` in a panel. ``--no-ui`` prints the same
 plain (`status_lines`, `summary_lines`)."""
 
 import sys
@@ -15,11 +16,12 @@ from rich.text import Text
 from rich.tree import Tree
 
 from .artifact import (BLOCKED, COLUMNS, CURRENT, FAILED, GUIDE, LEFT, MADE, REMAKE, UNKNOWN,
-                       duration, name_width, result_mark, status_counts, status_footer,
+                       duration, mark, name_width, result_mark, status_counts, status_footer,
                        status_sections, summary_head, summary_verdict, walk)
 
 LEVEL_STYLE = {"error": "red", "warning": "yellow"}
 MARK_STYLE = {CURRENT: "green", REMAKE: "yellow", BLOCKED: "bold red", UNKNOWN: "dim"}
+BLOCKED_WARNING = "bold yellow"
 OUTCOME_STYLE = {MADE: "", FAILED: "red", LEFT: "yellow"}
 STEP_STYLE = "cyan"
 AGE, MAX = 5, 4
@@ -52,8 +54,23 @@ def steps_text(steps, style):
     return out
 
 
+def mark_style(mark, level):
+    """The style of `mark` on a row at `level`: ✗ (a step first) is red
+    only for an error, yellow for a warning."""
+    if mark == BLOCKED and level == "warning":
+        return BLOCKED_WARNING
+    return MARK_STYLE.get(mark, "red")
+
+
+def blocked_style(rows):
+    """The style of the ✗ count and footer line: red when any row needing
+    a step first is an error, else yellow."""
+    errors = any(mark(r) == BLOCKED and r["level"] == "error" for r in rows)
+    return MARK_STYLE[BLOCKED] if errors else BLOCKED_WARNING
+
+
 def node_label(nd, depth, width, rw):
-    name = Text(nd["mark"], style=MARK_STYLE.get(nd["mark"], "red"))
+    name = Text(nd["mark"], style=mark_style(nd["mark"], nd["level"]))
     name.append(" ")
     name.append(nd["name"], style="dim" if nd["kind"] == "seen" else "bold")
     if nd.get("tag"):
@@ -79,7 +96,8 @@ def render_status(console, rows):
                     (CURRENT, "current"), (UNKNOWN, "with no record")):
         if m == UNKNOWN and not c[m]:
             continue
-        head.append(f"{m} {c[m]} {said}", style=MARK_STYLE[m] if c[m] else "dim")
+        style = blocked_style(rows) if m == BLOCKED else MARK_STYLE[m]
+        head.append(f"{m} {c[m]} {said}", style=style if c[m] else "dim")
         head.append("   ")
     console.print(head)
     sections = status_sections(rows)
@@ -104,7 +122,8 @@ def render_status(console, rows):
         console.print(tree)
     console.print()
     for line in status_footer(rows):
-        style = {BLOCKED: "red", REMAKE: "yellow", UNKNOWN: "dim"}.get(line[0], "green")
+        style = {BLOCKED: blocked_style(rows).replace("bold ", ""), REMAKE: "yellow",
+                 UNKNOWN: "dim"}.get(line[0], "green")
         console.print(Text(line, style=style))
 
 
@@ -117,7 +136,7 @@ def render_summary(console, summary):
     body = [Text(summary_head(summary), style="bold"), Text("")]
     for r in results:
         m = result_mark(r)
-        name = Text(m, style=MARK_STYLE[m])
+        name = Text(m, style=mark_style(m, r.get("level", "error")))
         name.append(" " + r["name"], style="bold")
         grid = _grid((width, rw, 7))
         grid.add_row(name, "" if r["rows"] is None else f"{r['rows']:,}",
