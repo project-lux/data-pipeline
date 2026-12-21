@@ -41,13 +41,15 @@ GROUPS = {
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report"),
     "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",
-             "watch", "interactive", "initialize", "serve", "config", "show"),
+             "watch", "interactive", "initialize", "serve", "config", "show", "completion"),
 }
 
 # Interactive, long-lived, or about the terminal: described, never started
 # from a form
-# (config: the web UI has its own configuration pages, and edit opens an editor)
-NOT_RUNNABLE = frozenset({"help", "watch", "interactive", "initialize", "serve", "config"})
+# (config: the web UI has its own configuration pages, and edit opens an editor;
+# completion: a script for the shell)
+NOT_RUNNABLE = frozenset({"help", "watch", "interactive", "initialize", "serve", "config",
+                          "completion"})
 
 # Why a run needs a typed confirmation. A command named here always asks,
 # except as `_unless` says.

@@ -1,0 +1,225 @@
+"""`lux completion`: the bash completion script made from the parsers, run
+in a real bash (macOS's 3.2 where it is the one there) with a stand-in
+`lux` on the PATH for the names the configuration gives."""
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from lux_pipeline.cli import _entry as entry, completion
+from lux_pipeline.cli._introspect import all_command_specs
+from lux_pipeline.cli.build import PHASES
+from lux_pipeline.cli.help import list_commands
+
+from webui_fixtures import MAPS, make_configs, use_installation  # noqa: E402
+
+BASH = "/bin/bash" if os.path.exists("/bin/bash") else shutil.which("bash")
+needs_bash = pytest.mark.skipif(not BASH, reason="no bash")
+
+# what the stand-in lux prints for --names, whatever the kind
+NAMES = ["aat", "lcnaf", "lcsh", "ycba", "yuag"]
+
+
+@pytest.fixture(scope="module")
+def script(tmp_path_factory):
+    path = tmp_path_factory.mktemp("completion") / "lux.bash"
+    path.write_text(completion.script())
+    return path
+
+
+@pytest.fixture
+def complete(script, tmp_path):
+    """``complete(line) -> (answers, lux calls)``: the script's answers to
+    Tab at the end of `line`, and the command lines the stand-in lux saw."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    fake = bin_dir / "lux"
+    fake.write_text("#!/bin/sh\necho \"$@\" >> \"$LUX_CALLS\"\nprintf '%s\\n' "
+                    + " ".join(NAMES) + "\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "dumps").mkdir()
+    (work / "dump.jsonl").write_text("")
+
+    def run(line):
+        driver = ('source "$1"; COMP_LINE=$2; COMP_POINT=${#2}; _lux; '
+                  'printf "%s\\n" "${COMPREPLY[@]}"')
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "LUX_CALLS": str(calls),
+               "COMP_WORDBREAKS": " \t\n\"'><=;|&(:"}
+        out = subprocess.run([BASH, "-c", driver, "bash", str(script), line], cwd=work, env=env,
+                             capture_output=True, text=True, check=True)
+        answers = [a for a in out.stdout.split("\n") if a]
+        seen = calls.read_text().splitlines() if calls.exists() else []
+        return answers, seen
+    return run
+
+
+# --- the script ----------------------------------------------------------------------
+
+
+@needs_bash
+def test_the_script_is_bash(script):
+    subprocess.run([BASH, "-n", str(script)], check=True)
+
+
+def test_every_table_entry_names_an_option_that_exists():
+    specs = {s["name"]: s for s in all_command_specs()}
+    dests = {d for s in specs.values() for d in (o["dest"] for o in s["options"])}
+    for command, dest in completion.VALUES:
+        if command == "*":
+            assert dest in dests, dest
+        else:
+            assert dest in {o["dest"] for o in specs[command]["options"]}, (command, dest)
+
+
+def test_aliases_still_take_values_but_are_not_offered(script):
+    text = script.read_text()
+    assert "--max_records" not in text.split("_lux_global_options=")[1].split("\n")[0]
+    assert "*' --sources') echo '1 names:sources 1 all internal external results'" in text
+
+
+@needs_bash
+def test_commands(complete):
+    answers, calls = complete("lux ")
+    assert answers == [n for n, _ in list_commands()]
+    assert complete("lux re")[0] == ["reconcile", "refetch", "restore"]
+    assert calls == []
+
+
+@needs_bash
+def test_options_global_and_the_commands_own(complete):
+    assert "--source" in complete("lux --")[0] and "--recid" not in complete("lux --")[0]
+    answers = complete("lux reconcile --")[0]
+    assert {"--source", "--recid", "--no-refs", "--max-workers"} <= set(answers)
+    assert "--max_workers" not in answers
+    assert complete("lux merge --only")[0] == ["--only-refs"]
+
+
+@needs_bash
+def test_choices(complete):
+    assert complete("lux --log ")[0] == list(completion.LOG_LEVELS)
+    assert complete("lux export --format t")[0] == ["tabjson"]
+    assert complete("lux build --from ")[0] == list(PHASES)
+    assert complete("lux config s")[0] == ["show", "set"]
+    assert complete("lux help wa")[0] == ["watch"]
+
+
+@needs_bash
+def test_names_from_the_configuration_once_with_the_env(complete):
+    answers, calls = complete("lux reconcile --source ")
+    assert answers == NAMES + list(completion.SOURCE_GROUPS)
+    assert calls == ["--log ERROR completion --names sources"]
+    _, calls = complete("lux --env dev counts --map ")
+    assert calls[-1] == "--log ERROR --env dev completion --names maps"
+    _, calls = complete("lux artifact --env=~/x.env --type ")
+    assert calls[-1].endswith("x.env completion --names artifacts") and "~" not in calls[-1]
+
+
+@needs_bash
+def test_names_are_asked_once_a_shell(script, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "lux").write_text("#!/bin/sh\necho \"$@\" >> \"$LUX_CALLS\"\necho aat\n")
+    (bin_dir / "lux").chmod(0o755)
+    calls = tmp_path / "calls"
+    driver = ('source "$1"; for i in 1 2 3; do COMP_LINE="lux --source a"; COMP_POINT=14; _lux; '
+              'done; echo "${COMPREPLY[@]}"')
+    out = subprocess.run([BASH, "-c", driver, "bash", str(script)], check=True, text=True,
+                         capture_output=True,
+                         env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LUX_CALLS": str(calls),
+                              "HOME": str(tmp_path)})
+    assert out.stdout.split() == ["aat", "all"]
+    assert len(calls.read_text().splitlines()) == 1
+
+
+@needs_bash
+def test_comma_lists_complete_the_last_item_and_leave_out_the_ones_given(complete):
+    assert complete("lux reconcile --source aat,lc")[0] == ["aat,lcnaf", "aat,lcsh"]
+    answers = complete("lux build --skip clear,")[0]
+    assert answers == [f"clear,{p}" for p in PHASES if p != "clear"]
+    assert complete("lux counts --cache datacache,")[0] == ["datacache,recordcache", "datacache,all"]
+
+
+@needs_bash
+def test_option_equals_value(complete):
+    # '=' breaks words: readline replaces only what follows it
+    assert complete("lux --source=yu")[0] == ["yuag"]
+    assert complete("lux --log=E")[0] == ["ERROR"]
+
+
+@needs_bash
+def test_values_skip_over_option_values_to_find_the_command(complete):
+    assert complete("lux --max-workers 4 --log INFO export --format ")[0] == ["jsonl", "tabjson",
+                                                                             "lmdb"]
+    # --compare takes two directories, then options again
+    assert complete("lux timing-report --compare dumps du")[0] == ["dumps"]
+    assert "--phase" in complete("lux timing-report --compare dumps dumps --")[0]
+
+
+@needs_bash
+def test_paths(complete):
+    assert sorted(complete("lux load --file du")[0]) == ["dump.jsonl", "dumps"]
+    assert complete("lux watch du")[0] == ["dumps"]
+    assert complete("lux --prefix d")[0] == ["dumps"]
+
+
+@needs_bash
+def test_free_text_completes_nothing_and_a_bare_word_lists_the_options(complete):
+    assert complete("lux reconcile --recid ")[0] == []
+    answers = complete("lux show ")[0]
+    assert "--sample" in answers and "--source" in answers
+
+
+@needs_bash
+def test_env_names_from_the_home_lux_directory(complete, tmp_path):
+    (tmp_path / ".lux").mkdir()
+    (tmp_path / ".lux" / "dev.env").write_text("")
+    (tmp_path / ".lux" / "default.env").write_text("")
+    answers = complete("lux --env de")[0]
+    assert answers[:2] == ["default", "dev"]
+
+
+# --- the names ------------------------------------------------------------------------
+
+
+def test_names_of_each_kind(tmp_path):
+    cfgs = make_configs(tmp_path)
+    sources = completion.names(cfgs, "sources")
+    assert "aat" in sources and "ycba" in sources and sources == sorted(sources)
+    assert set(MAPS) <= set(completion.names(cfgs, "maps"))
+    assert {"base", "aat"} <= set(completion.names(cfgs, "records"))
+    cfgs.artifacts["languages"] = {"type": "artifact"}
+    assert "languages" in completion.names(cfgs, "artifacts")
+    with pytest.raises(ValueError):
+        completion.names(cfgs, "nothing")
+
+
+def test_lux_completion_names_reads_the_configuration(monkeypatch, tmp_path, capsys):
+    use_installation(monkeypatch, tmp_path)
+    assert entry.run(["completion", "--names", "sources"]) == 0
+    assert "ycba" in capsys.readouterr().out.split()
+
+
+def test_lux_completion_names_without_an_installation_says_nothing(monkeypatch, capsys):
+    from lux_pipeline import runtime
+
+    def boom(*a, **kw):
+        raise RuntimeError("LUX_BASEPATH is not set")
+    monkeypatch.setattr(runtime, "get_configs", boom)
+    assert entry.run(["completion", "--names", "maps"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_lux_completion_prints_the_script(capsys):
+    assert entry.run(["completion"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# bash completion for lux") and "complete -F _lux lux" in out

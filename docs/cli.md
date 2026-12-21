@@ -31,7 +31,7 @@ JSON.
 9. [Phases](#9-phases): download, harvest, load, reconcile, merge, portal, export, upload, build
 10. [Steps](#10-steps): identify, metatypes, write-refs, new-token, artifact, refetch, validate
 11. [Stores](#11-stores): counts, clear, backup, restore, pg-maintain, idmap-report
-12. [Information and tools](#12-information-and-tools): help, list, show, config, watch, timing-report, testinstall, initialize, pg-tune, guess-dump-type, viz, interactive, serve
+12. [Information and tools](#12-information-and-tools): help, list, show, config, watch, timing-report, testinstall, initialize, pg-tune, guess-dump-type, viz, interactive, serve, completion
 13. [Environment variables](#13-environment-variables)
 14. [Adding commands](#14-adding-commands)
 
@@ -51,6 +51,11 @@ under `lux_pipeline/cli/`, with dashes in a command name standing for
 underscores in the module name (`lux pg-tune` is `cli/pg_tune.py`).
 
 `lux install` is another name for `lux initialize`.
+
+**Tab completion.** `lux completion` prints a bash completion script
+([below](#lux-completion)); save it where bash-completion looks and Tab
+completes commands, options, choices, paths, and source, map and artifact
+names.
 
 **Exit status.** Every command exits non-zero when it fails, so shell
 scripts can rely on `&&` and `set -e`. A run stopped by Ctrl-C exits
@@ -344,6 +349,7 @@ lux restore <backup dir> --map idmap --force
 | | [`viz`](#lux-viz) | Draw how two records were connected into one identity. |
 | | [`interactive`](#lux-interactive) | A Python console with the configuration loaded. |
 | | [`serve`](#lux-serve) | Start the web UI. |
+| | [`completion`](#lux-completion) | Print a bash completion script. |
 
 ---
 
@@ -1515,6 +1521,40 @@ and other clients send `Authorization: Bearer SECRET`.
 | `--no-open` | Do not open a browser. |
 | `--reload` | Restart when the code changes (development). |
 
+### lux completion
+
+Print a bash completion script for `lux`.
+
+```
+lux completion > ~/.local/share/bash-completion/completions/lux   # loaded on first use
+lux completion > ~/.lux/lux.bash      # or anywhere, with `source ~/.lux/lux.bash` in ~/.bashrc
+lux completion --names sources        # what the script asks for a source name
+```
+
+The script is generated from the commands' own parsers, so it knows every
+command, option and choice of the installed code; make it again after
+upgrading lux. It completes commands; global options anywhere and a
+command's own after it; choices (`--log`, `--engine`, `export --format`,
+`build --from`, `config`'s action, `help`'s topic); files and directories
+for path options (`--prefix`, `--file`, `watch`, `restore`); `~/.lux/NAME.env`
+names for `--env`; and names from the configuration: sources (`--source`,
+`--index`, `show --sample`), maps (`--map`), artifacts (`artifact --type`),
+uploads (`upload --type`) and records (`config show`, `set`, ...). Comma
+lists complete their last item and leave out the ones already given
+(`--source aat,lc<Tab>`, `build --skip`).
+
+Names are read from the configuration that the command line's `--env` (or
+the usual `.env` lookup) selects, through `lux completion --names KIND`,
+which reads the configuration without connecting to anything. A shell keeps
+the answer for five minutes, so only the first Tab of a kind waits (about
+half a second). With no installation, no names are offered. The script needs
+bash 3.2 or later (macOS's `/bin/bash` will do) and no bash-completion
+package. It does not support zsh.
+
+| Option | Meaning |
+|---|---|
+| `--names KIND` | Print the configuration's `sources`, `maps`, `artifacts`, `uploads` or `records`, one a line. |
+
 ---
 
 ## 13. Environment variables
@@ -1562,3 +1602,7 @@ is its `lux help` text, the first line the summary.
 A dotted command name is imported as it is, so a deployment can add
 private commands without changing this package: `lux mypackage.mycommand`
 imports `mypackage.mycommand` and runs its `CommandHandler`.
+
+`lux completion` reads a new command's options from its parser. An option
+whose value is a source, map, artifact, upload or record name, or a path
+not typed as one, needs a line in `VALUES` in `cli/completion.py`.

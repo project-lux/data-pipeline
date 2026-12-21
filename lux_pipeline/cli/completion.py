@@ -1,0 +1,420 @@
+"""Print a bash completion script for lux.
+
+    lux completion > ~/.local/share/bash-completion/completions/lux
+                                       # bash-completion loads it on first use
+    lux completion > ~/.lux/lux.bash   # or anywhere, and in ~/.bashrc:
+                                       #   source ~/.lux/lux.bash
+    lux completion --names sources     # what the script asks for a source name
+
+The script is generated from the real parsers (`_introspect.command_spec`,
+as `lux help --json` and the web UI read them), so it knows every command,
+its options and their choices without a copy to drift. Make it again after
+a lux upgrade that adds commands or options.
+
+Names that come from the configuration (sources, maps, artifacts, uploads,
+configuration records) are asked of ``lux completion --names KIND`` when
+first completed, with the command line's ``--env``, and kept in the shell
+for `CACHE_SECONDS`: reading the configuration takes about half a second,
+too long for every Tab. Paths complete as files or directories. Comma
+separated lists (``--source aat,lcnaf,<Tab>``) complete their last item.
+
+Plain bash, 3.2 or later (macOS's /bin/bash); bash-completion is not
+needed. Not for zsh.
+"""
+
+import logging
+import shlex
+
+from lux_pipeline.cli._handler import BaseHandler
+
+logger = logging.getLogger("lux_pipeline")
+
+# how long a shell keeps names read from the configuration
+CACHE_SECONDS = 300
+
+SOURCE_GROUPS = ("all", "internal", "external", "results")
+CACHE_TYPES = ("datacache", "recordcache")
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+# The kinds of name `--names` lists, each read from the configuration
+NAME_KINDS = ("sources", "maps", "artifacts", "uploads", "records")
+
+
+def _phases():
+    from lux_pipeline.cli.build import PHASES
+    return PHASES
+
+
+def W(*words, comma=False):
+    """A value from a fixed list."""
+    return {"how": "words", "words": list(words), "comma": comma}
+
+
+def N(kind, *extra, comma=False):
+    """A name from the configuration (`NAME_KINDS`), or one of `extra`."""
+    return {"how": f"names:{kind}", "words": list(extra), "comma": comma}
+
+
+FILES = {"how": "files", "words": [], "comma": False}
+DIRS = {"how": "dirs", "words": [], "comma": False}
+ENVS = {"how": "envs", "words": [], "comma": False}
+COMMANDS = {"how": "commands", "words": [], "comma": False}
+NONE = {"how": "none", "words": [], "comma": False}
+
+# What an option's value (or a positional) is, by (command, destination);
+# "*" for every command. An option with choices completes them; one whose
+# type is a path completes files; anything else not named here completes
+# nothing.
+VALUES = {
+    ("*", "log"): W(*LOG_LEVELS),
+    ("*", "env"): ENVS,
+    ("*", "source"): N("sources", *SOURCE_GROUPS, comma=True),
+    ("*", "prefix"): DIRS,
+    ("*", "cache"): W(*CACHE_TYPES, comma=True),
+    ("*", "map"): N("maps", "all", comma=True),
+    ("*", "index"): N("sources", "all", comma=True),
+    ("*", "out_dir"): DIRS,
+    ("artifact", "type"): N("artifacts", comma=True),
+    ("artifact", "source"): N("sources", comma=True),
+    ("artifact", "from_file"): FILES,
+    ("artifact", "read"): FILES,
+    ("backup", "dest"): DIRS,
+    ("build", "skip"): W(*_phases(), comma=True),
+    ("build", "status_file"): FILES,
+    ("config", "items"): N("records"),
+    ("config", "input_file"): FILES,
+    ("counts", "cache"): W(*CACHE_TYPES, "all", comma=True),
+    ("guess-dump-type", "path"): FILES,
+    ("help", "topic"): COMMANDS,
+    ("idmap-report", "map_name"): N("maps"),
+    ("idmap-report", "out"): FILES,
+    ("initialize", "directory"): DIRS,
+    ("initialize", "configs"): DIRS,
+    ("pg-maintain", "namespace"): N("sources", comma=True),
+    ("pg-tune", "io_path"): DIRS,
+    ("pg-tune", "sql"): DIRS,
+    ("restore", "backup"): DIRS,
+    ("show", "sample"): N("sources"),
+    ("timing-report", "dir"): DIRS,
+    ("timing-report", "compare"): DIRS,
+    ("upload", "type"): N("uploads", comma=True),
+    ("upload", "file"): FILES,
+    ("upload", "phases"): W(*_phases(), comma=True),
+    ("watch", "prefix"): DIRS,
+}
+
+
+def value_of(command, option):
+    """How `option` (a `command_spec` option) of `command` takes its value:
+    ``{"how", "words", "comma"}``, ``how`` one of words, names:<kind>,
+    files, dirs, envs, commands, none."""
+    if option["choices"]:
+        return W(*(str(c) for c in option["choices"]))
+    for key in ((command, option["dest"]), ("*", option["dest"])):
+        if key in VALUES:
+            return VALUES[key]
+    if option["kind"] == "path":
+        return FILES
+    return NONE
+
+
+def value_count(option):
+    """How many words follow the option: 0, a number, or ``?`` (one when
+    the next word is not an option, as argparse reads it)."""
+    if option["kind"] in ("flag", "count"):
+        return "0"
+    nargs = option["nargs"]
+    if nargs is None:
+        return "1"
+    if nargs == "?":
+        return "?"
+    if isinstance(nargs, int):
+        return str(nargs)
+    return "1"      # * and +: the first value, then the command's options again
+
+
+def _takes(count, value):
+    words = " ".join(value["words"])
+    return f"{count} {value['how']} {int(value['comma'])}" + (f" {words}" if words else "")
+
+
+def offered(option):
+    """The spellings of `option` the script offers: its short flags and its
+    first long one (``--max-records``, not ``--max_records``; ``--source``,
+    not ``--sources``). The others still parse and still take values."""
+    shorts = [f for f in option["flags"] if not f.startswith("--")]
+    longs = [f for f in option["flags"] if f.startswith("--")]
+    return shorts + longs[:1]
+
+
+def _case_line(pattern, text):
+    return f"        {pattern}) echo {shlex.quote(text)} ;;"
+
+
+def script(specs=None):
+    """The bash completion script for the commands `specs` describe
+    (default every command, `_introspect.all_command_specs`)."""
+    if specs is None:
+        from lux_pipeline.cli._introspect import all_command_specs
+        specs = all_command_specs()
+    names = [s["name"] for s in specs]
+    glob_opts, glob_seen = [], set()
+    own_lines, takes_lines, glob_takes = [], [], []
+    for spec in specs:
+        own, positional = [], 0
+        for o in spec["options"]:
+            if o["positional"]:
+                value = value_of(spec["name"], o)
+                if value["how"] != "none":
+                    takes_lines.append(_case_line(shlex.quote(f"{spec['name']} @{positional}"),
+                                                  _takes("1", value)))
+                positional += 1
+                continue
+            if o["global"]:
+                for flag in o["flags"]:
+                    if flag not in glob_seen:
+                        glob_seen.add(flag)
+                        if flag in offered(o):
+                            glob_opts.append(flag)
+                        count = value_count(o)
+                        if count != "0":
+                            glob_takes.append(_case_line(f"*{shlex.quote(' ' + flag)}",
+                                                         _takes(count, value_of("*", o))))
+                continue
+            own.extend(offered(o))
+            count = value_count(o)
+            if count != "0":
+                text = _takes(count, value_of(spec["name"], o))
+                for flag in o["flags"]:
+                    takes_lines.append(_case_line(shlex.quote(f"{spec['name']} {flag}"), text))
+        if own:
+            own_lines.append(_case_line(shlex.quote(spec["name"]), " ".join(own)))
+    return TEMPLATE.format(
+        commands=" ".join(names),
+        global_options=" ".join(glob_opts),
+        options="\n".join(own_lines),
+        takes="\n".join(takes_lines + glob_takes),
+        cache_seconds=CACHE_SECONDS,
+    )
+
+
+# --- names from the configuration ----------------------------------------------------
+
+
+def names(cfgs, kind):
+    """The names of `kind` (`NAME_KINDS`) in configuration `cfgs`, sorted."""
+    if kind == "sources":
+        out = [*cfgs.internal, *cfgs.external, *cfgs.results]
+    elif kind == "maps":
+        out = list(cfgs.map_stores)
+    elif kind == "artifacts":
+        out = list(cfgs.artifacts)
+    elif kind == "uploads":
+        out = list(getattr(cfgs, "uploads", {}))
+    elif kind == "records":
+        out = [*cfgs.record_origins, *getattr(cfgs, "derived_artifacts", {})]
+    else:
+        raise ValueError(f"unknown kind of name {kind!r}: one of {', '.join(NAME_KINDS)}")
+    return sorted(set(out))
+
+
+class CommandHandler(BaseHandler):
+    # prints a script made from the parsers; --names reads the
+    # configuration itself, uninstantiated, and says nothing when it cannot
+    needs_configs = False
+    uses_prefix = False
+
+    def add_args(self, ap):
+        ap.add_argument("--names", choices=NAME_KINDS,
+                        help="Print these names from the configuration, one a line, as the "
+                             "script asks for them")
+
+    def process(self, args, rest):
+        super().process(args, rest)
+        if args.names:
+            from lux_pipeline import runtime
+            try:
+                cfgs = self.configs or runtime.get_configs(instantiate=False)
+            except Exception as e:      # no installation: nothing to offer
+                logger.debug(f"no configuration to complete from: {e}")
+                return []
+            out = names(cfgs, args.names)
+            if out:
+                print("\n".join(out))
+            return out
+        text = script()
+        print(text, end="")
+        return text
+
+
+TEMPLATE = r'''# bash completion for lux, generated by `lux completion` from the commands'
+# parsers (lux_pipeline/cli/completion.py). Make it again after upgrading lux:
+#   lux completion > ~/.local/share/bash-completion/completions/lux
+# or put it anywhere and source it from ~/.bashrc. bash 3.2 or later.
+
+_lux_commands='{commands}'
+_lux_global_options='{global_options}'
+
+# a command's own options
+_lux_options() {{
+    case "$1" in
+{options}
+    esac
+}}
+
+# how option $2 (or positional "@N") of command $1 takes values:
+#   COUNT HOW COMMA [WORDS...]
+# COUNT 0, a number, or ? (one, unless the next word is an option); HOW
+# words, names:KIND, files, dirs, envs, commands or none; COMMA 1 for a
+# comma separated list
+_lux_takes() {{
+    case "$1 $2" in
+{takes}
+        *) echo '0 none 0' ;;
+    esac
+}}
+
+# names of KIND ($1) from the configuration the --env ($2) selects, in
+# _lux_found: `lux completion --names KIND` reads the configuration, and the
+# answer is kept in this shell for {cache_seconds} s (so never called in $(...))
+_lux_names() {{
+    local kind=$1 env=$2
+    local key="$env|${{LUX_BASEPATH-}}|$PWD" vkey="_lux_cache_key_$kind"
+    local vval="_lux_cache_val_$kind" vtime="_lux_cache_time_$kind"
+    if [[ ${{!vkey-}} != "$key" ]] || (( SECONDS - ${{!vtime:-0}} > {cache_seconds} )); then
+        local found
+        if [[ -n $env ]]; then
+            found=$(command lux --log ERROR --env "$env" completion --names "$kind" 2>/dev/null)
+        else
+            found=$(command lux --log ERROR completion --names "$kind" 2>/dev/null)
+        fi
+        printf -v "$vval" '%s' "$found"
+        printf -v "$vkey" '%s' "$key"
+        printf -v "$vtime" '%s' "$SECONDS"
+    fi
+    _lux_found=${{!vval}}
+}}
+
+# the names --env takes: ~/.lux/NAME.env
+_lux_envs() {{
+    local f
+    for f in "$HOME"/.lux/*.env; do
+        [[ -e $f ]] || continue
+        f=${{f##*/}}
+        printf '%s\n' "${{f%.env}}"
+    done
+}}
+
+# COMPREPLY for a value: $1 a _lux_takes line, $2 the word so far, $3 the
+# --env given, $4 what to put before each answer (an --option= readline
+# will replace)
+_lux_value() {{
+    local cur=$2 env=$3 prefix=$4 how comma words head=""
+    set -- $1
+    how=$2 comma=$3
+    shift 3
+    words="$*"
+    if [[ $comma == 1 && $cur == *,* ]]; then
+        head=${{cur%,*}},
+        cur=${{cur##*,}}
+    fi
+    local IFS=$'\n'
+    case $how in
+        files)
+            COMPREPLY=($(compgen -f -- "$cur"))
+            compopt -o filenames 2>/dev/null
+            return ;;
+        dirs)
+            COMPREPLY=($(compgen -d -- "$cur"))
+            compopt -o filenames 2>/dev/null
+            return ;;
+        envs)
+            COMPREPLY=($(compgen -W "$(_lux_envs)" -- "$cur") $(compgen -f -- "$cur"))
+            compopt -o filenames 2>/dev/null
+            return ;;
+        commands) words=$_lux_commands ;;
+        names:*)
+            _lux_names "${{how#names:}}" "$env"
+            words="$_lux_found
+$words" ;;
+        words) ;;
+        *) return 1 ;;
+    esac
+    IFS=$' \t\n'
+    if [[ -n $head ]]; then
+        # not an item the list already has
+        local item keep=""
+        for item in $words; do
+            [[ ",$head" == *",$item,"* ]] || keep="$keep $item"
+        done
+        words=$keep
+    fi
+    COMPREPLY=($(compgen -P "$prefix$head" -W "$words" -- "$cur"))
+}}
+
+_lux() {{
+    COMPREPLY=()
+    # the line up to the cursor, split at blanks: an --option=value stays one
+    # word whatever COMP_WORDBREAKS says
+    local line=${{COMP_LINE:0:COMP_POINT}}
+    local -a w
+    read -ra w <<< "$line"
+    [[ -z $line || $line == *[[:space:]] ]] && w[${{#w[@]}}]=""
+    local n=$(( ${{#w[@]}} - 1 ))
+    local cur=${{w[n]}} cmd="" env="" npos=0 pending="" left=0 i=1 word count
+
+    while (( i < n )); do
+        word=${{w[i]}}
+        i=$((i + 1))
+        if (( left > 0 )); then
+            [[ $pending == --env ]] && env=$word
+            left=$((left - 1))
+            continue
+        fi
+        if [[ $word == -?* ]]; then
+            if [[ $word == --*=* ]]; then
+                [[ ${{word%%=*}} == --env ]] && env=${{word#*=}}
+                continue
+            fi
+            pending=$word
+            count=$(_lux_takes "$cmd" "$word")
+            count=${{count%% *}}
+            if [[ $count == "?" ]]; then
+                [[ $i -le $n && ${{w[i]}} != -* ]] && left=1
+            else
+                left=$count
+            fi
+        elif [[ -z $cmd ]]; then
+            cmd=$word
+        else
+            npos=$((npos + 1))
+        fi
+    done
+    [[ $env == "~/"* ]] && env=$HOME/${{env#"~/"}}
+
+    if (( left > 0 )); then
+        _lux_value "$(_lux_takes "$cmd" "$pending")" "$cur" "$env"
+        return 0
+    fi
+    if [[ $cur == --*=* ]]; then
+        local opt=${{cur%%=*}} prefix=""
+        [[ $COMP_WORDBREAKS == *=* ]] || prefix="$opt="
+        _lux_value "$(_lux_takes "$cmd" "$opt")" "${{cur#*=}}" "$env" "$prefix"
+        return 0
+    fi
+    if [[ $cur == -* ]]; then
+        COMPREPLY=($(compgen -W "$_lux_global_options $(_lux_options "$cmd")" -- "$cur"))
+        return 0
+    fi
+    if [[ -z $cmd ]]; then
+        COMPREPLY=($(compgen -W "$_lux_commands" -- "$cur"))
+        return 0
+    fi
+    _lux_value "$(_lux_takes "$cmd" "@$npos")" "$cur" "$env" && return 0
+    # nothing to put here: the options, when nothing is typed yet
+    [[ -z $cur ]] && COMPREPLY=($(compgen -W "$(_lux_options "$cmd") $_lux_global_options" -- ""))
+    return 0
+}}
+
+complete -F _lux lux
+'''

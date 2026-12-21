@@ -98,6 +98,10 @@ reconcile and merge (`identify`, `metatypes`, `write-refs`, `new-token`)
 are commands of their own too, and refuse to run while a build is running
 unless given `--force`.
 
+Tab completion in bash: `lux completion >
+~/.local/share/bash-completion/completions/lux` (or save it anywhere and
+`source` it from `~/.bashrc`; see [docs/cli.md](docs/cli.md#lux-completion)).
+
 The scripts `lux` replaced (`manage-data.py`, `run-*.py`, `run-all.sh`,
 the `*_parallel.sh` loops, ...) have been deleted; `scripts/` keeps only
 `watch-mlcp.py`, which follows an MLCP load into MarkLogic after
