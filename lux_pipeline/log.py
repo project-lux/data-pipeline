@@ -81,12 +81,12 @@ def send_timing_to(path):
 
 
 class LoopProgress:
-    """Lines in the log for a long batch loop: its size when it starts,
-    how far it has got every `every` seconds, then how long it took. For
-    the idmap's `expire_yuids`, whose deletes run for hours over tens of
-    millions of rows. A loop with nothing to do logs nothing."""
+    """Lines in the log for a long batch loop: its size when it starts, if
+    known, how far it has got every `every` seconds, then how long it
+    took. For the idmap's `expire_yuids`, whose deletes run for hours over
+    tens of millions of rows. A loop with nothing to do logs nothing."""
 
-    def __init__(self, what, total, every=60, clock=time.monotonic):
+    def __init__(self, what, total=None, every=60, clock=time.monotonic):
         self.what, self.total, self.every, self.clock = what, total, every, clock
         self.done_n = 0
         self.start = self.last = clock()
@@ -100,13 +100,17 @@ class LoopProgress:
             return
         self.last = now
         rate = self.done_n / max(now - self.start, 1e-9)
-        left = (self.total - self.done_n) / rate if rate else 0
-        logger.info(f"{self.what}: {self.done_n:,} of {self.total:,} "
-                    f"({self.done_n / max(self.total, 1):.0%}), {rate:,.0f}/s, "
-                    f"about {left / 60:.0f} min left" + (f"; {note}" if note else ""))
+        if self.total:
+            left = (self.total - self.done_n) / rate if rate else 0
+            where = (f"{self.done_n:,} of {self.total:,} "
+                     f"({self.done_n / self.total:.0%}), {rate:,.0f}/s, "
+                     f"about {left / 60:.0f} min left")
+        else:
+            where = f"{self.done_n:,} so far, {rate:,.0f}/s"
+        logger.info(f"{self.what}: {where}" + (f"; {note}" if note else ""))
 
     def done(self, note=""):
-        if not self.total:
+        if not (self.total or self.done_n):
             return
         logger.info(f"{self.what}: finished in {self.clock() - self.start:.0f}s"
                     + (f"; {note}" if note else ""))

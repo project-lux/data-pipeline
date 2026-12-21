@@ -1182,8 +1182,12 @@ class IdMap(object):
         missing since before `cutoff` under a YUID that is not (`uris`):
         records gone whose clusters live on through other members, which
         neither of those ever reached; a YUID left with no member at all
-        goes too (`delete_empty_yuids`). ``{"yuids", "members", "uris",
-        "cutoff"}``; with `dry_run` the counts only.
+        goes too. ``{"yuids", "members", "uris", "cutoff"}``; with
+        `dry_run` the counts only.
+
+        Each batch is deleted as it is read and commits on its own, so an
+        expiry stopped part way leaves the map whole, and the same call
+        again deletes the rest.
 
         `only` and `keep` are stored-key prefixes (`expiry_prefixes`).
         With `only`, a YUID expires only when every member it has is under
@@ -1213,41 +1217,64 @@ class IdMap(object):
                             (cutoff, *m_params, cutoff, *y_params))
                 out["uris"] = cur.fetchone()[0]
             return out
-        # each list first, in full: deleting from the table a cursor is
-        # reading is not something to lean on
-        logger.info(f"{y}: listing the YUIDs missing since before {cutoff}")
-        with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as cur:
-            cur.execute(f"SELECT yuid FROM {y} WHERE {col} < %s{y_sql}", (cutoff, *y_params))
-            dead = [row[0] for row in cur]
-        progress = LoopProgress(f"{y}: deleting YUIDs and their member rows", len(dead))
-        for batch in _chunked(dead, chunk):
-            with self._cursor() as cur:
-                cur.execute(f"DELETE FROM {t} WHERE yuid = ANY(%s)", (batch,))
-                out["members"] += cur.rowcount
-                cur.execute(f"DELETE FROM {y} WHERE yuid = ANY(%s)", (batch,))
-                out["yuids"] += cur.rowcount
-            progress.add(len(batch), f"{out['yuids']:,} YUIDs, {out['members']:,} member rows")
+        # Each list is read through a server-side cursor on a connection of
+        # its own and deleted a batch at a time as it arrives, on the shared
+        # one: never held whole here (49M member URIs read into a list were
+        # over 10GB). The cursor reads from the snapshot its transaction
+        # took, so rows the deletes commit meanwhile do not disturb it; that
+        # snapshot holds back VACUUM's horizon until the list is read, which
+        # the --vacuum after an expiry is there for anyway.
+        logger.info(f"{y}: deleting the YUIDs missing since before {cutoff}, "
+                    f"and their member rows, as they are read")
+        progress = LoopProgress(f"{y}: deleting YUIDs and their member rows")
+        dead = False
+        with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as stream:
+            stream.execute(f"SELECT yuid FROM {y} WHERE {col} < %s{y_sql}", (cutoff, *y_params))
+            for batch in _chunked((row[0] for row in stream), chunk):
+                dead = True
+                with self._cursor() as cur:
+                    cur.execute(f"DELETE FROM {t} WHERE yuid = ANY(%s)", (batch,))
+                    out["members"] += cur.rowcount
+                    cur.execute(f"DELETE FROM {y} WHERE yuid = ANY(%s)", (batch,))
+                    out["yuids"] += cur.rowcount
+                progress.add(len(batch),
+                             f"{out['yuids']:,} YUIDs, {out['members']:,} member rows")
         progress.done(f"{out['yuids']:,} YUIDs, {out['members']:,} member rows")
-        logger.info(f"{t}: listing the member URIs missing since before {cutoff}")
-        with self._streaming(f"idmap_expire_uris_{id(self) & 0xffff:x}") as cur:
+        logger.info(f"{t}: deleting the member URIs missing since before {cutoff} "
+                    f"as they are read")
+        progress = LoopProgress(f"{t}: deleting member URIs")
+        stale = False
+        emptied = 0
+        with self._streaming(f"idmap_expire_uris_{id(self) & 0xffff:x}") as stream:
             m_sql, m_params = for_member(t)
-            cur.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s{m_sql}",
-                        (cutoff, *m_params))
-            stale = [(row[0], row[1]) for row in cur]
-        progress = LoopProgress(f"{t}: deleting member URIs", len(stale))
-        for batch in _chunked(stale, chunk):
-            with self._cursor() as cur:
-                cur.execute(f"DELETE FROM {t} WHERE uri = ANY(%s) AND {col} < %s",
-                            ([u for u, _ in batch], cutoff))
-                out["uris"] += cur.rowcount
-            progress.add(len(batch), f"{out['uris']:,} deleted")
-        progress.done(f"{out['uris']:,} deleted")
-        if stale:
-            out["yuids"] += self.delete_empty_yuids(
-                sorted({self._manage_value_out(v) for _, v in stale}))
+            stream.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s{m_sql}",
+                           (cutoff, *m_params))
+            for batch in _chunked(((row[0], row[1]) for row in stream), chunk):
+                stale = True
+                with self._cursor() as cur:
+                    cur.execute(f"DELETE FROM {t} WHERE uri = ANY(%s) AND {col} < %s",
+                                ([u for u, _ in batch], cutoff))
+                    out["uris"] += cur.rowcount
+                    # a YUID left with no member goes: checked after each
+                    # batch its URIs were in, so the last of them finds it
+                    # empty however the scan spread them
+                    emptied += self._delete_empty(cur, sorted({v for _, v in batch}))
+                progress.add(len(batch), f"{out['uris']:,} deleted, "
+                                         f"{emptied:,} YUIDs left with none")
+        progress.done(f"{out['uris']:,} deleted, {emptied:,} YUIDs left with none")
+        out["yuids"] += emptied
         if dead or stale:
             self.memory_cache.clear()
         return out
+
+    def _delete_empty(self, cur, ikeys):
+        """Delete the YUIDs among `ikeys` (stored form) with no member left;
+        how many went."""
+        cur.execute(
+            f"DELETE FROM {self.yuid_table} y WHERE y.yuid = ANY(%s) "
+            f"AND NOT EXISTS (SELECT 1 FROM {self.table} m WHERE m.yuid = y.yuid)",
+            (ikeys,))
+        return cur.rowcount
 
     def delete_empty_yuids(self, yuids):
         """Drop the YUIDs among `yuids` that have no members left.
@@ -1258,15 +1285,11 @@ class IdMap(object):
         ikeys = [self._manage_value_in(y) for y in yuids]
         dead = 0
         progress = LoopProgress(f"{self.yuid_table}: deleting YUIDs left with no member",
-                             len(ikeys))
+                                len(ikeys))
         for i in range(0, len(ikeys), 1000):
             batch = ikeys[i:i + 1000]
             with self._cursor() as cur:
-                cur.execute(
-                    f"DELETE FROM {self.yuid_table} y WHERE y.yuid = ANY(%s) "
-                    f"AND NOT EXISTS (SELECT 1 FROM {self.table} m WHERE m.yuid = y.yuid)",
-                    (batch,))
-                dead += cur.rowcount
+                dead += self._delete_empty(cur, batch)
             progress.add(len(batch), f"{dead:,} deleted")
         progress.done(f"{dead:,} deleted")
         return dead

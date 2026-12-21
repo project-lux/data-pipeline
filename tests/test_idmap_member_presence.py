@@ -274,14 +274,18 @@ def test_expire_yuids_deletes_the_missing_member_uris_too(monkeypatch):
     sql = sql_of(m.conn)
     assert sql[:2] == ["SELECT yuid FROM idmap_yuid WHERE missing_since < %s",
                        "SELECT uri, yuid FROM idmap WHERE missing_since < %s"]
-    # deleted by uri, still only if still missing before the cutoff
-    assert sql[2:4] == ["DELETE FROM idmap WHERE uri = ANY(%s) AND missing_since < %s"] * 2
+    # deleted by uri as they are read, still only if still missing before
+    # the cutoff, and after each batch a YUID it left with no member goes
+    delete_uris = "DELETE FROM idmap WHERE uri = ANY(%s) AND missing_since < %s"
+    assert sql[2] == sql[4] == delete_uris
+    assert "NOT EXISTS (SELECT 1 FROM idmap m WHERE m.yuid = y.yuid)" in sql[3]
+    assert sql[3] == sql[5]
+    assert len(sql) == 6
     assert m.conn.executed[2][1] == (["aat:1", "aat:2"], "__20260620__")
-    assert m.conn.executed[3][1] == (["aat:3"], "__20260620__")
-    # and a YUID left with no member at all goes (delete_empty_yuids)
-    assert "NOT EXISTS (SELECT 1 FROM idmap m WHERE m.yuid = y.yuid)" in sql[4]
-    assert m.conn.executed[4][1] == (["yuid:concept/A", "yuid:concept/B"],)
-    assert got == {"yuids": 2, "members": 0, "uris": 4, "cutoff": "__20260620__"}
+    assert m.conn.executed[3][1] == (["yuid:concept/A"],)
+    assert m.conn.executed[4][1] == (["aat:3"], "__20260620__")
+    assert m.conn.executed[5][1] == (["yuid:concept/B"],)
+    assert got == {"yuids": 4, "members": 0, "uris": 4, "cutoff": "__20260620__"}
     assert not m.memory_cache
 
 
