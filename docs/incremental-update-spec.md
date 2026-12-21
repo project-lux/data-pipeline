@@ -378,25 +378,113 @@ distance `max_distance` kept, its target one further deleted.
 
 ## Step 6: `export` (5c)
 
-`lux_pipeline/process/update/export.py`. Inputs: `to_merge.txt` (the
-YUIDs built) and `cascade.json` (the YUIDs deleted).
+`lux_pipeline/process/update/export.py` `export_update(cfgs, work_dir,
+batch_size=1000, out_dir=None)`, run by `lux update --step export
+--work-dir P/work`, one process (an update builds thousands of records).
+Inputs: `to_merge.txt` (the YUIDs merge built), `cascade.json` (`deleted`)
+and `changes.json` (`taken`). *Built* = the YUIDs in `to_merge.txt` the
+cascade did not delete and whose merged recordcache row exists (one with
+no row is logged and counted `missing`); *deleted* = `cascade.json`'s
+list exactly.
 
-- MarkLogic: `export_slice` over the built YUIDs only (a `yuids=` list
-  path, the same transform), to `P/export/update_<timestamp>.jsonl.gz`,
-  plus `P/export/update_<timestamp>_deletes.txt`, one YUID URI per line.
-- Discovery QLever: `P/export/update_<timestamp>.ru`: `DELETE WHERE { <y>
-  ?p ?o }` for every built and deleted YUID, then `INSERT DATA { ... }`
-  with the QLever mapper's triples for the built ones
-  (`QleverMapper.transform`), in batches of a configurable size.
-- The reference graph is already current (step 5); write its patch too,
-  `P/export/update_<timestamp>_refs.ru`, so it can be replayed if the
-  graph is rebuilt from the last full export.
-- Move the taken change-log files to `done/` (`ChangeLog.done`); finish
-  the run record with the counts: changed, deleted members, clusters
-  built, absorbed, records deleted by the cascade, files written.
+Four files, written every time, empty or not, into `<exports_dir>/updates/`
+(not the step's run directory under `log_dir`: deliverables live beside
+the build's exports), `<label>` the update run's own label (`P` is
+`<log_dir>/update-<label>`; the time now when the prefix is named
+otherwise):
 
-Tests: the three files for a small run; the deletes file lists exactly
-the cascade's YUIDs; the change log is moved only at the end.
+- `update_<label>.jsonl.gz`: every built record through the MarkLogic
+  mapper, one line each, as `export_slice` writes them (the MarkLogic
+  load). A record the mapper cannot transform is an `exports` event
+  (`failure: record`, `mapper: marklogic`), left out and counted
+  (`export_failures`).
+- `update_<label>_deletes.txt`: the deleted YUIDs, one URI a line,
+  sorted: the documents to remove from MarkLogic.
+- `update_<label>.ru`: SPARQL Update for the discovery QLever: a `DELETE {
+  ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }` of the deleted subjects
+  (the batched form, not one `DELETE WHERE` a subject), then per batch of
+  `batch_size` built records a DELETE of their subjects and an `INSERT
+  DATA` of the QLever mapper's triples (`QleverMapper.transform`);
+  operations joined by ` ;\n`. Every triple the QLever mapper writes has
+  the record's own IRI as subject (no blank nodes or nested subjects), so
+  deleting the subject removes a record's old triples whole. A record the
+  mapper cannot express is an event; its subject is still deleted with
+  nothing inserted, as a full export leaves it out (`discovery_failures`).
+- `update_<label>_refs.ru`: the same patch for the reference graph: the
+  very requests the cascade sent, built by the functions
+  `ReferenceGraph.remove` / `replace` use (`storage/refgraph.py`
+  `delete_operation`, `remove_updates`, `replace_updates`), each with its
+  `PREFIX`, over `cascade.built_lines`; to replay on a graph rebuilt from
+  the last full export.
+
+Each file is written to `<name>.tmp` and renamed once all four are
+complete; a failure removes the temporaries and leaves the change logs
+taken, so a rerun writes the files again. Only then are the taken
+change-log files moved to `changes/done/` (`ChangeLog.done`; one an
+earlier attempt moved is found there and listed). `P/work/export.json`:
+`{"files": {marklogic, deletes, discovery, refs}, "exported", "export_failures",
+"discovery_failures", "deleted", "missing", "change_logs_done"}`. The
+driver's `after_step("export")` puts `exported`, `export_failures`,
+`discovery_failures`, `export_missing` and `files` into the record's
+`counts` (now the full set: changed, deleted_members, clusters_built,
+absorbed, cascade_deleted, exported, files), the paths in `exports`, and
+`change_logs.done`. Loading the JSONL and the deletes into MarkLogic and
+sending the `.ru` to the discovery QLever are the operator's steps.
+
+Tests (`tests/test_update_export.py`, the real MarkLogic and QLever
+mappers on the W00 installation): the four files and names; the JSONL is
+the mapper's documents; the deletes file is the cascade's list; the
+discovery patch's subjects and triples and its operation count at
+`batch_size=2`; the refs patch byte for byte what `ReferenceGraph` sends;
+missing records; mapper failures; change logs moved only after the files
+and not at all on a failure midway; a rerun; `export.json`.
+
+## Step 7: an Activity Stream of the changes (PR 7)
+
+Decided 2026-12-21: LUX publishes the changes an update makes as an
+Activity Stream, so downstream consumers can stay in sync without
+re-harvesting the dataset.
+
+- **Activities**, from the export step's inputs: `Create` for a built
+  YUID in `identity.json`'s `new_yuids`; `Update` for every other built
+  YUID; `Delete` for every YUID in `cascade.json`'s `deleted`. A deleted
+  YUID that identify absorbed into another cluster (`identity.json`'s
+  `absorbed`) names the surviving record, so a consumer can follow the
+  identity: the `Delete`'s object carries the survivor (as `target`), and
+  the survivor itself is an `Update`. `object` is the LUX record URI and
+  its class; `endTime` the update run's finish time, so the stream is
+  ordered by it.
+- **Shape**: the paged `OrderedCollection` the Yale units publish to us
+  (`collection.json` with `first` / `last`, pages of activities), so
+  `ASHarvester` can consume it unchanged (a free integration test) and
+  consumers get the format they know. The file-backed feed writer of
+  `tests/test_update_patterns.py` (PR 6, `process/base/file_feed.py`
+  `write_feed`) is the seed of the writer.
+- **Where**: static files, `<exports_dir>/activity-stream/`; the export
+  step appends one page per update. An upload record (`"type": "upload"`,
+  `after` the update's export) pushes the directory to S3; the serving
+  location is still to be chosen.
+- **Full builds**: a `--clear` build re-derives every record and nothing
+  today records which merged records changed. Two options, decided by a
+  measurement (7a, below): (a) if an unchanged record hashes the same
+  across two builds, the export phase writes `uuid<TAB>hash` of each
+  record's exported `json` (sorted keys; `admin.conversion-date` and the
+  rest of the envelope left out) beside the JSONL, the driver sorts the
+  files and merge-joins them against the previous build's, and the
+  Creates / Updates / Deletes of the build go into the stream (~1.8 GB a
+  build for 45M records, minutes of sort and one pass); (b) if most
+  records differ for reasons that cannot be removed, a build publishes
+  one activity marking a full refresh, and only updates publish real
+  activities.
+- **7a, the churn measurement** (started 2026-12-21 on databox_dev,
+  `~/lux/spike/churn/`): hash every record of the 2026-12-21 build's
+  MarkLogic export (`hash_export.py`: blake2b-128 of the `json` with
+  sorted keys, `uuid<TAB>type<TAB>hash`, one sorted file,
+  `build-2026-12-21.tsv`); after the next full build hash its export the
+  same way and merge-join the two: how many records are created, deleted
+  and changed, and a sample of changed records diffed to name the sources
+  of churn (build tokens, labels chosen differently, ordering). The
+  answer decides (a) or (b) and names the churn to fix.
 
 ## Version 2 note
 

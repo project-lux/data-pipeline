@@ -126,8 +126,11 @@ is the contract its PRs are written against.
    records plus a file of YUIDs to delete, the streamed patch the
    dropping of the MarkLogic cache anticipated. For the discovery
    QLever, a SPARQL Update file that deletes every triple of the
-   subjects touched and inserts their new triples. The LMDB
-   distribution stores are a full-build output only.
+   subjects touched and inserts their new triples; the same patch for
+   the reference graph, to replay on one rebuilt from a full export.
+   Four files in `<exports_dir>/updates/` (docs/update.md, "The export
+   files"); the taken change logs move to `done/` once they are written.
+   The LMDB distribution stores are a full-build output only.
 
 The run's record carries the change set's size, the clusters rebuilt,
 the records deleted and the cascade's iterations. Rerunning an update
@@ -180,6 +183,29 @@ scenarios that dataset must contain:
 - an update whose new equivalent merges two clusters;
 - a delete and recreate in one change set; the same update run twice.
 
+## Publishing the changes: an Activity Stream
+
+Decided 2026-12-21. Once updates run, LUX publishes what each one changed
+as an Activity Stream, so downstream consumers stay in sync without
+re-harvesting the dataset. The update already knows the facts: `Create`
+for a built YUID identify minted, `Update` for every other built YUID,
+`Delete` for every YUID the cascade removed; a `Delete` of a YUID that was
+absorbed into another cluster names the surviving record, so the identity
+can be followed, and the survivor is an `Update`. The stream has the shape
+the Yale units publish to us (a paged `OrderedCollection`), so our own
+`ASHarvester` reads it, as static files under `<exports_dir>/activity-stream/`
+that an upload record pushes to S3; the export step appends a page per
+update.
+
+A full build is the open question: it re-derives every record, and
+nothing records which changed. If an unchanged record hashes the same
+across two builds, the export phase can write a hash per record and the
+driver merge-join it against the previous build's file, minutes of work,
+and the build's own creates, updates and deletes go into the stream.
+Otherwise a build publishes one full-refresh activity and only updates
+publish real activities. A churn measurement over two consecutive builds'
+MarkLogic exports on databox_dev decides which (the spec, "Step 7").
+
 ## Order of work
 
 0. Spike on databox_dev: the graph from the existing merged cache,
@@ -189,8 +215,11 @@ scenarios that dataset must contain:
 3. The change log.
 4. `lux update` in three parts: changed-record reconcile and
    incremental identify; affected-cluster merge and the cascade; the
-   patch export.
+   patch export (done: PRs #563, #565, #568).
 5. `lux dataset extract`, the file-backed harvester, the scenario run.
+6. The churn measurement over two full builds' exports (the spec, 7a).
+7. The Activity Stream: the writer, the export step's page per update,
+   the upload record; the full-build half as the measurement decides.
 
 ## Spike results (databox_dev, 2026-12-21)
 
