@@ -43,7 +43,8 @@ configuration (a git checkout, which a ``git pull`` must find as git left
 it) but kept as merge patches in the local override directory
 (``LUX_LOCAL_CONFIG``, `config.LocalOverrides`), which `Config` applies as
 it reads each record. `effective` is a record as Config sees it;
-`local_change` writes a patch, checked against the record it makes.
+`local_change` writes a patch, checked against the record it makes (only an
+error it adds refuses it).
 
 **Reload after writing.** Nothing here changes `cfgs`' records: a process
 that goes on using the configuration must build it again
@@ -889,12 +890,21 @@ def keys_of_type(cfgs, typ):
     return out
 
 
+def disabled_by(record):
+    """Whether `record` is disabled, so never filed (`Config.disabled`): a
+    record of a type that cannot be disabled is checked as any other."""
+    return record.get("disabled") is True and record.get("type") in _config.DISABLEABLE
+
+
 def local_change(cfgs, key, patch):
     """Make `patch` the local override of `key` (a record key, or
     ``@<type>`` for every record of a type), once every record it changes
     passes the checks; ``{}`` removes the override. Returns ``(path,
     diff, warnings)``: the diff is of the record(s) as Config sees them.
-    ConfigError, writing nothing, when a changed record has an error."""
+    ConfigError, writing nothing, when the change gives a record an error
+    it did not have; one it had already is a warning (a local change
+    cannot be refused for what the record's own file says), and a record
+    the change disables is not checked (Config never files it)."""
     local = local_overrides(cfgs)
     prefix = _config.TYPE_PATCH_PREFIX
     keys = keys_of_type(cfgs, key[len(prefix):]) if key.startswith(prefix) else [key]
@@ -909,8 +919,15 @@ def local_change(cfgs, key, patch):
             if before is not None:
                 diff.append(f"--- {k}\n+++ {k}: removed here\n")
             continue
-        for p in cache.validate(k, after):
-            (warnings if p.startswith("warning:") else errors).append(f"{k}: {p}")
+        if not disabled_by(after):
+            had = set(cache.validate(k, before)) if before is not None else set()
+            for p in cache.validate(k, after):
+                if p.startswith("warning:"):
+                    warnings.append(f"{k}: {p}")
+                elif p in had:
+                    warnings.append(f"{k}: warning: already so before this change: {p}")
+                else:
+                    errors.append(f"{k}: {p}")
         a = cache.dumps(before).splitlines(keepends=True) if before is not None else []
         b = cache.dumps(after).splitlines(keepends=True)
         diff.extend(difflib.unified_diff(a, b, f"{k} (now)", f"{k} (with the local override)"))

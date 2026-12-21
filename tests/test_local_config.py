@@ -169,6 +169,34 @@ def test_set_and_unset_local_write_patches_not_the_record(root, capsys):
     assert snapshot(root) == before
 
 
+
+def broken_aat(root):
+    """aat's own file given an error (a null `fetch`), as a record in the
+    live configuration may have."""
+    path = Path(store.find(configs(root), "aat").path("aat"))
+    rec = json.loads(path.read_text())
+    rec["fetch"] = None
+    path.write_text(json.dumps(rec))
+
+
+def test_a_local_change_is_refused_only_for_an_error_it_makes(root, capsys):
+    broken_aat(root)
+    code, out, err = lux(capsys, "set", "aat", "merge_order", "3", "--local")
+    assert code == 0, out + err
+    assert "already so before this change: fetch should be url" in out + err
+    assert json.loads((root / "local" / "aat.json").read_text()) == {"merge_order": 3}
+    # a new error is still refused
+    code, out, err = lux(capsys, "unset", "aat", "namespace", "--local")
+    assert code != 0 and "not written: aat: namespace" in out + err
+
+
+def test_disabling_a_record_does_not_check_it(root, capsys):
+    broken_aat(root)
+    code, out, err = lux(capsys, "set", "aat", "disabled", "true", "--local")
+    assert code == 0 and "fetch" not in out + err, out + err
+    assert json.loads((root / "local" / "aat.json").read_text()) == {"disabled": True}
+    assert "aat" in configs(root).disabled
+
 def test_a_type_wide_change(root, capsys):
     code, out, _ = lux(capsys, "set", "@external", "merge_order", "4", "--local")
     assert code == 0 and json.loads((root / "local" / "@external.json").read_text()) == {"merge_order": 4}
