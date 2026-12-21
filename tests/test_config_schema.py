@@ -92,3 +92,25 @@ def test_the_catalogue_as_a_json_schema(tmp_path):
     assert errors({"type": "globals", "Class": 3}) == [(["Class"], "type")]
     assert errors({"type": "default", "name": "nope"}) == [(["name"], "enum")]
     assert errors({"type": "default", "name": "cache", "port": "1"}) == [(["port"], "type")]
+
+
+def test_a_null_fetch_is_a_source_with_no_fetcher(tmp_path):
+    """``"fetch": null`` says the same as leaving the key out: the record
+    passes the checks and the source is built with no fetcher (it was a
+    `Fetcher` with no URL, which failed on its first fetch); its acquirer
+    has only the records the source holds."""
+    import json
+    from webui_fixtures import make_configs
+    root = make_installation(tmp_path)
+    path = root / "config_cache" / "aat.json"
+    rec = json.loads(path.read_text())
+    rec["fetch"] = None
+    path.write_text(json.dumps(rec))
+    cfgs = make_configs(root, instantiate=True)
+    cache = store.find(cfgs, "aat")
+    assert not [p for p in cache.validate("aat", rec) if not p.startswith("warning:")]
+    aat = cfgs.external["aat"]
+    assert aat.get("fetcher") is None and aat["acquirer"].fetcher is None
+    # not held, nothing to fetch it with: no record, nothing raised
+    assert aat["acquirer"].do_fetch("300000000") is None
+    assert cfgs.internal["ycba"]["fetcher"] is not None      # a template still gives one

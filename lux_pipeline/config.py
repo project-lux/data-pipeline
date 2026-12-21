@@ -1325,7 +1325,9 @@ class Config(object):
             tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
             cfg["datacache"] = cls3(tmp_cfg)
 
-            if "fetch" in cfg:
+            # a fetcher for a source with a fetch template; null, as left
+            # out, says it has none
+            if cfg.get("fetch") is not None:
                 cls1 = importObject(cfg.get("fetcherClass", "process.base.fetcher.Fetcher"))
                 cfg["fetcher"] = cls1(cfg)
 
