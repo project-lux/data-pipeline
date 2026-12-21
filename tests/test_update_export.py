@@ -1,15 +1,15 @@
 """`lux update`'s export (docs/incremental-update-spec.md, "Step 6";
 docs/update.md, "The export files"): `export_update` on the W00
 installation with a ``marklogic`` results record (the real MlMapper) and
-merged records seeded as merge writes them. The four files in
+merged records seeded as merge writes them. The six files in
 ``<exports_dir>/updates/`` with the run's label; the JSONL the MarkLogic
-mapper's documents for the built records only; the deletes file the
-cascade's list; the discovery patch the QLever mapper's triples under
+mapper's documents for the built records only; the records file the built
+records as they are; the deletes file the cascade's list; the discovery patch the QLever mapper's triples under
 DELETE / INSERT DATA in batches; the refs patch the text
 `ReferenceGraph.remove` / `replace` send; a built YUID with no merged
 record counted missing; a mapper failure an event and counted; the change
-logs moved only once every file is written; a rerun rewriting the files;
-and the step run through `lux update --step export`."""
+logs moved only once every file is written; the manifest written last,
+describing the others; a rerun rewriting the files; and the step run through `lux update --step export`."""
 
 import copy
 import gzip
@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -146,15 +147,78 @@ def operations(text):
 # --- the files ----------------------------------------------------------------------
 
 
-def test_the_four_files_named_for_the_run(world):
+def test_the_six_files_named_for_the_run(world):
     result = world.export()
     names = sorted(p.name for p in world.out.iterdir())
-    assert names == sorted([f"update_{LABEL}.jsonl.gz", f"update_{LABEL}_deletes.txt",
-                            f"update_{LABEL}.ru", f"update_{LABEL}_refs.ru"])
+    assert names == sorted([f"update_{LABEL}.jsonl.gz", f"update_{LABEL}_records.jsonl.gz",
+                            f"update_{LABEL}_deletes.txt", f"update_{LABEL}.ru",
+                            f"update_{LABEL}_refs.ru", f"update_{LABEL}.json"])
     assert result["files"] == {"marklogic": str(world.path(".jsonl.gz")),
+                               "records": str(world.path("_records.jsonl.gz")),
                                "deletes": str(world.path("_deletes.txt")),
                                "discovery": str(world.path(".ru")),
-                               "refs": str(world.path("_refs.ru"))}
+                               "refs": str(world.path("_refs.ru")),
+                               "manifest": str(world.path(".json"))}
+
+
+def test_the_records_file_is_the_built_records_as_they_are(world):
+    world.export()
+    path = world.path("_records.jsonl.gz")
+    with open(path, "rb") as fh:
+        assert fh.read(2) == b"\x1f\x8b"
+    with gzip.open(path, "rt") as fh:
+        text = fh.read()
+    lines = text.splitlines()
+    assert text == "".join(f"{line}\n" for line in lines)
+    rows = world.merged.get_multi([uu(y) for y in world.built])
+    # the text the merged export and the LMDB store hold, record by record
+    assert lines == [upd_export.dumps(rows[uu(y)]["data"]) for y in world.built]
+    records = [json.loads(line) for line in lines]
+    assert records == [rows[uu(y)]["data"] for y in world.built]
+    # not the MarkLogic mapper's documents
+    assert all("json" not in rec for rec in records)
+    # the store's key from the record's own id
+    keys = [uuid.UUID(rec["id"].rsplit("/", 1)[1]).bytes for rec in records]
+    assert keys == [uuid.UUID(uu(y)).bytes for y in world.built]
+    # nothing deleted, nothing with no row
+    ids = {rec["id"] for rec in records}
+    assert not ids & {GONE1, GONE2, NO_ROW}
+
+
+def test_the_manifest_is_written_last_and_describes_the_files(world, monkeypatch):
+    committed = []
+    plain = upd_export._Replacing.commit
+
+    def commit(self):
+        committed.append(os.path.basename(self.path))
+        plain(self)
+
+    monkeypatch.setattr(upd_export._Replacing, "commit", commit)
+    result = world.export()
+    assert committed[-1] == f"update_{LABEL}.json" and len(committed) == 6
+    man = json.loads(world.path(".json").read_text())
+    assert man["label"] == LABEL
+    assert man["created"].endswith("Z")
+    others = {k: v for k, v in result["files"].items() if k != "manifest"}
+    assert man["files"] == {k: os.path.basename(v) for k, v in others.items()}
+    assert man["sizes"] == {k: os.path.getsize(v) for k, v in others.items()}
+    assert {k: man[k] for k in ("exported", "export_failures", "discovery_failures",
+                                "deleted", "missing")} == \
+        {"exported": 3, "export_failures": 0, "discovery_failures": 0, "deleted": 2,
+         "missing": 1}
+    assert "manifest" not in man["files"] and "manifest" not in man["sizes"]
+
+
+def test_the_change_logs_wait_for_the_manifest(world, monkeypatch):
+    def broken(*a, **kw):
+        raise RuntimeError("no manifest")
+
+    monkeypatch.setattr(upd_export, "manifest", broken)
+    with pytest.raises(RuntimeError, match="no manifest"):
+        world.export()
+    assert all(os.path.exists(p) for p in world.taken)
+    assert not world.path(".json").exists()
+    assert not list(world.out.glob("*.tmp"))
 
 
 def test_the_jsonl_is_the_marklogic_mappers_documents_for_the_built_records(world):
@@ -298,9 +362,16 @@ def test_a_rerun_rewrites_the_files(world):
     ru = world.path(".ru").read_text()
     world.path(".ru").write_text("junk")
     world.path("_deletes.txt").unlink()
+    records = world.path("_records.jsonl.gz").read_bytes()
+    world.path("_records.jsonl.gz").write_bytes(b"junk")
+    world.path(".json").write_text("junk")
     again = world.export()
     assert world.path(".ru").read_text() == ru
     assert world.path("_deletes.txt").read_text() == DELETES
+    assert gzip.decompress(world.path("_records.jsonl.gz").read_bytes()) == \
+        gzip.decompress(records)
+    man = json.loads(world.path(".json").read_text())
+    assert man["sizes"]["records"] == world.path("_records.jsonl.gz").stat().st_size
     # the change logs went to done the first time: found there
     assert again["change_logs_done"] == first["change_logs_done"]
     assert not list(world.out.glob("*.tmp"))
@@ -310,6 +381,8 @@ def test_export_json_holds_the_counts(world):
     result = world.export()
     on_disk = json.loads((world.work / EXPORT_FILE).read_text())
     assert on_disk == result
+    assert on_disk["files"]["records"] == str(world.path("_records.jsonl.gz"))
+    assert on_disk["files"]["manifest"] == str(world.path(".json"))
     assert {k: on_disk[k] for k in ("exported", "export_failures", "discovery_failures",
                                     "deleted", "missing")} == \
         {"exported": 3, "export_failures": 0, "discovery_failures": 0, "deleted": 2,
@@ -327,12 +400,15 @@ def test_a_work_dir_not_under_an_update_prefix_is_labelled_with_the_time(world):
     assert LABEL not in name
 
 
-def test_nothing_built_or_deleted_still_writes_the_four_files(world):
+def test_nothing_built_or_deleted_still_writes_the_six_files(world):
     (world.work / "to_merge.txt").write_text("")
     (world.work / "cascade.json").write_text(json.dumps({"deleted": []}))
     result = world.export()
     assert result["exported"] == 0 and result["deleted"] == 0
     assert jsonl(world.path(".jsonl.gz")) == []
+    assert jsonl(world.path("_records.jsonl.gz")) == []
+    man = json.loads(world.path(".json").read_text())
+    assert man["exported"] == 0 and man["sizes"]["deletes"] == 0
     for suffix in ("_deletes.txt", ".ru", "_refs.ru"):
         assert world.path(suffix).read_text() == ""
 
@@ -350,4 +426,6 @@ def test_lux_update_step_export(world, monkeypatch):
     assert rec["step"] == "export" and rec["exit"] == 0
     assert rec["counts"]["exported"] == 3
     assert rec["exports"]["refs"] == str(world.path("_refs.ru"))
+    assert rec["exports"]["records"] == str(world.path("_records.jsonl.gz"))
+    assert rec["exports"]["manifest"] == str(world.path(".json"))
     assert (world.work / EXPORT_FILE).exists()

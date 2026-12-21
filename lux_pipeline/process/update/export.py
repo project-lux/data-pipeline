@@ -9,7 +9,7 @@ the update took (``changes.json`` ``taken``). *Built* is every YUID merge
 built that the cascade did not delete and whose merged recordcache row
 exists (one with no row is counted ``missing`` and logged); *deleted* is
 the cascade's list exactly. One process, no workers: an update builds
-thousands of records, not millions. It writes four files into
+thousands of records, not millions. It writes six files into
 ``<exports_dir>/updates/``, ``<label>`` the update's run label (``P`` is
 ``<log_dir>/update-<label>``):
 
@@ -17,8 +17,20 @@ thousands of records, not millions. It writes four files into
                                  mapper, one line each, as the build's
                                  export writes them (`phases.export.
                                  export_slice`): the MarkLogic load
+    update_<label>_records.jsonl.gz
+                                 every built record as it is, one line
+                                 each: `dumps` of the merged recordcache
+                                 row's ``data``, the text ``lux export``
+                                 (merged, jsonl) writes and an LMDB
+                                 distribution store holds for it: for the
+                                 QLever middle tier's store, zlib each line
+                                 under ``uuid.UUID(<last path segment of
+                                 its "id">).bytes``
     update_<label>_deletes.txt   the deleted YUIDs, one URI a line, sorted:
-                                 the documents to remove from MarkLogic
+                                 the documents to remove from MarkLogic,
+                                 and the keys to delete from the record
+                                 store (each URI's last path segment its
+                                 UUID)
     update_<label>.ru            SPARQL Update for the discovery QLever:
                                  a DELETE of every deleted subject, then per
                                  batch of built records a DELETE of their
@@ -31,12 +43,21 @@ thousands of records, not millions. It writes four files into
                                  lines `cascade.built_lines` gives: to
                                  replay on a graph rebuilt from the last
                                  full export
+    update_<label>.json          the manifest, written last: the label, the
+                                 time, each other file's name and size in
+                                 bytes, and the counts (``records`` is the
+                                 records file's lines, ``exported`` the
+                                 MarkLogic file's); a reader that sees it
+                                 knows the set is complete
 
-All four are written every time, empty or not, each to ``<name>.tmp`` and
-renamed into place, so a rerun rewrites them. Only when all four are in
-place are the taken change-log files moved to ``changes/done/``
-(`ChangeLog.done`; one an earlier attempt moved already is fine), and
-``P/work/export.json`` written with the paths and the counts.
+All six are written every time, empty or not, each to ``<name>.tmp`` and
+renamed into place, so a rerun rewrites them; the manifest is written from
+the other five's final sizes once they are in place, and a rerun removes
+an earlier manifest before it replaces them, so a manifest never stands
+beside files it does not describe. Only when all six are in place are the
+taken change-log files moved to ``changes/done/`` (`ChangeLog.done`; one
+an earlier attempt moved already is fine), and ``P/work/export.json``
+written with the paths and the counts.
 
 A record the MarkLogic mapper cannot transform is an ``exports`` event
 (``failure: record``, ``mapper: marklogic``), left out of the JSONL and
@@ -52,8 +73,10 @@ removes the record's old triples whole.
 
 import copy
 import gzip
+import json
 import logging
 import os
+from datetime import datetime, timezone
 
 from lux_pipeline import events
 from lux_pipeline.process.change_log import ChangeLog
@@ -86,10 +109,23 @@ def update_label(work_dir):
 
 
 def export_paths(out_dir, label):
-    """``{what: path}`` of the four files for `label` in `out_dir`."""
+    """``{what: path}`` of the six files for `label` in `out_dir`; the
+    manifest (``manifest``) last."""
     stem = os.path.join(out_dir, f"update_{label}")
-    return {"marklogic": f"{stem}.jsonl.gz", "deletes": f"{stem}_deletes.txt",
-            "discovery": f"{stem}.ru", "refs": f"{stem}_refs.ru"}
+    return {"marklogic": f"{stem}.jsonl.gz", "records": f"{stem}_records.jsonl.gz",
+            "deletes": f"{stem}_deletes.txt", "discovery": f"{stem}.ru",
+            "refs": f"{stem}_refs.ru", "manifest": f"{stem}.json"}
+
+
+def manifest(label, paths, counts):
+    """The manifest of the files in `paths` (``{what: path}``, the manifest
+    itself not among them): ``{"label", "created" (UTC, ISO 8601), "files":
+    {what: name}, "sizes": {what: bytes}}`` and `counts`."""
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"label": label, "created": created,
+            "files": {what: os.path.basename(p) for what, p in paths.items()},
+            "sizes": {what: os.path.getsize(p) for what, p in paths.items()},
+            **counts}
 
 
 class _Replacing:
@@ -186,9 +222,10 @@ def discovery_lines(mapper, row, yuid):
 
 
 def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
-    """The module's docstring: the four files, then the change logs done
+    """The module's docstring: the six files, then the change logs done
     and ``export.json``. Returns what ``export.json`` holds: ``{"files":
-    {"marklogic", "deletes", "discovery", "refs": path}, "exported": n,
+    {"marklogic", "records", "deletes", "discovery", "refs", "manifest":
+    path}, "exported": n,
     "export_failures": n, "discovery_failures": n, "deleted": n,
     "missing": n, "change_logs_done": [paths]}``."""
     casc = read_json(os.path.join(work_dir, CASCADE_FILE))
@@ -221,14 +258,19 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
     paths = export_paths(out_dir, label)
 
     files = {"marklogic": _Replacing(paths["marklogic"], gz=True),
+             "records": _Replacing(paths["records"], gz=True),
              "deletes": _Replacing(paths["deletes"]),
              "discovery": _Replacing(paths["discovery"]),
              "refs": _Replacing(paths["refs"])}
     exported = ml_failures = q_failures = 0
     try:
-        # MarkLogic: the built records, then the URIs to remove
+        # MarkLogic and the record store: the built records, then the
+        # URIs to remove
         discovery = []
         for y, row in records:
+            # the record as it is, before either mapper has a copy
+            files["records"].write(dumps(row["data"]))
+            files["records"].write("\n")
             # each mapper its own copy: the MarkLogic mapper changes the
             # data it is given, and the build's two exports read the row
             # afresh each
@@ -277,11 +319,27 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
         for f in files.values():
             f.discard()
         raise
+    # a manifest from an earlier attempt goes before the files it described
+    if os.path.exists(paths["manifest"]):
+        os.remove(paths["manifest"])
     for f in files.values():
         f.commit()
-    logger.info(f"update export: {exported} record(s) -> {paths['marklogic']}; "
-                f"{len(deleted)} deleted -> {paths['deletes']}; discovery patch "
-                f"{paths['discovery']}; reference graph patch {paths['refs']}")
+    counts = {"records": len(records), "exported": exported, "export_failures": ml_failures,
+              "discovery_failures": q_failures, "deleted": len(deleted),
+              "missing": len(missing)}
+    # last, from the files as they are in place
+    out = _Replacing(paths["manifest"])
+    try:
+        out.write(json.dumps(manifest(label, {w: f.path for w, f in files.items()}, counts),
+                             indent=2) + "\n")
+    except BaseException:
+        out.discard()
+        raise
+    out.commit()
+    logger.info(f"update export: {exported} record(s) -> {paths['marklogic']} and "
+                f"{paths['records']}; {len(deleted)} deleted -> {paths['deletes']}; "
+                f"discovery patch {paths['discovery']}; reference graph patch "
+                f"{paths['refs']}; manifest {paths['manifest']}")
     if ml_failures or q_failures:
         logger.warning(f"update export: {ml_failures} record(s) the MarkLogic mapper and "
                        f"{q_failures} the QLever mapper could not transform (exports events)")
@@ -302,8 +360,6 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
     if done:
         logger.info(f"update export: {len(done)} change log file(s) moved to done")
 
-    result = {"files": paths, "exported": exported, "export_failures": ml_failures,
-              "discovery_failures": q_failures, "deleted": len(deleted),
-              "missing": len(missing), "change_logs_done": done}
+    result = {"files": paths, **counts, "change_logs_done": done}
     write_json(os.path.join(work_dir, EXPORT_FILE), result)
     return result
