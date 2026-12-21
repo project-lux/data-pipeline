@@ -219,14 +219,16 @@ The patterns, one each:
   the same update run twice (`same_update_twice`).
 
 Where the update is right and a full build is not, the pattern says so in
-`oracle_xfail` and the test still checks everything but the oracle:
-`cluster_two_internal_lose_one` and `only_internal_member_referenced`.
-A full build that keeps the idmap leaves a deleted record's member row in
-its old cluster (identify's member presence only marks it
-`missing_since`), `IdMap.get_cluster` returns it with the live members,
-and merge writes it into the merged record's `equivalent`: the rebuilt
-record lists the deleted member and reads as internal in the reference
-graph. The update deletes the member row, so its record does neither.
+`oracle_xfail` and the test still checks everything but the oracle. None
+does today. The oracle's first finding was that a full build that keeps
+the idmap left a deleted record's member row in its old cluster (identify's
+member presence only marks it `missing_since`) and `IdMap.get_cluster`
+returned it with the live members, so merge wrote it into the merged
+record's `equivalent` and the rebuilt record read as internal in the
+reference graph, while the update deletes the member row
+(`cluster_two_internal_lose_one`, `only_internal_member_referenced`). The
+map's reads were changed to match: a marked member still answers its YUID,
+but is not one of the YUID's members (docs/idmap-migration.md).
 
 To add a pattern: write the file, run `python -m pytest
 tests/test_update_patterns.py -k <name>`. When the code is wrong, leave

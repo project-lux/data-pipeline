@@ -1,7 +1,6 @@
 {
   "scenario": "delete the only internal member of a cluster with external members, referenced",
   "description": "ycba:person/1 is the same person as ulan 500000001, whom object/2 says made it. Deleting the ycba record leaves a cluster of the ulan record alone, still reached from object/2: it is rebuilt from the ulan record and kept.",
-  "oracle_xfail": "a full build that keeps the idmap (lux build --clear) puts the deleted record's URI back in its old cluster: identify leaves the member row of a URI no cluster took (member presence only marks it missing_since), IdMap.get_cluster returns it with the live members, and merge writes it into the merged record's equivalent, so the rebuilt record lists the deleted member and reads as internal; the update deletes the member row, so its record does not",
   "records": {
     "ycba:person/1": {"type": "Person", "_label": "an artist",
                       "equivalent": [{"id": "ulan:500000001", "type": "Person"}]},
