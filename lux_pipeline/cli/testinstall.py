@@ -313,6 +313,22 @@ class CommandHandler(BaseHandler):
                 raise RuntimeError(f"worker {i} wrote no status file under {prefix}")
         return f"{n} workers spawned and reported in {time.time() - start:.1f}s"
 
+    def check_completion(self):
+        """The bash completion scripts found (`completion.stale_scripts`:
+        ``~/.lux/lux.bash``, bash-completion's directory) are the one this
+        lux makes: an older lux's is an `Advice` naming the command that
+        makes it again. None found is fine."""
+        from lux_pipeline.cli import completion
+        stale, found = completion.stale_scripts()
+        if not found:
+            return f"none (lux completion > {completion.shown(completion.home_script())} makes one)"
+        if stale:
+            remake = "; ".join(f"lux completion > {completion.shown(p)}" for p in stale)
+            raise Advice(f"{', '.join(completion.shown(p) for p in stale)} out of date (not the "
+                         f"script this lux makes). {remake} makes it again (then start a new "
+                         f"shell)")
+        return f"{', '.join(completion.shown(p) for p in found)} current"
+
     def check_pg_tune(self, workers=0):
         """Postgres's settings against `lux pg-tune`'s recommendations for
         this machine and `workers` (default max_workers). Settings that
@@ -360,6 +376,7 @@ class CommandHandler(BaseHandler):
             ("machine alias", self.check_machine_alias, True, "configs"),
             ("no old index files", self.check_old_indexes, False, "configs"),
             ("validator schemas present", self.check_schemas, True, "configs"),
+            ("bash completion current", self.check_completion, False, None),
         ]
         if not getattr(args, "skip_workers", False):
             steps.append(("worker processes spawn",

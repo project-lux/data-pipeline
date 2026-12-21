@@ -20,10 +20,20 @@ separated lists (``--source aat,lcnaf,<Tab>``) complete their last item.
 
 Plain bash, 3.2 or later (macOS's /bin/bash); bash-completion is not
 needed. Not for zsh.
+
+`lux initialize` writes the script to ``~/.lux/lux.bash`` (`home_script`)
+when there is none and says how to source it; it never writes one that is
+there. `lux testinstall` warns when a script in either place above is not
+the one this lux makes (`stale_scripts`), naming the command that makes it
+again.
 """
 
+import functools
 import logging
+import os
 import shlex
+import sys
+from pathlib import Path
 
 from lux_pipeline.cli._handler import BaseHandler
 
@@ -155,8 +165,7 @@ def script(specs=None):
     """The bash completion script for the commands `specs` describe
     (default every command, `_introspect.all_command_specs`)."""
     if specs is None:
-        from lux_pipeline.cli._introspect import all_command_specs
-        specs = all_command_specs()
+        return _installed_script()
     names = [s["name"] for s in specs]
     glob_opts, glob_seen = [], set()
     own_lines, takes_lines, glob_takes = [], [], []
@@ -196,6 +205,103 @@ def script(specs=None):
         takes="\n".join(takes_lines + glob_takes),
         cache_seconds=CACHE_SECONDS,
     )
+
+
+@functools.cache
+def _installed_script():
+    """`script` for this lux's commands, made once a process (reading
+    every parser takes about a second)."""
+    from lux_pipeline.cli._introspect import all_command_specs
+    return script(all_command_specs())
+
+
+# --- where the script is kept ----------------------------------------------------------
+
+
+def home_script():
+    """``~/.lux/lux.bash``: where `lux initialize` writes the script."""
+    return Path.home() / ".lux" / "lux.bash"
+
+
+def bash_completion_script():
+    """Where the bash-completion package looks for lux's script, loading it
+    on first use: ``$BASH_COMPLETION_USER_DIR/completions/lux``, else under
+    ``$XDG_DATA_HOME``, else ``~/.local/share/bash-completion``."""
+    base = os.environ.get("BASH_COMPLETION_USER_DIR")
+    if not base:
+        data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        base = os.path.join(data, "bash-completion")
+    return Path(base) / "completions" / "lux"
+
+
+def shown(path):
+    """`path` with the home directory as ``~``."""
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if text == home or text.startswith(home + os.sep) else text
+
+
+def stale_scripts():
+    """The scripts in `home_script` and `bash_completion_script` that are
+    not the one this lux makes (an older lux's), and the scripts found."""
+    found = [p for p in (home_script(), bash_completion_script()) if p.is_file()]
+    stale = []
+    for path in found:
+        try:
+            if path.read_text() != script():
+                stale.append(path)
+        except (OSError, UnicodeDecodeError):
+            stale.append(path)
+    return stale, found
+
+
+def write_home_script():
+    """Write `home_script` when there is none: its path when written, None
+    when one is there already (never replaced: ``lux completion >`` does
+    that)."""
+    path = home_script()
+    if path.exists():
+        return None
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    text = script()
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+    return path
+
+
+# the files bash reads as it starts, which a person sources the script from
+STARTUP_FILES = (".bashrc", ".bash_profile", ".bash_login", ".profile")
+
+
+def uses_bash():
+    """Whether this user's shell is bash (or says nothing): the script is
+    no use in zsh."""
+    shell = os.environ.get("SHELL", "")
+    return not shell or os.path.basename(shell) == "bash"
+
+
+def startup_file():
+    """The file to source the script from: ``~/.bash_profile`` on macOS
+    (Terminal starts login shells, which do not read ~/.bashrc), else
+    ``~/.bashrc``."""
+    return Path.home() / (".bash_profile" if sys.platform == "darwin" else ".bashrc")
+
+
+def sourced(path):
+    """Whether a bash startup file already names script `path` (or its
+    ``~`` form), or bash-completion's directory holds one."""
+    if bash_completion_script().is_file():
+        return True
+    names = {str(path), shown(path), path.name}
+    for fn in STARTUP_FILES:
+        try:
+            text = (Path.home() / fn).read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(n in text for n in names):
+            return True
+    return False
 
 
 # --- names from the configuration ----------------------------------------------------

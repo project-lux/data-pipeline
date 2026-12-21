@@ -100,7 +100,8 @@ def test_the_lines_written_are_the_commands(installed):
     lines = out.getvalue().splitlines()
     assert lines[0].startswith("OK    .env: ")
     assert lines[4] == "OK    postgres reachable: PostgreSQL (stub)"
-    assert lines[-2].startswith("FAIL  validator schemas present: FileNotFoundError: core.json")
+    assert lines[-3].startswith("FAIL  validator schemas present: FileNotFoundError: core.json")
+    assert lines[-2].startswith("OK    bash completion current: none")
     assert lines[-1] == "OK    artifacts made and current: no artifacts configured"
 
 

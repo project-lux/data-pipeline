@@ -223,3 +223,66 @@ def test_lux_completion_prints_the_script(capsys):
     assert entry.run(["completion"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("# bash completion for lux") and "complete -F _lux lux" in out
+
+
+# --- where the script is kept, and whether it is current ------------------------------
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for var in ("XDG_DATA_HOME", "BASH_COMPLETION_USER_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    return home
+
+
+def test_write_home_script_writes_once(home):
+    path = completion.write_home_script()
+    assert path == home / ".lux" / "lux.bash" and path.read_text() == completion.script()
+    assert (home / ".lux").stat().st_mode & 0o777 == 0o700
+    path.write_text("# mine\n")
+    assert completion.write_home_script() is None and path.read_text() == "# mine\n"
+
+
+def test_bash_completion_directory(home, monkeypatch):
+    assert completion.bash_completion_script() == (
+        home / ".local" / "share" / "bash-completion" / "completions" / "lux")
+    monkeypatch.setenv("XDG_DATA_HOME", "/data")
+    assert str(completion.bash_completion_script()) == "/data/bash-completion/completions/lux"
+    monkeypatch.setenv("BASH_COMPLETION_USER_DIR", "/bc")
+    assert str(completion.bash_completion_script()) == "/bc/completions/lux"
+
+
+def test_shown_and_uses_bash(home, monkeypatch):
+    assert completion.shown(home / ".lux" / "lux.bash") == "~/.lux/lux.bash"
+    assert completion.shown(Path("/elsewhere/lux.bash")) == "/elsewhere/lux.bash"
+    monkeypatch.setenv("SHELL", "/usr/local/bin/bash")
+    assert completion.uses_bash()
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    assert not completion.uses_bash()
+    monkeypatch.delenv("SHELL")
+    assert completion.uses_bash()
+
+
+def check():
+    from lux_pipeline.cli.testinstall import Advice, CommandHandler
+    try:
+        return "OK", CommandHandler(None).check_completion()
+    except Advice as e:
+        return "WARN", str(e)
+
+
+def test_testinstall_check_none_current_and_stale(home):
+    assert check() == ("OK", "none (lux completion > ~/.lux/lux.bash makes one)")
+    completion.write_home_script()
+    assert check() == ("OK", "~/.lux/lux.bash current")
+    bc = completion.bash_completion_script()
+    bc.parent.mkdir(parents=True)
+    bc.write_text("# an older lux's\n")
+    state, detail = check()
+    assert state == "WARN"
+    assert detail.startswith("~/.local/share/bash-completion/completions/lux out of date")
+    assert "lux completion > ~/.local/share/bash-completion/completions/lux makes it again" in detail
+    assert "~/.lux/lux.bash" not in detail

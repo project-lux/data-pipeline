@@ -976,6 +976,41 @@ class CommandHandler(BaseHandler):
             self.redis_problem = True
         return False
 
+    def ensure_completion(self, root, env, out=print):
+        """Bash completion (`completion`): ``~/.lux/lux.bash`` written when
+        the installation's .env is in ``~/.lux`` and there is no script
+        there; one that is there is left as it is (``lux completion >``
+        makes it again; `lux testinstall` says when it is out of date).
+        Returns where the script is or would go: ``~/.lux/lux.bash``, or
+        ``<root>/lux.bash`` when the .env is not in ``~/.lux``."""
+        from lux_pipeline.cli import completion
+        if Path(env).parent != lux_home():
+            return root / "lux.bash"
+        try:
+            path = completion.write_home_script()
+        except Exception as e:     # Tab completion is never worth stopping for
+            out(f"  bash completion: not written: {type(e).__name__}: {e}")
+            return completion.home_script()
+        if path is not None:
+            out(f"  bash completion: {completion.shown(path)} written")
+        return completion.home_script()
+
+    def completion_steps(self, script):
+        """The "Next:" lines that turn on Tab completion: make `script` when
+        it is not there, else source it from bash's startup file unless that
+        is done already. Nothing for a shell that is not bash."""
+        from lux_pipeline.cli import completion
+        if not completion.uses_bash():
+            return []
+        startup = completion.shown(completion.startup_file())
+        if not script.is_file():
+            return [f"  lux completion > {completion.shown(script)}   # Tab completion for lux: "
+                    f"source it from {startup}"]
+        if completion.sourced(script):
+            return []
+        return [f"  echo 'source {completion.shown(script)}' >> {startup}   "
+                f"# Tab completion for lux"]
+
     # --- the command -------------------------------------------------------------
 
     def process(self, args, rest):
@@ -988,6 +1023,7 @@ class CommandHandler(BaseHandler):
         basepath, base = self.ensure_configuration(root, args)
         env = self.choose_env_file(root, args)
         self.ensure_dotenv(env, basepath)
+        script = self.ensure_completion(root, env)
         base = self.ensure_machine_settings(root, base, env)
         alias = self.ensure_machine_alias(env, base, args, basepath)
         if alias:
@@ -1043,4 +1079,6 @@ class CommandHandler(BaseHandler):
         if getattr(cfgs, "artifacts", None):
             print(f"  {lux} artifact --stale   # the files a build reads (docs/artifacts.md)")
         print(f"  {lux} testinstall")
+        for line in self.completion_steps(script):
+            print(line)
         return basepath
