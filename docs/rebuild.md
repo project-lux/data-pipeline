@@ -302,9 +302,11 @@ one. A worker that cannot use it reads the live map and says so.
 
 ### 2.5. Move the previous dataset
 
-`lux build`'s last phase, `export` (`lux export --type marklogic`), first
-removes the previous `export_merged_recordcache_marklogic*` files (and the
-older `export_full_*`) from `exports_dir`, so do this before starting the
+`lux build`'s last phase, `export` (`lux export --type marklogic`, then
+`lux export --type refs`), first removes the previous
+`export_merged_recordcache_marklogic*` files (and the older
+`export_full_*`) from `exports_dir`, and the previous
+`export_merged_recordcache_refs*` from `nt_dir`, so do this before starting the
 build (or build `--to portal`, move it, then `lux build --from export`).
 
  * Copy the current latest dataset (likely in production) to a dated directory
@@ -317,6 +319,7 @@ build (or build `--to portal`, move it, then `lux build --from export`).
 ```
 lux export --type marklogic --max-workers 24   # MarkLogic JSONL in exports_dir
 lux export --type nt --max-workers 24          # N-Triples in nt_dir, for QLever
+lux export --type refs --max-workers 24        # the reference graph, N-Triples in nt_dir
 ```
 
 An export is the `--cache` caches (default `recordcache`) of each
@@ -329,6 +332,19 @@ dumps a whole cache (`--max-workers N` splits it), for `lux load --file
 <dir> --file-type dir/lines.gz/tabjson` on another instance; `lux export
 --source external --cache datacache --used --format tabjson` only the
 external records the build used.
+
+`lux export --type refs` writes the merged records' reference graph,
+`export_merged_recordcache_refs[_<n>].nt.gz` in `nt_dir`: for each merged
+record only its type (`lux:recordType`), the merged records it references
+(`lux:refs`, not through `equivalent`, `access_point` or `conforms_to`),
+its member source URIs (`lux:member`) and, when a member is in an internal
+source's namespace, `lux:internal true` (`lux:` is
+`https://lux.collections.yale.edu/ns/`); no labels, no text. It is the
+working data for incremental updates: loaded into a QLever index of its
+own, it answers which merged records are still reachable from an internal
+record once a source record is deleted. `lux build`'s export phase writes
+it after the MarkLogic export, as the run `<P>/export-refs`, so every full
+build leaves a current copy.
 
 `lux export --format lmdb --max-workers 24` builds the LMDB distribution
 store (`export_merged_recordcache.lmdb` in `distribution_dir`: every

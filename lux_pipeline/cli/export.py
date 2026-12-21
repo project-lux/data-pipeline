@@ -4,6 +4,7 @@
     lux export --type marklogic --max-workers 24     # MarkLogic documents: export_merged_recordcache_marklogic_<n>.jsonl.gz
     lux export --type nt --max-workers 24            # N-Triples for QLever, in nt_dir
     lux export --type nt --source aat                # one source's Linked Art records as N-Triples
+    lux export --type refs --max-workers 24          # the merged records' reference graph, in nt_dir
     lux export --source wikidata --cache datacache --format tabjson --max-workers 24   # the whole datacache
     lux export --source external --cache datacache --used --format tabjson   # the external records the build used
     lux export --format lmdb --max-workers 24        # export_merged_recordcache.lmdb in distribution_dir
@@ -18,8 +19,12 @@ An export reads the ``--cache`` caches (default ``recordcache``; several
 separated by commas) of each ``--source`` (default ``merged``, the merged
 results; a name, a list, a group, or ``all`` for every internal and
 external source), each cache split across ``--max-workers``. ``--type``
-maps the records first: ``marklogic`` (the merged records only) or ``nt``
-(any Linked Art records, never a datacache). Without it the records are
+maps the records first: ``marklogic`` (the merged records only), ``nt``
+(any Linked Art records, never a datacache) or ``refs`` (the merged
+records' reference graph as N-Triples: each record's type, the merged
+records it references, its member URIs and whether one is internal; what
+an incremental update loads into QLever to find the records no internal
+record reaches any more). Without it the records are
 written as they are, as ``--format jsonl`` (the record per line, the
 default), ``tabjson`` (``<key><TAB>{"data": <record>}``, which ``lux load
 --source S --file <dir> --file-type dir/lines.gz/tabjson`` reads back) or
@@ -31,8 +36,8 @@ Every file is ``export_<source>_<cache>[_used][_<type>][_<n>].<ext>``,
 ``_<n>`` only with several workers, gzipped (``--no-gz`` not) at level
 ``--gzip-level`` (default ``LUX_EXPORT_GZIP``, else 5). A run over every
 slice first removes what an earlier run of the same names left. Files go to
-``exports_dir``, N-Triples to ``nt_dir`` (falling back to ``exports_dir``);
-``--out-dir`` sends everything to one directory. See
+``exports_dir``, N-Triples (``nt``, ``refs``) to ``nt_dir`` (falling back
+to ``exports_dir``); ``--out-dir`` sends everything to one directory. See
 `lux_pipeline.process.tasks.export_task` for how the work is shared out.
 
 ``--format lmdb`` builds one LMDB distribution store per cache instead of
@@ -60,8 +65,9 @@ class CommandHandler(CH):
 
     def add_args(self, ap):
         ap.add_argument("--type", dest="export_type", default=None, choices=MAPPERS,
-                        help="Map the records first: marklogic (the merged records) or nt "
-                             "(N-Triples of Linked Art records). Without it, the records as "
+                        help="Map the records first: marklogic (the merged records), nt "
+                             "(N-Triples of Linked Art records) or refs (the merged records' "
+                             "reference graph as N-Triples). Without it, the records as "
                              "they are")
         ap.add_argument("--cache", default=DEFAULT_CACHE,
                         help="The caches of each --source to export, separated by commas "
