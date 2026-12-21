@@ -455,3 +455,93 @@ def test_nothing_to_apply_writes_nothing(env):
     out = env.apply()
     assert out["changed_clusters"] == {} and env.strict.calls.count("assign_bulk") == 0
     assert env.holds(A) == y(1)
+
+
+# --- the metatypes the update's reconcile wrote -------------------------------------------
+
+
+class MetatypesConfigs:
+    """What a ReferenceManager reads to merge metatypes."""
+    internal_uri = "https://lux.collections.yale.edu/data/"
+    internal = {}
+    debug_reconciliation = False
+
+    def __init__(self, tmp_path):
+        self.data_dir = str(tmp_path / "data")
+        self.temp_dir = str(tmp_path / "temp")
+        Path(self.data_dir).mkdir(parents=True, exist_ok=True)
+
+    def instantiate_map(self, name):
+        return {"store": {}}
+
+
+def metatypes_manager(tmp_path, work_dir=None):
+    from lux_pipeline.process.reference_manager import ReferenceManager
+    return ReferenceManager(MetatypesConfigs(tmp_path), None, work_dir=work_dir)
+
+
+def test_an_updates_metatypes_are_folded_into_the_builds(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    live = tmp_path / "data" / "metatypes.json"
+    mgr = metatypes_manager(tmp_path, str(work))
+    live.write_text(json.dumps({"A": ["a1", "a2"], "B": ["b1"]}))
+    (work / "metatypes-0.json").write_text(json.dumps({"B": ["b1", "b2"], "C": ["c1"]}))
+    (work / "metatypes-1.json").write_text(json.dumps({"C": ["c2", "c1"]}))
+    out = mgr.merge_metatypes(into_existing=True)
+    assert out == {"A": ["a1", "a2"], "B": ["b1", "b2"], "C": ["c1", "c2"]}
+    assert json.loads(live.read_text()) == out
+    # the slices stay, so a rerun folds them to the same file
+    assert sorted(p.name for p in work.iterdir()) == ["metatypes-0.json", "metatypes-1.json"]
+    assert mgr.merge_metatypes(into_existing=True) == out
+    assert json.loads(live.read_text()) == out
+    assert not list((tmp_path / "data").glob("*.tmp"))
+
+
+def test_with_no_file_yet_the_update_writes_the_slices_union(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "metatypes-0.json").write_text(json.dumps({"B": ["b1"]}))
+    (work / "metatypes-1.json").write_text(json.dumps({"B": ["b2"], "C": ["c1"]}))
+    out = metatypes_manager(tmp_path, str(work)).merge_metatypes(into_existing=True)
+    assert out == {"B": ["b1", "b2"], "C": ["c1"]}
+    assert json.loads((tmp_path / "data" / "metatypes.json").read_text()) == out
+
+
+def test_a_builds_merge_still_replaces_the_file_from_the_slices(tmp_path):
+    mgr = metatypes_manager(tmp_path)
+    live = tmp_path / "data" / "metatypes.json"
+    live.write_text(json.dumps({"A": ["a1"]}))
+    temp = Path(mgr.configs.temp_dir)
+    temp.mkdir(parents=True, exist_ok=True)
+    (temp / "metatypes-0.json").write_text(json.dumps({"B": ["b1"]}))
+    assert mgr.merge_metatypes() == {"B": ["b1"]}
+    assert json.loads(live.read_text()) == {"B": ["b1"]}
+    assert list(temp.iterdir()) == []
+
+
+def test_the_identify_step_folds_the_metatypes(tmp_path, monkeypatch):
+    from lux_pipeline.cli import update
+    from lux_pipeline.process import reference_manager
+    from lux_pipeline.process.update import identify
+    calls = []
+
+    class Mgr:
+        def __init__(self, cfgs, idmap, work_dir=None):
+            calls.append(("init", work_dir))
+
+        def merge_metatypes(self, into_existing=False):
+            calls.append(("merge", into_existing))
+
+    monkeypatch.setattr(reference_manager, "ReferenceManager", Mgr)
+    monkeypatch.setattr(identify, "apply_assertions", lambda *a: (
+        calls.append(("apply",)) or {"changed_clusters": {}, "new_yuids": [], "absorbed": {},
+                                     "deleted_members": {}, "refused": 0}))
+
+    class Cfgs:
+        def get_idmap(self):
+            return None
+
+    hdlr = update.CommandHandler(Cfgs())
+    hdlr.run_own_step("identify", str(tmp_path))
+    assert calls == [("apply",), ("init", str(tmp_path)), ("merge", True)]

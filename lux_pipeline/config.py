@@ -1149,7 +1149,18 @@ class Config(object):
             cfg = self.instantiate_map(idmap_name)
             idmap = cfg["store"]
 
-        for k, v in glbs.items():
+        for k, qid in self.global_keys(glbs).items():
+            uu = idmap[qid]
+            self.globals[k] = uu
+
+    def global_keys(self, glbs=None):
+        """``{name: ##qua key}`` of the globals record's entries (`glbs`,
+        default ``globals_cfg``), the keys `cache_globals` looks up: an AAT
+        id (``3...``), a Wikidata id (``Q...``) or a URI, each a Type; any
+        other value is left out. `lux update`'s cascade never deletes
+        their records."""
+        out = {}
+        for k, v in (self.globals_cfg if glbs is None else glbs).items():
             if v[0] == "3":
                 qid = self.make_qua(f"http://vocab.getty.edu/aat/{v}", "Type")
             elif v[0] == "Q":
@@ -1158,8 +1169,8 @@ class Config(object):
                 qid = self.make_qua(v, "Type")
             else:
                 continue
-            uu = idmap[qid]
-            self.globals[k] = uu
+            out[k] = qid
+        return out
 
     def instantiate_all(self):
         for k in self.internal.keys():

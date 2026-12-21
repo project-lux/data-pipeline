@@ -202,7 +202,7 @@ def make_claim_member(cfgs, internal_namespaces, chunk_size=CLAIM_CHUNK,
 
 def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 do_references=True, resume=False, progress=null_progress,
-                use_snapshot=True):
+                use_snapshot=True, work_dir=None):
     """Merge this slice of every source in `to_do` (from `select_sources`),
     then the clusters the references pass owns, and tidy up.
 
@@ -214,7 +214,10 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     ``lux_pipeline.progress`` callable. With `use_snapshot` every idmap
     read -- the prefetches, the reidentifier, the final mapper's -- goes to
     the map's read-only snapshot (`storage/idmap/snapshot`) when it can
-    answer for `idmap`, else to `idmap` with a warning.
+    answer for `idmap`, else to `idmap` with a warning. `work_dir` (an
+    update's ``P/work``, `lux update`) is where the references pass reads
+    ``reference_uris.txt`` instead of ``temp_dir``; None, a build's, as
+    before.
 
     Reads the update token itself and sets it on `idmap`, so a caller need
     not. Returns ``{"records": <PhaseTimer summary>, "references": <summary,
@@ -232,7 +235,9 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     pref_order = [x[0] for x in order if x[1] >= 0]
 
     reider = Reidentifier(cfgs, idmap)
-    ref_mgr = ReferenceManager(cfgs, idmap)
+    # an update's directory only when given: a build builds it as it always did
+    ref_mgr = (ReferenceManager(cfgs, idmap, work_dir=work_dir) if work_dir
+               else ReferenceManager(cfgs, idmap))
     merger = MergeHandler(cfgs, idmap, ref_mgr)
 
     merged_cache = cfgs.results["merged"]["recordcache"]

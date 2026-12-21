@@ -22,7 +22,7 @@ The rest of the code is divided according to function:
   * reference_manager: manage the references between records
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)
-  * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set) and `identify` (the assertions applied to the live idmap)
+  * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)
 * storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map (Postgres, Redis, in-memory), MarkLogic, and backup / restore
 
 The sources each contain:
