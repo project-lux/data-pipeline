@@ -240,6 +240,15 @@ class BaseUploader(Sliced):
         (a backup); raises when it cannot say what to send."""
         raise NotImplementedError(f"{type(self).__name__}.get_uploads")
 
+    def uploads_from(self, path):
+        """`get_uploads` for files already made, at `path` (``lux upload
+        --file``): an upload that failed after making them sends them
+        again without making them again. ValueError for an uploader that
+        makes nothing."""
+        raise ValueError(f"upload {self.name}: {type(self).__name__} makes nothing to send "
+                         f"again; --file is for an upload that makes its files (the idmap "
+                         f"backup)")
+
     def process(self, upload):
         """Send one of `get_uploads`'s uploads; ``(files, bytes)`` sent."""
         label = upload.get("label") or f"{self.name}/{os.path.basename(upload['src'])}"
@@ -446,6 +455,39 @@ class IdmapBackupUploader(BaseUploader):
         return [{"src": out, "dest": f"{self.destination()}{label}/", "last": [bk.MANIFEST],
                  "label": f"{self.name}/{label}", "backup": label, "map": name,
                  "marker": marker, "token": manifest["update_token"],
+                 "rows": entry.get("rows"), "bytes": entry.get("bytes")}]
+
+    def uploads_from(self, path):
+        """A backup `get_uploads` made whose upload failed, sent as it is:
+        a directory with this map's ``manifest.json``. One made before
+        the idmap last changed is still sent, and the pointer records its
+        marker, so ``--check`` still finds the idmap's backup behind."""
+        from lux_pipeline.storage import backup as bk
+        out = os.path.abspath(os.path.expanduser(path)).rstrip("/")
+        name = self.map_name()
+        label = os.path.basename(out)
+        manifest_path = os.path.join(out, bk.MANIFEST)
+        if not os.path.isfile(manifest_path):
+            raise ValueError(f"upload {self.name}: {out} has no {bk.MANIFEST}: not a finished "
+                             f"backup")
+        with open(manifest_path) as fh:
+            manifest = json.load(fh)
+        entries = [e for e in manifest.get("entries") or [] if e.get("name") == name]
+        if not entries or "change_marker" not in manifest:
+            raise ValueError(f"upload {self.name}: {out} is not a backup of {name} made by "
+                             f"this upload (no entry for it, or no change marker)")
+        marker = manifest["change_marker"]
+        now = json.loads(json.dumps(self.open_idmap().change_marker()))
+        if now != marker:
+            logger.warning(f"upload {self.name}: {name} has changed since {label} was made; "
+                           f"sending it anyway, and the idmap's backup stays behind until "
+                           f"a new one is sent")
+        made = manifest.get("created")
+        logger.info(f"upload {self.name}: sending {out}" + (f", made {made}" if made else ""))
+        entry = entries[0]
+        return [{"src": out, "dest": f"{self.destination()}{label}/", "last": [bk.MANIFEST],
+                 "label": f"{self.name}/{label}", "backup": label, "map": name,
+                 "marker": marker, "token": manifest.get("update_token"),
                  "rows": entry.get("rows"), "bytes": entry.get("bytes")}]
 
     def finish(self, uploads):

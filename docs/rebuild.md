@@ -113,7 +113,11 @@ through the upload record `idmap_backup` (pipeline-configs
   backup in the bucket without one did not finish), then writes
   `<dest>latest-idmap.json` pointing at it. Two local copies are kept
   (`keep`); the bucket keeps what its own rules say. An upload that fails
-  does not stop the build, which carries on and ends failed.
+  does not stop the build, which carries on and ends failed. It checks it
+  can write to the bucket before it makes the backup; one that fails after
+  leaves the backup in `<backup_dir>/offsite/idmap_backup/`, and `lux
+  upload --type idmap_backup --file <that directory>` sends it as it is
+  rather than making another.
 * **Before every build.** `lux build` refuses to start (`--force` builds
   anyway) when no upload backs up the idmap, when this machine cannot write
   to the bucket, or when the idmap has changed since its latest backup.

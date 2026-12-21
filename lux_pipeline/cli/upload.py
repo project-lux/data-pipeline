@@ -5,13 +5,20 @@
     lux upload --type marklogic_export --list   # what would go where, nothing sent
     lux upload --all --check                    # can this machine write to each destination?
     lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
+    lux upload --type idmap_backup --file <backup_dir>/offsite/idmap_backup/idmap-<time>
+                                                # send a backup whose upload failed, as it is
 
 An upload record (``"type": "upload"``) names an uploader, which decides
 which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
 `lux_pipeline.process.base.uploader`. Credentials are this machine's own
 (an instance role, ``~/.aws``, ``AWS_*``), never the configuration's. An
 upload that fails is logged and the rest still go; the command exits
-non-zero at the end if any failed.
+non-zero at the end if any failed. Each upload first checks it can write
+to its destination, before it makes anything.
+
+``--file PATH`` sends what an upload made before instead of making it
+again (`BaseUploader.uploads_from`): the idmap backup directory a failed
+upload left in ``<backup_dir>/offsite/<name>/``. One ``--type`` only.
 
 ``--check`` also says whether what an upload sends has changed since it
 was last sent (`BaseUploader.stale`: the idmap backup's). ``--build-check
@@ -154,6 +161,9 @@ class CommandHandler(CH):
                         help="What lux build checks before it starts: an upload backing up "
                              "the idmap, and each required upload (and, as warnings, those "
                              "--phases run); exit 1 on an error")
+        ap.add_argument("--file", metavar="PATH",
+                        help="With one --type: send what that upload made before (a backup "
+                             "directory a failed upload left) instead of making it again")
         ap.add_argument("--phases", default="",
                         help="With --build-check: the build's phases, separated by commas")
         self.extra_args = {}
@@ -168,6 +178,13 @@ class CommandHandler(CH):
         BaseHandler.process(self, args, rest)
         if self.configs is None:
             self.configs = runtime.get_configs(instantiate=False)
+        if getattr(args, "file", None):
+            names = upload_names(self.configs, args)
+            if len(names) != 1 or getattr(args, "all", False):
+                raise ValueError("--file goes with one upload: --type NAME")
+            if args.build_check or args.list or args.check:
+                raise ValueError("--file sends; it does not go with --list, --check or "
+                                 "--build-check")
         if args.build_check:
             phases = [p.strip() for p in args.phases.split(",") if p.strip()]
             unknown = [p for p in phases if p not in BUILD_PHASES]
