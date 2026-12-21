@@ -202,11 +202,13 @@ def test_dry_run_lists_the_six_steps(tmp_path, capsys, monkeypatch):
     args.log = "INFO"
     steps = hdlr.process(args, rest)
     out = capsys.readouterr().out.splitlines()
-    assert [line.split("]")[0][1:] for line in out] == list(update.STEPS)
+    # the uploads' check first, then the six steps (no upload record, so no upload step)
+    assert out[0].startswith("[check] ") and "upload --build-check --phases update" in out[0]
+    assert [line.split("]")[0][1:] for line in out[1:]] == list(update.STEPS)
     work = f"{prefix}/work"
-    assert f"merge --work-dir {work} --live-idmap" in out[3]
-    assert "--max-workers 3" in out[3]
-    assert f"update --step cascade --work-dir {work}" in out[4]
-    assert f"update --step export --work-dir {work}" in out[5]
+    assert f"merge --work-dir {work} --live-idmap" in out[4]
+    assert "--max-workers 3" in out[4]
+    assert f"update --step cascade --work-dir {work}" in out[5]
+    assert f"update --step export --work-dir {work}" in out[6]
     assert [s for s, _ in steps] == list(update.STEPS)
     assert not Path(prefix).exists()
