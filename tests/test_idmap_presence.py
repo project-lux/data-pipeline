@@ -417,12 +417,12 @@ def test_expire_yuids_logs_its_progress(monkeypatch, caplog):
     monkeypatch.setattr(pgmap.psycopg2, "connect", lambda **kw: m.conn)
     m.expire_yuids("__20260510__", chunk=2)
     text = caplog.text
-    assert "idmap_yuid: listing the YUIDs missing since before __20260510__" in text
-    assert "idmap_yuid: deleting YUIDs and their member rows: 3 to go" in text
+    assert ("idmap_yuid: deleting the YUIDs missing since before __20260510__, "
+            "and their member rows, as they are read") in text
     assert "deleting YUIDs and their member rows: finished in" in text
     assert "4 YUIDs, 4 member rows" in text
-    # nothing to delete: no count, no finish line
-    assert "deleting member URIs" not in text
+    # nothing to delete: no finish line
+    assert "deleting member URIs: finished" not in text
 
 
 def test_progress_reports_at_its_interval(caplog):
@@ -439,3 +439,40 @@ def test_progress_reports_at_its_interval(caplog):
     assert "3,000 of" not in caplog.text
     p.done("4,000 deleted")
     assert "deleting: finished in 90s; 4,000 deleted" in caplog.text
+
+
+def test_expire_yuids_deletes_each_batch_as_it_is_read(monkeypatch):
+    """The list is never held whole: the first batch is deleted before the
+    stream is read past it."""
+    seen = []
+
+    def rows():
+        for i in range(5):
+            seen.append(sum(s.startswith("DELETE") for s in sql_of(m.conn)))
+            yield (f"yuid:concept/{i}",)
+    m = idmap(results=[rows(), []], rowcount=1)
+    monkeypatch.setattr(pgmap.psycopg2, "connect", lambda **kw: m.conn)
+    got = m.expire_yuids("__20260510__", chunk=2)
+    # rows 0-1 read with nothing deleted, rows 2-3 after the first batch's
+    # two deletes, row 4 after the second's
+    assert seen == [0, 0, 2, 2, 4]
+    assert got["yuids"] == 3 and got["members"] == 3
+
+
+def test_progress_without_a_total_says_how_many_so_far(caplog):
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+    now = [0.0]
+    p = LoopProgress("deleting", every=60, clock=lambda: now[0])
+    p.add(500)
+    now[0] = 100.0
+    p.add(500)
+    assert "deleting: 1,000 so far, 10/s" in caplog.text
+    assert "to go" not in caplog.text
+    p.done()
+    assert "deleting: finished in 100s" in caplog.text
+
+
+def test_progress_with_nothing_done_logs_nothing(caplog):
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+    LoopProgress("deleting").done()
+    assert caplog.text == ""
