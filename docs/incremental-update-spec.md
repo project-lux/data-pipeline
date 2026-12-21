@@ -18,6 +18,12 @@ cannot be rebuilt out of without a full build. The rules that protect it:
   nothing else. `delete_yuid`, `delete_empty_yuids`, `expire_yuids`,
   `record_presence` and `record_member_presence` are not called.
 - An update with nothing to do writes nothing anywhere.
+- Every idmap read the update's decisions rest on is strict: a database
+  error raises and stops the step; it is never read as "not in the map".
+  (The Postgres map's `get_multi` logs an error and answers None for the
+  batch by default, which would turn a transient error into a minted YUID
+  and a moved member, a split of a live cluster: `get_multi(strict=True)`
+  re-raises, and the update asks that way wherever the map supports it.)
 
 ## Vocabulary
 
@@ -43,7 +49,10 @@ False` in the driver, every step a child `lux` process in `P/<step>`,
 the record in `P/run.json` with `steps`, `current`, the change set's size
 per source, and the counts below. Steps, each refusing to start when the
 previous one failed: `changes`, `reconcile`, `identify`, `merge`,
-`cascade`, `export`. `--from` / `--to` / `--dry-run` as `lux build`.
+`cascade`, `export`; `reconcile` is `lux reconcile --work-dir P/work`,
+the others `lux update --step S --work-dir P/work` (hidden options), each
+a run with the step in its record. `--from` / `--to` / `--dry-run` as
+`lux build`.
 Refuses while a `lux build` runs (`_handler.refuse_while_building`), and
 `lux build` refuses while an update runs (extend `refuse_while_building`
 to look for both kinds of run; one helper, two command names). Refuses
@@ -68,8 +77,12 @@ behaviour, so no build code path changes. The reference queue is the one
 shared store: the update uses it, so an update and a reconcile cannot
 run at once (the refusal above covers it), and the update's `changes`
 step calls `ReconcileManager.release_claims` and clears both maps
-exactly as a full reconcile's `clear_stale` does before its workers
-start.
+(`ReconcileManager.clear_reference_queues`: `release_claims`, then both
+maps emptied as `lux clear --refs` does; `clear_stale` only removes files).
+After a finished build both maps are empty anyway (write-refs clears
+`done_refs`), so this removes only what a failed build or the previous
+update left, and means every reference the changed records lead to is
+walked again, to `max_distance`.
 
 ## Step 1: `changes`
 
@@ -94,7 +107,11 @@ under `process/phases/` is edited beyond the `work_dir` parameters).
    logged as an `identity` event (`failure: delete_unknown`) and dropped.
 4. Nothing is taken from the idmap or the caches. The taken change-log
    files are moved to `done/` only by the last step, so a failed run is
-   taken up again (`ChangeLog.taken`).
+   taken up again (`ChangeLog.taken`); an empty change set (nothing
+   changed, no deleted record the map holds) moves them to `done/` at
+   once, else every update would take them up again. External sources'
+   logs go to `done/` as soon as they are counted. A label an earlier
+   attempt already used gets `_2`, `_3`... appended.
 
 Tests: folding (create then delete, delete then create, two updates),
 external logs skipped and moved, an unknown deleted member, resumption
@@ -103,11 +120,15 @@ exit 0 and "nothing to do" in the record.
 
 ## Step 2: `reconcile`
 
-`lux update`'s reconcile is `reconcile_slice` with `to_do =
-select_sources(cfgs, recids=...)` per source, unsliced, in one worker per
-source (a `ReconcileManager` subclass or a flag `recids_by_source`, so a
-list for each of several sources runs; today `--recid` allows one source).
-Required changes to the phase:
+`lux update`'s reconcile is `lux reconcile --work-dir P/work`:
+`reconcile_slice` with `to_do` built by calling `select_sources(cfgs,
+names=[source], recids=...)` once per source (it takes one source's list
+at a time, unchanged), each source's list sliced across the workers
+(worker `n` takes every `max_workers`th record of every source's list;
+the references pass shares the queue as in a build). `ReconcileManager`
+reads the lists from `changes.json` (`recids_by_source`), forces `fresh`
+and `no_finish`, and clears its own earlier attempt's files in `P/work`
+only. Required changes to the phase:
 
 - `fresh` semantics for chosen records: the changed records' recordcache
   rows are stale (the datacache row is newer). Call
@@ -150,7 +171,9 @@ edited.
    (retention: `missing_since` is identify's business, and the next full
    build's presence step marks it). Record `{qua: yuid}` for the cascade.
    A deleted member is never one of this run's changed records (the
-   change set folded them), so nothing below re-adds it.
+   change set folded them), but an external record reached this run may
+   still assert equivalence with it: a deleted member named in the
+   assertions is dropped from the nodes and edges, so nothing re-adds it.
 2. **Sort and aggregate** the run's assertion files as `resolve_identity`
    does (`sort_assertions`, `aggregate_edges`, `load_diff_pairs`,
    `cluster` with conflicts reported as `diffs` events). This gives the
@@ -163,26 +186,40 @@ edited.
    the only change is an addition: a full build would have every old
    assertion too, and the live cluster is their closure. Expansion is
    repeated until no new YUID appears (a chain A=B, B in Y2, Y2 has C,
-   C in this run's assertions with D in Y3). The different-from pairs
-   apply across the expanded set: two live clusters with a pair between
-   them are **not** joined (the new edge is refused and reported like a
-   conflict, `failure: refused_link`, `via: update`), and the partial
-   cluster is split back along the refused edge by running the
-   constrained union over the expanded node set with the live clusters'
-   internal edges added as highest-vote edges.
+   C in this run's assertions with D in Y3). The live clusters are
+   unioned whole first (plain union, so a different-from pair inside one
+   can never split it), then this run's edges most-voted first under the
+   constrained union with the different-from pairs over the expanded set:
+   two live clusters with a pair between them are **not** joined (the
+   edge is refused and reported like a conflict, `failure: refused_link`,
+   `via: update`). A refused edge is never applied, so nothing has to be
+   split back.
 4. **Assign.** Per expanded cluster, `_best_claim` over the members'
    prior YUIDs. The winner keeps its YUID; a cluster with no prior at all
-   mints with `mint_yuid`. A prior YUID that lost (its members join the
-   winner) is an *absorbed YUID*. Nothing is minted for a cluster that has
-   any prior: that is the "never mint when one exists" rule.
+   mints with `mint_yuid`, unless that YUID already holds members in the
+   live map (a record that was the least member of a cluster when its
+   YUID was minted, left it and came back alone would otherwise rejoin
+   that cluster with no assertion joining them): then the next member's
+   uuid5, then the least member's URI with `#update-<n>` appended
+   (`_mint_free`). A prior YUID that lost (its members join the winner)
+   is an *absorbed YUID*. Nothing is minted for a cluster that has any
+   prior: that is the "never mint when one exists" rule.
 5. **Apply.** `idmap.assign_bulk([(yuid, members, prior_map)])` per
    cluster, as `_apply_stream` does. Absorbed YUIDs are left in the
    registry with no members (the retention rule; the next full build's
    sweep handles them). Record them: the cascade deletes their records
    and rebuilds their referrers.
-6. Return `{"changed_clusters": {yuid: members}, "absorbed": {old_yuid:
-   new_yuid}, "deleted_members": {qua: yuid}, "new_yuids": [...],
-   "refused": n}`, written to `P/work/identity.json`.
+6. Return `{"changed_clusters": {yuid: members}, "touched": n, "absorbed":
+   {old_yuid: new_yuid}, "deleted_members": {qua: yuid}, "new_yuids":
+   [...], "refused": n, "stats": <assign_bulk's counts>}`, written to
+   `P/work/identity.json`. `changed_clusters` are the clusters whose
+   membership changed (a member joined or moved, a YUID minted or
+   absorbed into), not every cluster the expansion touched: the
+   references pass asserts every external the changed records reach,
+   whose live clusters are touched and unchanged, and merge must not
+   rebuild those. A rerun keeps the earlier attempt's `absorbed`,
+   `deleted_members` and `new_yuids` (the map already says them, so the
+   rerun does not see them again).
 
 No snapshot is made or refreshed: the snapshot is a build intermediate,
 and every `IdMap` write already discards it (`postgres._changes_members`).
@@ -211,9 +248,11 @@ Postgres-shaped fake in `tests/test_identity_streaming.py`:
 
 `lux_pipeline/process/update/merge.py`. The clusters to build:
 
-- every cluster in `identity.json`'s `changed_clusters` (changed and new
-  records, including the new externals' clusters and the winners of
+- every cluster in `identity.json`'s `changed_clusters` (membership
+  changed: new records' clusters, clusters joined, the winners of
   absorptions);
+- the cluster of every changed record in `changes.json` (looked up in
+  the live map now): its content changed even where its cluster did not;
 - every deleted member's cluster that still has members
   (`members_left`);
 - every referrer of an absorbed YUID: `graph.inbound(old_yuid)`: their
