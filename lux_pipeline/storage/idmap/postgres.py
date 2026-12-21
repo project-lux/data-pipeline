@@ -224,9 +224,14 @@ CREATE TABLE IF NOT EXISTS {yuids} (
 # of that build, cleared if it comes back, and deleted by `expire_yuids`
 # once it has been missing long enough. Without it such a row stayed
 # forever: its YUID is current, so neither the YUID's expiry nor the
-# dead-YUID sweep ever reached it. Marking a member changes nothing a
-# reader sees -- `get`, `get_cluster` and the snapshot still answer with
-# it -- so a returning record still votes for the identity it had.
+# dead-YUID sweep ever reached it. A marked member still answers its
+# YUID (`get(uri)`, the snapshot's ``fwd``), so a returning record claims
+# the identity it had and a reference to its URI still resolves, but it is
+# left out of its YUID's member set (`get(yuid)`, `get_cluster`,
+# `get_multi`, the snapshot's ``members``): merge builds the cluster from
+# the records the sources still have, and a deleted record's URI does not
+# come back into the merged record's `equivalent`. The cluster of a key
+# with no current member reads as having none.
 PRESENCE_COLUMN = "missing_since"
 
 # (yuid, uri), not (yuid): get_cluster()'s member scan reads uri for every
@@ -375,14 +380,17 @@ class IdMap(object):
     # record across tens of millions of records.
     PREPARED = {
         "fwd": "SELECT yuid FROM {t} WHERE uri = $1",
-        "rev": "SELECT uri FROM {t} WHERE yuid = $1",
+        # a YUID's members are its current rows (see PRESENCE_COLUMN)
+        "rev": "SELECT uri FROM {t} WHERE yuid = $1 AND missing_since IS NULL",
         "has_uri": "SELECT 1 FROM {t} WHERE uri = $1",
         "has_yuid": "SELECT 1 FROM {y} WHERE yuid = $1",
         "member_count": "SELECT count(*) FROM {t} WHERE yuid = $1",
         # forward pointer and the class it points at, in one statement. The
-        # subselect is the "fwd" lookup; the outer scan is "rev".
-        "cluster": "SELECT m.yuid, m.uri FROM {t} m "
-                   "WHERE m.yuid = (SELECT yuid FROM {t} WHERE uri = $1)",
+        # derived table is the "fwd" lookup; the join is "rev", current
+        # members only, LEFT so a YUID whose members are all missing still
+        # comes back (with a NULL uri) rather than reading as unknown
+        "cluster": "SELECT f.yuid, m.uri FROM (SELECT yuid FROM {t} WHERE uri = $1) f "
+                   "LEFT JOIN {t} m ON m.yuid = f.yuid AND m.missing_since IS NULL",
         # "seen by this build": registered by it, or current as of the last
         # identify (see PRESENCE_COLUMN)
         "token_is": "SELECT 1 FROM {y} WHERE yuid = $1 "
@@ -586,7 +594,9 @@ class IdMap(object):
     def dump_members(self, fh, presence=False):
         """Stream the whole member table to `fh` as `uri<TAB>yuid`, internal
         short form both sides, and return the row count. With `presence`,
-        a third column, the member's `missing_since` (blank when current).
+        a third column, the member's `missing_since` (blank when current):
+        identify's prior lookup and presence diff, and the snapshot, which
+        keeps every key but gives a YUID only its current members.
 
         For the caller that wants the prior YUID of *most* of the map at once.
         Doing that a thousand keys at a time costs one btree descent into
@@ -615,9 +625,11 @@ class IdMap(object):
         single statement can resolve the forward pointer and return the class
         it points at.
 
-        Returns (yuid, members), or (None, None) when the key is unknown. The
-        key is always a member of its own class, so no rows back means the
-        forward lookup missed -- never that the class is empty.
+        Returns (yuid, members), or (None, None) when the key is unknown.
+        The members are the YUID's current rows: one marked missing (see
+        PRESENCE_COLUMN) is left out, and a YUID whose rows are all marked
+        answers with an empty set. No rows back means the forward lookup
+        missed.
 
         Caches exactly what the two calls it replaces cached, under the same
         two keys: callers downstream (the reidentifier's prefetch, merge's
@@ -651,10 +663,12 @@ class IdMap(object):
             return (None, None)
         iyuid = rows[0][0]
         yuid = self._manage_value_out(iyuid)
-        members = {self._manage_value_out(r[1]) for r in rows}
+        members = {self._manage_value_out(r[1]) for r in rows if r[1] is not None}
         if self.memory_cache_enabled:
             self.memory_cache[ikey] = yuid
-            self.memory_cache[iyuid] = members
+            if members:
+                # an empty set is what get(yuid) answers None for
+                self.memory_cache[iyuid] = members
         return (yuid, members)
 
     def get_multi(self, keys, chunk=1000, strict=False):
@@ -702,7 +716,8 @@ class IdMap(object):
             members = {}
             try:
                 with self._cursor() as cur:
-                    cur.execute(f"SELECT yuid, uri FROM {self.table} WHERE yuid = ANY(%s)",
+                    cur.execute(f"SELECT yuid, uri FROM {self.table} WHERE yuid = ANY(%s) "
+                                f"AND {PRESENCE_COLUMN} IS NULL",
                                 ([ik for _, ik in batch],))
                     for yuid, uri in cur.fetchall():
                         members.setdefault(yuid, set()).add(self._manage_value_out(uri))

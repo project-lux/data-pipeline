@@ -255,7 +255,9 @@ YUIDs that came back, YUIDs registered; then member URIs no cluster took
 (a record gone from a cluster whose YUID lives on through its other
 members) and ones that came back. A missing YUID keeps its member rows,
 and a missing member its row, so a record that returns gets its old
-identity; drop the ones that have been missing long enough with `lux
+identity (a marked member still answers its YUID, but it is left out of
+the YUID's member set, so merge does not write a deleted record's URI into
+the merged record); drop the ones that have been missing long enough with `lux
 pg-maintain --expire-yuids 180` (`--dry-run` first: for the YUIDs and the
 member URIs, how many are missing and how many of those are too recent,
 kept by `keepMissing`, or would be deleted). That is what
