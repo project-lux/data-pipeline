@@ -21,9 +21,14 @@ Three ways of running, chosen from the options:
 the run (its ActivityStreams collection, or its OAI-PMH endpoint), in
 every mode.
 
+Every record stored or deleted is logged in the change log
+(`process/change_log.py`, ``<data_dir>/changes/<source>.jsonl``) for
+``lux update``; a harvest never opens the idmap.
+
 A source that fails is logged and counted, the worker carries on with
-its next source, and ``{"sources", "records", "failed"}`` is the
-worker's result so the command can exit non-zero at the end.
+its next source, and ``{"sources", "records", "failed", "creates",
+"updates", "deletes"}`` (the last three the change log entries written)
+is the worker's result so the command can exit non-zero at the end.
 """
 
 import logging
@@ -31,6 +36,10 @@ import logging
 from ._task_manager import TaskManager
 
 logger = logging.getLogger("lux_pipeline")
+
+COUNTS = ("sources", "records", "failed", "creates", "updates", "deletes")
+# a change log entry's kind -> its count in a worker's result
+CHANGE_COUNTS = {"create": "creates", "update": "updates", "delete": "deletes"}
 
 MODES = ("single", "two-phase", "pages")
 
@@ -140,9 +149,9 @@ class HarvestManager(TaskManager):
         return results
 
     def summary(self):
-        """``{"sources", "records", "failed"}`` summed over the workers
-        that reported."""
-        out = {"sources": 0, "records": 0, "failed": 0}
+        """``{"sources", "records", "failed", "creates", "updates",
+        "deletes"}`` summed over the workers that reported."""
+        out = {k: 0 for k in COUNTS}
         for r in self.results or []:
             if isinstance(r, dict):
                 for k in out:
@@ -158,12 +167,12 @@ class HarvestManager(TaskManager):
             return list(self.sources)
         return self.sources[n::self.max_workers]
 
-    def _run_one(self, h, n, idmap, progress):
+    def _run_one(self, h, n, progress):
         """Run one driver for worker `n`; the number of records it
         reported."""
         if self.endpoint:
             h.set_endpoint(self.endpoint)
-        h.prepare(n, self.max_workers, progress=progress, until=self.until, idmap=idmap)
+        h.prepare(n, self.max_workers, progress=progress, until=self.until)
         if not self.overwrite:
             h.protocol.overwrite = False
         if self.phase == 1:
@@ -177,25 +186,27 @@ class HarvestManager(TaskManager):
 
     def _distributed(self, n, cfgs, progress):
         mine = self.my_sources(n)
-        counts = {"sources": 0, "records": 0, "failed": 0}
+        counts = {k: 0 for k in COUNTS}
         if not mine:
             logger.debug(f"worker {n}: nothing to harvest")
             return counts
-        # one idmap per worker, shared by its drivers; process() and phase 2
-        # apply deletes through the UpdateManager, the other entry points do
-        # not need it (a driver fetches its own lazily if it ever does)
-        idmap = cfgs.get_idmap() if self.mode == "single" or self.phase == 2 else None
         label = {1: "list", 2: "fetch"}.get(self.phase, "pages" if self.pages else "harvest")
         for which, src in mine:
             h = getattr(cfgs, which)[src]["harvester"]
             progress(phase=label, description=src)
+            before = dict(getattr(h, "change_counts", None) or {})
             try:
-                count = self._run_one(h, n, idmap, progress)
+                count = self._run_one(h, n, progress)
             except Exception as e:
                 logger.error(f"{src}: harvest ({label}) failed in worker {n}: "
                              f"{type(e).__name__}: {e}", exc_info=True)
                 counts["failed"] += 1
                 continue
+            finally:
+                # what a failed source logged before it failed counts too
+                after = getattr(h, "change_counts", None) or {}
+                for change, key in CHANGE_COUNTS.items():
+                    counts[key] += after.get(change, 0) - before.get(change, 0)
             counts["sources"] += 1
             counts["records"] += count if isinstance(count, int) else 0
             logger.info(f"{src}: {label} done in worker {n}")

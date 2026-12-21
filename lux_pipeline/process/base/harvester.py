@@ -13,7 +13,9 @@ default), so one used outside a harvest run reports nowhere.
 `GettyHarvester`) own a protocol instance, chosen from the
 ``harvestProtocolClass`` config key or the driver's `protocol_class`
 default, and apply each change to the caches through
-`UpdateManager.process_change`. A driver is `Sliced`: the
+`UpdateManager.process_change`, which logs it in the change log
+(`process/change_log.py`, ``<data_dir>/changes/<source>.jsonl``) for
+``lux update``; harvesting never touches the idmap. A driver is `Sliced`: the
 harvest manager (process/tasks/harvest_task.py) calls ``prepare(n, max_workers, progress=...)``
 then one of
 
@@ -22,7 +24,8 @@ then one of
 * ``get_record_list()`` then ``harvest_from_list()`` — two-phase: write
   ``all_<name>_uris.txt`` / ``deleted_<name>_uris.txt`` to ``temp_dir``
   from the feed, then, with every worker taking its share of the lines,
-  apply the deletes as ``process()`` does and fetch the listed records;
+  apply the deletes as ``process()`` does and fetch the listed records
+  (each stored one logged as a create or update);
 * ``harvest_pages(my_slice, max_slice)`` — fetch every ``max_slice``-th
   page into the page cache (``lux harvest --pages``).
 
@@ -471,7 +474,6 @@ class ASHarvester(Sliced):
         self.configs = config.get("all_configs")
         self.name = config.get("name", "")
         self.until = None
-        self.idmap = None
         self._update_manager = None
         self.protocol = self.make_protocol()
 
@@ -538,17 +540,20 @@ class ASHarvester(Sliced):
     @property
     def update_manager(self):
         if self._update_manager is None:
-            if self.idmap is None and self.configs is not None:
-                self.idmap = self.configs.get_idmap()
-            self._update_manager = UpdateManager(self.configs, self.idmap)
+            self._update_manager = UpdateManager(self.configs)
         return self._update_manager
 
-    def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress, until=None, idmap=None):
+    @property
+    def change_counts(self):
+        """``{"create", "update", "delete"}``: the entries this driver has
+        written to the change log."""
+        if self._update_manager is None:
+            return {"create": 0, "update": 0, "delete": 0}
+        return dict(self._update_manager.counts)
+
+    def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress, until=None):
         super().prepare(my_slice, max_slice, progress)
         self.protocol.progress = progress
-        if idmap is not None:
-            self.idmap = idmap
-            self._update_manager = None
         if until is not None:
             self.until = until
         if self.until:
@@ -560,7 +565,7 @@ class ASHarvester(Sliced):
         return self
 
     def process_change(self, change, ident, record, changeTime):
-        """Apply one change; delete follow-ups are recorded by `UpdateManager`."""
+        """Apply one change and log it, through `UpdateManager`."""
         self.update_manager.process_change(self.config, change, ident, record, changeTime)
 
     def process(self, refsonly=False):
@@ -630,8 +635,8 @@ class ASHarvester(Sliced):
     def delete_from_list(self, my_slice=None, max_slice=None):
         """Phase 2: apply this worker's share of ``deleted_<name>_uris.txt``
         through `UpdateManager`, exactly as ``process()`` applies a delete
-        (datacache, recordcache and idmap entries go, the follow-up is
-        recorded in ``pending_deletes.jsonl``). Returns the count applied."""
+        (the datacache and recordcache rows go, the delete is logged in the
+        change log). Returns the count applied."""
         if my_slice is None:
             my_slice = self.my_slice
         if max_slice is None:
@@ -650,8 +655,9 @@ class ASHarvester(Sliced):
 
     def harvest_from_list(self, my_slice=None, max_slice=None):
         """Phase 2: apply this worker's share of the deletes, then fetch its
-        share of ``all_<name>_uris.txt``. Returns the count of records
-        deleted and stored."""
+        share of ``all_<name>_uris.txt``, logging each record stored as a
+        create (not in the datacache before) or an update. Returns the
+        count of records deleted and stored."""
         if my_slice is None:
             my_slice = self.my_slice
         if max_slice is None:
@@ -692,8 +698,12 @@ class ASHarvester(Sliced):
             if itjs is None:
                 logger.warning(f"Got None for {ident}")
                 continue
+            existed = tm is not None or ident in storage
             storage[ident] = itjs
             stored += 1
+            data = itjs.get("data") if isinstance(itjs, dict) else None
+            self.update_manager.log_change(self.config, "update" if existed else "create",
+                                           ident, data, dt)
         return deleted + stored
 
 

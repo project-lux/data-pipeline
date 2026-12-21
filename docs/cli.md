@@ -395,8 +395,12 @@ lux harvest --source ycba --pages --max-workers 24      # fetch feed pages into 
 lux harvest --source yuag --two-phase --endpoint https://media.art.yale.edu/discovery/lux-full/collection.json
 ```
 
-A source that fails is logged, the rest still run, and the command exits
-non-zero at the end.
+Harvesting only harvests: each record stored or deleted is a line in the
+change log, `<data_dir>/changes/<source>.jsonl` (create, update or delete,
+with its identifier, URI and type), for `lux update` to act on; the
+idmap and the merged records are left alone, and the summary at the end
+counts the entries written. A source that fails is logged, the rest
+still run, and the command exits non-zero at the end.
 
 | Option | Meaning |
 |---|---|

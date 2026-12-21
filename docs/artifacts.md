@@ -2066,7 +2066,7 @@ Codebase files go in a `data/` directory beside their reader, added to
 `[tool.setuptools.package-data]` in `pyproject.toml`, and read relative to
 the module.
 
-Not artifacts at all: `idmap_update_token.txt`, `pending_deletes.jsonl`,
+Not artifacts at all: `idmap_update_token.txt`, the change log (`changes/`),
 `metatypes.json` (each build's own state), `schema/*.json` (fetched by
 `lux initialize`), credentials.
 

@@ -10,8 +10,10 @@ Replaces `run-harvest.py` and `harvest_parallel.sh`. `--phase 1` or
 `--phase 2` runs one half of a two-phase harvest, for a shell loop on the
 null engine. `--endpoint` walks the given ActivityStreams collection (or
 OAI-PMH endpoint, for a PMH source) instead of the one source's configured
-feed. A source that fails is logged and the rest still run; the
-command exits non-zero at the end if any failed.
+feed. Every record stored or deleted is logged in
+`<data_dir>/changes/<source>.jsonl` for `lux update`; the harvest never
+touches the idmap. A source that fails is logged and the rest still run;
+the command exits non-zero at the end if any failed.
 """
 
 import logging
@@ -67,7 +69,8 @@ class CommandHandler(CH):
             return None
         s = manager.summary()
         logger.info(f"harvested {s['records']} record(s) over {s['sources']} source run(s), "
-                    f"{s['failed']} failed")
+                    f"{s['failed']} failed; change log: {s['creates']} create(s), "
+                    f"{s['updates']} update(s), {s['deletes']} delete(s)")
         if s["failed"]:
             raise RuntimeError(f"{s['failed']} harvest(s) failed; see the worker logs")
         return manager

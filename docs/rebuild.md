@@ -76,6 +76,9 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   walks the activity stream back to the last harvest.
 * `lux harvest --source all --two-phase --max-workers 12` lists the changed
   records first and then fetches them in parallel.
+* A harvest logs every record it stores or deletes in
+  `<data_dir>/changes/<source>.jsonl`, for `lux update`; it does not touch
+  the idmap. A build with `--clear` does not need the log.
 * These can take a long time too. For big change sets, loading a dump file
   is faster.
 * As above, use `lux counts` to verify.
