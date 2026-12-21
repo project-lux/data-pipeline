@@ -39,8 +39,20 @@ cannot have reconciled everything: ``--no-finish``, ``--my-worker`` (one
 slice of many), ``--recid`` or ``--baseline``. Identity resolved from a
 fraction of the assertions would rewrite the identity map from a fraction
 of the evidence, and delete the YUIDs it no longer saw.
+
+An update's reconcile (``--work-dir DIR``, run by `lux update`) reconciles
+the changed records ``DIR/changes.json`` lists, each source's list
+sliced across the workers (worker n its records n, n + workers, ...),
+every one mapped again from its datacache row (``fresh``: the recordcache's copy is
+the old one), then the references they lead to, as a build does; the
+assertion logs and metatypes slices go to ``DIR``, never ``temp_dir``, and
+the tail never runs (the update's own identify step replaces it). Before
+the workers start it lets go of every claim and empties both reference
+queues (`clear_reference_queues`), so a rerun after a failed attempt
+reconciles the references again rather than finding them done.
 """
 
+import json
 import logging
 import os
 
@@ -94,10 +106,29 @@ BASELINE_NEXT = ("--baseline wrote the global terms' assertions but they have no
                  "(which removes assertion files left by an earlier run)")
 
 
+# what an update's changes step writes in its work directory: the changed
+# records reconcile reads (process/update/changes.py)
+CHANGES_FILE = "changes.json"
+
+
+def changed_records(work_dir):
+    """``{source: [identifier, ...]}``: the changed records an update's
+    ``<work_dir>/changes.json`` lists (``changed``), sources with none
+    left out."""
+    with open(os.path.join(work_dir, CHANGES_FILE)) as fh:
+        data = json.load(fh)
+    return {src: list(ids) for src, ids in (data.get("changed") or {}).items() if ids}
+
+
 class ReconcileManager(TaskManager):
     """Options, read from `args` in ``__init__``: ``recid`` (comma-separated
-    identifiers, from one source), ``no_refs``, ``new_token``, ``baseline``
-    and ``no_finish``."""
+    identifiers, from one source), ``no_refs``, ``new_token``, ``baseline``,
+    ``no_finish`` and ``work_dir`` (an update's, `lux update`)."""
+
+    # an update's work directory (None: not an update's reconcile), and the
+    # changed records its changes.json lists, by source
+    work_dir = None
+    recids_by_source = {}
 
     def __init__(self, configs, max_workers=0, args=None):
         super().__init__(configs, max_workers, args)
@@ -110,6 +141,9 @@ class ReconcileManager(TaskManager):
         self.fresh = False
         self.results = None
         self.finish_stats = None
+        # an update's work directory, and the records it lists by source
+        self.work_dir = None
+        self.recids_by_source = {}
         if args is not None:
             recid = getattr(args, "recid", None)
             if recid:
@@ -120,6 +154,16 @@ class ReconcileManager(TaskManager):
             self.no_finish = bool(getattr(args, "no_finish", False))
             self.skip_missing_indexes = bool(getattr(args, "skip_missing_indexes", False))
             self.fresh = bool(getattr(args, "fresh", False))
+            if getattr(args, "work_dir", None):
+                self.work_dir = args.work_dir
+                self.recids_by_source = changed_records(self.work_dir)
+                # the changed records' recordcache rows are the old versions
+                self.fresh = True
+                self.no_finish = True
+                # each source's list sliced across the usual workers (the
+                # null engine runs worker 0 alone, so one)
+                if getattr(args, "engine", None) == "null":
+                    self.max_workers = 1
         if self.unsliced and self.max_workers != 1:
             logger.info(f"one worker for {'--baseline' if self.baseline else '--recid'}, "
                         f"not {self.max_workers}: an explicit record list is not sliced")
@@ -145,6 +189,9 @@ class ReconcileManager(TaskManager):
         if which not in ("internal", "external"):
             raise ValueError(f"reconcile applies to internal and external sources, "
                              f"not {cfg['name']}")
+        if self.work_dir is not None and cfg["name"] not in self.recids_by_source:
+            # an update reconciles only the sources with changed records
+            return
         if (which, cfg["name"]) not in self.sources:
             self.sources.append((which, cfg["name"]))
 
@@ -158,6 +205,14 @@ class ReconcileManager(TaskManager):
         starts."""
         self.check_indexes()
         if self.baseline:
+            return
+        if self.work_dir is not None:
+            if self.my_slice > -1:
+                raise ValueError("--work-dir runs every source's records itself; "
+                                 "--my-worker does not apply")
+            if self.new_token or self.recids:
+                raise ValueError("--work-dir reconciles an update's changed records: "
+                                 "not with --new-token or --recid")
             return
         if not self.sources:
             raise ValueError("No source selected")
@@ -205,17 +260,31 @@ class ReconcileManager(TaskManager):
         to_do = select_sources(cfgs, names=self.names, baseline=self.baseline, recids=self.recids)
         my_slice, max_slice = self.slice_for(n)
         distance_log = distance_log_path(self.prefix, n) if self.prefix else None
+        in_work_dir = {}
+        if self.work_dir is not None:
+            # this worker's slice of every source's changed records: a list
+            # per source is select_sources' one-source --recid form once
+            # per source (the phase walks a list wherever it is given); the
+            # references pass shares one queue across the workers
+            to_do = []
+            for name in self.names:
+                mine = self.recids_by_source[name][n::self.max_workers]
+                if mine:
+                    to_do.extend(select_sources(cfgs, names=[name], recids=mine))
+            in_work_dir = {"work_dir": self.work_dir}
         return reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=my_slice, max_slice=max_slice,
                                do_references=not self.no_refs, progress=progress,
                                distance_log=distance_log,
                                skip_missing_indexes=self.skip_missing_indexes,
-                               fresh=self.fresh)
+                               fresh=self.fresh, **in_work_dir)
 
     # ----------------------------------------------------------- driver
 
     def why_not_finish(self):
         """Why the finishing steps are skipped after this run, or ``None``
         when they should run."""
+        if self.work_dir is not None:
+            return "an update's reconcile (--work-dir): lux update's identify step follows"
         if self.no_finish:
             return "--no-finish"
         if self.my_slice > -1:
@@ -233,6 +302,10 @@ class ReconcileManager(TaskManager):
         that failed kept (a slice this run does not have would otherwise be
         read with this run's). A single slice, ``--recid`` or ``--baseline``
         run leaves them: they may be another run's."""
+        if self.work_dir is not None:
+            # an earlier attempt at this update's reconcile; never temp_dir's
+            return remove_stale(metatypes_pattern(self.configs, self.work_dir),
+                                assertions_pattern(self.configs, self.work_dir))
         if self.my_slice > -1 or self.recids or self.baseline:
             return 0
         return remove_stale(metatypes_pattern(self.configs), assertions_pattern(self.configs))
@@ -256,11 +329,39 @@ class ReconcileManager(TaskManager):
                            f"finished are back in the queue")
         return n
 
+    def clear_reference_queues(self):
+        """Let go of every claim (`release_claims`, as a full run does) and
+        empty both reference queues, ``all_refs`` and ``done_refs`` (as
+        ``lux clear --refs``): what an update does before its reconcile, so
+        every reference its changed records lead to is queued and done
+        again, and none a build left behind is. Returns how many claims
+        were let go of."""
+        n = self.release_claims()
+        for name in ("all_refs", "done_refs"):
+            store = self.configs.instantiate_map(name)["store"]
+            store.clear()
+            logger.info(f"{name} emptied")
+        return n
+
     def process(self, engine="mp", prefix=None, view=None):
         """Check the selection, mint the token if asked, clear what an
         earlier run left, run every worker, then finish the phase unless
         this run cannot have reconciled everything. Returns the workers'
         results."""
+        if self.work_dir is not None:
+            if not self.sources:
+                logger.info(f"no changed records in {self.work_dir}: nothing to reconcile")
+                self.results = []
+                return self.results
+            self.check()
+            self.clear_stale()
+            self.clear_reference_queues()
+            logger.info(f"reconciling {sum(len(v) for v in self.recids_by_source.values())} "
+                        f"changed record(s) of {len(self.sources)} source(s) over "
+                        f"{self.max_workers} worker(s); files in {self.work_dir}")
+            self.results = super().process(engine, prefix, view)
+            logger.info(f"Not finishing the phase ({self.why_not_finish()})")
+            return self.results
         self.check()
         self.clear_stale()
         self.release_claims()

@@ -664,6 +664,34 @@ def describe_run(prefix, now=None):
     }
 
 
+def running_drivers(log_dir, commands, exclude=()):
+    """``[(prefix, record)]`` for every run under `log_dir` (to `RUN_DEPTH`)
+    whose record names one of `commands` and is not finished, and whose
+    driver is alive on this machine (`run_state` ``running``): a ``lux
+    build`` or ``lux update`` between its steps has no worker of its own
+    to see. A run whose prefix is in `exclude`, or whose driver is this
+    process, is left out (a step of that run, a run asking about others).
+    ``[]`` when `log_dir` is unset or missing."""
+    if not log_dir or not os.path.isdir(log_dir):
+        return []
+    skip = {os.path.abspath(p) for p in exclude if p}
+    me = os.getpid()
+    out = []
+    for fn in _below(log_dir, "run.json"):
+        prefix = os.path.dirname(fn)
+        if os.path.abspath(prefix) in skip:
+            continue
+        rec = read_run(prefix)
+        if not rec or rec.get("command") not in commands or rec.get("exit") is not None:
+            continue
+        if rec.get("pid") == me or rec.get("host") not in (None, socket.gethostname()):
+            continue
+        if pid_alive(rec.get("pid")):
+            out.append((prefix, rec))
+    out.sort(key=lambda x: x[1].get("started") or 0, reverse=True)
+    return out
+
+
 def run_exists(prefix):
     """Whether anything of a run is on disk: its record or a status file."""
     return os.path.exists(run_path(prefix)) or count_workers(prefix) > 0

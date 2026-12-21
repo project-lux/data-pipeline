@@ -18,35 +18,43 @@ METATYPES_SLICE = "metatypes-{}.json"
 REFERENCES_FILE = "reference_uris.txt"
 
 
-def _temp_dir(configs):
+def _temp_dir(configs, work_dir=None):
     """``configs.temp_dir``, created if missing. `Config` always sets it
-    (``<base_dir>/tmp`` by default)."""
-    d = configs.temp_dir
+    (``<base_dir>/tmp`` by default). `work_dir`, when given, instead: an
+    update's ``P/work`` (`lux update`), so its files never meet a build's."""
+    d = work_dir or configs.temp_dir
     os.makedirs(d, exist_ok=True)
     return d
 
 
-def metatypes_path(configs, my_slice=-1):
+def metatypes_path(configs, my_slice=-1, work_dir=None):
     """Where reconcile slice `my_slice` (``-1``: an unsliced run) writes
-    its metatypes: ``<temp_dir>/metatypes-<n>.json`` or ``-single``."""
+    its metatypes: ``<temp_dir>/metatypes-<n>.json`` or ``-single``
+    (`work_dir` in place of ``temp_dir`` when given)."""
     tag = my_slice if my_slice > -1 else "single"
-    return os.path.join(_temp_dir(configs), METATYPES_SLICE.format(tag))
+    return os.path.join(_temp_dir(configs, work_dir), METATYPES_SLICE.format(tag))
 
 
-def metatypes_pattern(configs):
+def metatypes_pattern(configs, work_dir=None):
     """The glob matching every slice's metatypes file."""
-    return os.path.join(glob.escape(_temp_dir(configs)), METATYPES_SLICE.format("*"))
+    return os.path.join(glob.escape(_temp_dir(configs, work_dir)), METATYPES_SLICE.format("*"))
 
 
-def references_path(configs):
+def references_path(configs, work_dir=None):
     """``<temp_dir>/reference_uris.txt``: written by `write_done_refs`
-    after reconcile, read by `iter_done_refs` in merge."""
-    return os.path.join(_temp_dir(configs), REFERENCES_FILE)
+    after reconcile, read by `iter_done_refs` in merge (`work_dir` in place
+    of ``temp_dir`` when given)."""
+    return os.path.join(_temp_dir(configs, work_dir), REFERENCES_FILE)
 
 
 class ReferenceManager(object):
-    def __init__(self, configs, idmap, workers=1):
+    # where the metatypes slices and reference_uris.txt go instead of
+    # temp_dir (an update's ``P/work``); None: temp_dir, as a build has them
+    work_dir = None
+
+    def __init__(self, configs, idmap, workers=1, work_dir=None):
         self.configs = configs
+        self.work_dir = work_dir
         self.metatypes_seen = {}
         self.all_refs = configs.instantiate_map("all_refs")["store"]
         self.done_refs = configs.instantiate_map("done_refs")["store"]
@@ -102,8 +110,8 @@ class ReferenceManager(object):
         self._done = {}
 
     def write_metatypes(self, my_slice):
-        # write out our slice of metatypes, under temp_dir
-        fn = metatypes_path(self.configs, my_slice)
+        # write out our slice of metatypes, under temp_dir (or work_dir)
+        fn = metatypes_path(self.configs, my_slice, self.work_dir)
         # values are sets (membership testing them was a list scan per
         # classification per node); sorted on the way out so the file is
         # also stable between runs
@@ -120,7 +128,7 @@ class ReferenceManager(object):
         does not depend on filesystem order; the first file's lists are
         kept and the others' entries appended when new. Returns the merged
         map; an empty one when there are no slice files."""
-        files = sorted(glob.glob(metatypes_pattern(self.configs)))
+        files = sorted(glob.glob(metatypes_pattern(self.configs, self.work_dir)))
         mt = {}
         for f in files:
             with open(f) as fh:
@@ -197,7 +205,7 @@ class ReferenceManager(object):
         maxd = self.configs.max_distance
         seen = set()
         x = kept = deduped = unresolved = reported = 0
-        path = references_path(self.configs)
+        path = references_path(self.configs, self.work_dir)
         with open(path, "w") as fh:
             for chunk in self._batched(self.done_refs.iter_items(), 10000):
                 wanted = []
@@ -254,7 +262,7 @@ class ReferenceManager(object):
         return parts
 
     def iter_done_refs(self, my_slice, max_slice):
-        with open(references_path(self.configs), "r") as fh:
+        with open(references_path(self.configs, self.work_dir), "r") as fh:
             if my_slice < 0 or max_slice < 0:
                 # just read the whole file
                 # (previously an empty/blank first line yielded a bogus [""]

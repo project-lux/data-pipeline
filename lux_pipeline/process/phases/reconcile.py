@@ -143,7 +143,7 @@ def new_update_token(cfgs, idmap=None):
     return tok
 
 
-def write_refs(cfgs, idmap, ref_mgr=None):
+def write_refs(cfgs, idmap, ref_mgr=None, work_dir=None):
     """Write the done-refs queue to ``<temp_dir>/reference_uris.txt`` and
     clear the queue: manage-data.py ``--write-refs`` as a function. Needs
     identity to have been resolved first, since each line carries its
@@ -152,14 +152,16 @@ def write_refs(cfgs, idmap, ref_mgr=None):
     The file goes under the configuration's ``temp_dir``
     (`reference_manager.references_path`), where merge (`iter_done_refs`)
     reads it, so the phases need not share a working directory. `ref_mgr`
-    is a `ReferenceManager` to use instead of building one. Returns the
-    file's path.
+    is a `ReferenceManager` to use instead of building one. `work_dir` (an
+    update's ``P/work``) is where the file goes instead of ``temp_dir``.
+    Returns the file's path.
     """
     if ref_mgr is None:
-        ref_mgr = ReferenceManager(cfgs, idmap)
+        ref_mgr = (ReferenceManager(cfgs, idmap, work_dir=work_dir) if work_dir
+                   else ReferenceManager(cfgs, idmap))
     ref_mgr.write_done_refs()
     ref_mgr.done_refs.clear()
-    return references_path(cfgs)
+    return references_path(cfgs, work_dir or getattr(ref_mgr, "work_dir", None))
 
 
 class DistanceLog:
@@ -208,7 +210,8 @@ def _count_requeued(timer, ref_mgr):
 
 def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
                     do_references=True, progress=null_progress,
-                    distance_log=None, skip_missing_indexes=False, fresh=False):
+                    distance_log=None, skip_missing_indexes=False, fresh=False,
+                    work_dir=None):
     """Reconcile this slice of every source in `to_do` (from
     `select_sources`), then the references those records led to, and tidy
     up.
@@ -222,7 +225,9 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     from its datacache row without first looking for it in the recordcache,
     a lookup that could only miss (performance-backlog §4.4). The
     references pass still looks: there the recordcache is what makes it
-    fast.
+    fast. `work_dir` (an update's ``P/work``, `lux update`) is where the
+    assertion log and the metatypes slice go instead of ``temp_dir``, so a
+    build's files and an update's never meet; None, a build's, as before.
 
     Returns ``{"records": <PhaseTimer summary>, "references": <summary, or
     None without the references pass>}``.
@@ -232,8 +237,11 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     # workers: how many processes share the reference queue. Lets pop_ref() shrink
     # its claim as the queue drains, so the last references spread over all the
     # workers instead of one worker taking the final batch and expanding it alone.
-    ref_mgr = ReferenceManager(cfgs, idmap, workers=max_slice if max_slice > 0 else 1)
-    assertion_log = IdentityResolver(cfgs, idmap, my_slice)
+    # an update's directory only when given: a build calls both as it always did
+    in_work_dir = {"work_dir": work_dir} if work_dir else {}
+    ref_mgr = ReferenceManager(cfgs, idmap, workers=max_slice if max_slice > 0 else 1,
+                               **in_work_dir)
+    assertion_log = IdentityResolver(cfgs, idmap, my_slice, **in_work_dir)
     dropped = DistanceLog(distance_log)
     debug = cfgs.debug_reconciliation
 

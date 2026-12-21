@@ -94,7 +94,9 @@ moves it to `changes/done/`.
 ## An update run: `lux update`
 
 A stepped run like `lux build`, every step a run directory under the
-update's prefix.
+update's prefix. [update.md](update.md) describes the command as it is
+now (steps 1 to 3); [incremental-update-spec.md](incremental-update-spec.md)
+is the contract its PRs are written against.
 
 1. **Change set.** Take every source's change log. Creates and updates
    of internal records are the records to rebuild. Deletes are resolved

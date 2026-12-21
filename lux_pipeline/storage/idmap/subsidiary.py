@@ -72,6 +72,7 @@ import psycopg2
 import psycopg2.extras
 
 from lux_pipeline.storage.idmap import postgres
+from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -325,12 +326,14 @@ class IdMap(postgres.IdMap):
             raise MasterUnavailable(
                 f"master idmap '{self.master_name}' get({key}) failed: {e}") from e
 
-    def _master_get_multi(self, keys, chunk=1000):
+    def _master_get_multi(self, keys, chunk=1000, strict=False):
         if not keys:
             return {}
         if not self._master_has_multi:
             return {k: self._master_get(k) for k in keys}
         try:
+            if strict:
+                return strict_get_multi(self.master, keys, chunk=chunk)
             return self.master.get_multi(keys, chunk=chunk)
         except ReadOnlyMasterError:
             raise
@@ -519,12 +522,13 @@ class IdMap(postgres.IdMap):
                 out.update(r[0] for r in cur.fetchall())
         return out
 
-    def _hydrate_multi(self, keys, chunk=1000):
+    def _hydrate_multi(self, keys, chunk=1000, strict=False):
         """Hydrate many keys in as few master round trips as possible.
 
         Two passes at most: forward pointers for the member URIs, then member
         sets for every YUID involved. Returns the keys actually consulted, so
-        the caller can re-read just those.
+        the caller can re-read just those. `strict`: the master failing
+        raises (`MasterUnavailable`) rather than being logged.
         """
         pairs, seen = [], set()
         for k in keys:
@@ -540,10 +544,12 @@ class IdMap(postgres.IdMap):
         uris = [(k, ik) for (k, ik) in todo if not ik.startswith("yuid:")]
         yuids = [k for (k, ik) in todo if ik.startswith("yuid:")]
         try:
-            fwd = self._master_get_multi([k for (k, _) in uris], chunk)
+            fwd = self._master_get_multi([k for (k, _) in uris], chunk, strict=strict)
             want = sorted({v for v in fwd.values() if v} | set(yuids))
-            mem = self._master_get_multi(want, chunk) if want else {}
+            mem = self._master_get_multi(want, chunk, strict=strict) if want else {}
         except MasterUnavailable as e:
+            if strict:
+                raise
             logger.warning(f"subsidiary idmap: {e}")
             return [k for (k, _) in todo]
 
@@ -713,14 +719,14 @@ class IdMap(postgres.IdMap):
                 f"master, with its own changes and additions: a partial view; "
                 f"back up the master map ('{self.master_name}') instead")
 
-    def get_multi(self, keys, chunk=1000):
+    def get_multi(self, keys, chunk=1000, strict=False):
         keys = list(keys)
-        out = super().get_multi(keys, chunk=chunk)
+        out = super().get_multi(keys, chunk=chunk, strict=strict)
         missing = [k for k in keys if out.get(k) is None]
         if missing:
-            asked = self._hydrate_multi(missing, chunk)
+            asked = self._hydrate_multi(missing, chunk, strict=strict)
             if asked:
-                out.update(super().get_multi(asked, chunk=chunk))
+                out.update(super().get_multi(asked, chunk=chunk, strict=strict))
         return out
 
     def has_item(self, key):
