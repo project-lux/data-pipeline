@@ -11,7 +11,8 @@ See [docs/install.md](docs/install.md): system packages, `pip install -e .`,
 
 ## Running
 
-Everything runs through the `lux` command (`lux help` lists them all):
+Everything runs through the `lux` command (`lux help` lists them all;
+[docs/cli.md](docs/cli.md) documents every command and option):
 
 ```
 lux download --source all --type records --max-workers 10   # fetch the sources' dump files
