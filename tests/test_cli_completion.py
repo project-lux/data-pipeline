@@ -91,7 +91,7 @@ def test_aliases_still_take_values_but_are_not_offered(script):
 def test_commands(complete):
     answers, calls = complete("lux ")
     assert answers == [n for n, _ in list_commands()]
-    assert complete("lux re")[0] == ["reconcile", "refetch", "restore"]
+    assert complete("lux re")[0] == ["reconcile", "refetch", "refgraph", "restore"]
     assert calls == []
 
 

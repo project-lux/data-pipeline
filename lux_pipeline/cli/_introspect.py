@@ -39,7 +39,8 @@ GROUPS = {
                "portal", "upload", "build"),
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
-    "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report"),
+    "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report",
+               "refgraph"),
     "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",
              "watch", "interactive", "initialize", "serve", "config", "show", "completion"),
 }
@@ -69,6 +70,8 @@ CONFIRM = {
     "harvest": "writes harvested records over the datacache's copies",
     "download": "replaces dump files under dumps_dir",
     "upload": "copies files off this machine to each upload record's destination",
+    "refgraph": "rebuilds the reference graph from the refs files, dropping every update "
+                "made to it since it was last built",
 }
 
 
@@ -76,6 +79,8 @@ def _unless(name, values):
     """True when this run of a `CONFIRM` command does not need confirming."""
     if name == "build":
         return not _truthy(values.get("clear"))
+    if name == "refgraph":
+        return values.get("action") != "build"
     if name == "upload":
         return _truthy(values.get("list")) or _truthy(values.get("check"))
     if name == "pg-maintain":

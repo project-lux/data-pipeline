@@ -252,6 +252,10 @@ ENV_SETTINGS = {
     "LUX_DISTRIBUTION_DIR": "distribution_dir",
     "LUX_BACKUP_DIR": "backup_dir",
     "LUX_ARTIFACTS_DIR": "artifacts_dir",
+    # the reference graph (storage/refgraph.py, docs/refgraph.md): its
+    # QLever index, Qleverfile and access token; and the server's URL
+    "LUX_REFGRAPH_DIR": "refgraph_dir",
+    "LUX_REFGRAPH_URL": "refgraph_url",
     "LUX_MAX_WORKERS": "max_workers",
     "LUX_IDMAP_NAME": "idmap_name",
     # this machine's name where machines share a place: an upload's
@@ -283,6 +287,8 @@ ENV_POSTGRES = {
     "LUX_PG_DBNAME": "dbname",
 }
 ENV_INTS = {"max_workers", "port"}
+# the reference graph's server when LUX_REFGRAPH_URL does not say
+DEFAULT_REFGRAPH_URL = "http://localhost:7019"
 # with no default in the code: the environment or the system record says
 REQUIRED_SETTINGS = ("base_dir", "data_dir", "exports_dir")
 
@@ -668,6 +674,16 @@ class Config(object):
             self.temp_dir = os.path.join(self.base_dir, "tmp")
         if not hasattr(self, "indexes_dir"):
             self.indexes_dir = self.data_dir
+        # The reference graph's directory (its QLever index, a build
+        # intermediate like the idmap snapshot) and its server's URL
+        # (storage/refgraph.py). Optional: <indexes_dir>/refgraph, and a
+        # server on this machine.
+        if not getattr(self, "refgraph_dir", None):
+            self.refgraph_dir = os.path.join(self.indexes_dir, "refgraph")
+        elif not self.refgraph_dir.startswith("/"):
+            self.refgraph_dir = os.path.join(self.base_dir, self.refgraph_dir)
+        if not getattr(self, "refgraph_url", None):
+            self.refgraph_url = DEFAULT_REFGRAPH_URL
 
         if hasattr(self, "validatorClass"):
             vcls = importObject(self.validatorClass)

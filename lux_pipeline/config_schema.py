@@ -94,6 +94,11 @@ BASE = {
     "artifacts_dir": _k("path", "Where lux artifact writes artifacts and their manifest.json; "
                                 "an artifact's LMDB files go in <indexes_dir>/artifacts. "
                                 "Default <data_dir>/artifacts. LUX_ARTIFACTS_DIR."),
+    "refgraph_dir": _k("path", "The reference graph's QLever index, Qleverfile and access "
+                               "token (lux refgraph). Default <indexes_dir>/refgraph. "
+                               "LUX_REFGRAPH_DIR."),
+    "refgraph_url": _k("url", "The reference graph's QLever server. Default "
+                              "http://localhost:7019. LUX_REFGRAPH_URL."),
     "max_workers": _k("int", "Workers a parallel phase starts by default. Default: the cores "
                              "less three. LUX_MAX_WORKERS."),
     "idmap_name": _k("str", "The name of the map record that is the identity map. "

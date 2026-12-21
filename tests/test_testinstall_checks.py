@@ -52,8 +52,10 @@ def test_every_check_gets_a_row_with_the_servers_configuration(installed, monkey
     results = h.run_checks(SKIPS, out=None, stop_on_fail=False, cfgs=cfgs)
     assert [r["label"] for r in results] == [label for label, *_ in h.checks(SKIPS)]
     by = dict(states(results))
-    assert all(state == "OK" for label, state in by.items() if label != "validator schemas present")
+    assert all(state == "OK" for label, state in by.items()
+               if label not in ("validator schemas present", "reference graph"))
     assert by["validator schemas present"] == "FAIL"           # the fixture has no schemas
+    assert by["reference graph"] == "WARN"                     # nor a reference graph
     config = next(r for r in results if r["label"] == "configuration builds")
     assert config["detail"].startswith("1 internal, 1 external, 1 results, 5 maps")
     assert capsys.readouterr().out == ""                        # out=None writes nowhere

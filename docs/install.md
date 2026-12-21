@@ -19,6 +19,7 @@ root:
 apt install postgresql          # or the latest from https://www.postgresql.org/download/linux/ubuntu/
 apt install redis               # only to keep the maps in Redis
 apt install python3-pip python3-venv git
+apt install qlever              # the build machine: the reference graph (docs/refgraph.md)
 su - postgres
 createuser <user>
 createdb <user>
@@ -288,6 +289,8 @@ lists them with what each is for:
 | `LUX_TEMP_DIR` | `temp_dir` | `<base_dir>/tmp` |
 | `LUX_NT_DIR`, `LUX_DISTRIBUTION_DIR` | `nt_dir`, `distribution_dir` | `exports_dir` |
 | `LUX_BACKUP_DIR` | `backup_dir` | `<data_dir>/backups` |
+| `LUX_REFGRAPH_DIR` | `refgraph_dir`: the reference graph's QLever index (`lux refgraph`, docs/refgraph.md) | `<indexes_dir>/refgraph` |
+| `LUX_REFGRAPH_URL` | `refgraph_url`: its QLever server | `http://localhost:7019` |
 | `LUX_ARTIFACTS_DIR` | `artifacts_dir`: artifacts other than LMDB files, and the manifest | `<data_dir>/artifacts` |
 | `LUX_MAX_WORKERS` | `max_workers` | the cores less three |
 | `LUX_IDMAP_NAME` | `idmap_name` | the record's |

@@ -266,6 +266,22 @@ class CommandHandler(BaseHandler):
                      f"{self.cfgs.indexes_dir}, {total}, no longer read: {'; '.join(shown)}. "
                      f"Delete each once its index is made or published")
 
+    def check_refgraph(self):
+        """The reference graph incremental updates read
+        (`storage.refgraph.ReferenceGraph.check`): an error (no qlever,
+        no refs files, never built, a server not answering) fails, a
+        warning (stale, not running) is an `Advice`. Not required: a
+        machine that only runs full builds has no use for it."""
+        from lux_pipeline.storage.refgraph import ReferenceGraph
+        graph = ReferenceGraph(self.cfgs)
+        problems = graph.check()
+        errors = [msg for level, msg in problems if level == "error"]
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        if problems:
+            raise Advice("; ".join(msg for _, msg in problems))
+        return f"built, current and answering at {graph.url}"
+
     def check_schemas(self):
         v = getattr(self.cfgs, "validator", None)
         if v is None:
@@ -375,6 +391,7 @@ class CommandHandler(BaseHandler):
             ("data directories exist and are writable", self.check_directories, True, "configs"),
             ("machine alias", self.check_machine_alias, True, "configs"),
             ("no old index files", self.check_old_indexes, False, "configs"),
+            ("reference graph", self.check_refgraph, False, "configs"),
             ("validator schemas present", self.check_schemas, True, "configs"),
             ("bash completion current", self.check_completion, False, None),
         ]
