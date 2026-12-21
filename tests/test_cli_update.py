@@ -139,7 +139,7 @@ def test_to_identify_runs_the_three_steps_and_records_them(tmp_path):
     assert rec["changes"] == {"ycba": {"changed": 2, "deleted": 1}}
     assert rec["external_changes"] == {"aat": 4}
     assert rec["counts"] == {"changed": 2, "deleted": 1, "deleted_members": 0, "clusters": 2,
-                             "new_yuids": 1, "absorbed": 1, "refused": 1}
+                             "touched": 0, "new_yuids": 1, "absorbed": 1, "refused": 1}
     # the change logs stay taken until the export step (5c)
     assert rec["change_logs"]["taken"] == ["/x/ycba.T.jsonl"]
     assert "export step" in rec["change_logs"]["note"]
@@ -244,6 +244,27 @@ def test_a_server_not_running_is_one_refusal(tmp_path, graph):
     with pytest.raises(RuntimeError) as e:
         run(hdlr, [])
     assert str(e.value).count("reference graph:") == 1 and "does not answer" in str(e.value)
+
+
+QLEVER_MISSING = ("error", "qlever is not on PATH (apt install qlever; docs/refgraph.md)")
+
+
+def test_qlever_not_on_path_does_not_refuse_a_graph_that_answers(tmp_path, graph):
+    """The server may run on another host, or be started by hand: an
+    update only queries it."""
+    graph.problems, graph.answers = [QLEVER_MISSING], True
+    hdlr = make(tmp_path)
+    run(hdlr, ["--to", "changes", "--prefix", str(tmp_path / "u")])
+    assert [name_of(a) for a in hdlr.ran] == ["changes"]
+
+
+def test_qlever_not_on_path_refuses_when_the_graph_does_not_answer(tmp_path, graph):
+    graph.problems, graph.answers = [QLEVER_MISSING], False
+    hdlr = make(tmp_path)
+    with pytest.raises(RuntimeError) as e:
+        run(hdlr, [])
+    assert "qlever is not on PATH" in str(e.value) and "does not answer" in str(e.value)
+    assert hdlr.ran == []
 
 
 def test_refuses_without_an_update_token(tmp_path):

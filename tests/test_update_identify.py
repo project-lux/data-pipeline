@@ -5,6 +5,7 @@ of tests/test_identity_streaming.py. The idmap is written through
 `assign_bulk` and `delete` only: a proxy that refuses every other method
 holds the map in every test."""
 
+import functools
 import json
 import logging
 import sys
@@ -64,7 +65,16 @@ class PgShaped(FakeIdMap):
         return (self._manage_value_out(y),
                 {self._manage_key_out(k) for k, v in self.members.items() if v == y})
 
-    def get_multi(self, keys, chunk=1000):
+    # set by a test: get_multi raises on this call (1 = the first), as
+    # the Postgres map does asked strictly when its query fails
+    fail_on_call = None
+
+    def get_multi(self, keys, chunk=1000, strict=False):
+        self.multi_calls = getattr(self, "multi_calls", 0) + 1
+        if self.fail_on_call is not None and self.multi_calls >= self.fail_on_call:
+            if strict:
+                raise RuntimeError("connection lost")
+            return {k: None for k in keys}
         out = {}
         for key in keys:
             if key.startswith(self.configs.internal_uri):
@@ -144,6 +154,7 @@ class Strict:
             raise AssertionError(f"the update touched idmap.{name}")
         value = getattr(self.inner, name)
         if callable(value):
+            @functools.wraps(value)
             def call(*a, **kw):
                 self.calls.append(name)
                 return value(*a, **kw)
@@ -204,6 +215,8 @@ A, B, C, D, N = (f"{TEST}{x}" for x in "abcdn")
 
 
 def test_a_changed_record_with_no_new_equivalence_leaves_the_map_as_it_was(env):
+    """It only re-asserts its cluster: touched, not changed, so not
+    merged again."""
     env.map.add(y(1), [env.qua(A), env.qua(B)])
     before = env.map.forward()
     env.write((A, B))
@@ -211,7 +224,9 @@ def test_a_changed_record_with_no_new_equivalence_leaves_the_map_as_it_was(env):
     assert env.map.forward() == before
     assert out["stats"]["unchanged"] == out["stats"]["set"] == 2
     assert out["stats"]["moved"] == 0
-    assert out["changed_clusters"] == {y(1): sorted([env.qua(A), env.qua(B)])}
+    assert out["changed_clusters"] == {}
+    assert out["touched"] == 1
+    assert out["clusters"] == {y(1): sorted([env.qua(A), env.qua(B)])}
     assert out["absorbed"] == {} and out["new_yuids"] == []
 
 
@@ -219,8 +234,52 @@ def test_a_record_with_no_equivalents_brings_its_whole_cluster(env):
     env.map.add(y(1), [env.qua(A), env.qua(B), env.qua(C)])
     env.write((A,))
     out = env.apply()
-    assert out["changed_clusters"] == {y(1): sorted(env.qua(u) for u in (A, B, C))}
+    assert out["clusters"] == {y(1): sorted(env.qua(u) for u in (A, B, C))}
+    assert out["changed_clusters"] == {}
     assert out["stats"]["unchanged"] == 3 and out["new_yuids"] == []
+
+
+def test_only_the_cluster_an_external_joins_is_changed(env):
+    """The references pass re-asserts every external a changed record
+    reaches: those clusters are touched; the one an external joins is
+    the only one changed."""
+    env.map.add(y(1), [env.qua(A), env.qua(B)])
+    env.map.add(y(2), [env.qua(C)])
+    env.map.add(y(3), [env.qua(D)])
+    env.write((A, B), (C,), (D, N))       # N, a new external, joins D's cluster
+    out = env.apply()
+    assert env.holds(N) == y(3)
+    assert out["changed_clusters"] == {y(3): sorted([env.qua(D), env.qua(N)])}
+    assert out["touched"] == 3
+
+
+def test_a_failed_lookup_raises_before_anything_is_written(env):
+    """A Postgres query failing mid-expansion must not read as "no YUID"
+    (which would mint for a live cluster and split it): asked strictly,
+    the map raises and nothing is written."""
+    if not isinstance(env.map, PgShaped):
+        pytest.skip("the memory map cannot fail a lookup")
+    env.map.add(y(1), [env.qua(A), env.qua(B)])
+    env.map.add(y(2), [env.qua(C)])
+    before = env.map.forward()
+    env.write((A, C))
+    env.map.fail_on_call = 2
+    with pytest.raises(RuntimeError, match="connection lost"):
+        env.apply()
+    assert "assign_bulk" not in env.strict.calls
+    assert env.map.forward() == before
+    assert not (env.work / IDENTITY_FILE).exists()
+
+
+def test_a_failed_lookup_of_a_deleted_record_raises(env):
+    if not isinstance(env.map, PgShaped):
+        pytest.skip("the memory map cannot fail a lookup")
+    env.map.add(y(1), [env.qua(A), env.qua(B)])
+    env.map.fail_on_call = 1
+    with pytest.raises(RuntimeError):
+        env.apply([{"qua": env.qua(B), "yuid": y(1), "members_left": []}])
+    assert "delete" not in env.strict.calls
+    assert env.holds(B) == y(1)
 
 
 def test_a_new_record_that_matches_nothing_mints_exactly_one_yuid(env):
@@ -249,11 +308,14 @@ def test_a_new_equivalence_between_two_clusters_absorbs_the_smaller_whole(env):
     env.map.add(y(1), [env.qua(A), env.qua(B), env.qua(N)])
     env.map.add(y(2), [env.qua(C), env.qua(D)])
     env.write((A, C))           # D is in no assertion: it goes with its cluster
+    n_yuids = len(env.map.registry())
     out = env.apply()
     for u in (A, B, N, C, D):
         assert env.holds(u) == y(1)
     assert out["absorbed"] == {y(2): y(1)}
     assert y(2) in env.map.registry()           # kept, with no members
+    assert len(env.map.registry()) == n_yuids
+    assert out["changed_clusters"] == {y(1): sorted(env.qua(u) for u in (A, B, N, C, D))}
     assert out["new_yuids"] == []
     assert out["stats"]["moved"] == 2
 
@@ -295,14 +357,18 @@ def test_a_different_from_pair_inside_a_live_cluster_never_splits_it(env):
 def test_a_deleted_member_leaves_its_cluster(env):
     env.map.add(y(1), [env.qua(A), env.qua(B), env.qua(C)])
     env.map.add(y(2), [env.qua(D)])
+    n_yuids = len(env.map.registry())
     out = env.apply([{"qua": env.qua(B), "yuid": y(1), "members_left": []},
                      {"qua": env.qua(D), "yuid": y(2), "members_left": []}])
     assert env.holds(B) is None and env.holds(D) is None
     assert env.holds(A) == y(1) and env.holds(C) == y(1)
     # an emptied cluster keeps its registry row
     assert {y(1), y(2)} <= env.map.registry()
+    assert len(env.map.registry()) == n_yuids
     assert out["deleted_members"] == {env.qua(B): y(1), env.qua(D): y(2)}
-    assert out["changed_clusters"] == {}
+    # the cluster B left changed (merged again without it); the emptied
+    # one has nothing left to merge
+    assert out["changed_clusters"] == {y(1): sorted([env.qua(A), env.qua(C)])}
     assert env.strict.calls.count("delete") == 2
 
 
@@ -331,6 +397,34 @@ def test_running_it_twice_changes_nothing_the_second_time(env):
     saved = json.loads((env.work / IDENTITY_FILE).read_text())
     assert saved["absorbed"] == {y(2): y(1)}
     assert saved["deleted_members"] == {env.qua(D): y(3)}
+
+
+def test_an_attempt_failing_in_its_writes_leaves_its_changes_listed(env, monkeypatch):
+    """identity.json is written before the map is: a rerun finds the
+    clusters the failed attempt changed unchanged, and keeps them."""
+    env.map.add(y(1), [env.qua(A)])
+    env.map.add(y(2), [env.qua(C)])
+    env.write((A, C), (N,))
+    inner_assign = env.map.assign_bulk
+
+    def fail_after_first(items):
+        # one batch written (as one of several would be), then the failure
+        inner_assign(items[:1])
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(env.map, "assign_bulk", fail_after_first)
+    with pytest.raises(RuntimeError):
+        env.apply()
+    saved = json.loads((env.work / IDENTITY_FILE).read_text())
+    assert saved["state"] == "applying"
+    planned = saved["changed_clusters"]
+    assert set(planned) == {y(1), env.holds(N) or IdentityResolver(env.cfgs, env.map)
+                            .mint_yuid(env.qua(N))}
+    monkeypatch.setattr(env.map, "assign_bulk", inner_assign)
+    out = env.apply()
+    assert out["state"] == "applied"
+    assert out["changed_clusters"] == planned
+    assert out["absorbed"] == {y(2): y(1)}
 
 
 def test_only_assign_bulk_and_delete_write(env):

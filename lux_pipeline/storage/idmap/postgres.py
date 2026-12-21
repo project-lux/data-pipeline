@@ -657,10 +657,12 @@ class IdMap(object):
             self.memory_cache[iyuid] = members
         return (yuid, members)
 
-    def get_multi(self, keys, chunk=1000):
+    def get_multi(self, keys, chunk=1000, strict=False):
         """Resolve many keys in one round trip each way. Same semantics as
         get(); this is the call that makes the database version cheap, so the
-        hot loops should prefer it."""
+        hot loops should prefer it. A failed lookup is logged and its batch
+        answered None, unless `strict` (`lux update`, which must never take
+        a failure for a key the map does not hold): then it raises."""
         out = {}
         need_str, need_set = [], []
         for key in keys:
@@ -683,6 +685,8 @@ class IdMap(object):
                                 ([ik for _, ik in batch],))
                     found = {r[0]: r[1] for r in cur.fetchall()}
             except Exception as e:
+                if strict:
+                    raise
                 logger.error(f"idmap batch lookup failed ({len(batch)} keys): {e}")
             for key, ikey in batch:
                 raw = found.get(ikey)
@@ -703,6 +707,8 @@ class IdMap(object):
                     for yuid, uri in cur.fetchall():
                         members.setdefault(yuid, set()).add(self._manage_value_out(uri))
             except Exception as e:
+                if strict:
+                    raise
                 logger.error(f"idmap batch member lookup failed ({len(batch)} keys): {e}")
             for key, ikey in batch:
                 v = members.get(ikey)

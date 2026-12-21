@@ -75,20 +75,32 @@ def work_dir(prefix):
     return os.path.join(prefix, WORK)
 
 
+# `ReferenceGraph.check`'s error when the qlever executable is missing:
+# needed to build or start the graph, not to query one that answers
+QLEVER_MISSING = "qlever is not on PATH"
+
+
 def check_ready(cfgs):
     """Refuse (RuntimeError) an update of a dataset it cannot update: the
     reference graph not answering, not built, stale (built from refs files
     older than the last build's export) or otherwise unusable
-    (`ReferenceGraph.check` errors), or no update token (no built
+    (`ReferenceGraph.check` errors; ``qlever`` not on PATH only when the
+    graph does not answer either), or no update token (no built
     dataset)."""
     from lux_pipeline.process.phases.merge import read_update_token
     from lux_pipeline.storage.refgraph import ReferenceGraph
     problems = []
     graph = ReferenceGraph(cfgs)
+    answers = graph.available()
     for level, msg in graph.check():
+        if answers and msg.startswith(QLEVER_MISSING):
+            # the server answers: it runs on another host, or was started
+            # by hand; an update only queries it
+            logger.info(f"reference graph: {msg}; it answers at {graph.url}, so not needed")
+            continue
         if level == "error" or msg.startswith("stale"):
             problems.append(f"reference graph: {msg}")
-    if not any(graph.url in p for p in problems) and not graph.available():
+    if not answers and not any(graph.url in p for p in problems):
         problems.append(f"reference graph: it does not answer at {graph.url} "
                         f"(lux refgraph start)")
     try:
@@ -225,6 +237,7 @@ class CommandHandler(BaseHandler):
             ident = read_json(os.path.join(work, IDENTITY_FILE))
             counts = dict(rec.data.get("counts") or {})
             counts.update(clusters=len(ident.get("changed_clusters") or {}),
+                          touched=ident.get("touched", 0),
                           new_yuids=len(ident.get("new_yuids") or ()),
                           absorbed=len(ident.get("absorbed") or {}),
                           refused=ident.get("refused", 0))

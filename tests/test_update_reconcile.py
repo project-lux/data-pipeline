@@ -181,26 +181,38 @@ def harness(tmp_path, monkeypatch):
     return Namespace(cfgs=cfgs, log=log, calls=calls, manager=manager, tmp_path=tmp_path)
 
 
-def test_each_source_with_changes_is_one_workers_list(harness):
-    m = harness.manager({"ycba": ["o/1", "o/2"], "ypm": ["s/1"]})
+def test_each_sources_list_is_sliced_across_the_workers(harness):
+    m = harness.manager({"ycba": ["o/1", "o/2", "o/3"], "ypm": ["s/1"]}, workers=2)
     assert m.names == ["ycba", "ypm"]
-    assert m.max_workers == 2             # a worker per source, not 4
+    assert m.max_workers == 2
     assert m.fresh and m.no_finish
     for n in range(m.max_workers):
         m._distributed(n, harness.cfgs, null_progress)
-    assert [c["to_do"] for c in harness.calls] == [[("ycba", ["o/1", "o/2"])], [("ypm", ["s/1"])]]
+    assert [c["to_do"] for c in harness.calls] == [[("ycba", ["o/1", "o/3"]), ("ypm", ["s/1"])],
+                                                   [("ycba", ["o/2"])]]
     assert [(c["my_slice"], c["max_slice"]) for c in harness.calls] == [(0, 2), (1, 2)]
     assert all(c["fresh"] and c["do_references"] for c in harness.calls)
     assert {c["work_dir"] for c in harness.calls} == {m.work_dir}
 
 
-def test_more_sources_than_workers_share_them(harness):
-    m = harness.manager({"ycba": ["o/1"], "ypm": ["s/1"], "aat": ["3001"]}, workers=2)
-    assert m.max_workers == 2
+def test_two_workers_see_disjoint_halves_of_one_sources_list(harness):
+    ids = [f"o/{i}" for i in range(10)]
+    m = harness.manager({"ycba": ids}, workers=2)
+    assert m.max_workers == 2             # the usual count, not one per source
     for n in range(2):
         m._distributed(n, harness.cfgs, null_progress)
-    names = [[name for name, _ in c["to_do"]] for c in harness.calls]
-    assert sorted(sum(names, [])) == ["aat", "ycba", "ypm"]
+    [[(_, first)], [(_, second)]] = [c["to_do"] for c in harness.calls]
+    assert len(first) == len(second) == 5
+    assert not set(first) & set(second)
+    assert sorted(first + second) == sorted(ids)
+
+
+def test_a_worker_with_no_records_of_a_source_skips_it(harness):
+    m = harness.manager({"ycba": ["o/1"]}, workers=3)
+    assert m.max_workers == 3
+    for n in range(3):
+        m._distributed(n, harness.cfgs, null_progress)
+    assert [c["to_do"] for c in harness.calls] == [[("ycba", ["o/1"])], [], []]
 
 
 def test_the_null_engine_runs_every_source_in_its_one_worker(harness):

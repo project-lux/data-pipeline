@@ -41,9 +41,9 @@ fraction of the assertions would rewrite the identity map from a fraction
 of the evidence, and delete the YUIDs it no longer saw.
 
 An update's reconcile (``--work-dir DIR``, run by `lux update`) reconciles
-the changed records ``DIR/changes.json`` lists, each source's list whole
-in one worker (a worker per source, up to the worker count), every one
-mapped again from its datacache row (``fresh``: the recordcache's copy is
+the changed records ``DIR/changes.json`` lists, each source's list
+sliced across the workers (worker n its records n, n + workers, ...),
+every one mapped again from its datacache row (``fresh``: the recordcache's copy is
 the old one), then the references they lead to, as a build does; the
 assertion logs and metatypes slices go to ``DIR``, never ``temp_dir``, and
 the tail never runs (the update's own identify step replaces it). Before
@@ -160,12 +160,10 @@ class ReconcileManager(TaskManager):
                 # the changed records' recordcache rows are the old versions
                 self.fresh = True
                 self.no_finish = True
-                # a worker per source with changed records: each list whole
-                # in one worker (the null engine runs worker 0 alone)
-                n = max(1, len(self.recids_by_source))
+                # each source's list sliced across the usual workers (the
+                # null engine runs worker 0 alone, so one)
                 if getattr(args, "engine", None) == "null":
-                    n = 1
-                self.max_workers = max(1, min(int(self.max_workers), n))
+                    self.max_workers = 1
         if self.unsliced and self.max_workers != 1:
             logger.info(f"one worker for {'--baseline' if self.baseline else '--recid'}, "
                         f"not {self.max_workers}: an explicit record list is not sliced")
@@ -264,14 +262,15 @@ class ReconcileManager(TaskManager):
         distance_log = distance_log_path(self.prefix, n) if self.prefix else None
         in_work_dir = {}
         if self.work_dir is not None:
-            # this worker's sources, each with its changed records whole: a
-            # list per source is select_sources' one-source --recid form
-            # once per source (the phase walks a list wherever it is given)
-            mine = self.names[n::self.max_workers]
+            # this worker's slice of every source's changed records: a list
+            # per source is select_sources' one-source --recid form once
+            # per source (the phase walks a list wherever it is given); the
+            # references pass shares one queue across the workers
             to_do = []
-            for name in mine:
-                to_do.extend(select_sources(cfgs, names=[name],
-                                            recids=self.recids_by_source[name]))
+            for name in self.names:
+                mine = self.recids_by_source[name][n::self.max_workers]
+                if mine:
+                    to_do.extend(select_sources(cfgs, names=[name], recids=mine))
             in_work_dir = {"work_dir": self.work_dir}
         return reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=my_slice, max_slice=max_slice,
                                do_references=not self.no_refs, progress=progress,

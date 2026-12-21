@@ -58,6 +58,7 @@ from contextlib import contextmanager
 from lux_pipeline.events import event
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.config import CONTROL_CHARS
+from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -71,15 +72,13 @@ def assertions_pattern(configs, work_dir=None):
 
 def live_cluster(idmap, key):
     """``(yuid, members)`` of `key` (a full ``##qua`` URI) in the live map,
-    or ``(None, None)`` when the map does not hold it: `get_cluster` where
-    the map has it, else its YUID then the YUID's members. Members are
-    full URIs, `key` among them; update tokens are not members."""
-    get_cluster = getattr(idmap, "get_cluster", None)
-    if callable(get_cluster):
-        yuid, members = get_cluster(key)
-    else:
-        yuid = idmap.get_multi([key]).get(key)
-        members = idmap.get_multi([yuid]).get(yuid) if isinstance(yuid, str) else None
+    or ``(None, None)`` when the map does not hold it: its YUID, then the
+    YUID's members, each asked with `strict_get_multi`, so a failed lookup
+    raises rather than reading as "not in the map" (`get_cluster` falls
+    back to `get` on an error, which could hide one). Members are full
+    URIs, `key` among them; update tokens are not members."""
+    yuid = strict_get_multi(idmap, [key]).get(key)
+    members = strict_get_multi(idmap, [yuid]).get(yuid) if isinstance(yuid, str) and yuid else None
     if not isinstance(yuid, str) or not yuid:
         return None, None
     members = {m for m in (members or ()) if not (m.startswith("__") and m.endswith("__"))}
@@ -1369,6 +1368,9 @@ class IdentityResolver(object):
     # can have, so they are taken first (and, being unioned before the
     # constrained union runs, are never refused)
     LIVE_VOTES = 1 << 60
+    # an update lists every cluster it touched (``clusters``) only up to
+    # this many; above it only the count (``touched``)
+    TOUCHED_LISTED = 1000
 
     def _incremental_files(self):
         if self.files is not None:
@@ -1380,7 +1382,7 @@ class IdentityResolver(object):
 
     def _yuid_has_members(self, yuid):
         """Whether `yuid` holds members in the live map now."""
-        got = self.idmap.get_multi([yuid]).get(yuid)
+        got = strict_get_multi(self.idmap, [yuid]).get(yuid)
         if not isinstance(got, (set, frozenset, list, tuple)):
             return False
         return any(not (m.startswith("__") and m.endswith("__")) for m in got)
@@ -1406,7 +1408,7 @@ class IdentityResolver(object):
                 return yuid, True
             n += 1
 
-    def apply_incremental(self, deleted_members=(), tmpdir=None):
+    def apply_incremental(self, deleted_members=(), tmpdir=None, before_write=None):
         """Apply this run's assertions (`files`, default every
         ``assertions-*.tsv`` in `work_dir`) to the live map, after taking
         the deleted members out of it. `deleted_members` is
@@ -1426,14 +1428,24 @@ class IdentityResolver(object):
         4. Each cluster keeps the YUID most of its members held
            (`_best_claim`); the other YUIDs its members held are absorbed;
            a cluster none of whose members held one mints (`mint_yuid`).
-        5. `assign_bulk` per cluster. Absorbed YUIDs keep their registry
-           rows, with no members.
+        5. `assign_bulk` per cluster, after `before_write(out)` when given
+           (what is about to change, said first: a rerun finds it done).
+           Absorbed YUIDs keep their registry rows, with no members.
 
-        Returns ``{"changed_clusters": {yuid: [members]}, "absorbed": {old:
-        new}, "deleted_members": {qua: yuid}, "new_yuids": [...],
-        "refused": n, "stats": <assign_bulk's counts>}``."""
+        Every lookup is `strict_get_multi`: a failed one raises before
+        anything is written, never reads as a record with no YUID.
+
+        Returns ``{"changed_clusters": {yuid: [members]}, "touched": n,
+        "clusters": {yuid: [members]} (every cluster touched, only when at
+        most `TOUCHED_LISTED`), "absorbed": {old: new}, "deleted_members":
+        {qua: yuid}, "new_yuids": [...], "refused": n, "stats":
+        <assign_bulk's counts>}``. ``changed_clusters`` is the clusters
+        that changed: a member whose YUID is not the one it held (joined,
+        moved with an absorbed cluster, or new), or a deleted member gone
+        from it; a cluster only re-asserted as it is is touched, not
+        changed."""
         idmap = self.idmap
-        out = {"changed_clusters": {}, "absorbed": {}, "deleted_members": {},
+        out = {"changed_clusters": {}, "touched": 0, "absorbed": {}, "deleted_members": {},
                "new_yuids": [], "refused": 0}
 
         # 1. deleted members out first
@@ -1498,7 +1510,7 @@ class IdentityResolver(object):
                 ask = [n for n in todo if n not in prior]
                 todo = []
                 for chunk in self._chunks(ask, self.batch_size):
-                    got = idmap.get_multi([self.expand(n) for n in chunk])
+                    got = strict_get_multi(idmap, [self.expand(n) for n in chunk])
                     for n in chunk:
                         if n in prior:
                             continue
@@ -1542,9 +1554,14 @@ class IdentityResolver(object):
                 groups[dsu.find(n)].append(n)
 
             # 5. assign: the winner keeps its YUID, the rest are absorbed;
-            # mint only where no member held one
-            batch = []
-            stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
+            # mint only where no member held one. A cluster changed when a
+            # member's YUID is not the one it held (it joined, moved with an
+            # absorbed cluster, or is new: a minted YUID's members held
+            # none) or a deleted member left it; the rest were only touched
+            # (re-asserted as they are: the references pass reaches every
+            # external a changed record links to)
+            left = {y for y in out["deleted_members"].values() if y}
+            plan = []
             for root in sorted(groups):
                 group = groups[root]
                 members = sorted(self.expand(m) for m in group)
@@ -1560,20 +1577,34 @@ class IdentityResolver(object):
                                        f"minted {yuid} for the new cluster of {members[0]}")
                     out["new_yuids"].append(yuid)
                 prior_map = {self.expand(m): prior[m] for m in group if m in prior}
-                batch.append((yuid, members, prior_map))
-                out["changed_clusters"][yuid] = members
-                if len(batch) >= self.batch_size:
-                    for k, v in idmap.assign_bulk(batch).items():
-                        stats[k] = stats.get(k, 0) + v
-                    batch = []
-            if batch:
-                for k, v in idmap.assign_bulk(batch).items():
+                changed = yuid in left or any(prior.get(m) != yuid for m in group)
+                plan.append((yuid, members, prior_map))
+                if changed:
+                    out["changed_clusters"][yuid] = members
+            # a cluster a deleted member left that this run's assertions
+            # never reached (nor absorbed): changed too, with the members
+            # it has now
+            for y in sorted(left - {yuid for yuid, _m, _p in plan} - set(out["absorbed"])):
+                got = strict_get_multi(idmap, [y]).get(y)
+                rest = sorted(m for m in (got or ()) if not (m.startswith("__") and m.endswith("__")))
+                if rest:
+                    out["changed_clusters"][y] = rest
+            out["touched"] = len(plan)
+            if len(plan) <= self.TOUCHED_LISTED:
+                out["clusters"] = {yuid: members for yuid, members, _p in plan}
+            out["new_yuids"].sort()
+            if before_write is not None:
+                # what is about to be written, said before any of it is:
+                # a rerun finds these clusters unchanged
+                before_write(out)
+            stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
+            for chunk in self._chunks(plan, self.batch_size):
+                for k, v in idmap.assign_bulk(chunk).items():
                     stats[k] = stats.get(k, 0) + v
             out["stats"] = stats
-            out["new_yuids"].sort()
-            self._say(f"      {len(groups):,} cluster(s): {len(out['new_yuids']):,} new, "
-                      f"{len(out['absorbed']):,} YUID(s) absorbed, {out['refused']:,} link(s) "
-                      f"refused")
+            self._say(f"      {len(groups):,} cluster(s) touched, {len(out['changed_clusters']):,} "
+                      f"changed: {len(out['new_yuids']):,} new, {len(out['absorbed']):,} YUID(s) "
+                      f"absorbed, {out['refused']:,} link(s) refused")
             return out
         finally:
             shutil.rmtree(td, ignore_errors=True)

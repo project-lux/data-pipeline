@@ -481,7 +481,7 @@ The finishing steps are skipped with `--no-finish`, `--my-worker`,
 | `--no-finish` | Skip identify, metatypes and write-refs after the workers. |
 | `--skip-missing-indexes` | Reconcile without the indexes that are missing or out of date (a partial build). |
 | `--fresh` | The recordcaches were just cleared: map each record without first looking for it there. Safe to leave off, only slower. `lux build --clear` passes it. |
-| `--work-dir DIR` | An update's reconcile (`lux update` runs it): the changed records `DIR/changes.json` lists, each source's in one worker, mapped again from the datacache; assertions and metatypes in `DIR`, not `temp_dir`; the reference queues emptied first; no finishing steps. Ignores `--source`. |
+| `--work-dir DIR` | An update's reconcile (`lux update` runs it): the changed records `DIR/changes.json` lists, each source's sliced across the workers, mapped again from the datacache; assertions and metatypes in `DIR`, not `temp_dir`; the reference queues emptied first; no finishing steps. Ignores `--source`. |
 | `--profile` | Profile every worker with cProfile (section 4). |
 
 ### lux merge

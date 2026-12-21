@@ -27,7 +27,7 @@ takes it up again.
 | Step | Command | What it does |
 |---|---|---|
 | `changes` | `lux update --step changes --work-dir P/work` | Takes every internal source's change log (`<data_dir>/changes/<source>.jsonl`, renamed to `<source>.<time>.jsonl`), and every log an earlier update took and did not finish. Folds the entries per record: the newest change wins, so a delete after a create or update is a delete, and a create or update after a delete is a changed record. Resolves each deleted record's member key, YUID and the cluster's other members from the live idmap; one the map does not hold is an `identity` event (`failure: delete_unknown`) and is dropped. External sources' logs are taken and moved to `changes/done/` unread, with a count logged. When there is something to do, lets go of the reference queue's claims and empties both reference queues (`all_refs`, `done_refs`). |
-| `reconcile` | `lux reconcile --work-dir P/work --no-finish` | Maps each changed record again from its datacache row (the recordcache's copy is the old one), reconciles it, and walks its references to `max_distance` as a build does: new external records are fetched, mapped and reconciled; one already in the recordcache is taken from it. Each source's changed records are one worker's list (a worker per source, up to `--max-workers`). The queues are emptied again first, so a rerun reconciles the references again. No tail: the update's identify replaces it. |
+| `reconcile` | `lux reconcile --work-dir P/work --no-finish` | Maps each changed record again from its datacache row (the recordcache's copy is the old one), reconciles it, and walks its references to `max_distance` as a build does: new external records are fetched, mapped and reconciled; one already in the recordcache is taken from it. Each source's changed records are sliced across the workers (worker n takes records n, n + `--max-workers`, ...); the references pass shares one queue across them; `--engine null` is one worker. The queues are emptied again first, so a rerun reconciles the references again. No tail: the update's identify replaces it. |
 | `identify` | `lux update --step identify --work-dir P/work` | Applies this run's assertions and the deletions to the live idmap (below). |
 | `merge` | `lux update --step merge` | Not implemented yet (PR 5b). |
 | `cascade` | `lux update --step cascade` | Not implemented yet (PR 5b). |
@@ -62,8 +62,25 @@ rules protect the one store a bad run cannot be rebuilt from:
   (`mint_yuid`) only for a cluster none of whose members held one, and
   never one that another cluster already holds.
 
-Running it twice on the same files changes nothing the second time. No
-snapshot is made: every write to the map discards it.
+Every lookup it makes (and the changes step's, resolving deleted
+records) asks the map strictly (`storage/idmap/strict.py`
+`strict_get_multi`: the Postgres map's `get_multi(strict=True)`): a failed
+query raises before anything is written. A build's lookups log a failed
+batch and answer None, which here would read as "no YUID", mint, and move
+the record out of its live cluster.
+
+A cluster is *changed* when one of its members now has a YUID other than
+the one it held (it joined, moved with an absorbed cluster, or is new) or
+a deleted member left it; one this run only re-asserted as it is (every
+external a changed record reaches, since the references pass asserts
+them all) is *touched*, not changed. Only the changed ones are listed for
+merge.
+
+Running it twice on the same files changes nothing the second time.
+`identity.json` is written just before the map is (`"state":
+"applying"`), so an attempt that fails part way through its writes leaves
+the clusters it was changing listed for the rerun, which finds them
+unchanged. No snapshot is made: every write to the map discards it.
 
 ## Files
 
@@ -76,12 +93,12 @@ build's files and an update's never meet:
 | `deleted.json` | changes | `[{qua, yuid, members_left}]`, the deleted members the map holds |
 | `assertions-<n>.tsv` | reconcile | each worker's assertion log, as a build's |
 | `metatypes-<n>.json` | reconcile | each worker's metatypes |
-| `identity.json` | identify | `{"changed_clusters": {yuid: [members]}, "absorbed": {old: new}, "deleted_members": {qua: yuid}, "new_yuids": [...], "refused": n, "stats": {...}}`; a rerun keeps the earlier attempt's `absorbed`, `deleted_members` and `new_yuids` |
+| `identity.json` | identify | `{"changed_clusters": {yuid: [members]}, "touched": n, "clusters": {yuid: [members]} (every cluster touched, only when at most 1,000), "absorbed": {old: new}, "deleted_members": {qua: yuid}, "new_yuids": [...], "refused": n, "stats": {...}, "state": "applying"|"applied"}`; a rerun keeps the earlier attempt's `changed_clusters` (less any absorbed since), `absorbed`, `deleted_members` and `new_yuids` |
 
 `P/run.json` has the update's `steps` and `current` step as a build's
 record does, `changes` (changed and deleted records per source),
-`external_changes`, `counts` (changed, deleted, deleted_members, clusters,
-new_yuids, absorbed, refused) and `change_logs`: the files taken, which
+`external_changes`, `counts` (changed, deleted, deleted_members, clusters
+(changed), touched, new_yuids, absorbed, refused) and `change_logs`: the files taken, which
 stay in `<data_dir>/changes/` until the export step moves them to
 `done/`; until then every update takes them up again.
 
@@ -96,7 +113,9 @@ Before its first step `lux update` refuses to start:
   a build depends on calls. `--force` runs anyway;
 - when the reference graph does not answer, was never built, or is stale
   (built from refs files older than the last build's export): `lux
-  refgraph build` / `lux refgraph start`, docs/refgraph.md;
+  refgraph build` / `lux refgraph start`, docs/refgraph.md. `qlever` not
+  on PATH refuses only when the graph does not answer either: a server on
+  another host, or started by hand, needs no executable here;
 - when there is no update token (`<data_dir>/idmap_update_token.txt`): an
   update runs only on a built dataset.
 
