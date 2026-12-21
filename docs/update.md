@@ -185,6 +185,26 @@ cascade_deleted, cascade_kept, cascade_iterations) and `change_logs`: the files 
 stay in `<data_dir>/changes/` until the export step moves them to
 `done/`; until then every update takes them up again.
 
+## Testing it
+
+`tests/test_update_patterns.py` runs `lux harvest` and `lux update --to
+cascade` against one small synthetic dataset a pattern
+(`tests/update_patterns/`, one JSON file each: the records, the feed's
+activities, and which records must be deleted, kept and created), and
+compares the result with a full build of the changed dataset
+(incremental.md, "Testing"). The feed is a directory of files: a source
+whose `harvesterClass` is `lux_pipeline.process.base.file_feed.FileHarvester`
+reads `collection.json`, its pages and `records/<identifier>.json` from
+its `feedDir` (relative to `data_dir`, default
+`<data_dir>/feeds/<source>`) instead of a unit's server, and
+`file_feed.write_feed(directory, activities, records)` writes one. The
+same feed can drive a small instance by hand:
+
+```
+lux harvest --source ycba        # walks <data_dir>/feeds/ycba/
+lux update --to cascade
+```
+
 ## Refusals
 
 Before its first step `lux update` refuses to start:

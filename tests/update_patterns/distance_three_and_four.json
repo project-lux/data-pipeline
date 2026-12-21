@@ -1,0 +1,30 @@
+{
+  "scenario": "a record at distance 3 by the deleted path and at 4 by another",
+  "description": "aat 300000400 is three hops from object/1 (artist, workshop, concept) and four from object/2 (a chain of concepts). Deleting object/1 leaves it four hops from any internal record, beyond max_distance 3: it goes with object/1's artist and workshop; object/2's chain stays, its last concept keeping its reference to the deleted record.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "produced_by": {"type": "Production",
+                                      "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}},
+    "ulan:500000001": {"type": "Person", "_label": "an artist",
+                       "member_of": [{"id": "ulan:500000002", "type": "Group", "_label": "a workshop"}]},
+    "ulan:500000002": {"type": "Group", "_label": "a workshop",
+                       "classified_as": [{"id": "aat:300000400", "type": "Type", "_label": "the far concept"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "another painting",
+                      "classified_as": [{"id": "aat:300000401", "type": "Type", "_label": "one"}]},
+    "aat:300000401": {"type": "Type", "_label": "one",
+                      "broader": [{"id": "aat:300000402", "type": "Type", "_label": "two"}]},
+    "aat:300000402": {"type": "Type", "_label": "two",
+                      "broader": [{"id": "aat:300000403", "type": "Type", "_label": "three"}]},
+    "aat:300000403": {"type": "Type", "_label": "three",
+                      "broader": [{"id": "aat:300000400", "type": "Type", "_label": "the far concept"}]},
+    "aat:300000400": {"type": "Type", "_label": "the far concept"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1", "ulan:500000001", "ulan:500000002", "aat:300000400"],
+    "kept": ["ycba:object/2", "aat:300000401", "aat:300000402", "aat:300000403"],
+    "removed": ["ycba:object/1"]
+  }
+}

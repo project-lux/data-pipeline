@@ -1,0 +1,29 @@
+{
+  "scenario": "an update that drops one agent and adds a new external one, built to max_distance",
+  "description": "object/1 was made by ulan 500000001. The update says ulan 500000002 made it instead, a member of group 500000003, classified as aat 300000301, whose broader concept is at distance 4 (max_distance is 3). The old agent goes; the new agent, its group and the group's concept are built; the broader is not.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "produced_by": {"type": "Production",
+                                      "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "first artist"}]}},
+    "ulan:500000001": {"type": "Person", "_label": "first artist"},
+    "ulan:500000002": {"type": "Person", "_label": "second artist",
+                       "member_of": [{"id": "ulan:500000003", "type": "Group", "_label": "a workshop"}]},
+    "ulan:500000003": {"type": "Group", "_label": "a workshop",
+                       "classified_as": [{"id": "aat:300000301", "type": "Type", "_label": "workshops"}]},
+    "aat:300000301": {"type": "Type", "_label": "workshops",
+                      "broader": [{"id": "aat:300000300", "type": "Type", "_label": "organizations"}]},
+    "aat:300000300": {"type": "Type", "_label": "organizations"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "update", "record": "ycba:object/1",
+                    "body": {"type": "HumanMadeObject", "_label": "a painting",
+                             "produced_by": {"type": "Production",
+                                             "carried_out_by": [{"id": "ulan:500000002", "type": "Person", "_label": "second artist"}]}}}]]}
+  ],
+  "expect": {
+    "deleted": ["ulan:500000001"],
+    "kept": ["ycba:object/1"],
+    "created": ["ulan:500000002", "ulan:500000003", "aat:300000301"],
+    "absent": ["aat:300000300"]
+  }
+}

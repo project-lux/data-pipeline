@@ -1,0 +1,25 @@
+{
+  "scenario": "a create referencing existing records",
+  "description": "A new object, object/5, is classified with object/1's concept and made by object/2's artist. It is built and references the existing records; nothing is deleted.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "yuag:object/2": {"type": "HumanMadeObject", "_label": "a drawing",
+                      "produced_by": {"type": "Production",
+                                      "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}},
+    "aat:300000101": {"type": "Type", "_label": "oil paintings"},
+    "ulan:500000001": {"type": "Person", "_label": "an artist"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "create", "record": "ycba:object/5",
+                    "body": {"type": "HumanMadeObject", "_label": "a new painting",
+                             "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}],
+                             "produced_by": {"type": "Production",
+                                             "carried_out_by": [{"id": "ulan:500000001", "type": "Person", "_label": "an artist"}]}}}]]}
+  ],
+  "expect": {
+    "deleted": [],
+    "kept": ["ycba:object/1", "yuag:object/2", "aat:300000101", "ulan:500000001"],
+    "created": ["ycba:object/5"]
+  }
+}

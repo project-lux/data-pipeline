@@ -1,0 +1,22 @@
+{
+  "scenario": "delete one internal member of a cluster with another internal member",
+  "description": "ycba:object/1 and yuag:object/1 are one object (equivalent). Deleting the ycba record takes it out of the cluster; the cluster keeps its YUID and its merged record, now of the yuag record alone, and its concept is still reached.",
+  "oracle_xfail": "a full build that keeps the idmap (lux build --clear) puts the deleted record's URI back in its old cluster: identify leaves the member row of a URI no cluster took (member presence only marks it missing_since), IdMap.get_cluster returns it with the live members, and merge writes it into the merged record's equivalent, so the rebuilt record lists the deleted member and reads as internal; the update deletes the member row, so its record does not",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting (ycba)",
+                      "equivalent": [{"id": "yuag:object/1", "type": "HumanMadeObject"}],
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "yuag:object/1": {"type": "HumanMadeObject", "_label": "a painting (yuag)",
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "aat:300000101": {"type": "Type", "_label": "oil paintings"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": [],
+    "kept": ["yuag:object/1", "aat:300000101"],
+    "removed": ["ycba:object/1"],
+    "clusters": [["yuag:object/1"]]
+  }
+}

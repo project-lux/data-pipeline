@@ -1,0 +1,22 @@
+{
+  "scenario": "delete an object using a concept with a broader concept, without another child of the broader",
+  "description": "object/1 is classified as a concept whose broader concept nothing else reaches. Deleting the object takes the concept and the broader with it; object/2's concept stays.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "a print",
+                      "classified_as": [{"id": "aat:300000201", "type": "Type", "_label": "prints"}]},
+    "aat:300000101": {"type": "Type", "_label": "oil paintings",
+                      "broader": [{"id": "aat:300000100", "type": "Type", "_label": "paintings"}]},
+    "aat:300000100": {"type": "Type", "_label": "paintings"},
+    "aat:300000201": {"type": "Type", "_label": "prints"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1", "aat:300000101", "aat:300000100"],
+    "kept": ["ycba:object/2", "aat:300000201"],
+    "removed": ["ycba:object/1"]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "scenario": "an update whose new equivalent merges two clusters",
+  "description": "Cluster A is ycba:object/1 and yuag:object/1; cluster B is yuag:object/2, which yuag:object/3 is part of. An update of ycba:object/1 says it is also yuag:object/2: the clusters become one under A's YUID (two of its three members held it), B's YUID is absorbed and its merged record deleted, and object/3, which referenced B, is rebuilt to reference A.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting (ycba)",
+                      "equivalent": [{"id": "yuag:object/1", "type": "HumanMadeObject"}]},
+    "yuag:object/1": {"type": "HumanMadeObject", "_label": "a painting (yuag)"},
+    "yuag:object/2": {"type": "HumanMadeObject", "_label": "the same painting, catalogued again"},
+    "yuag:object/3": {"type": "HumanMadeObject", "_label": "its frame",
+                      "part_of": [{"id": "yuag:object/2", "type": "HumanMadeObject", "_label": "the painting"}]}
+  },
+  "updates": [
+    {"harvests": [[{"change": "update", "record": "ycba:object/1",
+                    "body": {"type": "HumanMadeObject", "_label": "a painting (ycba)",
+                             "equivalent": [{"id": "yuag:object/1", "type": "HumanMadeObject"},
+                                            {"id": "yuag:object/2", "type": "HumanMadeObject"}]}}]]}
+  ],
+  "expect": {
+    "deleted": ["yuag:object/2"],
+    "kept": ["ycba:object/1", "yuag:object/3"],
+    "clusters": [["ycba:object/1", "yuag:object/1", "yuag:object/2"]],
+    "refs": [["yuag:object/3", "ycba:object/1"]]
+  }
+}
