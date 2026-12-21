@@ -109,4 +109,7 @@ The targets of removed edges and of removed records are the candidates: a
 candidate that fails `reachable` is deleted: its `outbound` targets are
 queued, then it is `remove`d, until the queue is empty. A full build's
 `lux export --type refs` makes the graph stale; `lux refgraph build`
-brings it back in line.
+brings it back in line. Each update's export also writes what it sent the
+graph as `<exports_dir>/updates/update_<label>_refs.ru` (docs/update.md,
+"The export files"), to replay on a graph rebuilt from the last full
+export.
