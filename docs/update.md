@@ -182,7 +182,7 @@ the prefix is named otherwise):
 | `update_<label>_deletes.txt` | every deleted YUID, one URI a line, sorted | remove these documents from MarkLogic; delete these keys from the record store (each URI's last path segment is the UUID, the key its 16 bytes) |
 | `update_<label>.ru` | SPARQL Update for the discovery QLever: a `DELETE { ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }` of the deleted records, then, a batch of 1,000 records at a time, a `DELETE` of the built records' subjects and an `INSERT DATA` of their triples from the QLever mapper (`QleverMapper.transform`, as `lux export --type nt`); operations separated by `;` | send to the discovery QLever (an `application/sparql-update` POST with its access token) |
 | `update_<label>_refs.ru` | the same patch for the reference graph: the requests the cascade sent it (`ReferenceGraph.remove` of the deleted, `replace` of the built records' lines, each request with its `PREFIX`), built by the same functions (`storage/refgraph.py` `remove_updates`, `replace_updates`) | nothing after a normal update (the cascade already applied it); replay it on a reference graph rebuilt from the last full export's refs files to bring it up to date |
-| `update_<label>.json` | the manifest, written last: `{"label", "created" (UTC, ISO 8601), "files": {what: name}, "sizes": {what: bytes}, "exported", "export_failures", "discovery_failures", "deleted", "missing"}`, the five other files by their names in this directory, not itself | read it first: once it is there the set is complete, and the sizes say each file arrived whole (an upload sends it last for the same reason) |
+| `update_<label>.json` | the manifest, written last: `{"label", "created" (UTC, ISO 8601), "files": {what: name}, "sizes": {what: bytes}, "records" (the records file's lines), "exported", "export_failures", "discovery_failures", "deleted", "missing"}`, the five other files by their names in this directory, not itself | read it first: once it is there the set is complete, and the sizes say each file arrived whole (an upload sends it last for the same reason) |
 
 A record the MarkLogic mapper cannot transform is an `exports` event
 (`failure: record`, `mapper: marklogic`) and is left out of the JSONL
@@ -223,7 +223,7 @@ build's files and an update's never meet:
 | `cascade-plan.json` | cascade | `{"d0": [...], "candidates": [...]}`, written before the graph is changed |
 | `cascade.jsonl` | cascade | one line a decision: `{yuid, decision: kept\|deleted, reason, targets}` (`targets` for a deletion: what it referenced) |
 | `cascade.json` | cascade | `{"deleted": [...], "kept": n, "iterations": n, "candidates": n, "absorbed": n, "emptied": n, "built": n, "not_built": [...]}` |
-| `export.json` | export | `{"files": {"marklogic", "records", "deletes", "discovery", "refs", "manifest": path}, "exported": n, "export_failures": n, "discovery_failures": n, "deleted": n, "missing": n, "change_logs_done": [paths]}` |
+| `export.json` | export | `{"files": {"marklogic", "records", "deletes", "discovery", "refs", "manifest": path}, "records": n, "exported": n, "export_failures": n, "discovery_failures": n, "deleted": n, "missing": n, "change_logs_done": [paths]}` |
 
 `P/run.json` has the update's `steps` and `current` step as a build's
 record does, `changes` (changed and deleted records per source),

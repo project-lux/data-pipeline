@@ -424,7 +424,7 @@ otherwise):
   `PREFIX`, over `cascade.built_lines`; to replay on a graph rebuilt from
   the last full export.
 - `update_<label>.json`: the manifest, `{"label", "created" (UTC ISO
-  8601), "files": {what: basename}, "sizes": {what: bytes}, "exported",
+  8601), "files": {what: basename}, "sizes": {what: bytes}, "records", "exported",
   "export_failures", "discovery_failures", "deleted", "missing"}` (not
   itself in `files` / `sizes`), written from the other five's final sizes
   after they are renamed into place: a reader that sees it knows the set
@@ -436,7 +436,7 @@ first); a failure removes the temporaries and leaves the change logs
 taken, so a rerun writes the files again. Only then are the taken
 change-log files moved to `changes/done/` (`ChangeLog.done`; one an
 earlier attempt moved is found there and listed). `P/work/export.json`:
-`{"files": {marklogic, records, deletes, discovery, refs, manifest}, "exported", "export_failures",
+`{"files": {marklogic, records, deletes, discovery, refs, manifest}, "records", "exported", "export_failures",
 "discovery_failures", "deleted", "missing", "change_logs_done"}`. The
 driver's `after_step("export")` puts `exported`, `export_failures`,
 `discovery_failures`, `export_missing` and `files` into the record's

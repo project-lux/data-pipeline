@@ -45,8 +45,10 @@ thousands of records, not millions. It writes six files into
                                  full export
     update_<label>.json          the manifest, written last: the label, the
                                  time, each other file's name and size in
-                                 bytes, and the counts; a reader that sees
-                                 it knows the set is complete
+                                 bytes, and the counts (``records`` is the
+                                 records file's lines, ``exported`` the
+                                 MarkLogic file's); a reader that sees it
+                                 knows the set is complete
 
 All six are written every time, empty or not, each to ``<name>.tmp`` and
 renamed into place, so a rerun rewrites them; the manifest is written from
@@ -322,7 +324,7 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
         os.remove(paths["manifest"])
     for f in files.values():
         f.commit()
-    counts = {"exported": exported, "export_failures": ml_failures,
+    counts = {"records": len(records), "exported": exported, "export_failures": ml_failures,
               "discovery_failures": q_failures, "deleted": len(deleted),
               "missing": len(missing)}
     # last, from the files as they are in place
