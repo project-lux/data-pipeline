@@ -1092,6 +1092,55 @@ class IdMap(object):
             n, oldest = cur.fetchone()
         return n, oldest
 
+    def expiry_report(self, cutoff, only=(), keep=()):
+        """What `expire_yuids` with these arguments would delete, and why
+        the rest of what is missing stays: ``{"yuids": {...}, "uris":
+        {...}}``, each with
+
+        - ``missing``: every missing row: the YUIDs no cluster took; the
+          member URIs no cluster took under a YUID that is not expiring
+        - ``oldest``: the earliest ``missing_since`` among them
+        - ``outside``: not under `only` (0 without it)
+        - ``recent``: missing since `cutoff` or later, kept for now
+        - ``kept``: missing longer, kept by `keep` (the idmap's keepMissing)
+        - ``expiring``: what would be deleted
+
+        so ``missing = outside + recent + kept + expiring``; and
+        ``yuids["members"]``, the member rows the expiring YUIDs take with
+        them. One scan of the registry, one of the member table (and a
+        join for ``members``)."""
+        t, y, col = self.table, self.yuid_table, PRESENCE_COLUMN
+        scope_y, scope_m = self._expiry_filters(list(only), [])
+        exp_y, exp_m = self._expiry_filters(list(only), list(keep))
+
+        def breakdown(cur, table, alias, base, base_params, scope, expiring):
+            (s_sql, s_params), (e_sql, e_params) = scope(alias), expiring(alias)
+            cur.execute(
+                f"SELECT count(*), min({alias}.{col}), "
+                f"count(*) FILTER (WHERE TRUE{s_sql}), "
+                f"count(*) FILTER (WHERE {alias}.{col} < %s{s_sql}), "
+                f"count(*) FILTER (WHERE {alias}.{col} < %s{e_sql}) "
+                f"FROM {table} {alias} WHERE {alias}.{col} IS NOT NULL{base}",
+                (*s_params, cutoff, *s_params, cutoff, *e_params, *base_params))
+            missing, oldest, in_scope, old, expiring_n = cur.fetchone()
+            return {"missing": missing, "oldest": oldest, "outside": missing - in_scope,
+                    "recent": in_scope - old, "kept": old - expiring_n,
+                    "expiring": expiring_n}
+
+        ey_sql, ey_params = exp_y(y)
+        with self._cursor() as cur:
+            logger.info(f"{y}: counting the missing YUIDs")
+            yuids = breakdown(cur, y, "r", "", (), scope_y, exp_y)
+            logger.info(f"{t}: counting the member rows of the YUIDs that expire")
+            cur.execute(f"SELECT count(*) FROM {t} m JOIN {y} ON m.yuid = {y}.yuid "
+                        f"WHERE {y}.{col} < %s{ey_sql}", (cutoff, *ey_params))
+            yuids["members"] = cur.fetchone()[0]
+            logger.info(f"{t}: counting the missing member URIs")
+            uris = breakdown(cur, t, "m", f" AND NOT EXISTS (SELECT 1 FROM {y} WHERE "
+                             f"{y}.yuid = m.yuid AND {y}.{col} < %s{ey_sql})",
+                             (cutoff, *ey_params), scope_m, exp_m)
+        return {"yuids": yuids, "uris": uris, "cutoff": cutoff}
+
     def expiry_prefixes(self, entries):
         """The stored-key prefixes `entries` name, for `expire_yuids`'s
         `only` and `keep`. An entry is a source name (an external source's

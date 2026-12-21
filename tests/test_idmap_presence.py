@@ -358,6 +358,28 @@ def test_expire_yuids_dry_run_only_counts():
     assert m.memory_cache == {"stale"}
 
 
+def test_expiry_report_breaks_the_missing_down(caplog):
+    """One pass over each table, each count a FILTER: the parts add up to
+    what is missing, and the parameters land where their SQL is."""
+    m = idmap(results=[[(10, "__20261112__", 9, 6, 2)], [(5,)],
+                       [(30, "__20261219__", 30, 4, 4)]])
+    got = m.expiry_report("__20261207__", only=["parser:"], keep=["gbif:"])
+    assert got["yuids"] == {"missing": 10, "oldest": "__20261112__", "outside": 1,
+                            "recent": 3, "kept": 4, "expiring": 2, "members": 5}
+    assert got["uris"] == {"missing": 30, "oldest": "__20261219__", "outside": 0,
+                           "recent": 26, "kept": 0, "expiring": 4}
+    (s_y, p_y), (s_members, p_members), (s_m, p_m) = m.conn.executed
+    assert s_y.startswith("SELECT count(*), min(r.missing_since), count(*) FILTER (WHERE TRUE AND")
+    assert s_y.endswith("FROM idmap_yuid r WHERE r.missing_since IS NOT NULL")
+    # scope (only), cutoff + scope, cutoff + keep + only
+    assert p_y == (["parser:%"], "__20261207__", ["parser:%"], "__20261207__",
+                   ["gbif:%"], ["parser:%"])
+    assert p_members == ("__20261207__", ["gbif:%"], ["parser:%"])
+    assert "FROM idmap m WHERE m.missing_since IS NOT NULL AND NOT EXISTS" in s_m
+    assert p_m == (["parser:%"], "__20261207__", ["parser:%"], "__20261207__",
+                   ["parser:%"], ["gbif:%"], "__20261207__", ["gbif:%"], ["parser:%"])
+
+
 def test_missing_summary():
     m = idmap(results=[[(12, "__20260901__")]])
     assert m.missing_summary() == (12, "__20260901__")
