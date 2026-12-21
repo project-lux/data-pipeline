@@ -147,6 +147,94 @@ def test_a_failed_upload_points_at_nothing(tmp_path, monkeypatch):
     assert not any(k.endswith("latest-idmap.json") for k in fake.objects)
 
 
+def failed_then_fixed(tmp_path, monkeypatch):
+    """A backup made, its upload failed (no boto3, say): ``(cfgs, its
+    directory, the S3 that works now)``."""
+    cfgs = Cfgs(tmp_path)
+    broken = FakeS3()
+
+    def refuse(*a, **kw):
+        raise RuntimeError("boto3 is not installed")
+    broken.upload = refuse
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: broken)
+    assert send(cfgs, "idmap_backup").summary()["failed"] == 1
+    top = os.path.join(cfgs.backup_dir, "offsite", "idmap_backup")
+    (made,) = os.listdir(top)
+    fixed = FakeS3()
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: fixed)
+    return cfgs, os.path.join(top, made), fixed
+
+
+def send_file(cfgs, path):
+    """`lux upload --type idmap_backup --file PATH` in this process."""
+    from types import SimpleNamespace
+    m = UploadManager(cfgs, max_workers=1, args=SimpleNamespace(file=path))
+    m.prepare_single("idmap_backup")
+    m.results = [m._distributed(0, cfgs, lambda **kw: None)]
+    m.finish()
+    return m
+
+
+def test_file_sends_the_backup_a_failed_upload_left_without_making_another(tmp_path, monkeypatch):
+    cfgs, made, s3 = failed_then_fixed(tmp_path, monkeypatch)
+    cfgs.idmap.backup = lambda *a, **kw: pytest.fail("--file makes no backup")
+    m = send_file(cfgs, made + "/")
+    assert m.summary()["failed"] == 0
+    label = os.path.basename(made)
+    (src, dest, names), = s3.uploads
+    assert src == made and dest == f"s3://yale-lux-data/backup/prod/idmap/{label}/"
+    assert names[-1] == "manifest.json"
+    latest = json.loads(s3.objects["s3://yale-lux-data/backup/prod/idmap/latest-idmap.json"])
+    assert latest["backup"] == label and latest["change_marker"] == cfgs.idmap.marker
+    assert os.listdir(os.path.dirname(made)) == [label]
+    assert make_uploader(cfgs, "idmap_backup").stale() is None
+
+
+def test_file_of_a_backup_older_than_the_idmap_is_sent_and_still_stale(tmp_path, monkeypatch,
+                                                                        caplog):
+    cfgs, made, s3 = failed_then_fixed(tmp_path, monkeypatch)
+    cfgs.idmap.marker["idmap"]["upd"] += 1
+    assert send_file(cfgs, made).summary()["failed"] == 0
+    assert "idmap has changed since" in caplog.text
+    assert "has changed since its latest backup" in make_uploader(cfgs, "idmap_backup").stale()
+
+
+def test_file_must_be_a_finished_backup_of_this_map(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    up = make_uploader(cfgs, "idmap_backup")
+    empty = tmp_path / "idmap-20261221T000000Z"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="has no manifest.json: not a finished backup"):
+        up.uploads_from(str(empty))
+    (empty / "manifest.json").write_text(json.dumps({"entries": [{"name": "other"}],
+                                                     "change_marker": {}}))
+    with pytest.raises(ValueError, match="is not a backup of idmap made by this upload"):
+        up.uploads_from(str(empty))
+
+
+def test_an_upload_that_cannot_write_makes_nothing(tmp_path, monkeypatch):
+    """Checked before the backup: minutes, and its size in disk, otherwise
+    spent on a copy that cannot be sent."""
+    cfgs = Cfgs(tmp_path)
+    cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup when it cannot be sent")
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeS3(False))
+    with pytest.raises(RuntimeError, match="cannot write to s3://yale-lux-data/backup/prod/"):
+        UploadManager(cfgs, max_workers=1).prepare_single("idmap_backup")
+    assert not os.path.exists(os.path.join(cfgs.backup_dir, "offsite"))
+
+
+def test_no_boto3_is_found_before_the_backup_is_made(tmp_path, monkeypatch):
+    """What happened on prod: the real S3 transfer with boto3 missing. The
+    write check says so, and no backup is made."""
+    from lux_pipeline.process.base.transfers import S3Transfer
+    cfgs = Cfgs(tmp_path)
+    cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup when it cannot be sent")
+    monkeypatch.setitem(sys.modules, "boto3", None)
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: S3Transfer())
+    with pytest.raises(RuntimeError, match=r"boto3 is not installed .*pip install -e '\.\[s3\]'"):
+        UploadManager(cfgs, max_workers=1).prepare_single("idmap_backup")
+    assert not os.path.exists(os.path.join(cfgs.backup_dir, "offsite"))
+
 def test_local_copies_are_pruned_to_keep(tmp_path, s3):
     cfgs = Cfgs(tmp_path)
     top = Path(cfgs.backup_dir) / "offsite" / "idmap_backup"

@@ -39,7 +39,13 @@ class UploadManager(TaskManager):
 
     def prepare_single(self, name):
         uploader = make_uploader(self.configs, name)
-        uploads = uploader.get_uploads()
+        # before anything is made: the idmap's backup takes minutes and
+        # its size again in disk, wasted when it cannot be sent
+        problem = uploader.check_writable()
+        if problem:
+            raise RuntimeError(problem)
+        existing = getattr(self.args, "file", None)
+        uploads = uploader.uploads_from(existing) if existing else uploader.get_uploads()
         self.uploaders[name] = uploader
         for u in uploads:
             self.sources.append(("upload", name, u))

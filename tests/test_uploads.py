@@ -260,6 +260,16 @@ def test_lux_upload_names_must_be_given_and_known(installation, capsys):
     assert "--type NAME" in err and "no upload record nope" in err
 
 
+def test_lux_upload_file_goes_with_one_upload_and_only_to_send(installation, sent, capsys):
+    assert run("--all", "--file", "x") != 0
+    assert "--file goes with one upload: --type NAME" in capsys.readouterr().err
+    assert run("--type", "ml", "--check", "--file", "x") != 0
+    assert "--file sends; it does not go with --list" in capsys.readouterr().err
+    # a FileUploader makes nothing, so it has nothing to send again
+    assert run("--type", "ml", "--file", "x") != 0
+    assert "FileUploader makes nothing to send again" in capsys.readouterr().err
+    assert sent == []
+
 def test_upload_command_is_listed_and_confirmed():
     from lux_pipeline.cli._introspect import GROUPS, command_spec, confirm_needed
     assert "upload" in GROUPS["phases"]
