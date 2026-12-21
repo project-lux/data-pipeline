@@ -68,9 +68,17 @@ EXCLUSIVE lock on each table for as long as it runs and needs as much free
 disk as the table, so it only takes sources named one by one, never a
 group. Everything but ``--bloat`` refuses while a ``lux`` build is running
 (``--force`` overrides).
+
+It is always a run (`always_a_run`): ``<log_dir>/pg-maintain-<time>/``
+unless ``--prefix`` names one, with its ``run.json`` and a ``driver.log``
+of everything it reported, each action's start and duration, and the
+expiry's progress as it deletes, so ``lux watch`` and the web UI can
+follow one that runs for hours and its log outlives the terminal.
 """
 
 import logging
+import time
+from contextlib import contextmanager
 
 from lux_pipeline.cli import _targets as targets
 from lux_pipeline.cli._handler import BaseHandler, refuse_while_building
@@ -88,6 +96,12 @@ ACTIONS = ("bloat", "drop_time_indexes", "identifier_text", "idmap_indexes", "re
 
 
 class CommandHandler(BaseHandler):
+    # Its actions run for hours on the live tables (an expiry of tens of
+    # millions of member rows, a VACUUM FREEZE of the idmap), so it is
+    # always a run: what it did and how long each step took are in
+    # <log_dir>/pg-maintain-<time>/driver.log, not only on a terminal
+    always_a_run = True
+
     def add_args(self, ap):
         ap.add_argument("--vacuum", "--optimize", dest="vacuum", action="store_true",
                         help="VACUUM (ANALYZE, FREEZE) the tables")
@@ -163,26 +177,25 @@ class CommandHandler(BaseHandler):
     def report_bloat(self, tables, maps, skipped):
         for name, t, cache in tables:
             if self._has(cache, "bloat_line", f"{name} {t}", skipped):
-                # the report is the command's result
-                print(cache.bloat_line())
+                logger.info(cache.bloat_line())
         for m, store in maps:
             if self._has(store, "index_sizes", f"map {m}", skipped):
                 sizes = store.index_sizes()
-                print(f"map {m}: " + ", ".join(f"{k} {_fmt(v)}" for k, v in sorted(sizes.items())))
+                logger.info(f"map {m}: " + ", ".join(f"{k} {_fmt(v)}" for k, v in sorted(sizes.items())))
 
     def drop_time_indexes(self, tables, skipped):
         dropped = 0
         for name, t, cache in tables:
             if self._has(cache, "drop_time_index", f"{name} {t}", skipped):
                 dropped += bool(cache.drop_time_index())
-        print(f"dropped {dropped} insert_time index(es)")
+        logger.info(f"dropped {dropped} insert_time index(es)")
 
     def identifier_text(self, tables, skipped):
         changed = 0
         for name, t, cache in tables:
             if self._has(cache, "identifier_to_text", f"{name} {t}", skipped):
                 changed += bool(cache.identifier_to_text())
-        print(f"made {changed} identifier column(s) text")
+        logger.info(f"made {changed} identifier column(s) text")
         return changed
 
     def idmap_indexes(self, keep_old):
@@ -195,7 +208,7 @@ class CommandHandler(BaseHandler):
     def rewrite(self, tables, skipped):
         for name, t, cache in tables:
             if self._has(cache, "rewrite", f"{name} {t}", skipped):
-                print(f"Rewriting {name} {t}")
+                logger.info(f"Rewriting {name} {t}")
                 cache.rewrite()
 
     def expiry_scope(self, namespaces=None):
@@ -221,23 +234,23 @@ class CommandHandler(BaseHandler):
     def expire_yuids(self, days, dry_run, scope):
         idmap, kw = scope
         if kw.get("only"):
-            print(f"only member URIs under: {', '.join(kw['only'])}")
+            logger.info(f"only member URIs under: {', '.join(kw['only'])}")
         if kw.get("keep"):
-            print(f"never expired (the idmap's keepMissing): {', '.join(kw['keep'])}")
+            logger.info(f"never expired (the idmap's keepMissing): {', '.join(kw['keep'])}")
         n, oldest = idmap.missing_summary()
-        print(f"{n:,} YUIDs missing" + (f", the oldest since {oldest}" if oldest else ""))
+        logger.info(f"{n:,} YUIDs missing" + (f", the oldest since {oldest}" if oldest else ""))
         member_summary = getattr(idmap, "missing_member_summary", None)
         if callable(member_summary):
             n, oldest = member_summary()
-            print(f"{n:,} member URIs missing under a current YUID"
+            logger.info(f"{n:,} member URIs missing under a current YUID"
                   + (f", the oldest since {oldest}" if oldest else ""))
         cutoff = idmap.expiry_token(days)
         got = idmap.expire_yuids(cutoff, dry_run=dry_run, **kw)
         verb = "would delete" if dry_run else "deleted"
-        print(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
+        logger.info(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
               f"and their {got['members']:,} member rows")
         if "uris" in got:
-            print(f"{verb} {got['uris']:,} member URIs missing since before {cutoff} "
+            logger.info(f"{verb} {got['uris']:,} member URIs missing since before {cutoff} "
                   f"under YUIDs still current")
         if not dry_run and (got["yuids"] or got["members"] or got.get("uris")):
             from lux_pipeline.process.base.uploader import backup_reminder
@@ -249,11 +262,11 @@ class CommandHandler(BaseHandler):
     def vacuum(self, tables, maps, skipped):
         for name, t, cache in tables:
             if self._has(cache, "optimize", f"{name} {t}", skipped):
-                print(f"Vacuuming {name} {t}")
+                logger.info(f"Vacuuming {name} {t}")
                 cache.optimize()
         for m, store in maps:
             if self._has(store, "optimize", f"map {m}", skipped):
-                print(f"Vacuuming map {m}")
+                logger.info(f"Vacuuming map {m}")
                 store.optimize()
 
     # --- the command -------------------------------------------------------
@@ -292,28 +305,60 @@ class CommandHandler(BaseHandler):
         maps = self.maps(args)
         skipped = []
         if args.bloat:
-            self.report_bloat(tables, maps, skipped)
+            with _step("--bloat"):
+                self.report_bloat(tables, maps, skipped)
         if args.drop_time_indexes:
-            self.drop_time_indexes(tables, skipped)
+            with _step("--drop-time-indexes"):
+                self.drop_time_indexes(tables, skipped)
         if args.identifier_text:
-            self.identifier_text(id_tables, skipped)
+            with _step("--identifier-text"):
+                self.identifier_text(id_tables, skipped)
         if args.idmap_indexes:
-            self.idmap_indexes(args.keep_old_index)
+            with _step("--idmap-indexes"):
+                self.idmap_indexes(args.keep_old_index)
         if args.rewrite:
-            self.rewrite(tables, skipped)
+            with _step("--rewrite"):
+                self.rewrite(tables, skipped)
         expired = None
         if days is not None:
-            expired = self.expire_yuids(days, getattr(args, "dry_run", False), scope)
+            with _step("--expire-yuids"):
+                expired = self.expire_yuids(days, getattr(args, "dry_run", False), scope)
         if args.vacuum:
-            self.vacuum(tables, maps, skipped)
+            with _step("--vacuum"):
+                self.vacuum(tables, maps, skipped)
         skipped = sorted(set(skipped))
         if skipped:
-            print(f"skipped, not Postgres tables: {', '.join(skipped)}")
+            logger.info(f"skipped, not Postgres tables: {', '.join(skipped)}")
         out = {"actions": chosen, "tables": [(n, t) for n, t, _ in tables],
                "maps": [m for m, _ in maps], "skipped": skipped}
         if expired is not None:
             out["expired"] = expired
         return out
+
+
+@contextmanager
+def _step(name):
+    """Log an action's start and how long it took, or that it failed
+    after how long: the run's log says where the time went."""
+    logger.info(f"pg-maintain {name}: starting")
+    start = time.monotonic()
+    try:
+        yield
+    except BaseException:
+        logger.error(f"pg-maintain {name}: failed after {_elapsed(time.monotonic() - start)}")
+        raise
+    logger.info(f"pg-maintain {name}: done in {_elapsed(time.monotonic() - start)}")
+
+
+def _elapsed(seconds):
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m{seconds:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02d}m"
 
 
 def _fmt(n):

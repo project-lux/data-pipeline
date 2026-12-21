@@ -17,6 +17,7 @@ dict-shaped fake, as tests/test_identity_streaming.py does.
 
 import datetime
 import io
+import logging
 import random
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
+from lux_pipeline.log import LoopProgress
 from lux_pipeline.process.identity_resolver import IdentityResolver
 from lux_pipeline.storage.idmap import postgres as pgmap
 from lux_pipeline.storage.idmap.postgres import IdMap
@@ -405,3 +407,35 @@ def test_the_registry_backs_up_and_restores_with_the_column(monkeypatch):
     assert table == "idmap_yuid" and cols == ["yuid", "token", "minted", "missing_since"]
     assert text.splitlines() == ["yuid:concept/A\t__20260901__\t\\N\t__20261001__",
                                  "yuid:concept/B\t__20260901__\t\\N\t\\N"]
+
+
+def test_expire_yuids_logs_its_progress(monkeypatch, caplog):
+    """A run over tens of millions of rows says how far it has got: the
+    list's size, then the total and the time it took."""
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+    m = idmap(results=[[("yuid:concept/A",), ("yuid:concept/B",), ("yuid:concept/C",)]], rowcount=2)
+    monkeypatch.setattr(pgmap.psycopg2, "connect", lambda **kw: m.conn)
+    m.expire_yuids("__20260510__", chunk=2)
+    text = caplog.text
+    assert "idmap_yuid: listing the YUIDs missing since before __20260510__" in text
+    assert "idmap_yuid: deleting YUIDs and their member rows: 3 to go" in text
+    assert "deleting YUIDs and their member rows: finished in" in text
+    assert "4 YUIDs, 4 member rows" in text
+    # nothing to delete: no count, no finish line
+    assert "deleting member URIs" not in text
+
+
+def test_progress_reports_at_its_interval(caplog):
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+    now = [0.0]
+    p = LoopProgress("deleting", 4000, every=60, clock=lambda: now[0])
+    p.add(1000)
+    assert "1,000 of" not in caplog.text
+    now[0] = 61.0
+    p.add(1000, "2,000 deleted")
+    assert "deleting: 2,000 of 4,000 (50%), 33/s, about 1 min left; 2,000 deleted" in caplog.text
+    now[0] = 90.0
+    p.add(1000)
+    assert "3,000 of" not in caplog.text
+    p.done("4,000 deleted")
+    assert "deleting: finished in 90s; 4,000 deleted" in caplog.text

@@ -38,6 +38,7 @@ import psycopg2
 import psycopg2.errors
 import psycopg2.extras
 
+from lux_pipeline.log import LoopProgress
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.backup import LineReader, copy_text, pg_copy_in, pg_copy_out, pg_load, pg_size
 from lux_pipeline.storage.uricache import URICache
@@ -1196,13 +1197,16 @@ class IdMap(object):
         if dry_run:
             m_sql, m_params = for_member("m")
             with self._cursor() as cur:
+                logger.info(f"{y}: counting the YUIDs missing since before {cutoff}")
                 cur.execute(f"SELECT count(*) FROM {y} WHERE {col} < %s{y_sql}",
                             (cutoff, *y_params))
                 out["yuids"] = cur.fetchone()[0]
+                logger.info(f"{t}: counting their member rows")
                 cur.execute(f"SELECT count(*) FROM {t} m JOIN {y} "
                             f"ON m.yuid = {y}.yuid WHERE {y}.{col} < %s{y_sql}",
                             (cutoff, *y_params))
                 out["members"] = cur.fetchone()[0]
+                logger.info(f"{t}: counting the member URIs missing since before {cutoff}")
                 cur.execute(f"SELECT count(*) FROM {t} m WHERE m.{col} < %s{m_sql} "
                             f"AND NOT EXISTS (SELECT 1 FROM {y} WHERE {y}.yuid = m.yuid "
                             f"AND {y}.{col} < %s{y_sql})",
@@ -1211,25 +1215,33 @@ class IdMap(object):
             return out
         # each list first, in full: deleting from the table a cursor is
         # reading is not something to lean on
+        logger.info(f"{y}: listing the YUIDs missing since before {cutoff}")
         with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as cur:
             cur.execute(f"SELECT yuid FROM {y} WHERE {col} < %s{y_sql}", (cutoff, *y_params))
             dead = [row[0] for row in cur]
+        progress = LoopProgress(f"{y}: deleting YUIDs and their member rows", len(dead))
         for batch in _chunked(dead, chunk):
             with self._cursor() as cur:
                 cur.execute(f"DELETE FROM {t} WHERE yuid = ANY(%s)", (batch,))
                 out["members"] += cur.rowcount
                 cur.execute(f"DELETE FROM {y} WHERE yuid = ANY(%s)", (batch,))
                 out["yuids"] += cur.rowcount
+            progress.add(len(batch), f"{out['yuids']:,} YUIDs, {out['members']:,} member rows")
+        progress.done(f"{out['yuids']:,} YUIDs, {out['members']:,} member rows")
+        logger.info(f"{t}: listing the member URIs missing since before {cutoff}")
         with self._streaming(f"idmap_expire_uris_{id(self) & 0xffff:x}") as cur:
             m_sql, m_params = for_member(t)
             cur.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s{m_sql}",
                         (cutoff, *m_params))
             stale = [(row[0], row[1]) for row in cur]
+        progress = LoopProgress(f"{t}: deleting member URIs", len(stale))
         for batch in _chunked(stale, chunk):
             with self._cursor() as cur:
                 cur.execute(f"DELETE FROM {t} WHERE uri = ANY(%s) AND {col} < %s",
                             ([u for u, _ in batch], cutoff))
                 out["uris"] += cur.rowcount
+            progress.add(len(batch), f"{out['uris']:,} deleted")
+        progress.done(f"{out['uris']:,} deleted")
         if stale:
             out["yuids"] += self.delete_empty_yuids(
                 sorted({self._manage_value_out(v) for _, v in stale}))
@@ -1245,6 +1257,8 @@ class IdMap(object):
         is a NOT EXISTS and the whole sweep is one statement per batch."""
         ikeys = [self._manage_value_in(y) for y in yuids]
         dead = 0
+        progress = LoopProgress(f"{self.yuid_table}: deleting YUIDs left with no member",
+                             len(ikeys))
         for i in range(0, len(ikeys), 1000):
             batch = ikeys[i:i + 1000]
             with self._cursor() as cur:
@@ -1253,6 +1267,8 @@ class IdMap(object):
                     f"AND NOT EXISTS (SELECT 1 FROM {self.table} m WHERE m.yuid = y.yuid)",
                     (batch,))
                 dead += cur.rowcount
+            progress.add(len(batch), f"{dead:,} deleted")
+        progress.done(f"{dead:,} deleted")
         return dead
 
     @_changes_members

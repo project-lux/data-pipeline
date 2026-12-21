@@ -7,10 +7,13 @@ Use ``from lux_pipeline.log import logger`` or
 rates, cpu, the share of each stage. A run sends it to its own file
 (`send_timing_to`) so the run's log stays readable; otherwise it
 propagates to ``lux_pipeline`` like any child logger.
+
+`LoopProgress` logs how far a long batch loop has got.
 """
 
 import logging
 import os
+import time
 
 logger = logging.getLogger("lux_pipeline")
 timing_logger = logging.getLogger("lux_pipeline.timing")
@@ -75,3 +78,35 @@ def send_timing_to(path):
     timing_logger.propagate = False
     timing_logger.setLevel(logging.INFO)
     return handler
+
+
+class LoopProgress:
+    """Lines in the log for a long batch loop: its size when it starts,
+    how far it has got every `every` seconds, then how long it took. For
+    the idmap's `expire_yuids`, whose deletes run for hours over tens of
+    millions of rows. A loop with nothing to do logs nothing."""
+
+    def __init__(self, what, total, every=60, clock=time.monotonic):
+        self.what, self.total, self.every, self.clock = what, total, every, clock
+        self.done_n = 0
+        self.start = self.last = clock()
+        if total:
+            logger.info(f"{what}: {total:,} to go")
+
+    def add(self, n, note=""):
+        self.done_n += n
+        now = self.clock()
+        if now - self.last < self.every:
+            return
+        self.last = now
+        rate = self.done_n / max(now - self.start, 1e-9)
+        left = (self.total - self.done_n) / rate if rate else 0
+        logger.info(f"{self.what}: {self.done_n:,} of {self.total:,} "
+                    f"({self.done_n / max(self.total, 1):.0%}), {rate:,.0f}/s, "
+                    f"about {left / 60:.0f} min left" + (f"; {note}" if note else ""))
+
+    def done(self, note=""):
+        if not self.total:
+            return
+        logger.info(f"{self.what}: finished in {self.clock() - self.start:.0f}s"
+                    + (f"; {note}" if note else ""))
