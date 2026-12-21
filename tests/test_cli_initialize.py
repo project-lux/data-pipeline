@@ -873,6 +873,9 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     monkeypatch.setattr(Config, "instantiate", fake_instantiate)
     monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
     tuned_server(monkeypatch, pending=[])
+    # a machine whose reference graph is built and running
+    from lux_pipeline.storage.refgraph import ReferenceGraph
+    monkeypatch.setattr(ReferenceGraph, "check", lambda self: [])
     assert run_testinstall(["--workers", "2"], cwd=root, monkeypatch=monkeypatch) is True
     lines = capsys.readouterr().out.splitlines()
     assert all(l.startswith("OK    ") for l in lines[:-1]) and lines[-1] == "All checks passed."
@@ -880,10 +883,11 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     assert "1 entries" in lines[6] and "1 globals" in lines[7] and "sources built; " in lines[8] and "~42 records" in lines[8]
     assert lines[10] == "OK    machine alias: build_box"
     assert lines[11].startswith("OK    no old index files: none in ")
-    assert lines[12].startswith("OK    validator schemas present: 11 schemas")
-    assert lines[13] == "OK    bash completion current: none (lux completion > ~/.lux/lux.bash makes one)"
-    assert "2 workers spawned and reported" in lines[14]
-    assert lines[15] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
+    assert lines[12].startswith("OK    reference graph: built, current and answering at ")
+    assert lines[13].startswith("OK    validator schemas present: 11 schemas")
+    assert lines[14] == "OK    bash completion current: none (lux completion > ~/.lux/lux.bash makes one)"
+    assert "2 workers spawned and reported" in lines[15]
+    assert lines[16] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
                          "recommended for 2 workers")
     assert len(list((root / "tmp").glob("testinstall-*/spawn/w*.status"))) == 2
 

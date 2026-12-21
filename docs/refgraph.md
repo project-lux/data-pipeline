@@ -1,0 +1,104 @@
+# The reference graph
+
+Which merged records reference which, kept in a QLever index of its own on
+the build machine. An incremental update (`lux update`, to come) reads it
+to decide which records a delete leaves orphaned, and writes to it as it
+decides, so at the end of an update it describes the dataset as published.
+The code is `lux_pipeline/storage/refgraph.py` (`ReferenceGraph`); the
+command is `lux refgraph`.
+
+## What it holds
+
+The triples `lux export --type refs` writes, one group per merged record,
+in `export_merged_recordcache_refs[_<n>].nt.gz` in `nt_dir`. Predicates are
+in `https://lux.collections.yale.edu/ns/` (`lux:` below):
+
+| Triple | |
+|---|---|
+| `<yuid> lux:recordType "Person"` | the record's class |
+| `<yuid> lux:refs <yuid2>` | a merged record it references |
+| `<yuid> lux:member <uri>` | a member of its cluster |
+| `<yuid> lux:internal true` | a member is an internal record |
+
+No labels, no text: it builds in minutes and is not the discovery index.
+It is a build intermediate, like the idmap snapshot, not an artifact.
+
+## Settings
+
+Machine settings, in the `.env` (`env.template`):
+
+| Variable | Default | |
+|---|---|---|
+| `LUX_REFGRAPH_DIR` | `<indexes_dir>/refgraph` | the Qleverfile, the index files, `built.json`, `access_token` |
+| `LUX_REFGRAPH_URL` | `http://localhost:7019` | the server; the Qleverfile's port is this URL's |
+
+The access token updates need is generated once into
+`<refgraph_dir>/access_token` (mode 0600) and written into the Qleverfile
+(also 0600); it is never in the configuration.
+
+## Commands
+
+The build machine needs QLever (`apt install qlever`: `qlever`,
+`qlever-index`, `qlever-server`).
+
+    lux refgraph build          # Qleverfile, then qlever index --overwrite-existing
+    lux refgraph start          # qlever start --persist-updates
+    lux refgraph stop           # qlever stop
+    lux refgraph status [--json]
+    lux refgraph check [--json] # exit 1 on an error
+
+`build` writes the Qleverfile from the refs files in `nt_dir`, removes the
+updates the server persisted against the previous index
+(`lux_refgraph.update-triples`: QLever would replay them onto the new
+one), runs `qlever index` with its output in the log, and records when and
+from which files (name, size, mtime) in `built.json`. A running server is
+stopped first and started again after. It refuses while a build runs
+(`--force`), and from the web UI asks for confirmation: it drops every
+update made since the last build.
+
+The server must be started with `--persist-updates` (`start` does): without
+it, QLever keeps SPARQL updates in memory only and they are lost when it
+stops.
+
+`check` (and `lux testinstall`'s *reference graph* check, not required)
+reports errors: `qlever` not on PATH, no refs files, never built, a server
+listening but not answering; and warnings: stale (a refs file newer than
+the index, or not the files it was built from: run `lux refgraph build`),
+server not running.
+
+## Queries
+
+Over HTTP: a query is a POST with the form field `query` and
+`Accept: application/sparql-results+json`; an update is a POST of the
+update text as `application/sparql-update` to `<url>/?access-token=<token>`,
+several operations separated by `;` in one request. All of it is in
+`SparqlClient`, so another SPARQL store could replace QLever.
+
+| Method | Query |
+|---|---|
+| `outbound(y)` | `SELECT ?o WHERE { <y> lux:refs ?o }` |
+| `inbound(y, limit)` | `SELECT ?s WHERE { ?s lux:refs <y> } LIMIT n` |
+| `members(y)`, `record_type(y)`, `is_internal(y)`, `exists(y)` | one pattern on `<y>` each |
+| `record(y)` | `SELECT ?p ?o WHERE { <y> ?p ?o }`: type, internal, refs, members |
+| `reachable(y, N)` | `ASK { { <y> lux:internal true } UNION { ?r lux:internal true . ?r lux:refs <y> } }`, then `ASK { ?r lux:internal true . ?r lux:refs{1,N} <y> }` |
+| `remove(ys)` | `DELETE { ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }`, 1000 subjects a request |
+| `replace([(y, lines)])` | the same delete, then `INSERT DATA { lines }`, in one request |
+| `stats()` | `SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }` |
+
+`reachable` is the orphan rule, `N` the configuration's `max_distance`: a
+record is kept when it is internal itself or an internal record reaches it
+within `N` `refs` edges. The bounded path gives exactly that: true at `N`
+hops, false at `N + 1`, false for two records that only reference each
+other (verified on QLever 0.7.0). `reachable_many` asks one record at a
+time for now.
+
+## How `lux update` uses it
+
+After merging the affected clusters, the update `replace`s each rebuilt
+record's triples and `remove`s every record with no member left, so a
+reference an update added protects its target before anything is judged.
+The targets of removed edges and of removed records are the candidates: a
+candidate that fails `reachable` is deleted: its `outbound` targets are
+queued, then it is `remove`d, until the queue is empty. A full build's
+`lux export --type refs` makes the graph stale; `lux refgraph build`
+brings it back in line.
