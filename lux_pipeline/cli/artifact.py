@@ -305,8 +305,10 @@ def failed_result(name, error, do=None):
 
 
 def left_result(row):
-    """A `LEFT` result: a stale artifact `--stale` cannot mend (`mendable`)."""
-    return {"name": row["name"], "outcome": LEFT, "rows": row["rows"], "seconds": None,
+    """A `LEFT` result: a stale artifact `--stale` cannot mend (`mendable`),
+    with its `level`."""
+    return {"name": row["name"], "outcome": LEFT, "level": row["level"],
+            "rows": row["rows"], "seconds": None,
             "text": f"left as it is, {row['level']}: {row['stale']}",
             "steps": row_steps(row)}
 
