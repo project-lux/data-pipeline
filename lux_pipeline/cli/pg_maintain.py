@@ -29,8 +29,11 @@ so a record deleted at its source gets its old identity back if it
 returns; and the same for a member URI no cluster took whose YUID lives
 on through other members (the member table's ``missing_since``). This
 deletes the YUIDs that have been missing since before ``DAYS`` days ago,
-with their member rows, then the member URIs missing since before then;
-``--dry-run`` only counts.
+with their member rows, then the member URIs missing since before then.
+It first says, for the YUIDs and then the member URIs, how many are
+missing and where each stands: outside ``--namespace``, missing for less
+than ``DAYS`` days, kept by ``keepMissing``, or to be deleted
+(`IdMap.expiry_report`, `expiry_lines`); ``--dry-run`` stops there.
 
 ``--namespace`` narrows the expiry to member URIs under the names given
 (comma separated): a source name, a URI prefix, or a stored prefix ending
@@ -77,6 +80,7 @@ follow one that runs for hours and its log outlives the terminal.
 """
 
 import logging
+import re
 import time
 from contextlib import contextmanager
 
@@ -233,26 +237,29 @@ class CommandHandler(BaseHandler):
 
     def expire_yuids(self, days, dry_run, scope):
         idmap, kw = scope
-        if kw.get("only"):
-            logger.info(f"only member URIs under: {', '.join(kw['only'])}")
-        if kw.get("keep"):
-            logger.info(f"never expired (the idmap's keepMissing): {', '.join(kw['keep'])}")
-        n, oldest = idmap.missing_summary()
-        logger.info(f"{n:,} YUIDs missing" + (f", the oldest since {oldest}" if oldest else ""))
-        member_summary = getattr(idmap, "missing_member_summary", None)
-        if callable(member_summary):
-            n, oldest = member_summary()
-            logger.info(f"{n:,} member URIs missing under a current YUID"
-                  + (f", the oldest since {oldest}" if oldest else ""))
         cutoff = idmap.expiry_token(days)
-        got = idmap.expire_yuids(cutoff, dry_run=dry_run, **kw)
-        verb = "would delete" if dry_run else "deleted"
-        logger.info(f"{verb} {got['yuids']:,} YUIDs missing since before {cutoff} "
-              f"and their {got['members']:,} member rows")
-        if "uris" in got:
-            logger.info(f"{verb} {got['uris']:,} member URIs missing since before {cutoff} "
-                  f"under YUIDs still current")
-        if not dry_run and (got["yuids"] or got["members"] or got.get("uris")):
+        since = token_date(cutoff)
+        logger.info(f"Expiring what has been missing since before {since} ({days} days)"
+                    + (": a dry run, nothing is deleted" if dry_run else ""))
+        if kw.get("only"):
+            logger.info(f"Only member URIs under (--namespace): {', '.join(kw['only'])}")
+        if kw.get("keep"):
+            logger.info(f"Never expired (the idmap's keepMissing): {', '.join(kw['keep'])}")
+        report = idmap.expiry_report(cutoff, **kw)
+        for line in expiry_lines(report, since, dry_run, bool(kw.get("only"))):
+            logger.info(line)
+        y, u = report["yuids"], report["uris"]
+        planned = {"yuids": y["expiring"], "members": y["members"], "uris": u["expiring"],
+                   "cutoff": cutoff}
+        if dry_run:
+            return planned
+        if not (y["expiring"] or u["expiring"]):
+            logger.info("Nothing to delete")
+            return {**planned, "yuids": 0, "members": 0, "uris": 0}
+        got = idmap.expire_yuids(cutoff, **kw)
+        logger.info(f"Deleted {got['yuids']:,} YUIDs and their {got['members']:,} member rows, "
+                    f"and {got.get('uris', 0):,} member URIs")
+        if got["yuids"] or got["members"] or got.get("uris"):
             from lux_pipeline.process.base.uploader import backup_reminder
             reminder = backup_reminder(self.configs, getattr(self.configs, "idmap_name", None))
             if reminder:
@@ -334,6 +341,41 @@ class CommandHandler(BaseHandler):
         if expired is not None:
             out["expired"] = expired
         return out
+
+
+def token_date(token):
+    """``__20261207__`` (or a second build's ``__20261207a__``) as
+    ``2026-12-07``; anything else as it is."""
+    m = re.fullmatch(r"__(\d{4})(\d{2})(\d{2})[a-z]*__", token or "")
+    return f"{m[1]}-{m[2]}-{m[3]}" if m else token
+
+
+def expiry_lines(report, since, dry_run, narrowed):
+    """`IdMap.expiry_report` as lines: for the YUIDs and then the member
+    URIs, how many are missing, then where each of them stands (not under
+    --namespace, missing too briefly, kept by keepMissing, deleted)."""
+    fate = "would be deleted" if dry_run else "to delete"
+    out = []
+    for key, title in (("yuids", "YUIDs no cluster took"),
+                       ("uris", "Member URIs no cluster took, under a YUID that stays")):
+        r = report[key]
+        if not r["missing"]:
+            out.append(f"{title}: none")
+            continue
+        out.append(f"{title}: {r['missing']:,}, the first missing since "
+                   f"{token_date(r['oldest'])}")
+        rows = [("not under --namespace", r["outside"])] if narrowed else []
+        rows += [(f"missing since {since} or later, kept for now", r["recent"]),
+                 ("missing longer, kept by keepMissing", r["kept"]),
+                 (f"missing longer, {fate}", r["expiring"])]
+        label_w = max(len(label) for label, _ in rows) + 1
+        n_w = max(len(f"{n:,}") for _, n in rows)
+        for label, n in rows:
+            line = f"  {label + ':':<{label_w}} {n:>{n_w},}"
+            if key == "yuids" and label.endswith(fate):
+                line += f", with their {r['members']:,} member rows"
+            out.append(line)
+    return out
 
 
 @contextmanager

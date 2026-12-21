@@ -249,7 +249,9 @@ YUIDs that came back, YUIDs registered; then member URIs no cluster took
 members) and ones that came back. A missing YUID keeps its member rows,
 and a missing member its row, so a record that returns gets its old
 identity; drop the ones that have been missing long enough with `lux
-pg-maintain --expire-yuids 180` (`--dry-run` counts first). That is what
+pg-maintain --expire-yuids 180` (`--dry-run` first: for the YUIDs and the
+member URIs, how many are missing and how many of those are too recent,
+kept by `keepMissing`, or would be deleted). That is what
 keeps the map to the records the sources still have: a key with a record
 gets its row from identify, one without loses it once its retention
 window has passed. `--namespace NAMES` narrows it to member URIs under

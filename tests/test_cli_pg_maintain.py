@@ -4,6 +4,7 @@ and non-Postgres stores being skipped -- against stub configurations whose
 stores record what was asked of them."""
 
 import logging
+import re
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -69,6 +70,16 @@ class IdMap:
     def expire_yuids(self, cutoff, dry_run=False, **scope):
         self.log.append(("expire", cutoff, dry_run, *([scope] if scope else [])))
         return {"yuids": 5, "members": 9, "uris": 3, "cutoff": cutoff}
+
+    # what expiry_report says: missing = outside + recent + kept + expiring
+    report = {"yuids": {"missing": 12, "oldest": "__20260901__", "outside": 0, "recent": 4,
+                        "kept": 3, "expiring": 5, "members": 9},
+              "uris": {"missing": 30, "oldest": "__20260801b__", "outside": 0, "recent": 20,
+                       "kept": 7, "expiring": 3}}
+
+    def expiry_report(self, cutoff, **scope):
+        self.log.append(("report", cutoff, *([scope] if scope else [])))
+        return {**self.report, "cutoff": cutoff}
 
     def expiry_prefixes(self, entries):
         if "nonsense" in entries:
@@ -159,27 +170,67 @@ def test_actions_run_in_order(run):
     assert out["actions"] == ["bloat", "drop_time_indexes", "identifier_text", "idmap_indexes",
                               "rewrite", "expire_yuids", "vacuum"]
     assert [x[0] for x in cfgs.log] == ["bloat", "drop_time_index", "identifier_text",
-                                        "covering", "rewrite", "expire", "vacuum"]
+                                        "covering", "rewrite", "report", "expire",
+                                        "vacuum"]
 
 
 def test_expire_yuids_reports_and_deletes(run, caplog):
     cfgs, out, refused = run("--expire-yuids", "180")
-    assert cfgs.log == [("expire", "__days180__", False)]
+    assert cfgs.log == [("report", "__days180__"), ("expire", "__days180__", False)]
     assert out["expired"] == {"yuids": 5, "members": 9, "uris": 3, "cutoff": "__days180__"}
-    text = caplog.text
-    assert "12 YUIDs missing, the oldest since __20260901__" in text
-    assert "30 member URIs missing under a current YUID, the oldest since __20260801__" in text
-    assert "deleted 5 YUIDs missing since before __days180__ and their 9 member rows" in text
-    assert "deleted 3 member URIs missing since before __days180__ under YUIDs still current" in text
+    lines = [r.getMessage() for r in caplog.records]
+    start = lines.index("Expiring what has been missing since before __days180__ (180 days)")
+    assert lines[start + 1:start + 10] == [
+        "YUIDs no cluster took: 12, the first missing since 2026-09-01",
+        "  missing since __days180__ or later, kept for now: 4",
+        "  missing longer, kept by keepMissing:              3",
+        "  missing longer, to delete:                        5, with their 9 member rows",
+        "Member URIs no cluster took, under a YUID that stays: 30, "
+        "the first missing since 2026-08-01",
+        "  missing since __days180__ or later, kept for now: 20",
+        "  missing longer, kept by keepMissing:               7",
+        "  missing longer, to delete:                         3",
+        "Deleted 5 YUIDs and their 9 member rows, and 3 member URIs"]
     assert refused == [("pg-maintain", False)]
 
 
-def test_expire_yuids_dry_run(run, caplog):
-    cfgs, _, _ = run("--expire-yuids", "0", "--dry-run")
-    assert cfgs.log == [("expire", "__days0__", True)]
+def test_expire_yuids_dry_run_only_reports(run, caplog):
+    cfgs, out, _ = run("--expire-yuids", "0", "--dry-run")
+    assert cfgs.log == [("report", "__days0__")]
+    assert out["expired"] == {"yuids": 5, "members": 9, "uris": 3, "cutoff": "__days0__"}
     text = caplog.text
-    assert "would delete 5 YUIDs" in text
-    assert "would delete 3 member URIs" in text
+    assert "(0 days): a dry run, nothing is deleted" in text
+    assert "missing longer, would be deleted: 5, with their 9 member rows" in squeezed(text)
+    assert "Deleted" not in text
+
+
+def test_nothing_expiring_deletes_nothing(run, caplog):
+    """Everything missing long enough is kept: the counts say why, and
+    the deletes' scans are not run at all."""
+    cfgs = StubConfigs()
+    cfgs.idmap.report = {"yuids": {"missing": 274117, "oldest": "__20261112__", "outside": 0,
+                                   "recent": 1000, "kept": 273117, "expiring": 0, "members": 0},
+                         "uris": {"missing": 0, "oldest": None, "outside": 0, "recent": 0,
+                                  "kept": 0, "expiring": 0}}
+    _, out, _ = run("--expire-yuids", "14", cfgs=cfgs)
+    assert cfgs.log == [("report", "__days14__")]
+    assert out["expired"]["yuids"] == out["expired"]["uris"] == 0
+    text = caplog.text
+    assert "missing longer, kept by keepMissing: 273,117" in squeezed(text)
+    assert "Member URIs no cluster took, under a YUID that stays: none" in text
+    assert "Nothing to delete" in text
+
+
+def squeezed(text):
+    """The report's lines with their alignment taken out."""
+    return re.sub(r" {2,}", " ", text)
+
+
+def test_token_date():
+    assert pg_maintain.token_date("__20261207__") == "2026-12-07"
+    assert pg_maintain.token_date("__20261207a__") == "2026-12-07"
+    assert pg_maintain.token_date("__days3__") == "__days3__"
+    assert pg_maintain.token_date(None) is None
 
 
 def test_expire_yuids_needs_the_postgres_idmap_and_a_sane_number(run):
@@ -311,17 +362,25 @@ def test_expiring_yuids_says_the_idmap_needs_backing_up_again(run, caplog):
 
 
 def test_expire_yuids_narrowed_to_namespaces(run, caplog):
-    cfgs, _, _ = run("--expire-yuids", "0", "--namespace", "parser, viaf", "--dry-run")
-    assert cfgs.log == [("expire", "__days0__", True, {"only": ["parser:", "viaf:"]})]
-    assert "only member URIs under: parser:, viaf:" in caplog.text
+    cfgs = StubConfigs()
+    cfgs.idmap.report = {k: {**v, "outside": 2, "recent": v["recent"] - 2}
+                         for k, v in StubConfigs().idmap.report.items()}
+    run("--expire-yuids", "0", "--namespace", "parser, viaf", "--dry-run", cfgs=cfgs)
+    assert cfgs.log == [("report", "__days0__", {"only": ["parser:", "viaf:"]})]
+    text = caplog.text
+    assert "Only member URIs under (--namespace): parser:, viaf:" in text
+    assert "not under --namespace: 2" in squeezed(text)
 
 
 def test_the_idmaps_keep_missing_is_never_expired(run, caplog):
     cfgs = StubConfigs()
     cfgs.idmap.keep_missing = ["gbif"]
     run("--expire-yuids", "0", cfgs=cfgs)
-    assert cfgs.log == [("expire", "__days0__", False, {"keep": ["gbif:"]})]
-    assert "never expired (the idmap's keepMissing): gbif:" in caplog.text
+    assert cfgs.log == [("report", "__days0__", {"keep": ["gbif:"]}),
+                        ("expire", "__days0__", False, {"keep": ["gbif:"]})]
+    assert "Never expired (the idmap's keepMissing): gbif:" in caplog.text
+    # without --namespace, no line for it
+    assert "not under --namespace" not in caplog.text
 
 
 def test_a_namespace_that_means_nothing_stops_it_before_anything_runs(run):
