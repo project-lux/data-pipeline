@@ -1336,8 +1336,10 @@ idmap is reachable; the globals load; every source's components build;
 every data directory exists and is writable; the machine alias is set
 when an upload needs it; no old index files are left in `indexes_dir`
 (WARN naming each and what to do first); the schema files are present;
-`max_workers` workers can be spawned; Postgres's settings match `lux
-pg-tune`'s (WARN); and last, every artifact is made and current (an
+any bash completion script in `~/.lux/lux.bash` or bash-completion's
+directory is the one this lux makes (WARN naming the `lux completion`
+command that makes it again); `max_workers` workers can be spawned;
+Postgres's settings match `lux pg-tune`'s (WARN); and last, every artifact is made and current (an
 unusable one fails, a stale one is a WARN).
 
 | Option | Meaning |
@@ -1383,8 +1385,16 @@ What it does:
 - **Database**: when Postgres answers and the role may create databases,
   asks for the database name (default `lux`) and whether to create it,
   then creates the idmap's tables and writes a first update token.
+- **Bash completion**: with the `.env` in `~/.lux`, writes
+  [`lux completion`](#lux-completion)'s script to `~/.lux/lux.bash` when
+  there is none. One already there is left as it is (`lux testinstall`
+  says when it is out of date).
 
-Finish with `lux testinstall`. Asked questions take their defaults when
+Finish with `lux testinstall`. For a bash user, the last of the next
+steps it prints is the line that sources `~/.lux/lux.bash` from
+`~/.bashrc` (`~/.bash_profile` on macOS), unless a startup file already
+names it. initialize never edits those files. With `--no-home-dotenv`,
+it prints the `lux completion` command that makes a script instead. Asked questions take their defaults when
 no one is at the keyboard.
 
 | Option | Meaning |
@@ -1550,6 +1560,15 @@ the answer for five minutes, so only the first Tab of a kind waits (about
 half a second). With no installation, no names are offered. The script needs
 bash 3.2 or later (macOS's `/bin/bash` will do) and no bash-completion
 package. It does not support zsh.
+
+`lux initialize` writes the script to `~/.lux/lux.bash` when there is none
+and prints the line that sources it. It never replaces one. After an
+upgrade, `lux testinstall` warns when a script in `~/.lux/lux.bash` or
+bash-completion's directory is out of date. To make it again:
+
+```
+lux completion > ~/.lux/lux.bash      # then start a new shell
+```
 
 | Option | Meaning |
 |---|---|

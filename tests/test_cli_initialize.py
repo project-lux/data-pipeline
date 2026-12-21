@@ -881,8 +881,9 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     assert lines[10] == "OK    machine alias: build_box"
     assert lines[11].startswith("OK    no old index files: none in ")
     assert lines[12].startswith("OK    validator schemas present: 11 schemas")
-    assert "2 workers spawned and reported" in lines[13]
-    assert lines[14] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
+    assert lines[13] == "OK    bash completion current: none (lux completion > ~/.lux/lux.bash makes one)"
+    assert "2 workers spawned and reported" in lines[14]
+    assert lines[15] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
                          "recommended for 2 workers")
     assert len(list((root / "tmp").glob("testinstall-*/spawn/w*.status"))) == 2
 
@@ -1034,7 +1035,7 @@ def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monk
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
     init([str(root), "--no-create-db"], home=True)
     assert "~/.lux/default.env: kept" in capsys.readouterr().out
-    assert sorted(p.name for p in lux_dir().iterdir()) == [".env", "default.env"]
+    assert sorted(p.name for p in lux_dir().iterdir()) == [".env", "default.env", "lux.bash"]
 
 
 def test_a_checkouts_machine_settings_go_in_default_env(tmp_path):
@@ -1234,3 +1235,94 @@ def test_testinstall_machine_alias_check(tmp_path, monkeypatch):
         h.check_machine_alias()
     h.cfgs.machine_alias = "prod"
     assert h.check_machine_alias() == "prod"
+
+
+# --- bash completion -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def bash_user(monkeypatch):
+    """A bash user on Linux: the script is sourced from ~/.bashrc."""
+    from lux_pipeline.cli import completion
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setattr(completion.sys, "platform", "linux")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("BASH_COMPLETION_USER_DIR", raising=False)
+    return completion
+
+
+def next_steps(out):
+    return out.split("Next:\n", 1)[1].splitlines()
+
+
+def test_initialize_writes_the_completion_script_and_says_how_to_source_it_last(
+        tmp_path, capsys, bash_user):
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    script = lux_dir() / "lux.bash"
+    assert script.read_text() == bash_user.script()
+    out = capsys.readouterr().out
+    assert "  bash completion: ~/.lux/lux.bash written" in out
+    steps = next_steps(out)
+    assert steps[-1] == "  echo 'source ~/.lux/lux.bash' >> ~/.bashrc   # Tab completion for lux"
+    assert "testinstall" in steps[-2]
+
+
+def test_initialize_never_writes_over_a_completion_script(tmp_path, capsys, bash_user):
+    script = lux_dir() / "lux.bash"
+    script.write_text("# an older lux's\n")
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    assert script.read_text() == "# an older lux's\n"
+    out = capsys.readouterr().out
+    assert "bash completion" not in out
+    assert next_steps(out)[-1].startswith("  echo 'source ~/.lux/lux.bash' >> ~/.bashrc")
+
+
+@pytest.mark.parametrize("startup", [".bashrc", ".bash_profile"])
+def test_no_step_once_a_startup_file_sources_the_script(tmp_path, capsys, bash_user, startup):
+    (Path.home() / startup).write_text("[ -f ~/.lux/lux.bash ] && source ~/.lux/lux.bash\n")
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    assert "testinstall" in next_steps(capsys.readouterr().out)[-1]
+
+
+def test_no_step_when_bash_completion_loads_one(tmp_path, capsys, bash_user):
+    found = Path.home() / ".local" / "share" / "bash-completion" / "completions" / "lux"
+    found.parent.mkdir(parents=True)
+    found.write_text("")
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    assert "testinstall" in next_steps(capsys.readouterr().out)[-1]
+
+
+def test_macos_sources_it_from_bash_profile(tmp_path, capsys, bash_user, monkeypatch):
+    monkeypatch.setattr(bash_user.sys, "platform", "darwin")
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    assert next_steps(capsys.readouterr().out)[-1].startswith(
+        "  echo 'source ~/.lux/lux.bash' >> ~/.bash_profile")
+
+
+def test_without_home_dotenv_nothing_is_written_to_lux_home(tmp_path, capsys, bash_user):
+    root = tmp_path / "inst"
+    init([str(root), "--no-create-db"])
+    assert not (lux_dir() / "lux.bash").exists() and not (root / "lux.bash").exists()
+    assert next_steps(capsys.readouterr().out)[-1] == (
+        f"  lux completion > {root / 'lux.bash'}   # Tab completion for lux: source it from "
+        f"~/.bashrc")
+
+
+def test_no_step_for_a_shell_that_is_not_bash(tmp_path, capsys, bash_user, monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    init([str(tmp_path / "inst"), "--no-create-db"], home=True)
+    assert (lux_dir() / "lux.bash").exists()
+    assert "testinstall" in next_steps(capsys.readouterr().out)[-1]
+
+
+def test_a_completion_script_that_cannot_be_written_stops_nothing(tmp_path, capsys, bash_user,
+                                                                  monkeypatch):
+    def boom():
+        raise PermissionError("read-only")
+    monkeypatch.setattr(bash_user, "write_home_script", boom)
+    root = tmp_path / "inst"
+    assert init([str(root), "--no-create-db"], home=True)
+    out = capsys.readouterr().out
+    assert "  bash completion: not written: PermissionError: read-only" in out
+    assert next_steps(out)[-1] == ("  lux completion > ~/.lux/lux.bash   # Tab completion for lux: "
+                                   "source it from ~/.bashrc")

@@ -165,6 +165,12 @@ the configuration, Postgres (and Redis where configured), the idmap, the
 sources' components, the data directories, the schemas, and that worker
 processes can be started.
 
+For Tab completion in bash, initialize writes `~/.lux/lux.bash` and its
+last next step is the line that sources it from `~/.bashrc`
+(`~/.bash_profile` on macOS). Add it yourself: initialize never edits your
+startup files. After upgrading lux, `lux completion > ~/.lux/lux.bash`
+makes it again; `lux testinstall` warns when it is out of date.
+
 Files a build reads that a generator makes or a download fetches are
 artifacts ([artifacts.md](artifacts.md)), configured as `"type":
 "artifact"` records (pipeline-configs has them in
