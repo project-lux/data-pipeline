@@ -80,7 +80,7 @@ several operations separated by `;` in one request. All of it is in
 | `inbound(y, limit)` | `SELECT ?s WHERE { ?s lux:refs <y> } LIMIT n` |
 | `members(y)`, `record_type(y)`, `is_internal(y)`, `exists(y)` | one pattern on `<y>` each |
 | `record(y)` | `SELECT ?p ?o WHERE { <y> ?p ?o }`: type, internal, refs, members |
-| `reachable(y, N)` | `ASK { { <y> lux:internal true } UNION { ?r lux:internal true . ?r lux:refs <y> } }`, then `ASK { ?r lux:internal true . ?r lux:refs{1,N} <y> }` |
+| `reachable(y, N)` | `ASK { { <y> lux:internal true } UNION { ?h0 lux:refs <y> . ?h0 lux:internal true } }`, then one chain a distance 2..N: `ASK { { ?h0 lux:refs <y> . ?h1 lux:refs ?h0 . ?h1 lux:internal true } UNION { ... ?h2 lux:refs ?h1 . ?h2 lux:internal true } }` (`reach_pattern`) |
 | `remove(ys)` | `DELETE { ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }`, 1000 subjects a request |
 | `replace([(y, lines)])` | the same delete, then `INSERT DATA { lines }`, in one request |
 | `stats()` | `SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }` |
@@ -89,8 +89,16 @@ several operations separated by `;` in one request. All of it is in
 record is kept when it is internal itself or an internal record reaches it
 within `N` `refs` edges. The bounded path gives exactly that: true at `N`
 hops, false at `N + 1`, false for two records that only reference each
-other (verified on QLever 0.7.0). `reachable_many` asks one record at a
-time for now.
+other (verified on QLever 0.7.0). It is written as explicit chains, not
+the property path `lux:refs{1,N}`: on the full graph (900M triples) QLever
+0.7 takes 9 s for the path whichever side is bound and however the
+patterns are ordered, a fixed cost the size of the `refs` predicate, and
+about 60 ms for the chains from the one record outwards. `reachable_many`
+asks one record at a time: with the records in a VALUES clause QLever
+evaluates the chains over the whole predicate first and a batch of 100
+ran for minutes (docs/incremental.md, "Spike results"). The direct check comes first
+because a record with millions of referrers always has an internal one,
+and the chains from it would enumerate them all.
 
 ## How `lux update` uses it
 
