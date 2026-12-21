@@ -22,7 +22,7 @@ from lux_pipeline.cli.export import CommandHandler
 from lux_pipeline.process.phases import export as phase
 from lux_pipeline.process.tasks import _task_manager, export_task
 from lux_pipeline.process.tasks._task_manager import WorkerFailed
-from lux_pipeline.process.tasks.export_task import ExportManager
+from lux_pipeline.process.tasks.export_task import ExportManager, RUN_LABEL
 from lux_pipeline.progress import StatusWriter, null_progress
 
 PHASES = ("export_slice", "export_nt_slice", "export_refs_slice", "export_used",
@@ -858,6 +858,8 @@ def test_lmdb_merged_store_end_to_end(harness, tmp_path, no_pool):
         assert (s.meta["keys"], s.meta["cache"], s.meta["sources"]) == \
             ("uuid", "recordcache", ["merged"])
         assert "used" not in s.meta
+        # the baseline for incremental updates: no build or run to name, the time now
+        assert RUN_LABEL.search("-" + s.meta["baseline"])
         assert s.meta["classes"] == {"Person": 20, "Place": 20, "Type": 20}
         assert list(s.keys("Place")) == sorted(uuid_key(u) for u, r in rows.items()
                                                if r["type"] == "Place")
@@ -985,3 +987,23 @@ def test_lmdb_one_worker_on_the_null_engine_builds(harness, tmp_path, no_pool):
     m.process("null")
     with DistributionStore(str(tmp_path / "dist" / "export_merged_recordcache.lmdb")) as s:
         assert s.meta["records"] == 40
+
+
+def test_lmdb_store_baseline_is_the_builds_label(harness, tmp_path, no_pool, monkeypatch):
+    """The store says which full build it is: updates up to that label are
+    in it. The build's prefix names it; a run of its own, that run's;
+    a prefix with no label, the time now."""
+    from datetime import datetime
+    from lux_pipeline.process.tasks.export_task import baseline_label
+    monkeypatch.delenv("LUX_PARENT_RUN", raising=False)
+    assert baseline_label("/logs/export-2026-12-21-101010") == "2026-12-21-101010"
+    assert baseline_label("/logs/b1", now=datetime(2026, 12, 22, 1, 2, 3)) == "2026-12-22-010203"
+    monkeypatch.setenv("LUX_PARENT_RUN", "/logs/build-2026-12-20-030000")
+    assert baseline_label("/logs/build-2026-12-20-030000/export-lmdb") == "2026-12-20-030000"
+    h = harness
+    lmdb_configs(h, tmp_path, merged_rows(6))
+    m = h.manager(workers=1, format="lmdb")
+    m.prefix = str(tmp_path / "logs" / "build-2026-12-20-030000" / "export-lmdb")
+    run_lmdb(h, m)
+    with DistributionStore(str(tmp_path / "dist" / "export_merged_recordcache.lmdb")) as s:
+        assert s.meta["baseline"] == "2026-12-20-030000"

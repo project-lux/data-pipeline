@@ -358,7 +358,11 @@ build leaves a current copy.
 
 `lux export --format lmdb --max-workers 24` builds the LMDB distribution
 store (`export_merged_recordcache.lmdb` in `distribution_dir`: every
-record under its UUID, and an index by class); any other `--source` /
+record under its UUID, an index by class, and in its description the
+`baseline`, the label of the build it belongs to (`LUX_PARENT_RUN`'s, else
+this run's): every incremental update up to that label is in the store,
+so the middle tier's `apply_update` starts after it (docs/update.md, "The
+uploads")); any other `--source` /
 `--cache` (and `--used`) with `--format lmdb` builds `<source>:<id>`-keyed
 stores, one per cache. Run as `--my-worker` slices, finish with the same
 command and `--merge-only`.
