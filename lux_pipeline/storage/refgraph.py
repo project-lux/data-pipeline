@@ -134,6 +134,35 @@ def _batches(items, size):
         yield batch
 
 
+def delete_operation(subjects):
+    """The SPARQL Update operation deleting every triple about each of
+    `subjects` (IRIs, `iri` checked)."""
+    values = " ".join(iri(s) for s in subjects)
+    return f"DELETE {{ ?s ?p ?o }} WHERE {{ VALUES ?s {{ {values} }} ?s ?p ?o }}"
+
+
+def remove_updates(subjects, batch_size):
+    """``(batch, text)`` for each request `ReferenceGraph.remove` sends:
+    a DELETE of `batch_size` subjects at a time (`PREFIX` not added)."""
+    for batch in _batches(subjects, batch_size):
+        yield batch, delete_operation(batch)
+
+
+def replace_updates(records, batch_size):
+    """``(batch, text)`` for each request `ReferenceGraph.replace` sends,
+    `batch_size` ``(subject, lines)`` records at a time: a DELETE of the
+    batch's subjects, then (``;``) an ``INSERT DATA`` of their lines when
+    there are any (`PREFIX` not added). `lux update`'s export writes the
+    same text to its patch files (`process/update/export.py`)."""
+    for batch in _batches(records, batch_size):
+        subjects = [y for y, _ in batch]
+        triples = [ln.strip() for _, lines in batch for ln in lines if ln.strip()]
+        ops = [delete_operation(subjects)]
+        if triples:
+            ops.append("INSERT DATA {\n" + "\n".join(triples) + "\n}")
+        yield batch, " ;\n".join(ops)
+
+
 class SparqlClient:
     """The one place the reference graph talks HTTP: SPARQL queries and
     updates against `url`, updates carrying `token` (a callable, read when
@@ -345,8 +374,8 @@ class ReferenceGraph:
         """Delete every triple about each of `yuids`, `batch_size`
         subjects a request. Returns how many subjects were sent."""
         sent = 0
-        for batch in _batches(yuids, self.batch_size):
-            self.update(self._delete(batch))
+        for batch, text in remove_updates(yuids, self.batch_size):
+            self.update(text)
             sent += len(batch)
         if sent:
             logger.debug(f"reference graph: removed {sent} record(s)")
@@ -358,22 +387,12 @@ class ReferenceGraph:
         --type refs`` writes them): one request a batch of `batch_size`
         records. Returns how many records were sent."""
         sent = 0
-        for batch in _batches(records, self.batch_size):
-            subjects = [y for y, _ in batch]
-            triples = [ln.strip() for _, lines in batch for ln in lines if ln.strip()]
-            ops = [self._delete(subjects)]
-            if triples:
-                ops.append("INSERT DATA {\n" + "\n".join(triples) + "\n}")
-            self.update(" ;\n".join(ops))
+        for batch, text in replace_updates(records, self.batch_size):
+            self.update(text)
             sent += len(batch)
         if sent:
             logger.debug(f"reference graph: replaced {sent} record(s)")
         return sent
-
-    @staticmethod
-    def _delete(subjects):
-        values = " ".join(iri(s) for s in subjects)
-        return f"DELETE {{ ?s ?p ?o }} WHERE {{ VALUES ?s {{ {values} }} ?s ?p ?o }}"
 
     # --- building and running (QLever) ----------------------------------------------
 

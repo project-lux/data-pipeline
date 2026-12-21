@@ -66,9 +66,11 @@ SOURCES = {
 DEFAULT_SOURCES = ("ycba", "aat")
 
 
-def installation_records(root, sources=DEFAULT_SOURCES):
+def installation_records(root, sources=DEFAULT_SOURCES, extra=None):
     """``{record key: record}`` for an installation at `root` with
-    `sources` (names from `SOURCES`) plus ``merged`` and the maps."""
+    `sources` (names from `SOURCES`) plus ``merged`` and the maps.
+    `extra` is ``{record key: {key: value}}`` added to those records (a
+    source's ``harvesterClass``, a ``max_distance`` in ``base``)."""
     root = str(root)
     files = os.path.join(root, DIRS["data_dir"])
     recs = {
@@ -101,7 +103,7 @@ def installation_records(root, sources=DEFAULT_SOURCES):
                    "acquirerClass": None},
     }
     for name in sources:
-        group, ns, fetch, extra = SOURCES[name]
+        group, ns, fetch, keys = SOURCES[name]
         rec = {"name": name, "type": group, "namespace": ns,
                "matches": [ns.split("://", 1)[1]], "fetch": fetch,
                "datacacheClass": FS + "DataCache"}
@@ -109,15 +111,17 @@ def installation_records(root, sources=DEFAULT_SOURCES):
             rec["recordcacheClass"] = FS + "InternalRecordCache"
         else:
             rec["recordcacheClass"] = FS + "ExternalRecordCache"
-        rec.update(extra)
+        rec.update(keys)
         recs[name] = rec
     for m in MAPS:
         recs[f"map_{m}"] = {"name": m, "type": "map", "base_dir": files,
                             "storeClass": FS_MAP + ("IdMap" if m == "idmap" else "FsMap")}
+    for key, keys in (extra or {}).items():
+        recs[key].update(keys)
     return recs
 
 
-def make_installation(tmp_path, sources=DEFAULT_SOURCES):
+def make_installation(tmp_path, sources=DEFAULT_SOURCES, extra=None):
     """Write an installation into `tmp_path` and return it as a `Path`:
     ``config_cache/<key>.json`` for every record of
     `installation_records`, the data directories, the idmap's update
@@ -129,7 +133,7 @@ def make_installation(tmp_path, sources=DEFAULT_SOURCES):
     for rel in DIRS.values():
         (root / rel).mkdir(parents=True, exist_ok=True)
     (root / DIRS["data_dir"] / "idmap_update_token.txt").write_text(f"{TOKEN}\n")
-    for key, rec in installation_records(root, sources).items():
+    for key, rec in installation_records(root, sources, extra).items():
         (cc / f"{key}.json").write_text(json.dumps(rec, indent=4) + "\n")
     (root / ".env").write_text(f"LUX_BASEPATH={root}\n")
     return root
@@ -154,15 +158,15 @@ def add_subconfig_store(root, name="sources", move=("aat",), indent=2):
     return directory
 
 
-def make_configs(tmp_path, instantiate=False, sources=DEFAULT_SOURCES):
-    """`make_installation` (unless `tmp_path` already holds one) and its
-    `Config`; with `instantiate`, also ``get_idmap()``,
-    ``cache_globals()`` and ``instantiate_all()``, as
-    ``runtime.get_configs()`` does."""
+def make_configs(tmp_path, instantiate=False, sources=DEFAULT_SOURCES, extra=None):
+    """`make_installation` (unless `tmp_path` already holds one; `extra`
+    as `installation_records` takes it) and its `Config`; with
+    `instantiate`, also ``get_idmap()``, ``cache_globals()`` and
+    ``instantiate_all()``, as ``runtime.get_configs()`` does."""
     from lux_pipeline.config import Config
     root = Path(tmp_path)
     if not (root / "config_cache" / "base.json").exists():
-        make_installation(root, sources)
+        make_installation(root, sources, extra)
     cfgs = Config(basepath=str(root))
     if instantiate:
         cfgs.get_idmap()

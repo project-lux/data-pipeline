@@ -1,0 +1,18 @@
+{
+  "scenario": "delete an object whose work only it references",
+  "description": "object/1 carries a text (lcnaf) nothing else reaches. Deleting the object leaves the text unreachable: both go; object/2 is untouched.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a manuscript",
+                      "carries": [{"id": "lcnaf:n2001000001", "type": "LinguisticObject", "_label": "a text"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "a painting"},
+    "lcnaf:n2001000001": {"type": "LinguisticObject", "_label": "a text"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:object/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:object/1", "lcnaf:n2001000001"],
+    "kept": ["ycba:object/2"],
+    "removed": ["ycba:object/1"]
+  }
+}

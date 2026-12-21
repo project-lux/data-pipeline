@@ -1,0 +1,25 @@
+{
+  "scenario": "the same update run twice",
+  "description": "object/1 is updated to a new concept, and the same update is harvested and applied again. The first update deletes the old concept and builds the new; the second changes nothing.",
+  "records": {
+    "ycba:object/1": {"type": "HumanMadeObject", "_label": "a painting",
+                      "classified_as": [{"id": "aat:300000101", "type": "Type", "_label": "oil paintings"}]},
+    "aat:300000101": {"type": "Type", "_label": "oil paintings"},
+    "aat:300000102": {"type": "Type", "_label": "tempera paintings"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "update", "record": "ycba:object/1",
+                    "body": {"type": "HumanMadeObject", "_label": "a painting",
+                             "classified_as": [{"id": "aat:300000102", "type": "Type", "_label": "tempera paintings"}]}}]],
+     "deleted": ["aat:300000101"]},
+    {"harvests": [[{"change": "update", "record": "ycba:object/1",
+                    "body": {"type": "HumanMadeObject", "_label": "a painting",
+                             "classified_as": [{"id": "aat:300000102", "type": "Type", "_label": "tempera paintings"}]}}]],
+     "deleted": []}
+  ],
+  "expect": {
+    "deleted": ["aat:300000101"],
+    "kept": ["ycba:object/1"],
+    "created": ["aat:300000102"]
+  }
+}

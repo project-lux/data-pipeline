@@ -1,14 +1,14 @@
 """Apply the change logs to a built dataset: an incremental update.
 
     lux update                                 # every step, in order
-    lux update --to cascade                    # every step that works so far (export: PR 5c)
+    lux update --to cascade                    # every step but the export
     lux update --dry-run                       # print the steps, run nothing
     lux update --from reconcile --prefix P     # take up the update at P again from its reconcile
     lux update --max-workers 8 --no-ui         # worker options go to the reconcile and merge steps
 
 What `lux harvest` logged (`<data_dir>/changes/<source>.jsonl`) becomes
-changes to the identity map and the merged records and, in a later
-version, to the published exports, without a full build (docs/incremental.md,
+changes to the identity map and the merged records, and patch files for the
+published exports, without a full build (docs/incremental.md,
 docs/update.md). The steps, in order, each a `lux` process and a run of
 its own in ``<P>/<step>``:
 
@@ -32,8 +32,11 @@ its own in ``<P>/<step>``:
     cascade    lux update --step cascade: apply the built records to the
                reference graph, then delete the merged records no internal
                record reaches any more; P/work/cascade.jsonl, cascade.json
-    export     not implemented yet (PR 5c): fails at once; moves the taken
-               change logs to done when it is
+    export     lux update --step export: the patch files in <exports_dir>/updates/
+               (the built records through the MarkLogic mapper, the deleted
+               YUIDs, SPARQL Update for the discovery QLever and for the
+               reference graph); then the taken change logs moved to done;
+               P/work/export.json
 
 ``P`` is ``--prefix`` or ``<log_dir>/update-<timestamp>``; every file the
 update writes is under ``P/work``, never ``temp_dir``, so a build's files
@@ -64,16 +67,15 @@ from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv,
 logger = logging.getLogger("lux_pipeline")
 
 STEPS = ("changes", "reconcile", "identify", "merge", "cascade", "export")
-# the steps this version cannot run yet, and the change that brings each
-NOT_YET = {"export": "PR 5c"}
 # the steps `lux update --step` runs in its own process (reconcile is `lux
 # reconcile --work-dir`, merge `lux merge --work-dir`)
-OWN_STEPS = ("changes", "identify", "cascade", *NOT_YET)
+OWN_STEPS = ("changes", "identify", "cascade", "export")
 
 WORK = "work"
 CHANGE_LOG_NOTE = ("the taken change-log files stay in <data_dir>/changes/ until the "
-                   "update's export step moves them to done/ (not implemented yet, PR 5c); "
-                   "until then every update takes them up again")
+                   "update's export step, its last, has written its files and moves them "
+                   "to done/; an update that stops before then leaves them for the next "
+                   "to take up again")
 
 
 def work_dir(prefix):
@@ -264,6 +266,20 @@ class CommandHandler(BaseHandler):
                           cascade_kept=casc.get("kept", 0),
                           cascade_iterations=casc.get("iterations", 0))
             rec.update(counts=counts)
+        elif step == "export":
+            from lux_pipeline.process.update.export import EXPORT_FILE
+            exp = read_json(os.path.join(work, EXPORT_FILE))
+            files = exp.get("files") or {}
+            counts = dict(rec.data.get("counts") or {})
+            counts.update(exported=exp.get("exported", 0),
+                          export_failures=exp.get("export_failures", 0),
+                          discovery_failures=exp.get("discovery_failures", 0),
+                          export_missing=exp.get("missing", 0),
+                          files=len(files))
+            change_logs = dict(rec.data.get("change_logs") or {})
+            change_logs.update(done=exp.get("change_logs_done") or [],
+                               note="moved to done/ by the export step")
+            rec.update(counts=counts, exports=files, change_logs=change_logs)
         return False
 
     def process(self, args, rest):
@@ -341,10 +357,6 @@ class CommandHandler(BaseHandler):
         return result
 
     def run_own_step(self, step, work):
-        if step in NOT_YET:
-            logger.error(f"update step {step}: not implemented yet ({NOT_YET[step]})")
-            raise NotImplementedError(f"the update's {step} step is not implemented yet "
-                                      f"({NOT_YET[step]})")
         cfgs = self.configs or runtime.get_configs()
         if step == "changes":
             from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
@@ -378,5 +390,15 @@ class CommandHandler(BaseHandler):
                 self.run_record.update(counts={"deleted": len(result["deleted"]),
                                                "kept": result["kept"],
                                                "iterations": result["iterations"]})
+            return result
+        if step == "export":
+            from lux_pipeline.process.update.export import export_update
+            result = export_update(cfgs, work)
+            if self.run_record is not None:
+                self.run_record.update(exports=result["files"],
+                                       counts={k: result[k] for k in
+                                               ("exported", "export_failures",
+                                                "discovery_failures", "deleted", "missing")},
+                                       change_logs_done=result["change_logs_done"])
             return result
         raise ValueError(f"unknown update step {step}")

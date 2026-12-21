@@ -306,6 +306,9 @@ SOURCE = {
     "activitystreams": _k("list", "Activity stream collections the harvester reads."),
     "activitystreams_cache_source": _k("str", "The source whose datacache holds the harvested "
                                               "pages."),
+    "feedDir": _k("path", "The directory of a file feed (harvesterClass "
+                          "process.base.file_feed.FileHarvester), relative to data_dir; "
+                          "default <data_dir>/feeds/<name>."),
     "wikidata_property": _k("list", "Wikidata properties holding this source's identifiers."),
     "harvesterClass": _k("class", "The harvester.",
                          default={"internal": "process.base.harvester.ASHarvester"}),

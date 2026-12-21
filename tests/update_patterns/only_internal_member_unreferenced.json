@@ -1,0 +1,18 @@
+{
+  "scenario": "delete the only internal member of a cluster with external members, unreferenced",
+  "description": "ycba:person/1 is the same person as ulan 500000001 and nothing references either. Deleting the ycba record leaves a cluster of the ulan record alone, which no internal record reaches: the cluster's merged record goes.",
+  "records": {
+    "ycba:person/1": {"type": "Person", "_label": "an artist",
+                      "equivalent": [{"id": "ulan:500000001", "type": "Person"}]},
+    "ycba:object/2": {"type": "HumanMadeObject", "_label": "a painting"},
+    "ulan:500000001": {"type": "Person", "_label": "an artist"}
+  },
+  "updates": [
+    {"harvests": [[{"change": "delete", "record": "ycba:person/1"}]]}
+  ],
+  "expect": {
+    "deleted": ["ycba:person/1"],
+    "kept": ["ycba:object/2"],
+    "removed": ["ycba:person/1"]
+  }
+}

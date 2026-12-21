@@ -1,8 +1,9 @@
 """`lux update`: the steps and their order, each a `lux` process in its own
-run directory, the record, the refusals before the first step (a build
-running, the reference graph, the update token), an empty change set
-ending the run, the steps not implemented yet, and `lux build` refusing
-while an update runs -- with the steps stubbed, so nothing is started."""
+run directory, the record (the export's files, counts and change logs
+done at the end), the refusals before the first step (a build running,
+the reference graph, the update token), an empty change set ending the
+run, a failed export failing the update, and `lux build` refusing while
+an update runs -- with the steps stubbed, so nothing is started."""
 
 import json
 import logging
@@ -72,7 +73,7 @@ def make(tmp_path, results=None, changes=None, deleted=(), identity=None, token=
     """A handler whose steps are recorded, not run: the changes step writes
     `changes` (default: one changed record), the identify step `identity`,
     merge ``to_merge.txt`` and cascade ``cascade.json`` into the work
-    directory, as the real ones do."""
+    directory, and export ``export.json``, as the real ones do."""
     hdlr = update.CommandHandler(Cfgs(tmp_path, token))
     hdlr.ran = []
 
@@ -97,6 +98,12 @@ def make(tmp_path, results=None, changes=None, deleted=(), identity=None, token=
         if name == "cascade":
             (work / "cascade.json").write_text(json.dumps(
                 {"deleted": ["y3", "y5"], "kept": 4, "iterations": 5}))
+        if name == "export" and not (results or {}).get(name):
+            (work / "export.json").write_text(json.dumps(
+                {"files": {"marklogic": "/e/update_T.jsonl.gz", "deletes": "/e/update_T_deletes.txt",
+                           "discovery": "/e/update_T.ru", "refs": "/e/update_T_refs.ru"},
+                 "exported": 2, "export_failures": 1, "discovery_failures": 0, "deleted": 2,
+                 "missing": 0, "change_logs_done": ["/x/done/ycba.T.jsonl"]}))
         return (results or {}).get(name, 0)
 
     hdlr.run_step = run_step
@@ -199,11 +206,36 @@ def test_a_failed_step_stops_the_update(tmp_path):
     assert rec["exit"] == 1 and rec["steps"][-1]["exit"] == 3
 
 
-def test_the_steps_not_implemented_yet_fail_the_update(tmp_path):
-    hdlr = make(tmp_path, results={"export": 1})
-    with pytest.raises(RuntimeError, match="update stopped in export"):
-        run(hdlr, ["--prefix", str(tmp_path / "u")])
+def test_a_whole_update_records_the_export(tmp_path):
+    hdlr = make(tmp_path)
+    prefix = str(tmp_path / "u")
+    run(hdlr, ["--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == list(update.STEPS)
+    rec = read_run(prefix)
+    assert rec["exit"] == 0 and rec["phases"] == list(update.STEPS)
+    assert rec["exports"] == {"marklogic": "/e/update_T.jsonl.gz",
+                              "deletes": "/e/update_T_deletes.txt",
+                              "discovery": "/e/update_T.ru", "refs": "/e/update_T_refs.ru"}
+    counts = rec["counts"]
+    # the spec's final counts
+    assert {k: counts[k] for k in ("changed", "deleted_members", "clusters_built", "absorbed",
+                                   "cascade_deleted", "exported", "files")} == \
+        {"changed": 2, "deleted_members": 0, "clusters_built": 3, "absorbed": 1,
+         "cascade_deleted": 2, "exported": 2, "files": 4}
+    assert counts["export_failures"] == 1 and counts["discovery_failures"] == 0
+    assert rec["change_logs"]["taken"] == ["/x/ycba.T.jsonl"]
+    assert rec["change_logs"]["done"] == ["/x/done/ycba.T.jsonl"]
+
+
+def test_a_failed_export_fails_the_update(tmp_path):
+    hdlr = make(tmp_path, results={"export": 1})
+    prefix = str(tmp_path / "u")
+    with pytest.raises(RuntimeError, match="update stopped in export"):
+        run(hdlr, ["--prefix", prefix])
+    assert [name_of(a) for a in hdlr.ran] == list(update.STEPS)
+    rec = read_run(prefix)
+    assert rec["exit"] == 1 and "exports" not in rec
+    assert "done" not in rec["change_logs"]
 
 
 def test_to_cascade_records_the_clusters_built_and_the_cascade(tmp_path):
@@ -382,16 +414,18 @@ def test_a_step_does_not_refuse_its_own_run(tmp_path, monkeypatch):
 # --- the steps run here ----------------------------------------------------------------
 
 
-def test_a_step_not_implemented_yet_fails_at_once(tmp_path, caplog):
+def test_the_export_step_fails_without_the_cascades_result(tmp_path, monkeypatch, capsys):
+    from lux_pipeline import runtime
+    monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: Cfgs(tmp_path))
     prefix = str(tmp_path / "u" / "export")
-    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
-        code = entry.run(["update", "--step", "export", "--work-dir", str(tmp_path / "u" / "work"),
-                          "--prefix", prefix])
+    work = tmp_path / "u" / "work"
+    work.mkdir(parents=True)
+    code = entry.run(["update", "--step", "export", "--work-dir", str(work), "--prefix", prefix])
     assert code == 1
-    assert "not implemented yet (PR 5c)" in caplog.text
     rec = read_run(prefix)
     assert rec["step"] == "export" and rec["exit"] == 1
-    assert "not implemented yet" in Path(prefix, "driver.log").read_text()
+    assert "cascade.json" in capsys.readouterr().err
+    assert not (work / "export.json").exists()
 
 
 def test_step_needs_work_dir(tmp_path):

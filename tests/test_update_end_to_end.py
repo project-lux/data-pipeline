@@ -1,13 +1,16 @@
-"""`lux update --to cascade` end to end on the W00 installation: every step
+"""`lux update` end to end on the W00 installation (with a ``marklogic``
+results record, the real MarkLogic mapper): every step
 run through `lux`'s own entry point in this process (the update's children
 are `_entry.run` calls on their argv, not processes), a memory idmap in
 place of the filesystem one, the reference queues in memory, the
 reconciler a pass-through, and the reference graph the fake SPARQL server
 of tests/test_refgraph.py. A harvest changed one object (it now references
 a concept), deleted a member of a two-object cluster and deleted an object
-whose work only it referenced: the update rebuilds the clusters, and the
-cascade deletes the emptied cluster's record and the work's."""
+whose work only it referenced: the update rebuilds the clusters, the
+cascade deletes the emptied cluster's record and the work's, and the
+export writes the patch files and moves the change log to done."""
 
+import gzip
 import json
 import sys
 from pathlib import Path
@@ -24,9 +27,10 @@ from lux_pipeline.progress import read_run
 from lux_pipeline.storage.refgraph import ReferenceGraph
 
 from test_refgraph import INTERNAL, MEMBER, REFS, TRUE, TYPE, server  # noqa: E402,F401
+from test_update_export import MARKLOGIC, ML_GLOBALS  # noqa: E402
 from test_update_merge import AAT, GLOBALS, Map, concept, obj, qua  # noqa: E402
 from test_update_reconcile import Queue  # noqa: E402
-from webui_fixtures import make_configs  # noqa: E402
+from webui_fixtures import make_configs, make_installation  # noqa: E402
 
 
 class Queues(Queue):
@@ -34,8 +38,10 @@ class Queues(Queue):
         return 0
 
 
-def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
-    cfgs = make_configs(tmp_path / "inst", instantiate=True)
+def test_lux_update(tmp_path, monkeypatch, server):
+    root = make_installation(tmp_path / "inst")
+    (root / "config_cache" / "marklogic.json").write_text(json.dumps(MARKLOGIC))
+    cfgs = make_configs(root, instantiate=True)
     idmap = Map()
     monkeypatch.setattr(cfgs, "get_idmap", lambda: idmap)
     monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: cfgs)
@@ -45,6 +51,10 @@ def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
     for i, g in enumerate(GLOBALS):
         cfgs.globals_cfg[g] = f"30099990{i}"
         cfgs.globals[g] = idmap.mint(qua(f"{AAT}30099990{i}", "Type"), "concept")
+    # and the ones the MarkLogic and QLever mappers read
+    for i, g in enumerate(g for g in ML_GLOBALS if g not in GLOBALS):
+        cfgs.globals_cfg[g] = f"30099991{i}"
+        cfgs.globals[g] = idmap.mint(qua(f"{AAT}30099991{i}", "Type"), "concept")
     queues = {"all_refs": Queues(), "done_refs": Queues()}
     real = cfgs.instantiate_map
     monkeypatch.setattr(cfgs, "instantiate_map",
@@ -106,7 +116,7 @@ def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
     temp_refs.parent.mkdir(parents=True, exist_ok=True)
     temp_refs.write_text("dist|uri\n")
 
-    # --- lux update --to cascade ----------------------------------------------------------
+    # --- lux update ----------------------------------------------------------------------
     monkeypatch.setattr(update, "check_ready", lambda cfgs: None)
     hdlr = update.CommandHandler(cfgs)
     ran = []
@@ -118,13 +128,13 @@ def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
     hdlr.run_step = run_step
     prefix = str(tmp_path / "logs" / "update-1")
     args, rest = entry.build_parser().parse_known_args(
-        ["update", "--to", "cascade", "--prefix", prefix, "--engine", "null", "--no-ui"])
+        ["update", "--prefix", prefix, "--engine", "null", "--no-ui"])
     args.log = "INFO"
     hdlr.process(args, rest)
 
     work = Path(prefix) / "work"
     assert [a[0] if a[0] != "update" else a[2] for a in ran] == [
-        "changes", "reconcile", "identify", "merge", "cascade"]
+        "changes", "reconcile", "identify", "merge", "cascade", "export"]
     assert ran[3][:4] == ["merge", "--work-dir", str(work), "--live-idmap"]
     rec = read_run(prefix)
     assert rec["exit"] == 0, rec
@@ -158,6 +168,24 @@ def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
     assert rec["counts"]["cascade_deleted"] == 2
     # nothing of the build's in temp_dir was touched
     assert temp_refs.read_text() == "dist|uri\n"
+
+    # export: the three built records for MarkLogic, the two deleted, the
+    # patches; the change log done
+    label = "1"
+    out = Path(cfgs.exports_dir) / "updates"
+    assert rec["exports"]["marklogic"] == str(out / f"update_{label}.jsonl.gz")
+    with gzip.open(rec["exports"]["marklogic"], "rt") as fh:
+        docs = [json.loads(line) for line in fh]
+    assert sorted(d["json"]["id"] for d in docs) == sorted([y1, y2, yc])
+    assert Path(rec["exports"]["deletes"]).read_text() == "".join(
+        f"{y}\n" for y in sorted([y9, yw]))
+    discovery = Path(rec["exports"]["discovery"]).read_text()
+    assert f"<{y9}>" in discovery and "INSERT DATA" in discovery
+    assert f"<{y1}> <https://lux.collections.yale.edu/ns/refs> <{yc}> ." in \
+        Path(rec["exports"]["refs"]).read_text()
+    assert rec["counts"]["exported"] == 3 and rec["counts"]["files"] == 4
+    assert log.taken() == [] and len(rec["change_logs"]["done"]) == 1
+    assert Path(rec["change_logs"]["done"][0]).exists()
 
 
 def test_dry_run_lists_the_six_steps(tmp_path, capsys, monkeypatch):

@@ -153,35 +153,90 @@ previous attempt.
 - External change feeds (Getty) are logged but version 1 processes
   internal sources' changes.
 
-## Testing: a real dataset and an oracle
+## Testing: synthetic patterns and an oracle
 
-`lux dataset extract` (name final when the PR lands) takes seed records
-from the internal sources, walks what they reach within `max_distance`,
-collects every cluster member's source record, and writes a dataset
-that loads into a second, small instance (`lux load --file` of
-tabjson). A full build of it takes minutes. A file-backed harvester
-protocol then scripts synthetic creates, updates and deletes against
-those real records, so `lux harvest` and `lux update` run unmodified.
+Each way an update can go wrong is a small synthetic dataset of its own,
+one file in `tests/update_patterns/` (the format is its README.md): the
+source records of two internal sources (`ycba`, `yuag`) and three
+external ones (`aat`, `ulan`, `lcnaf`), small Linked Art records whose
+references and `equivalent` lists make the shape; the changes a unit's
+feed delivers, as Create, Update and Delete activities; and what must
+follow, by record: which merged records are deleted, which are kept,
+which are created, which members leave the idmap and which clusters
+result. `tests/test_update_patterns.py` runs every file, on a W00
+installation, through the real commands in one process:
 
-The oracle: the incremental result must equal a from-scratch full build
-of the post-change dataset: the same merged YUIDs, members and
-reference edges, and the same set of records in the patch. The
-scenarios that dataset must contain:
+1. the records go into the datacaches and `lux reconcile` (with its
+   identify, metatypes and write-refs tail) and `lux merge` build them;
+   the reference graph (the fake SPARQL server of the refgraph tests) is
+   loaded with the merged records' lines, as `lux refgraph build` loads
+   the export;
+2. each harvest's activities are written as the sources' file feeds
+   (`lux_pipeline/process/base/file_feed.py`, `FileHarvester`: a feed of
+   pages and records in a directory, walked by the same `ASProtocol` code
+   as an HTTP feed) and `lux harvest` walks them; the change log must hold
+   an entry for each;
+3. `lux update --to cascade` runs every step;
+4. the records the cascade deleted (`cascade.json`), the merged
+   recordcache and the graph must show all and only the pattern's
+   deletions, every other record still there, the created ones added, and
+   the graph exactly the merged records' lines; then the identity
+   expectations;
+5. the oracle: a second installation is given the records with every
+   change applied directly, the idmap as the first build left it (a full
+   build keeps the map: `lux build --clear` never starts a new one), and
+   a full build. Its merged YUIDs, members, `internal` flags and `refs`
+   edges must equal the update's. The globals are left out of the
+   comparison: an update never deletes one, and a full build builds one
+   only when something reaches it.
+
+What is not the pipeline's in the test: the reconciler passes records
+through (a cluster is the records' own `equivalent` lists), the mappers
+pass records through (they are Linked Art already), the different-from
+store is empty, the idmap is the memory map and the reference queues are
+in memory.
+
+The patterns, one each:
 
 - delete an object whose work only it references, and the same with a
-  second referrer;
+  second referrer (`work_only_referrer`, `work_second_referrer`);
 - delete an object using a concept with a broader concept, with and
-  without another child of the broader;
-- delete one internal member of a cluster with another internal
-  member; delete the only internal member of a cluster with external
-  members, referenced and unreferenced;
+  without another child of the broader (`concept_broader_sibling`,
+  `concept_broader_alone`);
+- delete one internal member of a cluster with another internal member
+  (`cluster_two_internal_lose_one`); delete the only internal member of a
+  cluster with external members, referenced and unreferenced
+  (`only_internal_member_referenced`, `..._unreferenced`);
 - an update that drops one agent and adds a new external one, built to
-  `max_distance`; a create referencing existing records;
+  `max_distance` (`update_swaps_agent`); a create referencing existing
+  records (`create_references_existing`);
 - two externals referencing each other, reached only through a deleted
-  object; a global referenced only by a deleted record;
-- a record at distance 3 by the deleted path and at 4 by another;
-- an update whose new equivalent merges two clusters;
-- a delete and recreate in one change set; the same update run twice.
+  object (`externals_cycle_via_deleted`); a global referenced only by a
+  deleted record (`global_only_from_deleted`);
+- a record at distance 3 by the deleted path and at 4 by another
+  (`distance_three_and_four`);
+- an update whose new equivalent merges two clusters
+  (`equivalent_merges_clusters`);
+- a delete and recreate in one change set (`delete_and_recreate`: two
+  harvests, since a feed's walk takes only a record's newest activity);
+  the same update run twice (`same_update_twice`).
+
+Where the update is right and a full build is not, the pattern says so in
+`oracle_xfail` and the test still checks everything but the oracle. None
+does today. The oracle's first finding was that a full build that keeps
+the idmap left a deleted record's member row in its old cluster (identify's
+member presence only marks it `missing_since`) and `IdMap.get_cluster`
+returned it with the live members, so merge wrote it into the merged
+record's `equivalent` and the rebuilt record read as internal in the
+reference graph, while the update deletes the member row
+(`cluster_two_internal_lose_one`, `only_internal_member_referenced`). The
+map's reads were changed to match: a marked member still answers its YUID,
+but is not one of the YUID's members (docs/idmap-migration.md).
+
+To add a pattern: write the file, run `python -m pytest
+tests/test_update_patterns.py -k <name>`. When the code is wrong, leave
+the expectation as it should be and say why in `xfail` (the update) or
+`oracle_xfail` (the full build).
 
 ## Publishing the changes: an Activity Stream
 
@@ -220,6 +275,7 @@ MarkLogic exports on databox_dev decides which (the spec, "Step 7").
 6. The churn measurement over two full builds' exports (the spec, 7a).
 7. The Activity Stream: the writer, the export step's page per update,
    the upload record; the full-build half as the measurement decides.
+
 
 ## Spike results (databox_dev, 2026-12-21)
 
