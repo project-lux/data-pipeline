@@ -15,7 +15,9 @@ class Acquirer(object):
         self.datacache = config["datacache"]
         self.recordcache = config["recordcache"]
         self.mapper = config["mapper"]
-        self.fetcher = config["fetcher"]
+        # None for a source with no fetch template ("fetch" null or left
+        # out): it only has the records it holds
+        self.fetcher = config.get("fetcher")
         self.debug = config.get("debug", 0)
         self.name = config["name"]
         self.validate = config.get("validate_on_acquire", False)
@@ -52,7 +54,7 @@ class Acquirer(object):
                 logger.debug(f"Skipping {self.name}/{identifier} in acquire due to ignore_sources")
             return None
 
-        if self.fetcher.enabled:
+        if self.fetcher is not None and self.fetcher.enabled:
             rec = self.fetcher.fetch(identifier)
             if rec is None:
                 if self.debug:

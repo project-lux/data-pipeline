@@ -295,7 +295,8 @@ SOURCE = {
                     required=True),
     "matches": _k("list", "URI fragments that identify the source's URIs."),
     "fetch": _k("url", "URI template for fetching one record ({identifier}); the acquirer "
-                       "needs a fetcher, which only this key gives."),
+                       "needs a fetcher, which only this key gives. Null, as left out: no "
+                       "fetcher.", nullable=True),
     "merge_order": _k("int", "Precedence when records are merged; lower wins."),
     "activitystreams": _k("list", "Activity stream collections the harvester reads."),
     "activitystreams_cache_source": _k("str", "The source whose datacache holds the harvested "
