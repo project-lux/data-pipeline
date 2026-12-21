@@ -271,7 +271,8 @@ MarkLogic exports on databox_dev decides which (the spec, "Step 7").
 4. `lux update` in three parts: changed-record reconcile and
    incremental identify; affected-cluster merge and the cascade; the
    patch export (done: PRs #563, #565, #568).
-5. `lux dataset extract`, the file-backed harvester, the scenario run.
+5. The file-backed harvester and the synthetic patterns with their
+   oracle (above; PR #567).
 6. The churn measurement over two full builds' exports (the spec, 7a).
 7. The Activity Stream: the writer, the export step's page per update,
    the upload record; the full-build half as the measurement decides.
