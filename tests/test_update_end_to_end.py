@@ -134,6 +134,9 @@ def test_lux_update_to_cascade(tmp_path, monkeypatch, server):
     yc = idmap[qua(f"{AAT}300033618", "Type")]
     assert yc in ident["new_yuids"]
     assert idmap[k(3)] is None and idmap[k(9)] is None
+    # and folded the reconcile's metatypes into the live file, keeping its slices
+    assert (Path(cfgs.data_dir) / "metatypes.json").exists()
+    assert list(work.glob("metatypes-*.json"))
 
     # merge: object/1's cluster, the one a member left, the new concept's
     built = [line.split("\t")[0] for line in (work / "to_merge.txt").read_text().splitlines()]

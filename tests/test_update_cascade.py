@@ -261,7 +261,7 @@ def test_decisions_are_logged_with_their_reasons(server, tmp_path, caplog):
     log = {e["yuid"]: e for e in map(json.loads, (s.work / CASCADE_LOG).read_text().splitlines())}
     assert {u: e["reason"] for u, e in log.items()} == {
         y("obj"): "deleted: no members left", y("work"): "deleted: unreachable",
-        y("kept"): "kept: reachable", y("g"): "kept: never-delete", y("int"): "kept: internal"}
+        y("kept"): "kept: reachable", y("g"): "kept: never-delete", y("int"): "kept: reachable"}
     assert log[y("obj")]["targets"] == sorted(y(n) for n in ("work", "kept", "g", "int"))
     assert f"cascade: {y('work')}: deleted: unreachable" in caplog.text
     assert (result["kept"], result["iterations"]) == (3, 4)

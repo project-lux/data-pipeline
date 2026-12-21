@@ -23,7 +23,8 @@ its own in ``<P>/<step>``:
                lead to; assertions and metatypes in P/work
     identify   lux update --step identify: apply those assertions and the
                deletions to the live idmap (assign_bulk and delete only);
-               P/work/identity.json
+               P/work/identity.json; then fold the reconcile's metatypes
+               into <data_dir>/metatypes.json
     merge      lux merge --work-dir P/work --live-idmap: work out the clusters to
                build again (changed, a changed record's, a deleted member's with
                members left, an absorbed YUID's referrers), P/work/to_merge.txt,
@@ -363,6 +364,11 @@ class CommandHandler(BaseHandler):
             result = apply_assertions(cfgs, cfgs.get_idmap(), work, deleted)
             for line in report_lines(result):
                 logger.info(line)
+            # where a build's tail merges the metatypes: the update's
+            # slices folded into the build's file, its entries kept
+            from lux_pipeline.process.reference_manager import ReferenceManager
+            ReferenceManager(cfgs, cfgs.get_idmap(), work_dir=work).merge_metatypes(
+                into_existing=True)
             return result
         if step == "cascade":
             from lux_pipeline.process.update.cascade import run_cascade

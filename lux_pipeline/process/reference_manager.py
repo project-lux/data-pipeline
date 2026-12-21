@@ -119,7 +119,7 @@ class ReferenceManager(object):
         with open(fn, "w") as fh:
             fh.write(json.dumps(out))
 
-    def merge_metatypes(self):
+    def merge_metatypes(self, into_existing=False):
         """Merge the slices' ``metatypes-*.json`` -- written by
         `write_metatypes` under ``temp_dir`` -- into
         ``<data_dir>/metatypes.json``, where the final mapper reads it, and
@@ -127,9 +127,21 @@ class ReferenceManager(object):
         and ``mv`` as a method: the files in sorted order, so a key's list
         does not depend on filesystem order; the first file's lists are
         kept and the others' entries appended when new. Returns the merged
-        map; an empty one when there are no slice files."""
+        map; an empty one when there are no slice files.
+
+        `into_existing` (an update's identify step, `lux update`): start
+        from the ``metatypes.json`` there is, if any, and fold the slices
+        into it the same way (keys added, a key's list extended with the
+        entries it lacks, order kept), so the build's entries stay; the
+        file is written whole and renamed into place, and the slice files
+        (the update's, in its work directory) are kept, so a rerun folds
+        them again to the same result."""
         files = sorted(glob.glob(metatypes_pattern(self.configs, self.work_dir)))
         mt = {}
+        target = os.path.join(self.configs.data_dir, "metatypes.json")
+        if into_existing and os.path.exists(target):
+            with open(target) as fh:
+                mt = json.loads(fh.read())
         for f in files:
             with open(f) as fh:
                 data = fh.read()
@@ -144,7 +156,15 @@ class ReferenceManager(object):
                         for i in v:
                             if not i in mt[k]:
                                 mt[k].append(i)
-        with open(os.path.join(self.configs.data_dir, "metatypes.json"), "w") as fh:
+        if into_existing:
+            tmp = f"{target}.{os.getpid()}.tmp"
+            with open(tmp, "w") as fh:
+                fh.write(json.dumps(mt))
+            os.replace(tmp, target)
+            logger.info(f"metatypes.json: {len(mt)} keys after folding in {len(files)} slice "
+                        f"file(s) (kept)")
+            return mt
+        with open(target, "w") as fh:
             fh.write(json.dumps(mt))
         for f in files:
             os.remove(f)

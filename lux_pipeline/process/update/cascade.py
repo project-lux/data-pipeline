@@ -23,7 +23,8 @@ affected clusters:
    the live map), the heavily referenced records the MarkLogic mapper
    leaves out of its reference counts (``NON_GLOBAL_EXTERNALS`` of the
    class the ``marklogic`` results record names, read without building
-   it), and any record with an internal member (`ReferenceGraph.is_internal`).
+   it), and any record with an internal member (asked by `reachable`'s
+   first query, as "itself internal or one hop from one").
 5. A worklist over the candidates: a record never deleted is kept; one an
    internal record reaches within ``max_distance`` (`ReferenceGraph.
    reachable`, one query a record) is kept; any other is deleted: removed
@@ -281,10 +282,9 @@ def cascade(cfgs, graph, idmap, identity, to_merge, deleted, merged_cache, work_
             if y in protected:
                 kept += 1
                 decide(y, "kept", "kept: never-delete")
-            elif graph.is_internal(y):
-                kept += 1
-                decide(y, "kept", "kept: internal")
             elif graph.reachable(y, max_distance):
+                # reachable's first query asks whether it is internal itself
+                # too: one reason for both, no query more
                 kept += 1
                 decide(y, "kept", "kept: reachable")
             else:
