@@ -708,11 +708,14 @@ the deletes), `reconcile` (`lux reconcile --work-dir P/work`), `identify`
 (apply the assertions and deletions to the live idmap), `merge` (`lux
 merge --work-dir P/work --live-idmap`: build the affected clusters again),
 `cascade` (update the reference graph, delete the merged records no
-internal record reaches any more), then `export`, which is not
-implemented yet and fails at once.
+internal record reaches any more), then `export` (the patch files in
+`<exports_dir>/updates/`: the built records for MarkLogic, the YUIDs to
+delete, SPARQL Update for the discovery QLever and the reference graph;
+then the taken change logs moved to done).
 
 ```
-lux update --to cascade                    # what works so far
+lux update                                 # every step
+lux update --to cascade                    # everything but the export
 lux update --dry-run                       # print the steps, run nothing
 lux update --from reconcile --prefix P     # take up the update at P again
 ```
