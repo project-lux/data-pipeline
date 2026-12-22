@@ -153,3 +153,15 @@ def test_readline_history_and_completion(tmp_path, monkeypatch):
     interactive.enable_readline({}, str(hist))
     assert rl.read == [str(hist)]
     assert rl.bindings[-1] == "tab: complete"
+
+
+@pytest.mark.parametrize("own, wanted", [
+    ("GNU readline", "own"), ("libedit readline", "gnu"), (None, "gnu")])
+def test_gnureadline_is_only_for_where_pythons_own_will_not_do(monkeypatch, own, wanted):
+    from types import SimpleNamespace
+    mods = {"own": own and SimpleNamespace(__doc__=own), "gnu": SimpleNamespace(__doc__="GNU")}
+    monkeypatch.setitem(sys.modules, "readline", mods["own"])      # None: cannot be imported
+    monkeypatch.setitem(sys.modules, "gnureadline", mods["gnu"])
+    assert interactive.line_editor() is mods[wanted]
+    monkeypatch.setitem(sys.modules, "gnureadline", None)
+    assert interactive.line_editor() is mods["own"]
