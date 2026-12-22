@@ -279,6 +279,8 @@ UPLOAD = {
     "map": _k("str", "IdmapBackupUploader: the map backed up (default: idmap_name)."),
     "keep": _k("int", "IdmapBackupUploader: backups kept on this machine, in "
                       "<backup_dir>/offsite/<name>/ (default 2)."),
+    "maxChange": _k("any", "LuxIdUploader: the share of the LUX ids on Wikidata a plan may "
+                             "replace or remove before it is refused (default 0.25)."),
     "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
                       "nt_dir, distribution_dir, ...)."),
     "path": _k("str", "FileUploader: a directory below from (default: from itself)."),

@@ -166,6 +166,12 @@ class BaseUploader(Sliced):
 
     required_keys = ()
     optional_keys = {}
+    # what `dest` starts with
+    dest_prefix = "s3://"
+    # what `get_uploads` makes is for a person to check: it is never sent as
+    # it is made, only by ``lux upload --type NAME --file PATH``; ``--all``
+    # and ``after`` leave it out
+    needs_review = False
 
     def __init__(self, record, cfgs):
         self.record = record
@@ -187,6 +193,9 @@ class BaseUploader(Sliced):
         if after is not None and after not in UPLOAD_AFTER:
             problems.append(f"after should be a lux build phase ({', '.join(BUILD_PHASES)}) "
                             f"or {UPDATE_PHASE!r}, not {after!r}")
+        elif after is not None and cls.needs_review:
+            problems.append(f"after: what {cls.__name__} makes is checked before it is sent, so "
+                            f"no build or update can run it")
         required = record.get("required")
         if required is not None and not isinstance(required, bool):
             problems.append(f"required should be true or false, not {required!r}")

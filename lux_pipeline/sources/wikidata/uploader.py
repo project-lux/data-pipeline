@@ -1,0 +1,386 @@
+"""LUX's identifiers for Wikidata: an upload whose file is a plan.
+
+Wikidata items carry the record they are in LUX as `Yale LUX ID` (P13591),
+``<slug>/<uuid>``. `LuxIdUploader` works out what those should be against
+what they are; a `WikidataItem` is one item's side of that, and settles
+what it needs. Nothing here can edit Wikidata: an uploader decides what
+goes and a transfer moves it, and there is no transfer for Wikidata yet.
+docs/wikidata-ids.md is the operator's guide.
+"""
+
+import csv
+import datetime
+import logging
+import os
+from collections import Counter
+
+from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
+from lux_pipeline.process.base.uploader import BaseUploader
+from lux_pipeline.process.merge_batch import built_yuids, in_batches
+from lux_pipeline.process.update.cascade import uuid_of
+from lux_pipeline.process.update.changes import write_json
+from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
+from lux_pipeline.storage.idmap import snapshot
+
+logger = logging.getLogger("lux_pipeline")
+
+NONE = frozenset()
+
+
+class WikidataItem:
+    """One Wikidata item: the LUX ids it has, and the ones it should.
+
+    ``on_item`` its values now, ``deprecated`` the ones marked wrong there,
+    ``malformed`` the ones that are not LUX ids, ``wanted`` the published
+    records it is in, ``uploaded`` what the bot has given it. `settle`
+    gives ``changes`` (rows of ``plan.tsv``) and ``review`` (the kinds of
+    look a person should take)."""
+
+    __slots__ = ("qid", "on_item", "deprecated", "malformed", "wanted", "uploaded",
+                 "changes", "review")
+
+    def __init__(self, qid):
+        self.qid = qid
+        # over a million of these, most with one or two of the sets filled
+        self.on_item = self.deprecated = self.malformed = self.wanted = self.uploaded = NONE
+        self.changes, self.review = (), ()
+
+    def add(self, group, value):
+        """Put `value` in the set named `group`."""
+        have = getattr(self, group)
+        if have:
+            have.add(value)
+        else:
+            setattr(self, group, {value})
+
+    def absorb(self, old):
+        """Take over from `old`, an item since merged into this one."""
+        for group in ("wanted", "uploaded"):
+            for value in getattr(old, group):
+                self.add(group, value)
+            setattr(old, group, NONE)
+
+    @staticmethod
+    def class_of(lux_id):
+        return lux_id.split("/")[0]
+
+    def settle(self, live):
+        """Work out ``changes`` and ``review``; `live(value)` is whether
+        LUX publishes that record.
+
+        An item may be a record of each class (a person, and the concept
+        of them as a subject): it gets all of them. Two records of one
+        class are one thing LUX failed to merge: it gets neither. A value
+        gone since the bot uploaded it is never put back, and a live
+        record's value somebody else gave the item is theirs to change."""
+        class_of, changes, kinds = self.class_of, [], set()
+        if self.malformed:
+            kinds.add("malformed")
+        per_class = Counter(map(class_of, self.wanted))
+        twice = {v for v in self.wanted if per_class[class_of(v)] > 1}
+        if twice:
+            kinds.add("same_class")
+        right = self.wanted - twice
+        theirs = {v for v in self.on_item - right if live(v) and v not in self.uploaded}
+        if theirs:
+            kinds.add("added_by_hand")
+        wrong = sorted(self.on_item - right - theirs)
+
+        def change(action, old, new):
+            why = ("new" if not old else "same_class" if old in twice
+                   else "other_record" if live(old) else "dead")
+            changes.append((self.qid, action, old, new, why))
+
+        put = []
+        for new in sorted(right - self.on_item):
+            cls = class_of(new)
+            if new in self.deprecated:
+                kinds.add("deprecated")
+            elif cls in map(class_of, theirs):
+                pass                            # already under added_by_hand
+            elif old := next((v for v in wrong if class_of(v) == cls), None):
+                wrong.remove(old)
+                change("replace", old, new)
+            elif cls in map(class_of, self.uploaded - self.on_item):
+                kinds.add("removed_since_upload")
+            elif not self.malformed:
+                put.append(new)
+        # what is left over in other classes: a record that changed class
+        for old in wrong:
+            if put:
+                change("replace", old, put.pop(0))
+            else:
+                change("remove", old, "")
+        for new in put:
+            change("add", "", new)
+        self.changes, self.review = changes, sorted(kinds)
+
+
+class LuxIdUploader(BaseUploader):
+    """What Wikidata's Yale LUX IDs should become::
+
+        {
+            "name": "wikidata_ids", "type": "upload",
+            "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
+            "dest": "https://www.wikidata.org/"
+        }
+
+    ``lux upload --type wikidata_ids`` compares three things:
+
+    * the records each item is in (`read_lux`): the idmap's snapshot, only
+      YUIDs the merged recordcache holds (what LUX publishes);
+    * the ids on Wikidata now and the items merged there (`read_wikidata`);
+    * the log of what the bot has uploaded (`read_uploads`), which tells a
+      value a person removed or moved from one never added.
+
+    and writes ``plan.tsv``, ``review.tsv`` and ``plan.json`` to
+    ``<data_dir>/wikidata_ids/plan-<UTC time>/``. That is all it does:
+    a plan is for a person to check (`needs_review`). ``maxChange`` is the
+    share of the values on Wikidata a plan may replace or remove before it
+    is refused: a merged cache half built, or another map, looks like that.
+
+    The idmap must be the published one: YUIDs are random, so another
+    machine's (a development build's) mean nothing on Wikidata.
+    `check_canonical` refuses unless the machine's own ``.env`` says so."""
+
+    needs_review = True
+    dest_prefix = "https://www.wikidata.org/"
+    optional_keys = {"maxChange": 0.25}
+
+    STATEMENTS = f"""PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX ps: <http://www.wikidata.org/prop/statement/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+SELECT ?item ?lux ?rank WHERE {{
+  ?item p:{LUX_ID_PROPERTY} ?st . ?st ps:{LUX_ID_PROPERTY} ?lux ; wikibase:rank ?rank }}"""
+    MERGED = f"""PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX owl: <http://www.w3.org/2002/07/owl#>
+SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY} ?st }}"""
+
+    PLAN_COLS = ("item", "action", "old", "new", "reason")
+    REVIEW_COLS = ("item", "kind", "on_item", "in_lux", "uploaded_to", "now_on")
+    # keys asked of the merged recordcache at once
+    BATCH = 5000
+    # fewer of the uploaded items than this with a value now: an answer cut
+    # short, not Wikidata
+    MIN_STILL_THERE = 0.75
+
+    def __init__(self, record, cfgs):
+        super().__init__(record, cfgs)
+        self.items = {}
+        self.idmap = self.codec = self.cache = None
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = []
+        share = record.get("maxChange")
+        if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
+                                  or not 0 < share <= 1):
+            problems.append(f"maxChange should be a share, over 0 and at most 1, not {share!r}")
+        return problems
+
+    def check_canonical(self):
+        """Raise ``RuntimeError`` unless this machine's environment says its
+        idmap is the one LUX publishes. The system record is shared by
+        every machine, so a value from there does not count."""
+        cfgs = self.configs
+        if "canonical_idmap" not in cfgs.settings_from_env:
+            raise RuntimeError(
+                "LUX_CANONICAL_IDMAP is not set in this machine's .env: only the machine whose "
+                "idmap LUX is published from may say what Wikidata's LUX ids should be. There, "
+                "and only there, set it to the map's name")
+        if cfgs.canonical_idmap != cfgs.idmap_name:
+            raise RuntimeError(f"LUX_CANONICAL_IDMAP is {cfgs.canonical_idmap!r}, but the idmap "
+                               f"in use is {cfgs.idmap_name!r}")
+
+    def local_dir(self):
+        return os.path.join(self.configs.data_dir, "wikidata_ids")
+
+    def open_stores(self):
+        """The idmap and the merged recordcache: `lux upload` builds no
+        component itself."""
+        self.idmap = self.configs.get_idmap()
+        self.codec = snapshot.Codec.for_idmap(self.idmap)
+        self.cache = self.configs.instantiate("merged", "results")["recordcache"]
+
+    # ------------------------------------------------------- what there is
+
+    def item(self, qid):
+        found = self.items.get(qid)
+        if found is None:
+            found = self.items[qid] = WikidataItem(qid)
+        return found
+
+    def is_lux_id(self, value):
+        return self.codec.is_yuid(f"{self.codec.yuid_prefix}{value}")
+
+    def read_uploads(self):
+        """What the bot has uploaded, from its log: CSV lines starting
+        ``Q42,person/<uuid>``."""
+        path = os.path.join(self.local_dir(), "uploaded.csv")
+        if not os.path.exists(path):
+            raise RuntimeError(f"no upload log at {path}: without it an id a person removed "
+                               f"cannot be told from one never added")
+        with open(path, newline="", encoding="utf-8") as fh:
+            for row in csv.reader(fh):
+                if len(row) > 1 and self.is_lux_id(row[1]):
+                    self.item(row[0]).add("uploaded", row[1])
+        if not any(i.uploaded for i in self.items.values()):
+            raise RuntimeError(f"{path} has no uploads in it (lines of Q42,person/<uuid>)")
+
+    def published(self, lux_ids):
+        """Those of `lux_ids` whose record the merged recordcache holds."""
+        out = set()
+        for part in in_batches(sorted(lux_ids, key=uuid_of), self.BATCH):
+            built = built_yuids(self.cache, [uuid_of(x) for x in part])
+            out.update(x for x in part if uuid_of(x) in built)
+        return out
+
+    def read_lux(self):
+        """The Wikidata items in every published record's cluster. Needs
+        the idmap's snapshot: read from Postgres this would be a scan of
+        the whole map."""
+        why = snapshot.problem(self.configs, self.idmap)
+        if why is not None:
+            raise RuntimeError(f"no usable idmap snapshot: {why} (lux identify and lux merge "
+                               f"make it)")
+        reader = snapshot.SnapshotIdMap(snapshot.snapshot_path(self.configs), self.idmap)
+        try:
+            for part in in_batches(reader.iter_members("wikidata"), self.BATCH):
+                clusters = {yuid.removeprefix(self.codec.yuid_prefix): qids for yuid, qids in part}
+                for lux_id in self.published(clusters):
+                    for qid in clusters[lux_id]:
+                        self.item(qid).add("wanted", lux_id)
+        finally:
+            reader.shutdown()
+
+    def ask(self, query, names, path):
+        """The rows of `query`'s answer, its items (IRIs in the wikidata
+        source's namespace) as their ids. A broken row is an error: a value
+        missed here would be added again."""
+        namespace = self.configs.external["wikidata"]["namespace"]
+        for cells in sparql_rows(SPARQL_ENDPOINT, query, path, names):
+            if None in cells:
+                raise ArtifactError(f"{SPARQL_ENDPOINT}: a broken row in the answer: {cells}")
+            yield tuple((tsv_iri(c) or "").removeprefix(namespace) or tsv_literal(c)
+                        for c in cells)
+
+    def read_wikidata(self, path):
+        """Every LUX id on Wikidata with its rank, then the items merged
+        into one that has any: what is known of those moves to it. `path`
+        is where an answer is kept while it is read."""
+        for qid, value, rank in self.ask(self.STATEMENTS, ("item", "lux", "rank"), path):
+            if value is not None:                   # None: "some value"
+                self.item(qid).add("deprecated" if rank.endswith("DeprecatedRank") else
+                                   "on_item" if self.is_lux_id(value) else "malformed", value)
+        for old, new in self.ask(self.MERGED, ("from", "to"), path):
+            if old in self.items:
+                self.item(new).absorb(self.items[old])
+
+        given = [i for i in self.items.values() if i.uploaded]
+        still = sum(bool(i.on_item or i.deprecated) for i in given)
+        if still < self.MIN_STILL_THERE * len(given):
+            raise RuntimeError(f"only {still:,} of the {len(given):,} items given a LUX id have "
+                               f"one now: Wikidata's answer looks incomplete")
+
+    # -------------------------------------------------------- what to change
+
+    def settle(self):
+        """Settle every item LUX or Wikidata has anything for; returns
+        them, in order."""
+        wanted, there = set(), set()
+        for i in self.items.values():
+            wanted |= i.wanted
+            there |= i.on_item
+        live = (wanted | self.published(there - wanted)).__contains__
+        items = sorted((i for i in self.items.values() if i.on_item or i.malformed or i.wanted),
+                       key=lambda i: int(i.qid[1:]))
+        for i in items:
+            i.settle(live)
+        return items
+
+    def review_rows(self, items):
+        """``review.tsv``: each item to look at, and where else its ids
+        were uploaded to or are now."""
+        look = [i for i in items if i.review]
+        involved = set().union(*(i.on_item | i.wanted | i.uploaded for i in look))
+        uploaded_to, now_on = {}, {}
+        for i in self.items.values():
+            for where, values in ((uploaded_to, i.uploaded), (now_on, i.on_item)):
+                for v in values & involved:
+                    where.setdefault(v, set()).add(i.qid)
+
+        def text(values):
+            return " ".join(sorted(values))
+
+        def others(i, where, values):
+            return text({q for v in values for q in where.get(v, ())} - {i.qid})
+
+        for i in look:
+            for kind in i.review:
+                yield (i.qid, kind, text(i.on_item | i.malformed), text(i.wanted),
+                       others(i, uploaded_to, i.on_item),
+                       others(i, now_on, i.wanted | i.uploaded))
+
+    def summary(self, items):
+        """``plan.json``: the counts."""
+        changes = [c for i in items for c in i.changes]
+        statements = sum(len(i.on_item) for i in items)
+        share = sum(action != "add" for _, action, *_ in changes) / max(statements, 1)
+        limit = self.record.get("maxChange") or self.optional_keys["maxChange"]
+        return {
+            "made_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "machine": getattr(self.configs, "machine_alias", None),
+            "idmap": self.configs.idmap_name,
+            "token": self.idmap.update_token,
+            "items_in_lux": sum(bool(i.wanted) for i in items),
+            "items_on_wikidata": sum(bool(i.on_item) for i in items),
+            "statements_on_wikidata": statements,
+            "items_unchanged": sum(not i.changes and not i.review for i in items),
+            "changes": dict(sorted(Counter(f"{c[1]}: {c[4]}" for c in changes).items())),
+            "items_to_edit": sum(bool(i.changes) for i in items),
+            "review": dict(sorted(Counter(k for i in items for k in i.review).items())),
+            "altered_share": round(share, 4),
+            "max_change": limit,
+            "over_limit": share > limit,
+        }
+
+    @staticmethod
+    def write_tsv(path, cols, rows):
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh, delimiter="\t", lineterminator="\n")
+            w.writerow(cols)
+            w.writerows(rows)
+
+    def get_uploads(self):
+        """Make the plan. Raises, having written it, when it is over
+        ``maxChange``."""
+        self.check_canonical()
+        self.open_stores()
+        self.items = {}
+        self.read_uploads()
+        self.read_lux()
+        if not any(i.wanted for i in self.items.values()):
+            raise RuntimeError("no published record has a Wikidata item: is the merged "
+                               "recordcache built?")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        out = os.path.join(self.local_dir(), f"plan-{now:%Y%m%dT%H%M%SZ}")
+        os.makedirs(out)
+        self.read_wikidata(os.path.join(out, "wikidata.tsv"))
+        items = self.settle()
+        plan = os.path.join(out, "plan.tsv")
+        self.write_tsv(plan, self.PLAN_COLS, (c for i in items for c in i.changes))
+        self.write_tsv(os.path.join(out, "review.tsv"), self.REVIEW_COLS, self.review_rows(items))
+        s = self.summary(items)
+        write_json(os.path.join(out, "plan.json"), s)
+        logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
+                    f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
+                    f"in review.tsv: {self.counts(s['review'])}")
+        if s["over_limit"]:
+            raise RuntimeError(
+                f"the plan changes {s['altered_share']:.0%} of the values on Wikidata, more than "
+                f"maxChange ({s['max_change']:.0%}): check the build and the idmap, and {out}")
+        return [{"src": plan, "dest": self.destination(), "label": f"{self.name}/plan.tsv"}]
+
+    @staticmethod
+    def counts(numbers):
+        return ", ".join(f"{k} {n:,}" for k, n in numbers.items()) or "nothing"
