@@ -436,3 +436,6 @@ stage are slow, run the phase with `--profile` (or `LUX_PROFILE=1` in the
 environment), then
 `lux timing-report --profile`. Profiling slows the phase down, so
 don't compare a profiled run's timings with an unprofiled one.
+
+`lux build` writes the plain text report to `<log_dir>/timing-report.txt`
+when it reaches its end.
