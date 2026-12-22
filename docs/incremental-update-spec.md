@@ -266,7 +266,7 @@ Postgres-shaped fake in `tests/test_identity_streaming.py`:
 Written to `P/work/to_merge.txt`, `<yuid>\t<base member>` a line (kept
 across attempts: a rerun adds to it), the base the member the record is
 built from: an internal member if there is one, chosen as `merge_slice`
-chooses (`make_claim_member`: the smallest internal member present in
+chooses (`ClusterClaims`: the smallest internal member present in
 its recordcache), else the first external by `merge_order` whose record
 is in its recordcache, as the references pass does (none found: an empty
 base, and the references pass reports the cluster as a build would). An

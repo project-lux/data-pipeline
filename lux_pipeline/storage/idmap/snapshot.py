@@ -52,6 +52,8 @@ import uuid
 
 import lmdb
 
+from lux_pipeline.process.utils.batches import in_batches
+
 logger = logging.getLogger("lux_pipeline")
 
 FORMAT = 1
@@ -255,22 +257,12 @@ def _lines(path):
 def _append(env, db, rows):
     """Append `rows` (already in key order) in transactions of
     `COMMIT_EVERY`. Returns how many."""
-    n, batch = 0, []
-
-    def flush():
+    n = 0
+    for batch in in_batches(rows, COMMIT_EVERY):
         with env.begin(write=True, db=db) as txn:
             _, added = txn.cursor().putmulti(batch, append=True)
         if added != len(batch):
             raise RuntimeError(f"idmap snapshot: {len(batch) - added} rows out of key order")
-
-    for row in rows:
-        batch.append(row)
-        if len(batch) >= COMMIT_EVERY:
-            flush()
-            n += len(batch)
-            batch = []
-    if batch:
-        flush()
         n += len(batch)
     return n
 

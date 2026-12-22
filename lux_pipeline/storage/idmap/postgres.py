@@ -39,23 +39,12 @@ import psycopg2.errors
 import psycopg2.extras
 
 from lux_pipeline.log import LoopProgress
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.backup import LineReader, copy_text, pg_copy_in, pg_copy_out, pg_load, pg_size
 from lux_pipeline.storage.uricache import URICache
 
 logger = logging.getLogger("lux_pipeline")
-
-
-def _chunked(iterable, n):
-    """Lists of up to `n` from any iterable, for the ``= ANY(%s)`` batches."""
-    batch = []
-    for x in iterable:
-        batch.append(x)
-        if len(batch) >= n:
-            yield batch
-            batch = []
-    if batch:
-        yield batch
 
 
 def _fmt_bytes(n):
@@ -690,8 +679,7 @@ class IdMap(object):
                     continue
             (need_set if ikey.startswith("yuid:") else need_str).append((key, ikey))
 
-        for i in range(0, len(need_str), chunk):
-            batch = need_str[i:i + chunk]
+        for batch in in_batches(need_str, chunk):
             found = {}
             try:
                 with self._cursor() as cur:
@@ -711,8 +699,7 @@ class IdMap(object):
                 if self.memory_cache_enabled and v is not None:
                     self.memory_cache[ikey] = v
 
-        for i in range(0, len(need_set), chunk):
-            batch = need_set[i:i + chunk]
+        for batch in in_batches(need_set, chunk):
             members = {}
             try:
                 with self._cursor() as cur:
@@ -1041,17 +1028,17 @@ class IdMap(object):
         any iterables; a count of rows changed per kind."""
         counts = {"missing": 0, "returned": 0, "new": 0}
         y, col = self.yuid_table, PRESENCE_COLUMN
-        for batch in _chunked((self._manage_value_in(v) for v in missing), chunk):
+        for batch in in_batches((self._manage_value_in(v) for v in missing), chunk):
             with self._cursor() as cur:
                 cur.execute(f"UPDATE {y} SET {col} = %s WHERE yuid = ANY(%s) "
                             f"AND {col} IS NULL", (self.update_token, batch))
                 counts["missing"] += cur.rowcount
-        for batch in _chunked((self._manage_value_in(v) for v in returned), chunk):
+        for batch in in_batches((self._manage_value_in(v) for v in returned), chunk):
             with self._cursor() as cur:
                 cur.execute(f"UPDATE {y} SET {col} = NULL WHERE yuid = ANY(%s) "
                             f"AND {col} IS NOT NULL", (batch,))
                 counts["returned"] += cur.rowcount
-        for batch in _chunked((self._manage_value_in(v) for v in new), chunk):
+        for batch in in_batches((self._manage_value_in(v) for v in new), chunk):
             with self._cursor() as cur:
                 psycopg2.extras.execute_values(
                     cur,
@@ -1070,12 +1057,12 @@ class IdMap(object):
         kind. Not `_changes_members`: the snapshot holds no presence."""
         counts = {"missing": 0, "returned": 0}
         t, col = self.table, PRESENCE_COLUMN
-        for batch in _chunked(missing, chunk):
+        for batch in in_batches(missing, chunk):
             with self._cursor() as cur:
                 cur.execute(f"UPDATE {t} SET {col} = %s WHERE uri = ANY(%s) "
                             f"AND {col} IS NULL", (self.update_token, batch))
                 counts["missing"] += cur.rowcount
-        for batch in _chunked(returned, chunk):
+        for batch in in_batches(returned, chunk):
             with self._cursor() as cur:
                 cur.execute(f"UPDATE {t} SET {col} = NULL WHERE uri = ANY(%s) "
                             f"AND {col} IS NOT NULL", (batch,))
@@ -1300,7 +1287,7 @@ class IdMap(object):
         dead = False
         with self._streaming(f"idmap_expire_{id(self) & 0xffff:x}") as stream:
             stream.execute(f"SELECT yuid FROM {y} WHERE {col} < %s{y_sql}", (cutoff, *y_params))
-            for batch in _chunked((row[0] for row in stream), chunk):
+            for batch in in_batches((row[0] for row in stream), chunk):
                 dead = True
                 with self._cursor() as cur:
                     cur.execute(f"DELETE FROM {t} WHERE yuid = ANY(%s)", (batch,))
@@ -1319,7 +1306,7 @@ class IdMap(object):
             m_sql, m_params = for_member(t)
             stream.execute(f"SELECT uri, yuid FROM {t} WHERE {col} < %s{m_sql}",
                            (cutoff, *m_params))
-            for batch in _chunked(((row[0], row[1]) for row in stream), chunk):
+            for batch in in_batches(((row[0], row[1]) for row in stream), chunk):
                 stale = True
                 with self._cursor() as cur:
                     cur.execute(f"DELETE FROM {t} WHERE uri = ANY(%s) AND {col} < %s",
@@ -1356,8 +1343,7 @@ class IdMap(object):
         dead = 0
         progress = LoopProgress(f"{self.yuid_table}: deleting YUIDs left with no member",
                                 len(ikeys))
-        for i in range(0, len(ikeys), 1000):
-            batch = ikeys[i:i + 1000]
+        for batch in in_batches(ikeys, 1000):
             with self._cursor() as cur:
                 dead += self._delete_empty(cur, batch)
             progress.add(len(batch), f"{dead:,} deleted")
@@ -1643,11 +1629,11 @@ class IdMap(object):
         by_ikey = {self._manage_key_in(k): k for k in keys}
         ikeys = list(by_ikey)
         out = set()
-        for i in range(0, len(ikeys), chunk):
+        for batch in in_batches(ikeys, chunk):
             with self._cursor() as cur:
                 cur.execute(f"SELECT yuid FROM {self.yuid_table} WHERE yuid = ANY(%s) "
                             f"AND (token = %s OR {PRESENCE_COLUMN} IS NULL)",
-                            (ikeys[i:i + chunk], self.update_token))
+                            (batch, self.update_token))
                 out.update(by_ikey[r[0]] for r in cur.fetchall())
         return out
 
@@ -2075,8 +2061,7 @@ class ReferenceMap(object):
                f"       least({self.table}.dist, EXCLUDED.dist) "
                f"   OR {self.table}.ctype IS DISTINCT FROM "
                f"       coalesce({self.table}.ctype, EXCLUDED.ctype)")
-        for i in range(0, len(rows), chunk):
-            page = rows[i:i + chunk]
+        for page in in_batches(rows, chunk):
             # Sorting removes the cycles this statement can cause on its own;
             # a concurrent set() or delete_multi() can still make one, so a
             # deadlock is retried rather than thrown at the phase. Safe to
@@ -2199,8 +2184,7 @@ class ReferenceMap(object):
                f"WHERE a.{REF_CLAIMED} AND a.dist IS NOT DISTINCT FROM h.dist "
                f"ORDER BY a.uri FOR UPDATE OF a)")
         gone = 0
-        for i in range(0, len(rows), chunk):
-            page = rows[i:i + chunk]
+        for page in in_batches(rows, chunk):
             gone += self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
                                    f"finishing {len(page)} claimed references")
         return gone
@@ -2223,8 +2207,7 @@ class ReferenceMap(object):
                f"ORDER BY uri "
                f"ON CONFLICT (uri) DO UPDATE SET dist = least({t}.dist, EXCLUDED.dist) "
                f"WHERE {t}.dist IS DISTINCT FROM least({t}.dist, EXCLUDED.dist)")
-        for i in range(0, len(rows), chunk):
-            page = rows[i:i + chunk]
+        for page in in_batches(rows, chunk):
             self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
                            f"marking {len(page)} references done")
 
@@ -2260,8 +2243,7 @@ class ReferenceMap(object):
         """{key: {field: value}} for the keys that exist."""
         keys = list(keys)
         out = {}
-        for i in range(0, len(keys), chunk):
-            batch = keys[i:i + chunk]
+        for batch in in_batches(keys, chunk):
             with self.conn.cursor() as cur:
                 cur.execute(f"SELECT uri, dist, ctype FROM {self.table} WHERE uri = ANY(%s)",
                             (batch,))
@@ -2301,8 +2283,7 @@ class ReferenceMap(object):
                f"UNION ALL "
                f"SELECT 1, uri, dist, ctype FROM {other.table} "
                f"WHERE uri = ANY(%s)")
-        for i in range(0, len(keys), chunk):
-            batch = keys[i:i + chunk]
+        for batch in in_batches(keys, chunk):
             with self.conn.cursor() as cur:
                 cur.execute(sql, (batch, batch))
                 for (src, uri, dist, ctype) in cur.fetchall():
@@ -2348,9 +2329,9 @@ class ReferenceMap(object):
     def delete_multi(self, keys, chunk=1000):
         # sorted for the same reason merge_refs sorts: consistent lock order
         keys = sorted(set(keys))
-        for i in range(0, len(keys), chunk):
+        for batch in in_batches(keys, chunk):
             with self.conn.cursor() as cur:
-                cur.execute(f"DELETE FROM {self.table} WHERE uri = ANY(%s)", (keys[i:i + chunk],))
+                cur.execute(f"DELETE FROM {self.table} WHERE uri = ANY(%s)", (batch,))
 
     def delete(self, key):
         with self.conn.cursor() as cur:

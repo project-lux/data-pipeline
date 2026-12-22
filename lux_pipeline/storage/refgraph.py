@@ -44,6 +44,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from lux_pipeline.process.utils.batches import in_batches
+
 logger = logging.getLogger("lux_pipeline")
 
 NS = "https://lux.collections.yale.edu/ns/"
@@ -123,17 +125,6 @@ def reach_pattern(node, max_distance, start=1):
     return " UNION ".join(terms)
 
 
-def _batches(items, size):
-    batch = []
-    for item in items:
-        batch.append(item)
-        if len(batch) >= size:
-            yield batch
-            batch = []
-    if batch:
-        yield batch
-
-
 def delete_operation(subjects):
     """The SPARQL Update operation deleting every triple about each of
     `subjects` (IRIs, `iri` checked)."""
@@ -144,7 +135,7 @@ def delete_operation(subjects):
 def remove_updates(subjects, batch_size):
     """``(batch, text)`` for each request `ReferenceGraph.remove` sends:
     a DELETE of `batch_size` subjects at a time (`PREFIX` not added)."""
-    for batch in _batches(subjects, batch_size):
+    for batch in in_batches(subjects, batch_size):
         yield batch, delete_operation(batch)
 
 
@@ -154,7 +145,7 @@ def replace_updates(records, batch_size):
     batch's subjects, then (``;``) an ``INSERT DATA`` of their lines when
     there are any (`PREFIX` not added). `lux update`'s export writes the
     same text to its patch files (`process/update/export.py`)."""
-    for batch in _batches(records, batch_size):
+    for batch in in_batches(records, batch_size):
         subjects = [y for y, _ in batch]
         triples = [ln.strip() for _, lines in batch for ln in lines if ln.strip()]
         ops = [delete_operation(subjects)]

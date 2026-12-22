@@ -364,7 +364,7 @@ class PooledCache(AbstractCache):
         Expects parallel workers to write disjoint keys. Merge and export
         qualify: each worker owns a slice of YUIDs, and every write a merged
         record makes is keyed by that record's YUID
-        (process/phases/merge.make_claim_member is what keeps it true). Reconcile does not --
+        (process/merger.ClusterClaims is what keeps it true). Reconcile does not --
         collect() stores shared external authority records, so every worker
         upserts the same rows, and holding those locks across a batch made
         two workers wait on each other until postgres killed one with

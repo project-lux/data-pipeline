@@ -4,6 +4,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 from lux_pipeline.process.base.fetcher import Fetcher
+from lux_pipeline.process.utils.batches import in_batches
 
 from .api import WikidataApi
 
@@ -37,9 +38,7 @@ class WdFetcher(Fetcher):
         if self.api is None:
             self.api = WikidataApi()
         api = self.api
-        identifiers = list(identifiers)
-        batches = deque(identifiers[i:i + api.BATCH]
-                        for i in range(0, len(identifiers), api.BATCH))
+        batches = deque(in_batches(identifiers, api.BATCH))
         with ThreadPoolExecutor(api.PARALLEL) as pool:
             # no more asked for than are being read: an answer is megabytes
             asked = deque()

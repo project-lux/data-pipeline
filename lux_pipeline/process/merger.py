@@ -1,3 +1,4 @@
+import collections
 import logging
 import os
 from datetime import datetime, timedelta
@@ -27,6 +28,113 @@ def _short(value, limit=500):
     """`value` as text for an event, cut to `limit` characters."""
     text = str(value)
     return text if len(text) <= limit else text[:limit] + "..."
+
+
+class ClusterClaims(object):
+    """Which internal record builds a cluster's merged record (`claim_member`),
+    the same answer in every worker without asking any of them.
+
+    Every write a merged record makes -- the merged row and the rewritten row
+    in each contributing source's cache -- is keyed by the cluster's YUID, so
+    two workers may only build the same cluster if they are prepared to
+    deadlock over those rows. This is the single rule that decides which one
+    does it: the lexicographically smallest internal member that still exists
+    in its recordcache.
+
+    One per `merge_slice` call, so the answers it keeps are that call's own;
+    an update's `plan_merge` asks it which record to build each cluster from.
+    """
+
+    # Candidates per existence query. Small because the walk almost always
+    # stops in the first few; large enough that an ordinary cluster is one
+    # round trip.
+    CHUNK = 100
+
+    # Answers kept, by YUID. A cluster with N internal members produces N
+    # calls, and every one of them sorts all N -- 101ms per call and 52% of
+    # the phase on the 88,447-member cluster, once the query was chunked and
+    # the sort was what was left. Bounded, and small: the clusters worth
+    # remembering are the ones that repeat, and a cluster of three sorts in
+    # microseconds anyway.
+    CACHE_SIZE = 20000
+
+    def __init__(self, config, chunk_size=CHUNK, cache_size=CACHE_SIZE):
+        self.config = config
+        # the internal sources': only their records are candidates
+        self.namespaces = tuple(c["namespace"] for c in config.internal.values())
+        self.chunk_size = chunk_size
+        self.cache_size = cache_size
+        self.cache = collections.OrderedDict()
+
+    def claim_member(self, cluster, present=(), key=None):
+        """``(member_uri, source_config)`` of the record that builds
+        `cluster`, or ``(None, None)`` when it has no internal member left --
+        those clusters belong to the references pass. Members in `present`
+        are known to exist and skip the lookup.
+
+        `key` is the cluster's YUID: with it the answer is kept. Safe to keep
+        on that alone: the answer is a pure function of the cluster's
+        membership, which is what the YUID names. `present` does not enter
+        into it -- it only skips a lookup that would have returned True,
+        because the caller is holding the record it names. Both loops of
+        `merge_slice` pass the same internal candidate set for a given YUID:
+        the merge loop builds it from the cluster it just read, and the
+        reference loop from idmap[uri], which is the same member set.
+        """
+        if key is None:
+            return self._smallest_present(cluster, present)
+        hit = self.cache.get(key)
+        if hit is not None:
+            self.cache.move_to_end(key)
+            return hit
+        ans = self._smallest_present(cluster, present)
+        self.cache[key] = ans
+        if len(self.cache) > self.cache_size:
+            self.cache.popitem(last=False)
+        return ans
+
+    def _smallest_present(self, cluster, present=()):
+        """`claim_member`'s answer, worked out."""
+        # The answer has to be the *smallest* surviving member, so the sorted
+        # walk is the rule and cannot be reordered. What can change is how many
+        # candidates are asked about at a time.
+        #
+        # `crecid in csrc["recordcache"]` inside the loop was a round trip per
+        # candidate -- 1.2M calls at 28ms, the worst per-call cost in the phase.
+        # Asking about *every* candidate at once is worse: the walk almost
+        # always stops in the first handful, so on the 88,447-member cluster
+        # that is one ANY() over 88,447 keys, per member, for an answer that was
+        # three candidates in. Measured at 2.12 SECONDS per call, 94.6% of the
+        # phase.
+        #
+        # So: a chunk at a time. One query per source per chunk, and the walk
+        # still stops at the first member that exists. Every candidate in an
+        # earlier chunk sorts before every candidate in a later one, so stopping
+        # inside a chunk gives the same answer as walking them all.
+        cands = sorted(m for m in cluster
+                       if not m.startswith("__") and m.startswith(self.namespaces))
+        for part in in_batches(cands, self.chunk_size):
+            # parsed per chunk, not up front: on a huge cluster the candidates
+            # past the first chunk are never looked at
+            chunk = []
+            for cand in part:
+                try:
+                    (csrc, crecid) = self.config.split_uri(self.config.split_qua(cand)[0])
+                except Exception:
+                    continue
+                chunk.append((cand, csrc, crecid))
+
+            asked = {}
+            for cand, csrc, crecid in chunk:
+                if cand in present:
+                    return (cand, csrc)
+                name = csrc["name"]
+                if name not in asked:
+                    mine = [c for (_u, s, c) in chunk if s["name"] == name]
+                    asked[name] = csrc["recordcache"].has_multi(mine)
+                if crecid in asked[name]:
+                    return (cand, csrc)
+        return (None, None)
 
 
 class MergeHandler(object):
@@ -86,7 +194,7 @@ class MergeHandler(object):
             second is dropped by the claim, where before it was dropped by
             the check. The resume check has only ever been an optimisation
             -- see the note on the claim in `merge_slice` and
-            `make_claim_member`.
+            `ClusterClaims`.
         *   A key the batch cannot resolve is asked for directly, so a failed
             batch degrades to the per-record behaviour rather than writing
             off 500 records.
