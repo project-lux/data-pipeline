@@ -9,11 +9,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.process.base import reconciler as rmod
-from lux_pipeline.process.base.index_loader import new_index
 from lux_pipeline.process.base.reconciler import LmdbReconciler
 from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
+
+from index_stubs import new_index  # noqa: E402
 
 
 class Configs:

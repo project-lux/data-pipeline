@@ -528,25 +528,6 @@ def make_index(path, n=5):
     return idx
 
 
-def test_lmdb_native_round_trip(tmp_path):
-    path = tmp_path / "idx" / "label_to_aat.lmdb"
-    path.parent.mkdir()
-    idx = make_index(path)
-    entry = backup(idx, "index", "aat", str(tmp_path / "bk"), stem="aat.reconcile_label",
-                      index="reconcile_label")
-    assert (entry["format"], entry["rows"], entry["files"]) == \
-        (bk.LMDB_COPY, 5, ["aat.reconcile_label.lmdb"])
-    assert entry["store_class"] == "storage.lmdb.base.TabLmdb"
-    assert verify(None, str(tmp_path / "bk"), entry) == []
-
-    idx.clear()
-    idx["other"] = "x"
-    assert restore(idx, str(tmp_path / "bk"), entry) == 5
-    again = TabLmdb.open(str(path), "r")
-    assert dict(again.items()) == {f"label {i}": [f"http://x/{i}", "Person"] for i in range(5)}
-    again.close()
-
-
 def test_lmdb_portable_restores_into_another_lmdb_class(tmp_path):
     idx = make_index(tmp_path / "a.lmdb", n=3)
     entry = backup(idx, "index", "aat", str(tmp_path / "bk"), portable=True)

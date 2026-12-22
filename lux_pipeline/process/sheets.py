@@ -48,11 +48,12 @@ replaces the sheet's pairs rather than adding a second set.
 """
 
 import csv
-import hashlib
 import json
 import logging
 import os
 import shutil
+
+from lux_pipeline.process.utils.io import md5_file
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -86,14 +87,6 @@ def configured_sheet_id(cfgs):
     """The sheet's id from ``LUX_GOOGLE_SHEET_ID`` (`Config.google_sheet_id`,
     set from the environment or the ``.env``), or None."""
     return getattr(cfgs, "google_sheet_id", None) or None
-
-
-def md5_of(path):
-    h = hashlib.md5()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def width(last_col):
@@ -538,7 +531,7 @@ class XlsxSheetImport(SheetImport):
         return f"workbook {self.path}"
 
     def made_from(self):
-        return {"file": os.path.abspath(self.path), "md5": md5_of(self.path)}
+        return {"file": os.path.abspath(self.path), "md5": md5_file(self.path)}
 
     def open(self):
         try:
@@ -578,7 +571,7 @@ class CsvSheetImport(SheetImport):
         for name in (SAME_SHEET, DIFFERENT_SHEET, FIXES_SHEET, REPLACEMENTS_SHEET, PLACES_SHEET):
             fn = os.path.join(self.path, f"{name}.csv")
             if os.path.exists(fn):
-                tabs[f"{name}.csv"] = md5_of(fn)
+                tabs[f"{name}.csv"] = md5_file(fn)
         return {"directory": os.path.abspath(self.path), "md5": tabs}
 
     def read_rows(self, name, last_col):

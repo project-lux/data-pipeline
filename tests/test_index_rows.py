@@ -245,7 +245,7 @@ def test_the_manager_merges_rows_without_workers(tmp_path):
     called = []
     m._distributed = lambda *a: called.append(a)
     assert m.process(cache, "mp", None) == {"made": [IDS], "failed": {}}
-    assert called == [] and m.plans[IDS]["how"] == "rows"
+    assert called == [] and m.plans[IDS]["rows"][1]["run"] == "load-1"
     assert cache.entry(IDS)["from"]["rows"] == "load-1"
     assert read(cfgs.index_path("ulan", "reconcile_id"))["isni:1"] == "500000001"
 
@@ -336,7 +336,7 @@ def test_a_stand_in_with_no_rows_is_left_by_stale(tmp_path, monkeypatch, caplog)
     cfgs = make_configs(root, sources=SOURCES, instantiate=True)
     cfgs.external["ulan"]["datacache"]["500000001"] = {"id": "x", "type": "Person"}
     old = tmp_path / "old.lmdb"
-    from lux_pipeline.process.base.index_loader import new_index
+    from index_stubs import new_index
     idx = new_index(str(old), 2**20)
     idx.update({"isni:1": "500000001"})
     idx.close()

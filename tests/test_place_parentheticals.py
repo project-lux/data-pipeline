@@ -197,7 +197,6 @@ def test_items_with_prefix(tmp_path):
     db = TabLmdb.open(str(tmp_path / "x.lmdb"), "c")
     for k, v in LABELS.items():
         db[k] = v
-    db.commit()
     assert [k for k, _ in db.items_with_prefix("hesse (")] == [
         "hesse (germany)", "hesse (germany). verfassung"]       # not hessen (germany)
     assert list(db.items_with_prefix("springfield (", 1)) == [("springfield (ill.)", ["n8", "Place"])]

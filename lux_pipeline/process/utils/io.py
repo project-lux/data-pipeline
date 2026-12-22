@@ -1,6 +1,7 @@
 """Small file helpers shared by components that read line-oriented files."""
 
 import gzip
+import hashlib
 import os
 
 COUNT_LINES_BELOW = 100_000_000
@@ -46,3 +47,12 @@ def count_gzip_lines(path):
         for _ in fh:
             n += 1
     return n
+
+
+def md5_file(path):
+    """The MD5 of the file at `path`, in hex, read a megabyte at a time."""
+    h = hashlib.md5()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
