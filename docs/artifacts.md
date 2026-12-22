@@ -1551,7 +1551,8 @@ companion PR.
      A disabled input is an error, as its reader's generator reads it.
    * `lux artifact` makes members before their stores, and making a member
      makes every store compiled from it again (`ArtifactCache.make_order`);
-     a store whose member failed is not made.
+     a store whose member failed is made from the files that member has from
+     before, with a warning, and is not made only when it has none to use.
    * `lux config check` (`config_store.store_problems`): `artifacts` on a
      generator that compiles nothing, a member listed twice, the store
      itself, a member not configured, a member whose generator does not

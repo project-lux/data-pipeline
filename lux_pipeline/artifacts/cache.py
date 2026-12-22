@@ -495,16 +495,16 @@ class ArtifactCache:
         return self.member_problems(name) + self.input_problems(name)
 
     def _needed_problems(self, kind, names, name):
-        problems = []
-        for other in names:
-            if other not in self.records:
-                problems.append(self.unconfigured_step(kind, other, name)[0])
-                continue
-            # only its files are read: its sources are its own business
-            state = self.stale(other, check_sources=False)
-            if state and state[0] == ERROR:
-                problems.append(f"{kind} {other}: {state[1]}")
-        return problems
+        return [why for other in names if (why := self.needed_problem(kind, other, name))]
+
+    def needed_problem(self, kind, other, name):
+        """Why artifact `name` cannot be made from its member or input
+        (`kind`) `other`, or None."""
+        if other not in self.records:
+            return self.unconfigured_step(kind, other, name)[0]
+        # only its files are read: its sources are its own business
+        state = self.stale(other, check_sources=False)
+        return f"{kind} {other}: {state[1]}" if state and state[0] == ERROR else None
 
     def make_order(self, names):
         """`names` with the members and inputs among them before what is made
