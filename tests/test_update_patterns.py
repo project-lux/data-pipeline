@@ -9,7 +9,7 @@ each, on a W00 installation (`make_configs`):
    runs in this process through ``lux``'s own entry point: ``lux reconcile``
    (its tail: identify, metatypes, write-refs) and ``lux merge``; the
    reference graph, the fake SPARQL server of tests/test_refgraph.py, is
-   loaded with the merged records' `refgraph_triples`;
+   loaded with the merged records' `RecordGraph` triples;
 2. each update's harvests are written as file feeds
    (`process/base/file_feed`) and ``lux harvest`` walks them; the change
    log must hold an entry for every activity;
@@ -50,14 +50,14 @@ from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli import update
 from lux_pipeline.process.base.file_feed import activity, write_feed
 from lux_pipeline.process.phases import reconcile as reconcile_phase
-from lux_pipeline.process.refgraph_triples import refgraph_triples
+from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.progress import read_run
 from lux_pipeline.storage.refgraph import ReferenceGraph
 
 from test_refgraph import server  # noqa: E402,F401
 from test_update_end_to_end import Queues  # noqa: E402
 from test_update_merge import AAT, GLOBALS, Map, qua  # noqa: E402
-from webui_fixtures import INTERNAL_URI, make_configs  # noqa: E402
+from webui_fixtures import make_configs  # noqa: E402
 
 PATTERNS = Path(__file__).parent / "update_patterns"
 SOURCES = ("ycba", "yuag", "aat", "ulan", "lcnaf")
@@ -136,7 +136,6 @@ class Instance:
             key = qua(f"{AAT}{ident}", "Type")
             cfgs.globals[g] = idmap[key] if prior is not None else idmap.mint(key, "concept")
         self.merged = cfgs.results["merged"]["recordcache"]
-        self.namespaces = [src["namespace"] for src in cfgs.internal.values()]
         self.use()
 
     def use(self):
@@ -259,8 +258,9 @@ class Instance:
     def lines(self):
         """``{yuid: [refgraph lines]}`` of every merged record."""
         out = {}
+        graph = RecordGraph(self.cfgs)
         for rec in self.merged.iter_records():
-            lines, skipped = refgraph_triples(rec["data"], self.namespaces, INTERNAL_URI)
+            lines, skipped = graph.triples(rec["data"])
             assert not skipped
             out[rec["data"]["id"]] = lines
         return out

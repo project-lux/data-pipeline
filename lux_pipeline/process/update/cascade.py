@@ -11,7 +11,7 @@ affected clusters:
    the absorbed YUIDs.
 2. *Edge diff*: for every YUID built (``to_merge.txt``), the records it
    referenced in the graph less the ones its new merged record references
-   (`refgraph_triples` of the record read back from the merged
+   (`RecordGraph` of the record read back from the merged
    recordcache); for every YUID in ``D0``, everything it referenced. The
    *candidates* are those targets, less ``D0``, and every YUID built
    whose new record has no internal member (its only internal member was
@@ -60,11 +60,10 @@ import logging
 import os
 
 from lux_pipeline.config import importObject
-from lux_pipeline.process.refgraph_triples import LUX_DATA, refgraph_triples
+from lux_pipeline.process.reference_manager import INTERNAL, REFS, RecordGraph
 from lux_pipeline.process.update.changes import read_json, write_json
 from lux_pipeline.process.update.merge import chunks, members_of, read_merge_list
 from lux_pipeline.storage.idmap.strict import strict_get_multi
-from lux_pipeline.storage.refgraph import P_INTERNAL, P_REFS
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -72,8 +71,6 @@ CASCADE_FILE = "cascade.json"
 CASCADE_LOG = "cascade.jsonl"
 PLAN_FILE = "cascade-plan.json"
 
-REFS = f"<{P_REFS}>"
-INTERNAL = f"<{P_INTERNAL}>"
 
 
 def uuid_of(yuid):
@@ -140,11 +137,9 @@ def is_internal_record(lines):
 
 def built_lines(cfgs, merged_cache, yuids):
     """``{yuid: lines}``: the reference-graph lines of each built record,
-    read back from the merged recordcache (`refgraph_triples`); a YUID with
+    read back from the merged recordcache (`RecordGraph`); a YUID with
     no merged record, or one whose ``id`` is another YUID, is left out."""
-    prefix = getattr(cfgs, "internal_uri", None) or LUX_DATA
-    namespaces = tuple(src["namespace"] for src in (getattr(cfgs, "internal", None) or {}).values()
-                       if src.get("namespace"))
+    graph = RecordGraph(cfgs)
     out = {}
     for chunk in chunks(yuids, 500):
         got = merged_cache.get_multi([uuid_of(y) for y in chunk])
@@ -157,7 +152,7 @@ def built_lines(cfgs, merged_cache, yuids):
                 logger.warning(f"cascade: the merged record under {uuid_of(y)} is "
                                f"{data.get('id')}, not {y}: left as the graph has it")
                 continue
-            lines, _skipped = refgraph_triples(data, namespaces, prefix)
+            lines, _skipped = graph.triples(data)
             out[y] = lines
     return out
 

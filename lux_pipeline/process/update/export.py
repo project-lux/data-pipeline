@@ -85,7 +85,8 @@ from lux_pipeline.process.phases.export import GZIP_LEVEL, dumps
 from lux_pipeline.process.update.cascade import CASCADE_FILE, built_lines, uuid_of
 from lux_pipeline.process.update.changes import CHANGES_FILE, read_json, run_label, write_json
 from lux_pipeline.process.update.merge import chunks, read_merge_list
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper, clean_iri
+from lux_pipeline.process.utils.ntriples import clean_iri
+from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
 from lux_pipeline.storage.refgraph import PREFIX, remove_updates, replace_updates
 
 logger = logging.getLogger("lux_pipeline")

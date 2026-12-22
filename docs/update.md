@@ -123,7 +123,7 @@ orphan rule (incremental.md) to what the update changed:
    the live map) and the absorbed YUIDs.
 2. **Candidates**: for every cluster built, the records it referenced in
    the graph that its new merged record (read back from the merged
-   recordcache, `refgraph_triples`) no longer references; for every record
+   recordcache, `RecordGraph`) no longer references; for every record
    gone at once, everything it referenced; and every cluster built that no
    longer has an internal member.
 3. **The graph first**: the records gone at once are removed, the built
@@ -195,7 +195,7 @@ graph with nothing inserted, as a full export would leave it out
 Every triple the QLever mapper writes for a record has the record's own
 IRI as its subject (no blank nodes or nested subjects), so deleting the
 subject removes everything an earlier export wrote for it. The same holds
-for the reference graph's lines (`refgraph_triples`).
+for the reference graph's lines (`RecordGraph`).
 
 Each file is written to `<name>.tmp` and renamed into place once all five
 are complete, then the manifest from their sizes, renamed into place last;
