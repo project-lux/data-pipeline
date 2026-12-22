@@ -132,7 +132,7 @@ class FileHarvester(ASHarvester):
 
     protocol_class = FileASProtocol
     # a feed of its own without ``activitystreams`` (HarvestManager.maybe_add)
-    reads_files = True
+    own_feed = True
 
 
 def activity(change, uri, rectype, end_time):

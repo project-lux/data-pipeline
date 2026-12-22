@@ -398,7 +398,14 @@ lux harvest --source all --two-phase --max-workers 12   # list first, then fetch
 lux harvest --source ypm --until 2025-01-01T00:00:00
 lux harvest --source ycba --pages --max-workers 24      # fetch feed pages into the page cache
 lux harvest --source yuag --two-phase --endpoint https://media.art.yale.edu/discovery/lux-full/collection.json
+lux harvest --source wikidata                           # the items the last build used, brought up to date
 ```
+
+Wikidata has no such feed: its harvest asks when each item the last build
+used was last changed, and fetches those changed since the datacache's
+copy (docs/rebuild.md, "Fetch the latest records"). `--until` says how old
+the copies are, for rows loaded before the loader kept Wikidata's own
+time; without it they are taken to be 30 days older than their loading.
 
 Harvesting only harvests: each record stored or deleted is a line in the
 change log, `<data_dir>/changes/<source>.jsonl` (create, update or delete,

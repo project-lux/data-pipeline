@@ -127,6 +127,7 @@ def make_configs(tmp_path=None, **extra):
         internal={}, external={}, results={},
         data_dir=str(tmp_path) if tmp_path else "", temp_dir=str(tmp_path) if tmp_path else "",
         make_qua=lambda uri, typ: f"{uri}##qua{typ}",
+        ok_record_types={"Person": "person", "HumanMadeObject": "object"},
         get_idmap=no_idmap,
     )
     for k, v in extra.items():

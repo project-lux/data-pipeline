@@ -33,10 +33,8 @@ import heapq
 import logging
 import re
 import shutil
-import time
 
-import requests
-
+from lux_pipeline.sources.wikidata.api import API, WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
 
 from .base import USER_AGENT, ArtifactError, ArtifactGenerator, tsv_literal
@@ -125,11 +123,10 @@ class BotEdits(ArtifactGenerator):
     ``userAgent`` has an address or a URL 200."""
 
     required_keys = ("users", "property")
-    optional_keys = {"api": "https://www.wikidata.org/w/api.php", "userAgent": USER_AGENT,
+    optional_keys = {"api": API, "userAgent": USER_AGENT,
                      "perMinute": 10, "note": None}
 
     COLS = ("revision", "time", "item", "action", "value")
-    ATTEMPTS = 6
 
     @classmethod
     def record_problems(cls, record):
@@ -160,46 +157,22 @@ class BotEdits(ArtifactGenerator):
                 raise ArtifactError(f"{path} is not a file of edits ({', '.join(cls.COLS)})")
             yield from rows
 
-    def ask(self, session, params):
-        """One answer of the API, waiting as long as it asks to when it is
-        asked too often; an error after `ATTEMPTS`."""
-        api = self.option("api")
-        for attempt in range(1, self.ATTEMPTS + 1):
-            wait = 5 * 2 ** (attempt - 1)
-            try:
-                resp = session.get(api, params=params, timeout=60)
-                if resp.status_code == 200 and "query" in (js := resp.json()):
-                    return js
-                why = f"answered {resp.status_code}: {resp.text[:200]}"
-                asked = resp.headers.get("Retry-After", "")
-                wait = max(wait, int(asked)) if asked.isdigit() else wait
-            except (requests.RequestException, ValueError) as e:
-                why = f"{type(e).__name__}: {e}"
-            if attempt < self.ATTEMPTS:
-                logger.warning(f"{api}: {why}; asking again in {wait}s "
-                               f"({attempt} of {self.ATTEMPTS})")
-                time.sleep(wait)
-        raise ArtifactError(f"{api}: {why}")
-
-    def contributions(self, user, since=None):
+    def contributions(self, api, user, since=None):
         """The edits of the account `user` to items, oldest first, from the
         time `since` on (that second's included)."""
-        params = {"action": "query", "format": "json", "formatversion": 2, "maxlag": 5,
+        params = {"action": "query", "formatversion": 2, "maxlag": 5,
                   "list": "usercontribs", "ucuser": user, "ucnamespace": 0,
                   "ucprop": "ids|title|timestamp|comment", "uclimit": "max", "ucdir": "newer"}
         if since:
             params["ucstart"] = since
-        pause = 60 / self.option("perMinute")
-        with requests.Session() as session:
-            session.headers["User-Agent"] = self.option("userAgent")
-            more = {}
-            while more is not None:
-                start = time.monotonic()
-                js = self.ask(session, {**params, **more})
-                yield from js["query"]["usercontribs"]
-                more = js.get("continue")
-                if more:
-                    time.sleep(max(0, pause - (time.monotonic() - start)))
+        more = {}
+        while more is not None:
+            try:
+                js = api.ask({**params, **more})
+            except WikidataApiError as e:
+                raise ArtifactError(str(e)) from None
+            yield from js["query"]["usercontribs"]
+            more = js.get("continue")
 
     def generate(self, out_dir):
         rel = self.config["files"][0]
@@ -222,12 +195,13 @@ class BotEdits(ArtifactGenerator):
                     + (f"since {last}, after the {held:,} there are" if last else "from the first"))
         # "/* wbcreateclaim-create:1| */ [[Property:P13591]]: person/<uuid>"
         comment = re.compile(rf"/\* ([\w-]+):.*?\*/ \[\[Property:{what['property']}\]\]: (.*)", re.S)
+        api = WikidataApi(self.option("api"), self.option("userAgent"), self.option("perMinute"))
         added = other = 0
         # a gzip file may have a second member: what is there is not rewritten
         with gzip.open(path, "at", newline="", encoding="utf-8") as fh:
             if not previous:
                 fh.write("\t".join(self.COLS) + "\n")
-            for edit in heapq.merge(*(self.contributions(u, last) for u in what["users"]),
+            for edit in heapq.merge(*(self.contributions(api, u, last) for u in what["users"]),
                                     key=lambda e: e["timestamp"]):
                 revision = str(edit["revid"])
                 if revision in seen:

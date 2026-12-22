@@ -24,7 +24,7 @@ DEFERRED_REPLAYS = 2
 from psycopg2.extras import Json, RealDictCursor
 
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.cache.abstract import AbstractCache
+from lux_pipeline.storage.cache.abstract import METADATA_FIELDS, AbstractCache
 from lux_pipeline.storage.backup import pg_copy_in, pg_copy_out, pg_size
 
 
@@ -506,6 +506,23 @@ class PooledCache(AbstractCache):
             cursor.execute(qry, params)
             rows = cursor.fetchone()
         return rows
+
+    def metadata_multi(self, keys, field="insert_time", _key_type=None):
+        """One metadata field of several records in one query, as get_multi
+        reads the records: {key: value}, missing keys left out."""
+        if _key_type is None:
+            _key_type = self.key
+        if field not in METADATA_FIELDS:
+            raise ValueError(f"Unknown metadata field in cache: {field}")
+        keys = [k for k in keys if not (_key_type == "yuid" and len(k) != 36)]
+        if not keys:
+            return {}
+        self._read_barrier()
+        cast = self._array_cast(_key_type)
+        qry = f"SELECT {_key_type}, {field} FROM {self.name} WHERE {_key_type} = ANY(%s{cast})"
+        with self._cursor(internal=False) as cursor:
+            cursor.execute(qry, (keys,))
+            return {str(row[_key_type]): row[field] for row in cursor.fetchall()}
 
     def set_metadata(self, key, field, value, _key_type=None):
         if _key_type is None:

@@ -31,7 +31,7 @@ class Recorder:
 
 
 class Cache(dict):
-    def set(self, value, identifier=None):
+    def set(self, value, identifier=None, record_time=None):
         self[identifier] = value
 
     def checkpoint(self):
