@@ -40,7 +40,7 @@ GROUPS = {
     "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
               "validate", "artifact"),
     "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report",
-               "refgraph", "wikidata-ids"),
+               "refgraph"),
     "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",
              "watch", "interactive", "initialize", "serve", "config", "show", "completion"),
 }

@@ -3,9 +3,27 @@
 Wikidata items carry the LUX record they are as *Yale LUX ID*
 ([P13591](https://www.wikidata.org/wiki/Property:P13591)), `<slug>/<uuid>`.
 The first upload, in 2025, added 1.24 million and nothing has updated them
-since, so some name records LUX no longer has. `lux wikidata-ids` works out
-what should change. **It only plans; there is no code here that edits
-Wikidata.**
+since, so some name records LUX no longer has. `lux upload --type
+wikidata_ids` works out what should change. **It only plans; there is no
+code here that edits Wikidata.**
+
+It is an upload like the others (`LuxIdUploader`,
+`lux_pipeline/sources/wikidata/uploader.py`), whose file is the plan: the
+uploader decides what goes, and a transfer moves it. A person checks a plan
+before it goes, so the command stops once it is made, and `lux build` and
+`lux upload --all` never run it. The transfer is not written yet: `--file
+<plan.tsv>`, which will send a checked plan, says Wikidata is somewhere it
+cannot upload to. The record, in pipeline-configs `subs/uploads_cache/`:
+
+```json
+{
+    "name": "wikidata_ids",
+    "type": "upload",
+    "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
+    "dest": "https://www.wikidata.org/",
+    "maxChange": 0.25
+}
+```
 
 ## Running it
 
@@ -27,16 +45,16 @@ removed cannot be told from one never added, so it is required. Then, when
 a build is finished and is what LUX serves:
 
 ```
-lux wikidata-ids
+lux upload --type wikidata_ids
 ```
 
 It reads the idmap's snapshot, asks the merged recordcache which records
 exist, and asks Wikidata's query service for every P13591 statement (two
-queries, seconds each).
+queries, seconds each). It refuses while a build is running (`--force`).
 
 ## What it writes
 
-In the run's directory:
+In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
 
 * `plan.tsv`: `item`, `action`, `old`, `new`, `reason`.
 
@@ -62,8 +80,8 @@ In the run's directory:
   | `malformed` | It has a value that is not a LUX ID. |
 
 * `plan.json`: the counts. `over_limit` is true, and the command fails, when
-  more than `--max-change` percent (25) of the values on Wikidata would be
-  replaced or removed.
+  more than the record's `maxChange` (0.25) of the values on Wikidata would
+  be replaced or removed.
 
 An item merged into another on Wikidata is followed to the one it is now,
 where that one has a LUX ID. Several items in one LUX record each get its

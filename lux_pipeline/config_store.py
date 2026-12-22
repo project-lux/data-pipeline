@@ -521,8 +521,8 @@ def artifact_problems(key, data, cfgs=None):
 
 def upload_problems(key, data):
     """What an upload record's checks find beyond the schema's
-    (process/base/uploader.py): its name is its key; ``dest`` a URL an
-    upload can be made to (``s3://`` so far) with only known placeholders;
+    (process/base/uploader.py): its name is its key; ``dest`` a URL its
+    uploader sends to (`dest_prefix`) with only known placeholders;
     ``uploaderClass`` an uploader, the keys it requires there, and its own
     `record_problems`; a key neither the catalogue's common keys nor the
     uploader knows is a warning (a typo would be ignored)."""
@@ -531,15 +531,16 @@ def upload_problems(key, data):
     problems = []
     if data.get("name") != key:
         problems.append(f"name is {data.get('name')!r}: an upload's name must be its key {key!r}")
-    dest = data.get("dest")
+    cls, error = uploader_class(data)
+    dest, start = data.get("dest"), getattr(cls, "dest_prefix", "s3://")
     if isinstance(dest, str) and dest:
         problem = placeholder_problem(dest)
         if problem:
             problems.append(problem)
-        elif not dest.startswith("s3://") or len(dest) <= len("s3://"):
-            problems.append(f"dest should be s3://bucket/prefix/ (the only place an upload can "
-                            f"go so far), not {dest!r}")
-    cls, error = uploader_class(data)
+        elif start == "s3://" and (not dest.startswith(start) or dest == start):
+            problems.append(f"dest should be s3://bucket/prefix/, not {dest!r}")
+        elif not dest.startswith(start):
+            problems.append(f"dest should start {start} for {cls.__name__}, not {dest!r}")
     if cls is None:
         if data.get("uploaderClass") and "is not an uploader" in (error or ""):
             problems.append(f"uploaderClass: {error}")

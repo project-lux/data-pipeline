@@ -98,7 +98,6 @@ VALUES = {
     ("help", "topic"): COMMANDS,
     ("idmap-report", "map_name"): N("maps"),
     ("idmap-report", "out"): FILES,
-    ("wikidata-ids", "uploads"): FILES,
     ("initialize", "directory"): DIRS,
     ("initialize", "configs"): DIRS,
     ("pg-maintain", "namespace"): N("sources", comma=True),

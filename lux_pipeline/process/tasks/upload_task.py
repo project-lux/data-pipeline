@@ -9,7 +9,8 @@ upload)``. Worker `n` takes every ``max_workers``-th, so a record with
 many files is spread over the workers. An upload that fails is logged and
 counted and the worker carries on; `finish` then calls each uploader's
 `finish` whose uploads all arrived, and the command exits non-zero when
-any failed.
+any failed. What an uploader with `needs_review` makes is not sent: it is
+left for a person to check and send with ``--file``.
 """
 
 import logging
@@ -34,17 +35,22 @@ class UploadManager(TaskManager):
         self.uploaders = {}
         # the uploads whose finish raised
         self.finish_failed = []
+        # made and not sent, for a person to check: [(name, upload)]
+        self.to_review = []
 
     # ----------------------------------------------------------- uploads
 
     def prepare_single(self, name):
         uploader = make_uploader(self.configs, name)
+        existing = getattr(self.args, "file", None)
+        if uploader.needs_review and not existing:
+            self.to_review += [(name, u) for u in uploader.get_uploads()]
+            return
         # before anything is made: the idmap's backup takes minutes and
         # its size again in disk, wasted when it cannot be sent
         problem = uploader.check_writable()
         if problem:
             raise RuntimeError(problem)
-        existing = getattr(self.args, "file", None)
         uploads = uploader.uploads_from(existing) if existing else uploader.get_uploads()
         self.uploaders[name] = uploader
         for u in uploads:
@@ -60,8 +66,13 @@ class UploadManager(TaskManager):
     # ----------------------------------------------------------- driver
 
     def process(self, engine="mp", prefix=None, view=None):
-        """Refuses to start with nothing to send; never more workers than
-        uploads; `finish` after."""
+        """Refuses to start with nothing to send (or to review); never more
+        workers than uploads; `finish` after."""
+        for name, u in self.to_review:
+            logger.info(f"upload {name}: made {u['src']}; nothing was sent. Check it, then: "
+                        f"lux upload --type {name} --file {u['src']}")
+        if not self.sources and self.to_review:
+            return []
         if not self.sources:
             raise RuntimeError("nothing to upload")
         if self.max_workers > len(self.sources):

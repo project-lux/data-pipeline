@@ -1,19 +1,21 @@
-"""`lux wikidata-ids` (lux_pipeline/process/wikidata_ids.py): the plan of what
-Wikidata's Yale LUX IDs should be. No network and no Postgres: the snapshot
+"""The plan of what Wikidata's Yale LUX IDs should be
+(lux_pipeline/sources/wikidata/uploader.py, `lux upload --type wikidata_ids`). No network and no Postgres: the snapshot
 is built from rows, the query service's answers are written as it gives them.
 """
 
 import json
+import logging
 import os
-from argparse import Namespace
+from pathlib import Path
 
 import pytest
 
 from lux_pipeline.artifacts import base
-from lux_pipeline.cli import wikidata_ids as cli
-from lux_pipeline.process import wikidata_ids as ids
+from lux_pipeline.config_store import upload_problems
+from lux_pipeline.sources.wikidata.uploader import LuxIdUploader, WikidataItem
 from lux_pipeline.storage.idmap import snapshot
 from test_idmap_snapshot import WD, Configs, make_map
+from test_uploads import installation, run          # noqa: F401 (a fixture)
 
 
 def lux(n, slug="person"):
@@ -22,13 +24,20 @@ def lux(n, slug="person"):
 
 A, B, C, D = (lux(n) for n in range(1, 5))
 K = lux(8, "concept")
-NONE = frozenset()
 
 
-def settled(on_item=NONE, wanted=NONE, uploaded=NONE, deprecated=NONE, malformed=NONE,
-            live=(A, B, C, K)):
-    return ids.decide(set(on_item), set(deprecated), set(malformed), set(wanted), set(uploaded),
-                      set(live).__contains__)
+RECORD = {"name": "wikidata_ids", "type": "upload", "dest": "https://www.wikidata.org/",
+          "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader"}
+
+
+def settled(live=(A, B, C, K), **groups):
+    item = WikidataItem("Q1")
+    for group, values in groups.items():
+        for v in values:
+            item.add(group, v)
+    item.settle(set(live).__contains__)
+    assert all(c[0] == "Q1" for c in item.changes)
+    return [c[1:] for c in item.changes], item.review
 
 
 # --- one item ---------------------------------------------------------------
@@ -75,7 +84,7 @@ def settled(on_item=NONE, wanted=NONE, uploaded=NONE, deprecated=NONE, malformed
     # not a LUX id: reported, and no second value put beside it
     (dict(malformed={"person/x"}, wanted={A}), [], ["malformed"]),
 ])
-def test_decide(item, changes, kinds):
+def test_settle(item, changes, kinds):
     assert settled(**item) == (changes, kinds)
 
 
@@ -83,6 +92,14 @@ def test_a_record_that_changed_class_is_replaced():
     moved = A.replace("person/", "group/")
     assert settled(on_item={A}, wanted={moved}, uploaded={A}, live={A, moved}) == (
         [("replace", A, moved, "other_record")], [])
+
+
+def test_a_merged_items_ids_go_to_the_one_it_is_now():
+    old, new = WikidataItem("Q1"), WikidataItem("Q2")
+    old.add("wanted", A), old.add("uploaded", B), new.add("uploaded", A)
+    new.absorb(old)
+    assert (new.wanted, new.uploaded) == ({A}, {A, B})
+    assert not old.wanted and not old.uploaded
 
 
 # --- the machine ------------------------------------------------------------
@@ -95,20 +112,37 @@ def cfgs(tmp_path):
     c.machine_alias = "prod"
     c.data_dir = str(tmp_path)
     c.log_dir = str(tmp_path / "log")
+    c.uploads = {"wikidata_ids": RECORD}
     return c
 
 
+def uploader(cfgs, idmap=None, published=(A, B, C), **record):
+    """The uploader, its idmap `idmap` and `published` in the merged records."""
+    cfgs.get_idmap = lambda: idmap
+    cfgs.instantiate = lambda *a: {"recordcache": Cache(*published)}
+    u = LuxIdUploader({**RECORD, **record}, cfgs)
+    if idmap is not None:
+        u.open_stores()
+    return u
+
+
+def write_log(cfgs, text):
+    os.makedirs(os.path.join(cfgs.data_dir, "wikidata_ids"), exist_ok=True)
+    with open(os.path.join(cfgs.data_dir, "wikidata_ids", "uploaded.csv"), "w") as fh:
+        fh.write(text)
+
+
 def test_only_the_machine_whose_env_says_so(cfgs):
-    ids.check_canonical(cfgs)
+    uploader(cfgs).check_canonical()
     cfgs.settings_from_env = {}              # from the shared system record
     with pytest.raises(RuntimeError, match="not set in this machine's .env"):
-        ids.check_canonical(cfgs)
+        uploader(cfgs).check_canonical()
 
 
 def test_another_map_is_refused(cfgs):
     cfgs.idmap_name = "idmap_sam"
     with pytest.raises(RuntimeError, match="idmap_sam"):
-        ids.check_canonical(cfgs)
+        uploader(cfgs).check_canonical()
 
 
 def test_the_setting_is_read_from_the_environment(monkeypatch, tmp_path):
@@ -167,125 +201,176 @@ def idmap(cfgs):
     return live
 
 
-def planned(cfgs, idmap, uploads, out, **kw):
-    """`ids.plan` with A, B and C published and `uploads` in the bot's log."""
-    cfgs.get_idmap = lambda: idmap
-    cfgs.results = {"merged": {"recordcache": Cache(A, B, C)}}
-    log = out.parent / "uploads.csv"
-    log.write_text("".join(f"{q},{v},added\n" for q, vals in uploads.items() for v in vals))
-    return ids.plan(cfgs, log, str(out), **kw)
+def planned(cfgs, idmap, uploads, **record):
+    """The directory of a plan made with `uploads` in the bot's log."""
+    write_log(cfgs, "".join(f"{q},{v},added\n" for q, vals in uploads.items() for v in vals))
+    (made,) = uploader(cfgs, idmap, **record).get_uploads()
+    assert made["dest"] == "https://www.wikidata.org/"
+    return Path(made["src"]).parent
+
+
+def rows(path):
+    return [tuple(line.split("\t")) for line in path.read_text().splitlines()]
 
 
 def test_wanted_is_the_published_records_items(cfgs, idmap):
-    assert ids.wanted_ids(cfgs, idmap, Cache(A, B, C)) == {
+    u = uploader(cfgs, idmap)
+    u.read_lux()
+    assert {q: i.wanted for q, i in u.items.items()} == {
         "Q1": {A}, "Q2": {A}, "Q3": {B}, "Q4": {C}}
 
 
 def test_no_plan_from_a_stale_snapshot(cfgs, idmap):
     idmap.update_token = "__20270101__"
     with pytest.raises(RuntimeError, match="made under token"):
-        ids.wanted_ids(cfgs, idmap, Cache(A))
+        uploader(cfgs, idmap).read_lux()
 
 
-def test_a_plan(cfgs, idmap, monkeypatch, tmp_path):
+def test_a_plan(cfgs, idmap, monkeypatch):
     monkeypatch.setattr(base, "sparql_tsv", answers(
         [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B), ("Q7", A, "Deprecated")],
         merged=[("Q4", "Q40")]))
-    out = tmp_path / "out"
-    s = planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}}, out, max_change=0.9)
-    rows = [tuple(line.split("\t")) for line in (out / "plan.tsv").read_text().splitlines()]
-    assert rows == [ids.PLAN_COLS,
+    out = planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}}, maxChange=0.9)
+    assert rows(out / "plan.tsv") == [LuxIdUploader.PLAN_COLS,
                     ("Q2", "add", "", A, "new"),
                     ("Q3", "replace", GONE, B, "dead"),
                     ("Q30", "remove", B, "", "other_record"),
                     ("Q40", "replace", GONE, C, "dead")]
-    assert s == json.loads((out / "plan.json").read_text())
+    s = json.loads((out / "plan.json").read_text())
     assert s["changes"] == {"add: new": 1, "remove: other_record": 1, "replace: dead": 2}
     assert (s["items_unchanged"], s["items_to_edit"], s["over_limit"]) == (1, 4, False)
     assert (s["machine"], s["idmap"]) == ("prod", "idmap")
     assert sorted(os.listdir(out)) == ["plan.json", "plan.tsv", "review.tsv"]
 
 
-def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch, tmp_path):
+def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
     # B was uploaded to Q3; a person moved it to Q8
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
-    s = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}, "Q3": {B}}, tmp_path / "o")
-    rows = [line.split("\t") for line in (tmp_path / "o" / "review.tsv").read_text().splitlines()]
-    assert rows == [list(ids.REVIEW_COLS),
-                    ["Q3", "removed_since_upload", "", B, "", "Q8"],
-                    ["Q8", "added_by_hand", B, "", "Q3", ""]]
-    assert s["changes"] == {} and s["items_to_edit"] == 0
+    out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}, "Q3": {B}})
+    assert rows(out / "review.tsv") == [LuxIdUploader.REVIEW_COLS,
+                    ("Q3", "removed_since_upload", "", B, "", "Q8"),
+                    ("Q8", "added_by_hand", B, "", "Q3", "")]
+    assert len(rows(out / "plan.tsv")) == 1
 
 
-def test_items_merged_on_wikidata_show_two_records_of_one_class(cfgs, idmap, monkeypatch, tmp_path):
+def test_items_merged_on_wikidata_show_two_records_of_one_class(cfgs, idmap, monkeypatch):
     # Q3 (record B) was merged into Q1 (record A): A and B are one person
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C)],
                                                    merged=[("Q3", "Q1")]))
-    planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}}, tmp_path / "o")
-    text = (tmp_path / "o" / "review.tsv").read_text()
-    assert text.splitlines()[1].split("\t")[:4] == ["Q1", "same_class", A, f"{A} {B}"]
-    assert f"Q1\tremove\t{A}\t\tsame_class" in (tmp_path / "o" / "plan.tsv").read_text()
+    out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}}, maxChange=0.5)
+    assert rows(out / "review.tsv")[1][:4] == ("Q1", "same_class", A, f"{A} {B}")
+    assert ("Q1", "remove", A, "", "same_class") in rows(out / "plan.tsv")
 
 
-def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch, tmp_path):
+def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch):
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A)]))
     with pytest.raises(RuntimeError, match="incomplete"):
-        planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q3": {B}}, tmp_path / "o")
-    assert not (tmp_path / "o" / "plan.json").exists()
+        planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q3": {B}})
+    assert not list(Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.*"))
 
 
-def test_uploads_are_read_from_the_old_bots_log(idmap, tmp_path):
-    log, check = tmp_path / "log.csv", ids.lux_id_check(idmap)
-    log.write_text(f"Q1,{A},added,,\nQ1,{B},replaced,,\nitem,lux,what\nQ2,nonsense,added\n\n")
-    assert ids.read_uploads(log, check) == {"Q1": {A, B}}
-    log.write_text("nothing\n")
+def test_uploads_are_read_from_the_old_bots_log(cfgs, idmap):
+    u = uploader(cfgs, idmap)
+    with pytest.raises(RuntimeError, match="no upload log"):
+        u.read_uploads()
+    write_log(cfgs, "nothing\n")
     with pytest.raises(RuntimeError, match="no uploads"):
-        ids.read_uploads(log, check)
+        u.read_uploads()
+    write_log(cfgs, f"Q1,{A},added,,\nQ1,{B},replaced,,\nitem,lux,what\nQ2,nonsense,added\n\n")
+    u.read_uploads()
+    assert {q: i.uploaded for q, i in u.items.items()} == {"Q1": {A, B}}
 
 
-def test_a_lux_id_is_one_of_luxs_slugs_and_a_uuid(idmap):
-    check = ids.lux_id_check(idmap)
+def test_a_lux_id_is_one_of_luxs_slugs_and_a_uuid(cfgs, idmap):
+    check = uploader(cfgs, idmap).is_lux_id
     assert check(A) and check(K)
     assert not any(map(check, (A.replace("person", "people"), A[:-1], A + "m", "Nigeria", "",
                                f"https://lux.collections.yale.edu/data/{A}")))
 
 
-def test_a_malformed_value_is_reported_and_nothing_put_beside_it(cfgs, idmap, monkeypatch, tmp_path):
+def test_a_malformed_value_is_reported_and_nothing_put_beside_it(cfgs, idmap, monkeypatch):
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q3", B + "m"),
                                                      ("Q4", C)]))
-    planned(cfgs, idmap, {"Q1": {A}}, tmp_path / "o")
-    rows = [line.split("\t") for line in (tmp_path / "o" / "review.tsv").read_text().splitlines()]
-    assert rows[1:] == [["Q3", "malformed", B + "m", B, "", ""]]
-    assert len((tmp_path / "o" / "plan.tsv").read_text().splitlines()) == 1
+    out = planned(cfgs, idmap, {"Q1": {A}})
+    assert rows(out / "review.tsv")[1:] == [("Q3", "malformed", B + "m", B, "", "")]
+    assert len(rows(out / "plan.tsv")) == 1
 
 
-# --- the command ------------------------------------------------------------
-
-def run(cfgs, idmap, tmp_path, *argv):
-    cfgs.get_idmap = lambda: idmap
-    cfgs.results = {"merged": {"recordcache": Cache(A, B, C)}}
-    return cli.CommandHandler(cfgs).process(
-        Namespace(command="wikidata-ids", prefix=str(tmp_path / "run")), list(argv))
-
-
-def test_the_command_needs_the_log(cfgs, idmap, tmp_path):
-    with pytest.raises(RuntimeError, match="no upload log"):
-        run(cfgs, idmap, tmp_path)
-
-
-def test_the_command_refuses_elsewhere_before_anything(cfgs, idmap, tmp_path, monkeypatch):
+def test_it_refuses_elsewhere_before_anything(cfgs):
     cfgs.settings_from_env = {}
-    monkeypatch.setattr(base, "sparql_tsv", lambda *a, **k: pytest.fail("asked Wikidata"))
+    cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
     with pytest.raises(RuntimeError, match="LUX_CANONICAL_IDMAP"):
-        run(cfgs, idmap, tmp_path)
+        LuxIdUploader(RECORD, cfgs).get_uploads()
 
 
-def test_the_command_fails_over_the_limit(cfgs, idmap, tmp_path, monkeypatch):
+def test_a_plan_over_the_limit_is_written_and_refused(cfgs, idmap, monkeypatch):
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q3", GONE)]))
-    os.makedirs(os.path.dirname(cli.uploads_path(cfgs)))
-    with open(cli.uploads_path(cfgs), "w") as fh:
-        fh.write(f"Q1,{A},added\nQ3,{GONE},added\n")
     with pytest.raises(RuntimeError, match="50%"):
-        run(cfgs, idmap, tmp_path)
-    assert json.loads((tmp_path / "run" / "plan.json").read_text())["over_limit"] is True
-    assert run(cfgs, idmap, tmp_path, "--max-change", "60")["over_limit"] is False
+        planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}})
+    (made,) = Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.json")
+    assert json.loads(made.read_text())["over_limit"] is True
+
+
+# --- the record and lux upload ----------------------------------------------
+
+def test_the_record():
+    def problems(**kw):
+        return " ".join(upload_problems("wikidata_ids", {**RECORD, **kw}))
+    assert problems() == problems(maxChange=0.1) == ""
+    assert "maxChange" in problems(maxChange=25)
+    assert "dest should start https://www.wikidata.org/" in problems(dest="s3://b/x/")
+    assert "checked before it is sent" in problems(after="merge")
+
+
+@pytest.fixture
+def machine(installation, monkeypatch, tmp_path):          # noqa: F811
+    """An installation with the record beside another upload."""
+    from lux_pipeline import runtime
+    cfgs = runtime.get_configs(instantiate=False)
+    cfgs.uploads["wikidata_ids"] = RECORD
+    return cfgs
+
+
+@pytest.fixture
+def made(tmp_path, monkeypatch):
+    plan = tmp_path / "plan.tsv"
+    plan.write_text("item\n")
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: [
+        {"src": str(plan), "dest": self.destination()}])
+    return plan
+
+
+def test_lux_upload_makes_the_plan_and_sends_nothing(machine, made, caplog):
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        assert run("--type", "wikidata_ids") == 0
+    assert f"made {made}; nothing was sent" in caplog.text
+
+
+def test_nothing_can_send_it_yet(machine, made, capsys):
+    assert run("--type", "wikidata_ids", "--file", str(made)) != 0
+    assert "cannot upload to 'https://www.wikidata.org/'" in capsys.readouterr().err
+
+
+def test_all_leaves_it_out(machine, made, capsys):
+    assert run("--all", "--list") == 0
+    out = capsys.readouterr().out
+    assert "ml:" in out and "wikidata_ids" not in out
+
+
+def test_it_refuses_while_a_build_runs(machine, made, monkeypatch):
+    from lux_pipeline.cli import upload
+    asked = []
+    monkeypatch.setattr(upload, "refuse_while_building", lambda c, cmd, force: asked.append(force))
+    assert run("--type", "wikidata_ids", "--force") == 0
+    assert run("--type", "ml", "--list") == 0
+    assert asked == [True]
+
+
+def test_its_stores_open_with_no_component_built(tmp_path, monkeypatch):
+    """`lux upload` reads the configuration and builds nothing."""
+    from webui_fixtures import make_configs
+    c = make_configs(tmp_path)
+    monkeypatch.setattr(c, "get_idmap", lambda: make_map(c))
+    u = LuxIdUploader(RECORD, c)
+    u.open_stores()
+    assert u.published([A]) == set() and u.is_lux_id(A)

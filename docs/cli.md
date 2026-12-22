@@ -30,7 +30,7 @@ JSON.
 8. [Commands at a glance](#8-commands-at-a-glance)
 9. [Phases](#9-phases): download, harvest, load, reconcile, merge, portal, export, upload, build
 10. [Steps](#10-steps): identify, metatypes, write-refs, new-token, artifact, refetch, validate
-11. [Stores](#11-stores): counts, clear, backup, restore, pg-maintain, idmap-report, wikidata-ids
+11. [Stores](#11-stores): counts, clear, backup, restore, pg-maintain, idmap-report
 12. [Information and tools](#12-information-and-tools): help, list, show, config, watch, timing-report, testinstall, initialize, pg-tune, guess-dump-type, viz, interactive, serve, completion
 13. [Environment variables](#13-environment-variables)
 14. [Adding commands](#14-adding-commands)
@@ -341,7 +341,6 @@ lux restore <backup dir> --map idmap --force
 | | [`restore`](#lux-restore) | Restore from a backup. |
 | | [`pg-maintain`](#lux-pg-maintain) | Vacuum, bloat report, rewrite, index changes, YUID expiry. |
 | | [`idmap-report`](#lux-idmap-report) | Report on a subsidiary identity map. |
-| | [`wikidata-ids`](#lux-wikidata-ids) | Plan the changes to Wikidata's Yale LUX IDs. |
 | Information and tools | [`help`](#lux-help) | List commands and their options. |
 | | [`list`](#lux-list) | List configured sources, maps, indexes, artifacts. |
 | | [`show`](#lux-show) | Look a record up through every stage. |
@@ -597,6 +596,7 @@ lux upload --type marklogic_export --list   # what would go where; nothing sent
 lux upload --all --check                    # can this machine write to each destination?
 lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
 lux upload --type idmap_backup --file <backup_dir>/offsite/idmap_backup/idmap-<time>
+lux upload --type wikidata_ids              # plan the changes to Wikidata's LUX IDs; nothing sent
 ```
 
 Each record names an uploader, which decides which files go (and may
@@ -612,15 +612,22 @@ still go, and the command exits non-zero at the end.
 is done (the idmap backup after identify), and checks before it starts
 that the idmap is backed up (`--build-check`).
 
+Some uploads are checked by a person first (Wikidata's LUX IDs,
+[wikidata-ids.md](wikidata-ids.md)): the command makes the files, says
+where they are and stops, and only `--file` sends them. `--all` leaves
+these out, no build runs them, and they refuse to start while one is
+running.
+
 | Option | Meaning |
 |---|---|
 | `--type NAMES` | The upload records to run, separated by commas. |
-| `--all` | Every upload record. |
+| `--all` | Every upload record, but those checked before they are sent. |
 | `--list` | Say what would be sent where, and send nothing. |
 | `--check` | Write one small object at each destination to check this machine can, and say whether what each upload sends changed since it was last sent. Exit 1 if not writable or stale. |
 | `--build-check` | What `lux build` checks before starting: an upload backs up the idmap, and each `required` upload can write and is not stale. Others that `--phases` run are warnings. Exit 1 on an error. |
 | `--phases P,...` | With `--build-check`: the build's phases. |
 | `--file PATH` | With one `--type`: send what that upload made before (the backup directory a failed upload left) instead of making it again. |
+| `--force` | Make what is checked before it is sent even though a build looks to be running. |
 
 ### lux build
 
@@ -1169,25 +1176,6 @@ refused. One URI's standing is shown by `lux show`.
 | `--op OP` | With `--changes`: only this operation. Repeatable. |
 | `-o`, `--out FILE` | Write the TSV to a file. |
 
-### lux wikidata-ids
-
-Plan the changes that would bring the Yale LUX IDs (P13591) on Wikidata up
-to date. See [wikidata-ids.md](wikidata-ids.md). It only reads: nothing is
-sent to Wikidata.
-
-```
-lux wikidata-ids                      # on the production machine, after a build
-```
-
-It writes `plan.tsv`, `review.tsv` and `plan.json` to the run's directory,
-and refuses on a machine whose `.env` does not set `LUX_CANONICAL_IDMAP`.
-
-| Option | Meaning |
-|---|---|
-| `--uploads FILE` | The bot's log of what it has uploaded (default `<data_dir>/wikidata_ids/uploaded.csv`). |
-| `--max-change N` | The percentage of the values on Wikidata the plan may replace or remove before the command fails (default 25). |
-| `--force` | Run even though a build looks to be running. |
-
 ---
 
 ## 12. Information and tools
@@ -1656,7 +1644,7 @@ record, which wins over the code's defaults.
 | `LUX_MAX_WORKERS` | Default worker count. |
 | `LUX_IDMAP_NAME` | The map record that is the identity map. |
 | `LUX_MACHINE_ALIAS` | This machine's short name, used in upload destinations. |
-| `LUX_CANONICAL_IDMAP` | On the production machine only: the idmap LUX is published from (`lux wikidata-ids`). |
+| `LUX_CANONICAL_IDMAP` | On the production machine only: the idmap LUX is published from (`lux upload --type wikidata_ids`). |
 | `LUX_AWS_PROFILE` | The `~/.aws` profile for S3 reads and writes. |
 | `LUX_PG_HOST`, `LUX_PG_PORT`, `LUX_PG_USER`, `LUX_PG_PASSWORD`, `LUX_PG_DBNAME` | The Postgres connection. |
 | `LUX_LOCAL_CONFIG` | The local override directory (`lux config --local`). |

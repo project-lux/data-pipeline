@@ -18,7 +18,11 @@ to its destination, before it makes anything.
 
 ``--file PATH`` sends what an upload made before instead of making it
 again (`BaseUploader.uploads_from`): the idmap backup directory a failed
-upload left in ``<backup_dir>/offsite/<name>/``. One ``--type`` only.
+upload left in ``<backup_dir>/offsite/<name>/``. One ``--type`` only. It is also the only
+way to send what must be checked first (`BaseUploader.needs_review`: the
+plan of Wikidata's LUX ids): without ``--file`` such an upload makes its
+files and stops. ``--all`` leaves it out, and it refuses while a build runs
+(``--force``).
 
 ``--check`` also says whether what an upload sends has changed since it
 was last sent (`BaseUploader.stale`: the idmap backup's). ``--build-check
@@ -32,23 +36,29 @@ import logging
 import os
 
 from lux_pipeline import runtime
-from lux_pipeline.process.base.uploader import BUILD_PHASES, UPLOAD_AFTER, idmap_backups, make_uploader
+from lux_pipeline.process.base.uploader import (BUILD_PHASES, UPLOAD_AFTER, idmap_backups,
+                                                 make_uploader, uploader_class)
 from lux_pipeline.process.tasks.upload_task import UploadManager
 
-from ._handler import BaseHandler, CommandHandler as CH
+from ._handler import BaseHandler, CommandHandler as CH, refuse_while_building
 
 logger = logging.getLogger("lux_pipeline")
 
 
+def needs_review(cfgs, name):
+    """Whether a person checks what upload `name` makes before it is sent."""
+    return getattr(uploader_class(cfgs.uploads[name])[0], "needs_review", False)
+
+
 def upload_names(cfgs, args):
     """The upload records `--type` names (comma-separated) or, with
-    ``--all``, every one; ValueError for an unknown or disabled name, or
+    ``--all``, every one but those a person must check; ValueError for an unknown or disabled name, or
     neither option."""
     uploads = getattr(cfgs, "uploads", None) or {}
     if getattr(args, "all", False):
         if not uploads:
             raise ValueError("no upload record is configured")
-        return sorted(uploads)
+        return [n for n in sorted(uploads) if not needs_review(cfgs, n)]
     names = [n.strip() for n in (getattr(args, "type", None) or "").split(",") if n.strip()]
     if not names:
         raise ValueError("name the uploads: --type NAME[,NAME...] or --all")
@@ -151,7 +161,8 @@ class CommandHandler(CH):
         which = ap.add_mutually_exclusive_group()
         which.add_argument("--type", metavar="NAME[,NAME...]",
                            help="The upload records to run")
-        which.add_argument("--all", action="store_true", help="Every upload record")
+        which.add_argument("--all", action="store_true", help="Every upload record, but those checked before "
+                                "they are sent")
         ap.add_argument("--list", action="store_true",
                         help="Say what would be sent where, and send nothing")
         ap.add_argument("--check", action="store_true",
@@ -167,6 +178,9 @@ class CommandHandler(CH):
                              "directory a failed upload left) instead of making it again")
         ap.add_argument("--phases", default="",
                         help="With --build-check: the build's phases, separated by commas")
+        ap.add_argument("--force", action="store_true",
+                        help="Make what is checked before it is sent (the Wikidata LUX ids) "
+                             "even though a build looks to be running")
         self.extra_args = {}
 
     def resolve_sources(self, args):
@@ -201,6 +215,10 @@ class CommandHandler(CH):
                 raise SystemExit(1)
             logger.info("uploads: ready for the build")
             return None
+        if not args.check and any(needs_review(self.configs, n)
+                                  for n in upload_names(self.configs, args)):
+            # it reads what a build is writing
+            refuse_while_building(self.configs, "upload", args.force)
         if args.list or args.check:
             names = upload_names(self.configs, args)
             if args.list:
