@@ -13,7 +13,8 @@ names no ``generatorClass``::
      "maxAgeDays": 365}
 
 ``input_files`` (``{type: [{url, path, checksum}]}``, the type unused),
-``remoteDumpFile`` + ``dumpFilePath``, ``download_verify_ssl`` and
+``remoteDumpFile`` + ``dumpFilePath``, ``download_verify_ssl``,
+``download_connections`` and
 ``downloaderClass`` (a `BaseDownloader` subclass that finds the real URL
 behind a splash page) are read by the source downloader itself: `Download`
 builds it from the record and runs its `process` on each of its
@@ -97,6 +98,7 @@ class Download(ArtifactGenerator):
     # check knows them
     optional_keys = {"input_files": None, "remoteDumpFile": None, "dumpFilePath": None,
                      "rsync": None, "s3": None, "download_verify_ssl": None,
+                     "download_connections": None,
                      "downloaderClass": None}
 
     def downloader(self, out_dir):

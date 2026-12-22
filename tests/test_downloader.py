@@ -1,5 +1,6 @@
 """Tests for the base downloader (refactor item 14)."""
 
+import hashlib
 import http.server
 import importlib
 import json
@@ -445,3 +446,110 @@ def test_decompressor_refuses_an_unknown_kind():
     from lux_pipeline.process.base.transfers import Decompressor
     with pytest.raises(ValueError, match="cannot decompress 'xz'"):
         Decompressor("xz")
+
+
+# --- one file over several connections ------------------------------------------
+
+
+class RangeHandler(QuietHandler):
+    """Byte ranges, as nginx gives them; `broken` {first byte: times to
+    hang up half way through a request that starts there}."""
+
+    def do_GET(self):
+        srv = self.server
+        data, asked = srv.data, self.headers.get("Range")
+        srv.asked.append((asked, self.headers.get("If-Range")))
+        if srv.version != self.headers.get("If-Range", srv.version):
+            asked = None
+        first, last = (int(x) for x in asked[6:].split("-")) if asked else (0, len(data) - 1)
+        body = data[first:last + 1]
+        self.send_response(206 if asked else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", srv.version)
+        if asked:
+            self.send_header("Content-Range", f"bytes {first}-{last}/{len(data)}")
+        self.end_headers()
+        if last and srv.broken.get(first):
+            srv.broken[first] -= 1
+            body = body[:len(body) // 2] if srv.half else b""
+            self.close_connection = True
+        self.wfile.write(body)
+        if last == 0 and srv.replaced:
+            srv.version = '"2"'
+
+
+@pytest.fixture
+def ranged(monkeypatch):
+    monkeypatch.setattr(HttpTransfer, "SPLIT_OVER", 1000)
+    monkeypatch.setattr(HttpTransfer, "PIECE", 100_000)
+    monkeypatch.setattr(HttpTransfer, "PAUSE", 0)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+    server.data, server.version, server.asked = os.urandom(SIZE), '"1"', []
+    server.broken, server.half, server.replaced = {}, True, False
+    server.url = f"http://127.0.0.1:{server.server_address[1]}/x.gz"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def split(server, tmp_path, **kw):
+    rec, path = Recorder(), tmp_path / "x.gz"
+    dl = make_downloader(str(tmp_path), download_connections=3).prepare(0, 1, progress=rec)
+    assert dl.process({"url": server.url, "path": str(path), **kw}) == 1
+    return path, rec
+
+
+def test_a_big_file_comes_in_pieces(ranged, tmp_path, caplog):
+    path, rec = split(ranged, tmp_path)
+    assert path.read_bytes() == ranged.data and not (tmp_path / "x.gz.part").exists()
+    assert rec.totals() == [SIZE] and rec.advanced() == SIZE
+    pieces = ranged.asked[1:]
+    assert len(pieces) == 11 and all(v == '"1"' for _, v in pieces)
+
+
+@pytest.mark.parametrize("half", [True, False])
+def test_a_piece_that_fails_is_taken_up_where_it_stopped(ranged, tmp_path, half, monkeypatch):
+    monkeypatch.setattr(BaseDownloader, "chunk_size", 10_000)
+    ranged.broken, ranged.half = {200_000: 2, 1_000_000: 1}, half
+    path, rec = split(ranged, tmp_path)
+    assert path.read_bytes() == ranged.data and rec.advanced() == SIZE
+    assert (("bytes=250000-299999", '"1"') in ranged.asked) == half
+
+
+def test_a_piece_that_never_comes_ends_it(ranged, tmp_path):
+    ranged.broken, ranged.half = {200_000: 99}, False
+    with pytest.raises(IOError, match="at byte 200,000 of"):
+        split(ranged, tmp_path)
+    assert not list(tmp_path.glob("x.gz*"))
+
+
+def test_a_file_replaced_meanwhile_is_not_mixed(ranged, tmp_path):
+    ranged.replaced = True
+    (tmp_path / "x.gz").write_bytes(b"the last one")
+    with pytest.raises(RuntimeError, match="was replaced while"):
+        split(ranged, tmp_path)
+    assert (tmp_path / "x.gz").read_bytes() == b"the last one"
+    assert not (tmp_path / "x.gz.part").exists()
+
+
+def test_one_connection_where_pieces_will_not_do(ranged, served, tmp_path, monkeypatch):
+    # to be checked in order
+    digest = hashlib.md5(ranged.data).hexdigest()
+    assert split(ranged, tmp_path, checksum=f"md5:{digest}")[0].read_bytes() == ranged.data
+    assert ranged.asked == [(None, None)]
+    # small
+    monkeypatch.setattr(HttpTransfer, "SPLIT_OVER", SIZE)
+    split(ranged, tmp_path)
+    assert [r for r, _ in ranged.asked[1:]] == ["bytes=0-0", None]
+    # a server with no byte ranges
+    monkeypatch.setattr(HttpTransfer, "SPLIT_OVER", 1000)
+    base, srv_dir = served
+    got, _ = split(SimpleNamespace(url=f"{base}/big.bin"), tmp_path)
+    assert got.read_bytes() == (srv_dir / "big.bin").read_bytes()
+
+
+@pytest.mark.parametrize("n", [0.5, "3", True, 9, -1])
+def test_download_connections_is_a_small_number(n):
+    with pytest.raises(ValueError, match="download_connections"):
+        make_downloader("/d", download_connections=n).http_transfer()

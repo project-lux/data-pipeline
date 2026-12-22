@@ -382,6 +382,11 @@ workers. A file that fails is logged, the rest still download, and the
 command exits non-zero at the end. Files land under `dumps_dir`, replacing
 what is there.
 
+One file is one worker's, however many there are. A source's
+`download_connections` (wikidata: 3) fetches each big file over several
+connections, in pieces that are asked for again if they fail. Set it only
+as high as the server allows: Wikimedia's own limit is 3.
+
 | Option | Meaning |
 |---|---|
 | `--type T` | Which files: `all` (default), or a key of `input_files` such as `records` or `export`. |

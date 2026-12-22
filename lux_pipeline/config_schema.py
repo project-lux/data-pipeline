@@ -236,6 +236,8 @@ ARTIFACT = {
     "remoteDumpFile": _k("url", "A downloaded artifact's one URL, saved to dumpFilePath."),
     "dumpFilePath": _k("path", "Where remoteDumpFile is saved: one of files."),
     "download_verify_ssl": _k("bool", "Verify the download's TLS certificate (default true)."),
+    "download_connections": _k("int", "Connections to fetch each big file over (default 1), where "
+                                      "the server gives byte ranges and allows several."),
     "downloaderClass": _k("class", "The downloader of a downloaded artifact (default "
                                    "BaseDownloader): a subclass finds the URL behind a splash "
                                    "page. Naming one makes the record a download."),
@@ -345,6 +347,8 @@ SOURCE = {
                           "errorAgeDays, maxShrink, mapExponent}; made by lux artifact."),
     "mapSizeExponent": _k("int", "LMDB map size of the source's indexes, as a power of two "
                                  "(default 30)."),
+    "download_connections": _k("int", "Connections to fetch each big file over (default 1), where "
+                                      "the server gives byte ranges and allows several."),
     "dumpFilePath": _k("path", "The dump file the loader reads (relative to dumps_dir)."),
     "dumpFileType": _k("str", "The dump's format, e.g. tar.gz/json."),
     "remoteDumpFile": _k("url", "Where the dump is downloaded from."),
