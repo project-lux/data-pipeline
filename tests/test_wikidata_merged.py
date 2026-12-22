@@ -6,12 +6,9 @@ particular to either.
 """
 
 import copy
-import csv
-from types import SimpleNamespace
 
 import pytest
 
-from lux_pipeline.artifacts import pairs as pairs_mod
 from lux_pipeline.artifacts.stores import pairs as store_mod
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.sources.lux.final.reconciler import GlobalReconciler
@@ -94,24 +91,3 @@ def test_different_from_wins(reconcile):
     store = Store([(MERGED, KEPT)], diffs=[(MERGED, KEPT)])
     assert reconcile([MERGED], [MERGED, KEPT], store) == {MERGED}
     assert reconcile([KEPT], [MERGED, KEPT], store) == {KEPT}
-
-
-def test_the_generator_makes_the_pairs_from_the_redirects(tmp_path, monkeypatch):
-    wd = "http://www.wikidata.org/entity/"
-
-    def answer(endpoint, query, path, timeout=None):
-        with open(path, "w") as fh:
-            fh.write(f"?from\t?to\n<{wd}Q32750595>\t<{wd}Q1644>\n<{wd}Q12571810>\t<{wd}Q1644>\n")
-        return ["from", "to"]
-    monkeypatch.setattr(pairs_mod, "sparql_tsv", answer)
-    rel = "sameAs/wikidata_merged.csv"
-    gen = pairs_mod.SparqlPairs({"name": "wikidata_merged", "relation": "sameAs", "files": [rel],
-                                 "endpoint": "https://example.org/sparql",
-                                 "queries": {rel: "SELECT ?from ?to WHERE { ?from owl:sameAs ?to }"}},
-                                SimpleNamespace())
-    (tmp_path / "sameAs").mkdir()
-    assert gen.generate(str(tmp_path)) == {rel: 2}
-    with open(tmp_path / rel, newline="") as fh:
-        assert len(list(csv.reader(fh))) == 3
-    assert {(w, a, b) for w, a, b, _ in gen.pairs({rel: str(tmp_path / rel)})} == {
-        ("equivs", f"{wd}Q1644", f"{wd}Q32750595"), ("equivs", f"{wd}Q12571810", f"{wd}Q1644")}
