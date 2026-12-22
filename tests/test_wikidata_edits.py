@@ -1,0 +1,157 @@
+"""`BotEdits` (lux_pipeline/artifacts/wikidata.py): an account's edits to one
+property, read whole once and then only what is new. Wikidata's API is a
+stub that answers as it does: by time, 2 edits at once."""
+
+import json
+
+import pytest
+
+from lux_pipeline.artifacts import wikidata
+from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.wikidata import BotEdits
+from lux_pipeline.config_store import artifact_problems
+from webui_fixtures import make_configs
+
+NAME = "wikidata_lux_id_edits"
+RECORD = {"name": NAME, "type": "artifact",
+          "generatorClass": "lux_pipeline.artifacts.wikidata.BotEdits",
+          "files": [f"{NAME}.tsv.gz"], "user": "YaleLuxBot", "property": "P13591"}
+
+
+def edit(n, second, item, comment):
+    return {"revid": n, "timestamp": f"2025-06-05T14:08:{second:02d}Z", "title": item,
+            "comment": comment}
+
+
+def add(n, second, item, value):
+    return edit(n, second, item, f"/* wbcreateclaim-create:1| */ [[Property:P13591]]: {value}")
+
+
+FIRST = [add(1, 1, "Q1", "person/a"), add(2, 2, "Q2", "person/b"),
+         edit(3, 3, "Q9", "/* wbsetlabel-set:1|en */ Sam Smith"), add(4, 5, "Q3", "place/c")]
+LATER = [add(5, 5, "Q4", "place/d"),              # the same second as the last one read
+         edit(6, 9, "Q1", "/* wbremoveclaims-remove:1| */ [[Property:P13591]]: person/a")]
+
+
+class Answer:
+    def __init__(self, js=None, status=200, headers=()):
+        self.status_code, self.headers = status, dict(headers)
+        self.js, self.text = js, json.dumps(js)
+
+    def json(self):
+        if self.js is None:
+            raise ValueError("not JSON")
+        return self.js
+
+
+class Api:
+    """Stands in for `requests.Session`."""
+
+    def __init__(self, edits):
+        self.edits, self.asked, self.refuse, self.headers = edits, [], [], {}
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def get(self, url, params, timeout):
+        if self.refuse:
+            return self.refuse.pop(0)
+        self.asked.append(params)
+        found = [e for e in self.edits if e["timestamp"] >= params.get("ucstart", "")]
+        at = int(params.get("uccontinue", 0))
+        js = {"query": {"usercontribs": found[at:at + 2]}}
+        if at + 2 < len(found):
+            js["continue"] = {"uccontinue": str(at + 2), "continue": "-||"}
+        return Answer(js)
+
+
+@pytest.fixture
+def api(monkeypatch):
+    api = Api(list(FIRST))
+    api.waits = []
+    monkeypatch.setattr(wikidata.requests, "Session", api)
+    monkeypatch.setattr(wikidata.time, "sleep", api.waits.append)
+    return api
+
+
+@pytest.fixture
+def cfgs(tmp_path):
+    return make_configs(tmp_path)
+
+
+def make(cfgs, **record):
+    cfgs.artifacts[NAME] = {**RECORD, **record}
+    entry = cfgs.artifacts_cache.make(NAME)
+    return entry, [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))]
+
+
+def test_the_first_make_reads_every_edit(cfgs, api):
+    entry, rows = make(cfgs)
+    assert rows == [("1", "2025-06-05T14:08:01Z", "Q1", "wbcreateclaim-create", "person/a"),
+                    ("2", "2025-06-05T14:08:02Z", "Q2", "wbcreateclaim-create", "person/b"),
+                    ("4", "2025-06-05T14:08:05Z", "Q3", "wbcreateclaim-create", "place/c")]
+    assert entry["from"] == {"user": "YaleLuxBot", "property": "P13591",
+                             "last": "2025-06-05T14:08:05Z", "added": 3, "other": 1}
+    assert len(api.asked) == 2 and api.waits and 5 < api.waits[0] <= 6     # 10 a minute
+
+
+def test_later_makes_ask_only_for_what_is_new(cfgs, api):
+    _, before = make(cfgs)
+    api.edits += LATER
+    api.asked.clear()
+    entry, rows = make(cfgs)
+    assert [p["ucstart"] for p in api.asked] == ["2025-06-05T14:08:05Z"] * 2
+    assert rows == before + [
+        ("5", "2025-06-05T14:08:05Z", "Q4", "wbcreateclaim-create", "place/d"),
+        ("6", "2025-06-05T14:08:09Z", "Q1", "wbremoveclaims-remove", "person/a")]
+    assert entry["from"]["added"] == 2
+    assert make(cfgs)[1] == rows                    # nothing new, nothing twice
+
+
+def test_it_carries_on_from_a_file_made_on_another_machine(cfgs, api, tmp_path):
+    _, before = make(cfgs)
+    other = make_configs(tmp_path / "other")
+    other.artifacts[NAME] = RECORD
+    other.artifacts_cache.stand_in(NAME, {RECORD["files"][0]: cfgs.artifacts_cache.path(NAME)})
+    api.edits += LATER
+    api.asked.clear()
+    entry, rows = make(other)
+    assert all("ucstart" in p for p in api.asked)
+    assert rows[:3] == before and len(rows) == 5
+    assert not entry.get("stand_in")
+
+
+def test_another_property_starts_again(cfgs, api):
+    make(cfgs)
+    api.edits.append(edit(7, 9, "Q1", "/* wbcreateclaim-create:1| */ [[Property:P1]]: x"))
+    _, rows = make(cfgs, property="P1", maxShrink=1)
+    assert [r[-1] for r in rows] == ["x"]
+
+
+def test_it_waits_as_long_as_wikidata_asks(cfgs, api):
+    api.refuse = [Answer(status=429, headers={"Retry-After": "40"}), Answer(status=200)]
+    make(cfgs)
+    assert api.waits[:2] == [40, 10]
+
+
+def test_giving_up_leaves_the_published_file(cfgs, api):
+    _, before = make(cfgs)
+    api.refuse = [Answer(status=429)] * BotEdits.ATTEMPTS
+    with pytest.raises(ArtifactError, match="answered 429"):
+        cfgs.artifacts_cache.make(NAME)
+    assert [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))] == before
+
+
+def test_the_record():
+    def problems(**kw):
+        return " ".join(artifact_problems(NAME, {**RECORD, **kw}))
+    assert problems() == problems(perMinute=200, userAgent="x (https://example.org)") == ""
+    assert "perMinute" in problems(perMinute=1000)
+    assert "property should be" in problems(property="LUX")
+    assert ".tsv.gz" in problems(files=["x.csv"])

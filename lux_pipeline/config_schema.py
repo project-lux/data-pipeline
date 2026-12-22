@@ -281,6 +281,8 @@ UPLOAD = {
                       "<backup_dir>/offsite/<name>/ (default 2)."),
     "maxChange": _k("any", "LuxIdUploader: the share of the LUX ids on Wikidata a plan may "
                              "replace or remove before it is refused (default 0.25)."),
+    "edits": _k("str", "LuxIdUploader: the artifact of the bot's edits (default "
+                       "wikidata_lux_id_edits)."),
     "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
                       "nt_dir, distribution_dir, ...)."),
     "path": _k("str", "FileUploader: a directory below from (default: from itself)."),
