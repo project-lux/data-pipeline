@@ -207,14 +207,10 @@ def _build_table(
 
 def _store_details(cfg: dict) -> str:
     """Where a map store lives, chosen by its class: the Postgres classes
-    default the table to the map's name, and a config migrated from Redis
-    may still carry host/port keys that nothing reads."""
+    default the table to the map's name."""
     clss = cfg.get("storeClass", "")
     if "postgres" in clss:
         return f"table {cfg.get('tableName') or cfg.get('name', '')}"
-    if "redis" in clss and cfg.get("host"):
-        where = f"{cfg['host']}:{cfg['port']}" if cfg.get("port") else cfg["host"]
-        return f"{where}/{cfg['db']}" if "db" in cfg else where
     return ""
 
 

@@ -14,8 +14,8 @@ scenarios are injected into both. Each configuration ran twice with
 different record arrival orders, cold (empty idmap) and as a rebuild
 (production idmap preloaded, new update token).
 
-Harness: `experiments/recon_test/legacy_compare.py`; metrics:
-`experiments/recon_test/compare_report.py`. A full production build
+Harness: `old/redis/experiments/legacy_compare.py`; metrics:
+`old/redis/experiments/compare_report.py`. A full production build
 (acquire/reconcile/merge/export against postgres + real redis +
 MarkLogic) requires the pipeline machine; everything measured here is
 the phase those systems feed.
@@ -154,7 +154,7 @@ concepts corpus.
 
 The same 8-build matrix was replayed per LUX class from full production
 snapshots pulled off the cluster (harness:
-`experiments/recon_test/legacy_compare.py --cls`, results in
+`old/redis/experiments/legacy_compare.py --cls`, results in
 `/Users/wjm55/lux-data/cmp-<class>/comparison.json`). Legacy numbers are
 per rebuild with the production idmap preloaded; "missing" is the
 registration gap (members legacy never writes to the idmap at all);

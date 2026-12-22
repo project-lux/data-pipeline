@@ -23,7 +23,8 @@ The rest of the code is divided according to function:
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)
   * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)
-* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map (Postgres, Redis, in-memory), MarkLogic, and backup / restore
+* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map (Postgres, in-memory), MarkLogic, and backup / restore
+* `old/`, beside the package and not part of it: code the pipeline no longer needs but another user might, the Redis stores (`old/README.md`)
 
 The sources each contain:
 
@@ -110,7 +111,7 @@ machine-specific settings. Besides the `*_dir` paths, which are made absolute ag
 `base_dir` when relative, two optional keys have defaults:
 
 * `max_workers`: how many workers a parallel phase starts by default. Defaults to three
-  fewer than the machine's cores (Postgres, Redis and the controlling process need some),
+  fewer than the machine's cores (Postgres and the controlling process need some),
   never fewer than one.
 * `temp_dir`: scratch space for sorts and partial downloads. Defaults to `tmp` under
   `base_dir`.

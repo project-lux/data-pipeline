@@ -1211,7 +1211,7 @@ class Config(object):
 
         cfg["all_configs"] = self
         tmp_cfg = self.merge_configs(cfg, self.defaults["map"])
-        clss = tmp_cfg.get("storeClass", "storage.idmap.redis.IdMap")
+        clss = tmp_cfg.get("storeClass", "storage.idmap.postgres.IdMap")
         clso = importObject(clss)
         cfg["store"] = clso(tmp_cfg)
         return cfg

@@ -1,10 +1,10 @@
 """ReferenceManager: one record's references resolved in one batch.
 
-add_ref used to issue 7-11 redis round trips per reference node (EXISTS +
+add_ref used to issue 7-11 round trips per reference node (EXISTS +
 HGET + HGET against all_refs, EXISTS + HGET against done_refs, then a
-WATCH/MULTI merge), so a record with 200 references cost over 2000. The walk
+merge), so a record with 200 references cost over 2000. The walk
 now collects into a pending dict and resolve_refs() does the work in three
-pipelined round trips regardless of how many references there are.
+round trips regardless of how many references there are.
 
 The decision table it replaces is subtle -- whether a reference is in
 all_refs, in done_refs, and at what distance, decides between re-queueing,
@@ -15,83 +15,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.process.reference_manager import ReferenceManager
-from lux_pipeline.storage.idmap.redis import ReferenceMap
+from memory_refs import MemoryRefs  # noqa: E402
 
 AAT = "http://vocab.getty.edu/aat/"
 LUX = "https://lux.collections.yale.edu/data/"
 REF = f"{AAT}300404670##quaType"
-
-
-# --- a hash store standing in for redis, counting network round trips ------
-
-class Script:
-    def __init__(self, store):
-        self.store = store
-
-    def __call__(self, keys=None, args=None, client=None):
-        h = self.store.setdefault(keys[0], {})
-        dist = int(args[0])
-        cur = h.get("dist")
-        if cur is None or int(cur) > dist:
-            h["dist"] = str(dist)
-        h.setdefault("type", args[1])
-
-
-class Pipe:
-    def __init__(self, conn):
-        self.conn = conn
-        self.queue = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        pass
-
-    def hgetall(self, key):
-        self.queue.append(("hgetall", key))
-
-    def delete(self, key):
-        self.queue.append(("delete", key))
-
-    def execute(self):
-        self.conn.round_trips += 1
-        out = []
-        for op in self.queue:
-            if op[0] == "hgetall":
-                out.append(dict(self.conn.store.get(op[1], {})))
-            else:
-                self.conn.store.pop(op[1], None)
-                out.append(1)
-        self.queue = []
-        return out
-
-
-class Conn:
-    def __init__(self):
-        self.store = {}
-        self.round_trips = 0
-
-    def pipeline(self, transaction=True):
-        return Pipe(self)
-
-    def register_script(self, lua):
-        return Script(self.store)
-
-
-def refmap(seed=None):
-    m = object.__new__(ReferenceMap)
-    m.conn = Conn()
-    m.prefix_map_in = {}
-    m.prefix_map_out = {}
-    m.configs = None
-    m._merge_script = None
-    m._scripting = True
-    for k, v in (seed or {}).items():
-        m.conn.store[k] = {kk: str(vv) for kk, vv in v.items()}
-    return m
 
 
 class StubConfigs:
@@ -107,8 +38,8 @@ def manager(all_seed=None, done_seed=None):
     rm = object.__new__(ReferenceManager)
     rm.configs = StubConfigs()
     rm.metatypes_seen = {}
-    rm.all_refs = refmap(all_seed)
-    rm.done_refs = refmap(done_seed)
+    rm.all_refs = MemoryRefs(all_seed)
+    rm.done_refs = MemoryRefs(done_seed)
     rm.idmap = None
     rm.debug = False
     rm.internal_uris = [LUX]
@@ -119,7 +50,7 @@ def manager(all_seed=None, done_seed=None):
 
 
 def dist_of(rm, ref):
-    return rm.all_refs.conn.store.get(ref, {}).get("dist")
+    return rm.all_refs.store.get(ref, {}).get("dist")
 
 
 # --- the decision table ----------------------------------------------------
@@ -127,32 +58,32 @@ def dist_of(rm, ref):
 def test_unknown_reference_is_added_and_returned():
     rm = manager()
     got = rm.resolve_refs({REF: [2, "Type"]})
-    assert dist_of(rm, REF) == "2"
+    assert dist_of(rm, REF) == 2
     assert got[REF] == {"dist": 2, "type": "Type"}
 
 
 def test_known_reference_keeps_the_shorter_distance():
     rm = manager({REF: {"dist": 5, "type": "Type"}})
     rm.resolve_refs({REF: [2, "Type"]})
-    assert dist_of(rm, REF) == "2"
+    assert dist_of(rm, REF) == 2
 
     rm = manager({REF: {"dist": 2, "type": "Type"}})
     rm.resolve_refs({REF: [5, "Type"]})
-    assert dist_of(rm, REF) == "2"
+    assert dist_of(rm, REF) == 2
 
 
 def test_done_reference_is_requeued_only_when_now_closer():
     # closer than when it was done: back into all_refs, out of done_refs
     rm = manager(None, {REF: {"dist": 5}})
     rm.resolve_refs({REF: [1, "Type"]})
-    assert dist_of(rm, REF) == "1"
-    assert REF not in rm.done_refs.conn.store
+    assert dist_of(rm, REF) == 1
+    assert REF not in rm.done_refs.store
 
     # no closer: left alone, still done
     rm = manager(None, {REF: {"dist": 1}})
     got = rm.resolve_refs({REF: [5, "Type"]})
-    assert REF not in rm.all_refs.conn.store
-    assert rm.done_refs.conn.store[REF]["dist"] == "1"
+    assert REF not in rm.all_refs.store
+    assert rm.done_refs.store[REF]["dist"] == 1
     assert got == {}
 
 
@@ -164,7 +95,7 @@ def test_already_done_reference_is_not_returned_as_new():
 def test_type_is_set_once_and_not_overwritten():
     rm = manager({REF: {"dist": 5, "type": "Type"}})
     rm.resolve_refs({REF: [1, "Material"]})
-    assert rm.all_refs.conn.store[REF]["type"] == "Type"
+    assert rm.all_refs.store[REF]["type"] == "Type"
 
 
 def test_aat_at_distance_one_is_locally_cached():
@@ -214,14 +145,14 @@ def test_whole_record_costs_a_fixed_number_of_round_trips():
     for n in (5, 50, 200):
         rm = manager()
         rm.walk_top_for_refs(record(n), 0)
-        trips = rm.all_refs.conn.round_trips + rm.done_refs.conn.round_trips
+        trips = rm.all_refs.round_trips + rm.done_refs.round_trips
         assert trips == 3, f"{n} refs took {trips} round trips"
 
 
 def test_walk_records_the_right_references():
     rm = manager()
     rm.walk_top_for_refs(record(3), 0)
-    keys = rm.all_refs.conn.store
+    keys = rm.all_refs.store
     assert not any(k.startswith(LUX) for k in keys), "internal URIs are built anyway"
     assert not any("_:b1" in k for k in keys), "bnodes are not references"
     assert f"{AAT}999999##quaType" not in keys, "access_point is not followed"
@@ -232,8 +163,8 @@ def test_equivalents_are_closer_than_the_walk():
     # the walk runs at distance+1, equivalents at distance
     rm = manager()
     rm.walk_top_for_refs(record(1), 0)
-    assert dist_of(rm, "http://www.wikidata.org/entity/Q1##quaPerson") == "0"
-    assert dist_of(rm, f"{AAT}300400000##quaType") == "1"
+    assert dist_of(rm, "http://www.wikidata.org/entity/Q1##quaPerson") == 0
+    assert dist_of(rm, f"{AAT}300400000##quaType") == 1
 
 
 def test_metatypes_dedupe():

@@ -165,7 +165,7 @@ MAP = {
     "name": _NAME,
     "type": _TYPE,
     "storeClass": _k("class", "The store.", required=True,
-                     default="storage.idmap.redis.IdMap"),
+                     default="storage.idmap.postgres.IdMap"),
     "tableName": _k("str", "Postgres maps: the table (default the map's name)."),
     "masterMap": _k("str", "A subsidiary idmap: the map it is a partial view of."),
     "keepMissing": _k("list", "Postgres idmap: source names or URI prefixes `lux pg-maintain "
@@ -173,10 +173,6 @@ MAP = {
                               "one is kept whole."),
     "prefix_map_out": _k("dict", "Short prefix -> namespace for the keys the map stores."),
     "base_dir": _k("path", "Filesystem maps: the directory the map's file is in."),
-    "host": _k("str", "Redis maps: the host."),
-    "port": _k("int", "Redis maps: the port."),
-    "db": _k("int", "Redis maps: the database number."),
-    "maxItems": _k("int", "Redis maps: read by the Redis map."),
 }
 
 MARKLOGIC = {

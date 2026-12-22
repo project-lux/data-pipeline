@@ -56,8 +56,6 @@ class StubConfigs(IndexConfigs):
                   "host": "localhost", "port": 6379, "db": 0},
         "all_refs": {"name": "all_refs", "storeClass": "storage.idmap.postgres.ReferenceMap",
                      "tableName": "all_refs_tbl"},
-        "redirects": {"name": "redirects", "storeClass": "storage.idmap.redis.TransitiveMultiMap",
-                      "host": "redis-host"},
     }
 
     def __init__(self):
@@ -157,10 +155,9 @@ def test_maps_table_alone(capsys):
     assert "Maps" in text
     assert "Internal sources" not in text
     assert "idmap" in text and "storage.idmap.postgres.IdMap" in text
-    # the stale redis keys on a postgres map are not shown; its table is
+    # a host and port left on a postgres map are not shown; its table is
     assert "table idmap" in text and "localhost:6379" not in text
     assert "table all_refs_tbl" in text
-    assert "redis-host" in text
 
 
 def test_indexes_table_alone_lists_every_path(capsys):
@@ -242,6 +239,5 @@ def test_map_and_index_rows_as_functions():
     assert map_rows(StubConfigs()) == [
         {"map": "idmap", "class": "storage.idmap.postgres.IdMap", "store": "table idmap"},
         {"map": "all_refs", "class": "storage.idmap.postgres.ReferenceMap", "store": "table all_refs_tbl"},
-        {"map": "redirects", "class": "storage.idmap.redis.TransitiveMultiMap", "store": "redis-host"},
     ]
     assert index_rows(StubConfigs(), "aat") == CommandHandler(StubConfigs()).index_rows("aat")

@@ -7,6 +7,11 @@ Two migrations, done in that order:
 * the **reference queues** — `all_refs` and `done_refs`, the pending-reference
   work queue and distance map that reconcile drives.
 
+**Done, and Redis has since gone from the pipeline** (2026-12-22): its stores
+and the scripts below that read them (`compare-idmap.py`, `idmap-survey.py`,
+`bench-idmap-workload.py`, `migrate-refs.py`) are in `old/redis/`; see
+`old/README.md`. What follows is as it was written.
+
 This is the runbook, the reasoning, and the measurements, including the ideas
 that were tried and discarded. Redis is now down to one map that is genuinely
 used (`networkmap`) plus several that are dead or ignorable — see "What is left

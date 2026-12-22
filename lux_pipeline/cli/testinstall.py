@@ -7,8 +7,7 @@ Each check prints one line, OK, WARN or FAIL, and the command stops at
 the first failure with a non-zero exit status. A WARN is something to act
 on, never a failure. In order: .env found; LUX_BASEPATH set; the
 configuration directory exists; the Config builds; Postgres answers with
-the cache defaults' settings; Redis answers wherever a map record still
-names it (a WARN only: the pipeline no longer needs Redis); the idmap is
+the cache defaults' settings; the idmap is
 reachable; the globals load; every source's components build and the first
 datacache answers; every data directory exists and is writable; no old
 index files (``label_to_aat.lmdb``, ...) are left in ``indexes_dir``, which
@@ -163,12 +162,6 @@ class CommandHandler(BaseHandler):
     def check_postgres(self):
         settings = _services.postgres_settings(self.cfgs.defaults.get("cache") or {})
         return _services.probe_postgres(settings)
-
-    def check_redis(self):
-        targets = _services.redis_targets(self.cfgs.map_stores.values(), self.cfgs.defaults.get("map") or {})
-        if not targets:
-            return "not used by this configuration"
-        return "; ".join(_services.probe_redis(host, port) for host, port in targets)
 
     def check_idmap(self):
         idmap = self.cfgs.get_idmap()
@@ -384,7 +377,6 @@ class CommandHandler(BaseHandler):
             ("configuration directory", self.check_config_dir, True, "basepath"),
             ("configuration builds", self.check_config, True, "basepath"),
             ("postgres reachable", self.check_postgres, True, "configs"),
-            ("redis reachable", self.check_redis, False, "configs"),
             ("idmap reachable", self.check_idmap, True, "configs"),
             ("globals load", self.check_globals, True, "configs"),
             ("source components build, caches reachable", self.check_components, True, "configs"),

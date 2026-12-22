@@ -1402,7 +1402,7 @@ Each check prints OK, WARN or FAIL, and the command stops at the first
 failure with a non-zero exit. A WARN is something to act on, not a
 failure. In order: a `.env` is found; `LUX_BASEPATH` is set; the
 configuration directory exists; the configuration loads; Postgres
-answers; Redis answers wherever a map still names it (WARN only); the
+answers; the
 idmap is reachable; the globals load; every source's components build;
 every data directory exists and is writable; the machine alias is set
 when an upload needs it; no old index files are left in `indexes_dir`
@@ -1451,8 +1451,6 @@ What it does:
 - **Directories** named by the configuration and the `.env`.
 - **Schemas**: the Linked Art JSON schemas the validator reads, into
   `<data_dir>/schema/` (only missing files).
-- **Redis**: when maps are kept in Redis, asks whether to keep them there
-  or move them to Postgres (the pipeline no longer needs Redis).
 - **Database**: when Postgres answers and the role may create databases,
   asks for the database name (default `lux`) and whether to create it,
   then creates the idmap's tables and writes a first update token.
@@ -1478,8 +1476,6 @@ no one is at the keyboard.
 | `--dbname NAME` | The Postgres database to create or adopt (default `lux`). |
 | `--create-db` | Create the database and idmap without asking. |
 | `--no-create-db` | Never offer to create the database. |
-| `--redis` | Keep the Redis maps in Redis, without asking. |
-| `--no-redis` | Move them to Postgres, without asking. |
 | `--home-dotenv` | Put the `.env` in `~/.lux` without asking. |
 | `--no-home-dotenv` | Put the `.env` in `<dir>/.env`. |
 | `--machine-alias NAME` | This machine's alias (`LUX_MACHINE_ALIAS`): where its uploads go. Default: asked, suggesting the host name. |

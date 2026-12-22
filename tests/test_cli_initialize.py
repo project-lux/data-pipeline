@@ -34,7 +34,6 @@ def _no_network(monkeypatch, tmp_path):
 
     monkeypatch.setattr(initialize.requests, "get", lambda url, **kw: Resp())
     monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: f"PostgreSQL 16 at {_services.describe_postgres(s)}")
-    monkeypatch.setattr(_services, "probe_redis", lambda h, p, timeout=5: f"redis 7 at {h}:{p}")
     # the database offer: not a tty, so nothing is asked or created unless a test says so
     monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (False, True))
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: False, raising=False)
@@ -101,7 +100,6 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     assert ".env: written" in out and "directories: 6 created, 0 existing" in out
     user = os.getenv("USER")
     assert f"postgres: OK: PostgreSQL 16 at local socket, database {user}, user {user}" in out
-    assert "redis: OK: redis 7 at localhost:6379" in out
     caches = json.load(open(cc / "caches.json"))
     assert (caches["user"], caches["password"], caches["dbname"]) == (user, "", user)
     assert "database: skipped (rerun with --create-db to create 'lux')" in out
@@ -136,17 +134,11 @@ def test_no_schemas_and_fetch_failures(tmp_path, monkeypatch, capsys):
 
 def test_unreachable_services_are_reported_not_fatal(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
-    monkeypatch.setattr(_services, "probe_redis", lambda h, p, timeout=5: (_ for _ in ()).throw(ConnectionError("no route")))
     root = tmp_path / "inst"
     assert init([str(root)]) == root
     out = capsys.readouterr().out
     assert "postgres: NOT REACHABLE: local socket" in out and "OSError: connection refused" in out
-    # the samples keep networkmap in Redis: with no one to ask, the configuration
-    # is left alone and the Redis it needs is something to fix
-    assert "redis: NOT REACHABLE: localhost:6379: ConnectionError: no route" in out
-    assert "the maps networkmap, redirects need it" in out and "--no-redis" in out
-    assert "start or configure postgres and redis (" in out
-    assert json.load(open(root / "config_cache" / "map_networkmap.json"))["storeClass"].endswith("redis.NetworkOperationMap")
+    assert "start or configure postgres (" in out
 
 
 class RecordingIdmap(dict):
@@ -180,7 +172,6 @@ def test_create_db_configures_the_database_and_an_empty_idmap(tmp_path, monkeypa
 
 def test_prompt_is_asked_at_a_tty_and_a_no_skips(tmp_path, monkeypatch, capsys, db_setup):
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     asked = []
     answers = iter(["", "n"])
     monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
@@ -235,7 +226,7 @@ def test_create_db_in_a_checkout_switches_the_idmap_in_a_local_override(tmp_path
                "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"}, open(cc / "maps.json", "w"))
     mc = src / "subs" / "maps_cache"
     mc.mkdir()
-    json.dump({"name": "idmap", "type": "map", "storeClass": "storage.idmap.redis.IdMap", "db": 0}, open(mc / "map_idmap.json", "w"))
+    json.dump({"name": "idmap", "type": "map", "storeClass": "storage.idmap.memory.IdMap"}, open(mc / "map_idmap.json", "w"))
     root = tmp_path / "inst"
     bp = init([str(root), "--configs", str(src), "--create-db"])
     assert db_setup == [(os.getenv("USER"), "lux")]
@@ -244,10 +235,10 @@ def test_create_db_in_a_checkout_switches_the_idmap_in_a_local_override(tmp_path
     assert "LUX_PG_DBNAME=lux" in (root / ".env").read_text().splitlines()
     installed_map = root / "pipeline-configs" / "subs" / "maps_cache" / "map_idmap.json"
     # the checkout's record stays as git has it; the switch is this machine's
-    assert json.load(open(installed_map))["storeClass"] == "storage.idmap.redis.IdMap"
+    assert json.load(open(installed_map))["storeClass"] == "storage.idmap.memory.IdMap"
     assert local_override(root, "map_idmap") == {"storeClass": "storage.idmap.postgres.IdMap"}
     assert Config(basepath=str(bp)).map_stores["idmap"]["storeClass"] == "storage.idmap.postgres.IdMap"
-    assert json.load(open(mc / "map_idmap.json"))["storeClass"].endswith("redis.IdMap")   # the source untouched
+    assert json.load(open(mc / "map_idmap.json"))["storeClass"].endswith("memory.IdMap")   # the source untouched
     assert (root / "files" / "idmap_update_token.txt").exists()
 
 
@@ -287,106 +278,11 @@ def test_no_idmap_name_says_what_to_add_and_creates_nothing(tmp_path, monkeypatc
     assert db_setup == []
 
 
-def test_no_redis_moves_the_maps_to_postgres_and_stays_moved(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(_services, "probe_redis", lambda h, p, timeout=5: (_ for _ in ()).throw(ConnectionError("refused")))
-    root = tmp_path / "inst"
-    init([str(root), "--no-redis"])
-    out = capsys.readouterr().out
-    cc = root / "config_cache"
-    assert json.load(open(cc / "map_networkmap.json")) == {
-        "name": "networkmap", "type": "map", "storeClass": "storage.idmap.postgres.NetworkOperationMap"}
-    assert not (cc / "map_redirects.json").exists()
-    assert "networkmap: map_networkmap.json -> storage.idmap.postgres.NetworkOperationMap" in out
-    assert "redirects: removed map_redirects.json" in out
-    assert "start or configure" not in out
-    cfgs = Config(basepath=str(root))
-    assert initialize.redis_maps(cfgs) == [] and "redirects" not in cfgs.map_stores
-    # a rerun neither asks nor puts the Redis sample back
-    init([str(root)])
-    out = capsys.readouterr().out
-    assert "redis: not used by this configuration" in out
-    assert not (cc / "map_redirects.json").exists() and "added the missing samples" not in out
-
-
-def test_redis_question_at_a_tty(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    asked = []
-    answers = iter(["y"])
-    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
-    init([str(tmp_path / "a"), "--no-create-db", "--no-home-dotenv"])
-    assert asked == ["The maps networkmap, redirects are kept in Redis, which is running. "
-                     "Keep using Redis for them? (no: Postgres instead) [y/N] "]
-    assert json.load(open(tmp_path / "a" / "config_cache" / "map_networkmap.json"))["storeClass"].endswith("redis.NetworkOperationMap")
-    assert "start or configure" not in capsys.readouterr().out
-    # no: moved; and --redis keeps them without asking
-    asked.clear()
-    answers = iter(["n"])
-    init([str(tmp_path / "b"), "--no-create-db", "--no-home-dotenv"])
-    assert len(asked) == 1
-    assert json.load(open(tmp_path / "b" / "config_cache" / "map_networkmap.json"))["storeClass"].endswith("postgres.NetworkOperationMap")
-    asked.clear()
-    init([str(tmp_path / "c"), "--redis", "--no-create-db", "--no-home-dotenv"])
-    assert asked == []
-    assert (tmp_path / "c" / "config_cache" / "map_redirects.json").exists()
-
-
-def test_moving_maps_in_a_checkout(tmp_path, capsys):
-    """The build machine's maps: a Redis idmap and reference map move to
-    their Postgres stores, record_refs (a MultiMap) is removed, and the
-    edits are local overrides: neither the installed checkout nor the
-    source is written."""
-    src = fake_checkout(tmp_path / "checkout")
-    cc = src / "system" / "config_cache"
-    json.dump({"name": "maps", "type": "config", "base_dir": "pipeline-configs/subs",
-               "datacacheClass": "storage.cache.filesystem.FsCache", "tabletype": "cache"}, open(cc / "maps.json", "w"))
-    mc = src / "subs" / "maps_cache"
-    mc.mkdir()
-    records = {"map_networkmap.json": {"name": "networkmap", "storeClass": "storage.idmap.redis.NetworkOperationMap", "db": 2},
-               "map_recrefs.json": {"name": "record_refs", "storeClass": "storage.idmap.redis.MultiMap", "db": 8},
-               "map_allrefs.json": {"name": "all_refs", "storeClass": "storage.idmap.redis.ReferenceMap", "host": "r", "port": 1},
-               "map_odd.json": {"name": "odd", "storeClass": "storage.idmap.redis.RedisDictValue"}}
-    for fn, rec in records.items():
-        json.dump({"type": "map", **rec}, open(mc / fn, "w"))
-    root = tmp_path / "inst"
-    init([str(root), "--configs", str(src), "--no-redis"])
-    out = capsys.readouterr().out
-    installed = root / "pipeline-configs" / "subs" / "maps_cache"
-    assert sorted(p.name for p in installed.iterdir()) == sorted(records)      # the checkout unwritten
-    assert all(json.load(open(installed / fn)) == {"type": "map", **rec} for fn, rec in records.items())
-    assert local_override(root, "map_networkmap") == {
-        "storeClass": "storage.idmap.postgres.NetworkOperationMap", "db": None}
-    assert local_override(root, "map_allrefs") == {
-        "storeClass": "storage.idmap.postgres.ReferenceMap", "host": None, "port": None}
-    assert (root / "local" / "map_recrefs.json").read_text() == "null\n"
-    # as lux reads them here
-    cfgs = Config(basepath=str(root / "pipeline-configs" / "system"))
-    assert cfgs.map_stores["all_refs"] == {"type": "map", "name": "all_refs",
-                                           "storeClass": "storage.idmap.postgres.ReferenceMap"}
-    assert cfgs.map_stores["networkmap"]["storeClass"] == "storage.idmap.postgres.NetworkOperationMap"
-    assert "record_refs" not in cfgs.map_stores
-    assert "odd: left in Redis (RedisDictValue has no Postgres store)" in out
-    # a rerun moves nothing twice: only the map with no Postgres store is left
-    capsys.readouterr()
-    init([str(root), "--no-redis"])
-    out = capsys.readouterr().out
-    assert "networkmap:" not in out and "all_refs:" not in out and "record_refs:" not in out
-    assert "odd: left in Redis" in out
-    assert sorted(p.name for p in mc.iterdir()) == sorted(records)            # the source untouched
-    assert json.load(open(mc / "map_networkmap.json"))["storeClass"].endswith("redis.NetworkOperationMap")
-
-
 def test_services_module_settings():
     s = _services.postgres_settings({"host": "db.example.org", "port": "5433", "user": "USERNAME",
                                      "password": "PASSWORD", "dbname": "lux"})
     assert s == {"host": "db.example.org", "port": 5433, "user": os.getenv("USER"), "password": "", "dbname": "lux"}
     assert _services.describe_postgres(s) == "db.example.org:5433, database lux, user " + os.getenv("USER")
-    assert _services.redis_settings({"db": 3}, {"host": "cache", "port": 6380}) == {"host": "cache", "port": 6380, "db": 3}
-    maps = [{"storeClass": "storage.idmap.redis.IdMap", "host": "a"}, {"storeClass": "storage.idmap.postgres.IdMap"},
-            {"storeClass": "storage.idmap.redis.MultiMap", "host": "a", "db": 8}, {"host": "b"}]
-    assert _services.redis_targets(maps, {"port": 6379}) == [("a", 6379)]
-    assert _services.redis_targets(maps[3:], {"storeClass": "storage.idmap.redis.IdMap"}) == [("b", 6379)]
-    assert _services.redis_targets([{"storeClass": "storage.idmap.postgres.IdMap"}]) == []
-
 
 def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
     root = tmp_path / "inst"
@@ -446,7 +342,6 @@ def test_already_configured_database_asks_nothing(tmp_path, monkeypatch, capsys,
     init([str(root), "--create-db"])
     monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (True, True))
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
 
     def only_the_name(q):
         assert q.startswith("Name of the Postgres database"), f"asked: {q}"
@@ -822,20 +717,6 @@ def test_testinstall_reports_postgres_as_the_first_failure_without_one(tmp_path,
     assert "max_workers" in lines[3]
 
 
-def test_testinstall_redis_down_is_a_warning_not_a_failure(tmp_path, monkeypatch, capsys):
-    root = tmp_path / "inst"
-    init([str(root)])
-    capsys.readouterr()
-    monkeypatch.delenv("LUX_BASEPATH", raising=False)
-    monkeypatch.setattr(_services, "probe_redis", lambda h, p, timeout=5: (_ for _ in ()).throw(ConnectionError("no redis")))
-    monkeypatch.setattr(Config, "get_idmap", lambda self: (_ for _ in ()).throw(ConnectionError("no idmap")))
-    with pytest.raises(SystemExit):
-        run_testinstall(cwd=root, monkeypatch=monkeypatch)
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[5] == "WARN  redis reachable: ConnectionError: no redis (not required)"
-    assert lines[6].startswith("FAIL  idmap reachable")           # it carried on past redis
-
-
 def test_testinstall_reports_an_unreachable_idmap_after_the_servers(tmp_path, monkeypatch, capsys):
     root = tmp_path / "inst"
     init([str(root)])
@@ -846,8 +727,7 @@ def test_testinstall_reports_an_unreachable_idmap_after_the_servers(tmp_path, mo
         run_testinstall(cwd=root, monkeypatch=monkeypatch)
     lines = capsys.readouterr().out.splitlines()
     assert lines[4].startswith("OK    postgres reachable: PostgreSQL 16")
-    assert lines[5].startswith("OK    redis reachable: redis 7 at localhost:6379")
-    assert lines[6].startswith("FAIL  idmap reachable: ConnectionError: no idmap")
+    assert lines[5].startswith("FAIL  idmap reachable: ConnectionError: no idmap")
 
 
 def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, monkeypatch, capsys):
@@ -879,15 +759,15 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     assert run_testinstall(["--workers", "2"], cwd=root, monkeypatch=monkeypatch) is True
     lines = capsys.readouterr().out.splitlines()
     assert all(l.startswith("OK    ") for l in lines[:-1]) and lines[-1] == "All checks passed."
-    assert lines[4].startswith("OK    postgres reachable") and lines[5].startswith("OK    redis reachable")
-    assert "1 entries" in lines[6] and "1 globals" in lines[7] and "sources built; " in lines[8] and "~42 records" in lines[8]
-    assert lines[10] == "OK    machine alias: build_box"
-    assert lines[11].startswith("OK    no old index files: none in ")
-    assert lines[12].startswith("OK    reference graph: built, current and answering at ")
-    assert lines[13].startswith("OK    validator schemas present: 11 schemas")
-    assert lines[14] == "OK    bash completion current: none (lux completion > ~/.lux/lux.bash makes one)"
-    assert "2 workers spawned and reported" in lines[15]
-    assert lines[16] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
+    assert lines[4].startswith("OK    postgres reachable")
+    assert "1 entries" in lines[5] and "1 globals" in lines[6] and "sources built; " in lines[7] and "~42 records" in lines[7]
+    assert lines[9] == "OK    machine alias: build_box"
+    assert lines[10].startswith("OK    no old index files: none in ")
+    assert lines[11].startswith("OK    reference graph: built, current and answering at ")
+    assert lines[12].startswith("OK    validator schemas present: 11 schemas")
+    assert lines[13] == "OK    bash completion current: none (lux completion > ~/.lux/lux.bash makes one)"
+    assert "2 workers spawned and reported" in lines[14]
+    assert lines[15] == ("OK    postgres tuned for the build: PostgreSQL 16.4: every setting as "
                          "recommended for 2 workers")
     assert len(list((root / "tmp").glob("testinstall-*/spawn/w*.status"))) == 2
 
@@ -1035,7 +915,6 @@ def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monk
     assert runtime.resolve_env("default") == default
     # a rerun uses it, and asks nothing
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
     init([str(root), "--no-create-db"], home=True)
     assert "~/.lux/default.env: kept" in capsys.readouterr().out
@@ -1079,7 +958,6 @@ def test_an_existing_plain_home_dotenv_is_kept(tmp_path, capsys):
 def test_no_to_home_keeps_it_in_the_installation(tmp_path, monkeypatch, capsys):
     fresh_home()
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     asked = []
     monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
     root = tmp_path / "a"
@@ -1098,7 +976,6 @@ def test_no_to_home_keeps_it_in_the_installation(tmp_path, monkeypatch, capsys):
 def test_home_dotenv_flags(tmp_path, monkeypatch):
     fresh_home()
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
     init([str(tmp_path / "a"), "--no-create-db", "--no-home-dotenv"])
     assert (tmp_path / "a" / ".env").exists() and not lux_dir().exists()
@@ -1109,7 +986,6 @@ def test_home_dotenv_flags(tmp_path, monkeypatch):
 def test_an_answer_at_enter_is_yes(tmp_path, monkeypatch):
     fresh_home()
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(initialize, "redis_choice", lambda args, names, reachable: True)   # not asked about here
     monkeypatch.setattr("builtins.input", lambda q: "")
     init([str(tmp_path / "a"), "--no-create-db"], home=True)
     assert (lux_dir() / "default.env").exists()
@@ -1196,13 +1072,13 @@ def test_the_alias_is_asked_for_again_until_it_is_one_and_kept_on_a_rerun(tmp_pa
     asked = []
     monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
     root = tmp_path / "inst"
-    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    init([str(root), "--no-create-db"], alias=None)
     assert len(asked) == 2 and asked[0].endswith("[build_box]: ")
     assert "machine_alias 'Prod Build!' should be lower-case letters" in capsys.readouterr().out
     assert env_alias(root) == ["prod-build"]
     # a rerun keeps it without asking; --machine-alias replaces it
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
-    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    init([str(root), "--no-create-db"], alias=None)
     assert "machine alias: prod-build (kept)" in capsys.readouterr().out
     init([str(root), "--no-create-db", "--machine-alias", "dev"], alias=None)
     assert env_alias(root) == ["dev"]
@@ -1212,7 +1088,7 @@ def test_an_empty_answer_takes_the_suggestion_and_a_bad_flag_stops(tmp_path, mon
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda q: "")
     root = tmp_path / "inst"
-    init([str(root), "--no-create-db", "--no-redis"], alias=None)
+    init([str(root), "--no-create-db"], alias=None)
     assert env_alias(root) == ["build_box"]
     with pytest.raises(ValueError, match="--machine-alias: machine_alias 'A B'"):
         init([str(tmp_path / "b"), "--no-create-db", "--machine-alias", "A B"], alias=None)
