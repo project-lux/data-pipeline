@@ -33,12 +33,12 @@ RECORD = {"name": "wikidata_ids", "type": "upload", "dest": "https://www.wikidat
           "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader"}
 
 
-def settled(live=(A, B, C, K), **groups):
+def settled(live=(A, B, C, K), linked=(A, B, C, K), remove_unlinked=False, **groups):
     item = WikidataItem("Q1")
     for group, values in groups.items():
         for v in values:
             item.add(group, v)
-    item.settle(set(live).__contains__)
+    item.settle(set(live).__contains__, set(linked).__contains__, remove_unlinked)
     assert all(c[0] == "Q1" for c in item.changes)
     return [c[1:] for c in item.changes], item.review
 
@@ -89,6 +89,23 @@ def settled(live=(A, B, C, K), **groups):
 ])
 def test_settle(item, changes, kinds):
     assert settled(**item) == (changes, kinds)
+
+
+@pytest.mark.parametrize("item, changes, removing", [
+    # B is a record with no Wikidata item now, and nothing says it is wrong
+    (dict(on_item={B}), [], [("remove", B, "", "unlinked")]),
+    (dict(on_item={B}, wanted={K}), [("add", "", K, "new")], [("replace", B, K, "unlinked")]),
+    # the item is another person: that says so
+    (dict(on_item={B}, wanted={A}), [("replace", B, A, "other_record")], None),
+    (dict(on_item={A, B}, wanted={A}), [("remove", B, "", "other_record")], None),
+    # its record is gone
+    (dict(on_item={D}), [("remove", D, "", "dead")], None),
+])
+def test_an_id_lux_lost_the_link_for_stays_unless_told(item, changes, removing):
+    item["uploaded"] = item["on_item"]
+    assert settled(linked=(A, K), **item) == (changes, [])
+    assert settled(linked=(A, K), remove_unlinked=True, **item) == (
+        changes if removing is None else removing, [])
 
 
 def test_a_record_that_changed_class_is_replaced():
@@ -269,6 +286,22 @@ def test_a_plan(cfgs, idmap, monkeypatch):
     assert sorted(os.listdir(out)) == ["plan.json", "plan.tsv", "review.tsv"]
 
 
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_plan_counts_the_unlinked(cfgs, idmap, monkeypatch, remove):
+    lost = lux(7)                               # a record with no Wikidata item
+    monkeypatch.setattr(base, "sparql_tsv", answers(
+        [("Q1", A), ("Q2", A), ("Q3", B), ("Q4", C), ("Q9", lost)]))
+    edited(cfgs, ("Q9", "wbcreateclaim-create", lost), ("Q1", "wbcreateclaim-create", A))
+    u = uploader(cfgs, idmap, published=(A, B, C, lost))
+    u.params = {"remove_unlinked": remove}
+    (made,) = u.get_uploads()
+    out = Path(made["src"]).parent
+    s = json.loads((out / "plan.json").read_text())
+    assert (s["unlinked"], s["items_unchanged"], s["review"]) == (1, 4, {})
+    assert rows(out / "plan.tsv")[1:] == ([("Q9", "remove", lost, "", "unlinked")] if remove
+                                          else [])
+
+
 def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
     # B was uploaded to Q3; a person moved it to Q8
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
@@ -382,6 +415,17 @@ def test_lux_upload_makes_the_plan_and_sends_nothing(machine, made, caplog):
     with caplog.at_level(logging.INFO, "lux_pipeline"):
         assert run("--type", "wikidata_ids") == 0
     assert f"made {made}; nothing was sent" in caplog.text
+
+
+def test_remove_unlinked_reaches_the_plan_and_only_it(machine, made, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: asked.append(self.params) or [
+        {"src": str(made), "dest": self.destination()}])
+    assert run("--type", "wikidata_ids") == run("--type", "wikidata_ids", "--remove-unlinked") == 0
+    assert asked == [{}, {"remove_unlinked": True}]
+    assert run("--type", "ml", "--remove-unlinked") != 0
+    assert "does not go with upload ml" in capsys.readouterr().err
+    assert run("--type", "wikidata_ids", "--remove-unlinked", "--list") != 0
 
 
 def test_nothing_can_send_it_yet(machine, made, capsys):

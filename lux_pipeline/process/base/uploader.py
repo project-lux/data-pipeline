@@ -141,9 +141,10 @@ def uploader_class(record):
     return cls, None
 
 
-def make_uploader(cfgs, name):
-    """The uploader of upload record `name`; ValueError when there is no
-    such record (or it is disabled) or its class is no uploader."""
+def make_uploader(cfgs, name, params=None):
+    """The uploader of upload record `name`, with this run's `params`
+    ({option: value}); ValueError when there is no such record (or it is
+    disabled), its class is no uploader or has no such option."""
     uploads = getattr(cfgs, "uploads", None) or {}
     if name not in uploads:
         if name in (getattr(cfgs, "disabled", None) or {}):
@@ -153,7 +154,13 @@ def make_uploader(cfgs, name):
     cls, error = uploader_class(uploads[name])
     if cls is None:
         raise ValueError(f"upload {name}: uploaderClass: {error}")
-    return cls(uploads[name], cfgs)
+    params = {k: v for k, v in (params or {}).items() if v}
+    for k in params:
+        if k not in cls.options:
+            raise ValueError(f"--{k.replace('_', '-')} does not go with upload {name}")
+    uploader = cls(uploads[name], cfgs)
+    uploader.params = params
+    return uploader
 
 
 class BaseUploader(Sliced):
@@ -172,6 +179,9 @@ class BaseUploader(Sliced):
     # it is made, only by ``lux upload --type NAME --file PATH``; ``--all``
     # and ``after`` leave it out
     needs_review = False
+    # the ``lux upload`` options it takes, by name; their values for one run
+    # are its ``params``
+    options = ()
 
     def __init__(self, record, cfgs):
         self.record = record
@@ -179,6 +189,7 @@ class BaseUploader(Sliced):
         self.name = record.get("name", "")
         self.region = record.get("region")
         self._dest = None
+        self.params = {}
 
     @classmethod
     def record_problems(cls, record):

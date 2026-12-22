@@ -181,6 +181,10 @@ class CommandHandler(CH):
         ap.add_argument("--force", action="store_true",
                         help="Make what is checked before it is sent (the Wikidata LUX ids) "
                              "even though a build looks to be running")
+        ap.add_argument("--remove-unlinked", dest="remove_unlinked", action="store_true",
+                        help="With --type wikidata_ids: also remove the ids whose record LUX "
+                             "still has but no longer links to any Wikidata item (otherwise "
+                             "left alone, and counted)")
         self.extra_args = {}
 
     def resolve_sources(self, args):
@@ -200,6 +204,10 @@ class CommandHandler(CH):
             if args.build_check or args.list or args.check:
                 raise ValueError("--file sends; it does not go with --list, --check or "
                                  "--build-check")
+        if getattr(args, "remove_unlinked", False) and (args.build_check or args.list or args.check
+                                                        or args.file):
+            raise ValueError("--remove-unlinked is for making a plan; it does not go with "
+                             "--list, --check, --build-check or --file")
         if args.build_check:
             phases = [p.strip() for p in args.phases.split(",") if p.strip()]
             unknown = [p for p in phases if p not in UPLOAD_AFTER]
