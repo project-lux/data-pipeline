@@ -752,7 +752,7 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
     monkeypatch.setattr(Config, "instantiate", fake_instantiate)
     tuned_server(monkeypatch, pending=[])
     # a machine whose reference graph is built and running
-    from lux_pipeline.storage.refgraph import ReferenceGraph
+    from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
     monkeypatch.setattr(ReferenceGraph, "check", lambda self: [])
     assert run_testinstall(["--workers", "2"], cwd=root, monkeypatch=monkeypatch) is True
     lines = capsys.readouterr().out.splitlines()

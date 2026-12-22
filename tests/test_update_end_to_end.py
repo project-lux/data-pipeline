@@ -24,7 +24,7 @@ from lux_pipeline.cli import update
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases import reconcile as reconcile_phase
 from lux_pipeline.progress import read_run
-from lux_pipeline.storage.refgraph import ReferenceGraph
+from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import INTERNAL, MEMBER, REFS, TRUE, TYPE, server  # noqa: E402,F401
 from test_update_export import MARKLOGIC, ML_GLOBALS  # noqa: E402

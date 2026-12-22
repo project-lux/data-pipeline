@@ -52,7 +52,7 @@ from lux_pipeline.process.base.file_feed import activity, write_feed
 from lux_pipeline.process.phases import reconcile as reconcile_phase
 from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.progress import read_run
-from lux_pipeline.storage.refgraph import ReferenceGraph
+from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import server  # noqa: E402,F401
 from test_update_end_to_end import Queues  # noqa: E402

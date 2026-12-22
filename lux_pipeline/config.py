@@ -252,7 +252,7 @@ ENV_SETTINGS = {
     "LUX_DISTRIBUTION_DIR": "distribution_dir",
     "LUX_BACKUP_DIR": "backup_dir",
     "LUX_ARTIFACTS_DIR": "artifacts_dir",
-    # the reference graph (storage/refgraph.py, docs/refgraph.md): its
+    # the reference graph (storage/qlever/refgraph.py, docs/refgraph.md): its
     # QLever index, Qleverfile and access token; and the server's URL
     "LUX_REFGRAPH_DIR": "refgraph_dir",
     "LUX_REFGRAPH_URL": "refgraph_url",
@@ -678,7 +678,7 @@ class Config(object):
             self.indexes_dir = self.data_dir
         # The reference graph's directory (its QLever index, a build
         # intermediate like the idmap snapshot) and its server's URL
-        # (storage/refgraph.py). Optional: <indexes_dir>/refgraph, and a
+        # (storage/qlever/refgraph.py). Optional: <indexes_dir>/refgraph, and a
         # server on this machine.
         if not getattr(self, "refgraph_dir", None):
             self.refgraph_dir = os.path.join(self.indexes_dir, "refgraph")

@@ -39,7 +39,7 @@ cannot be rebuilt out of without a full build. The rules that protect it:
   logged `identity` event if none is in the map.
 - *Affected cluster*: a YUID whose merged record must be built again.
 - *Candidate*: a YUID that may have become an orphan.
-- *The graph*: `ReferenceGraph` (`storage/refgraph.py`), QLever, holding
+- *The graph*: `ReferenceGraph` (`storage/qlever/refgraph.py`), QLever, holding
   the dataset as last published.
 
 ## Run shape
@@ -418,9 +418,9 @@ otherwise):
   mapper cannot express is an event; its subject is still deleted with
   nothing inserted, as a full export leaves it out (`discovery_failures`).
 - `update_<label>_refs.ru.gz`: the same patch for the reference graph, gzipped: the
-  very requests the cascade sent, built by the functions
-  `ReferenceGraph.remove` / `replace` use (`storage/refgraph.py`
-  `delete_operation`, `remove_updates`, `replace_updates`), each with its
+  very requests the cascade sent, built by the methods
+  `ReferenceGraph.remove` / `replace` use (`storage/qlever/base.py`
+  `QleverStorage`: `delete_operation`, `remove_updates`, `replace_updates`), each with its
   `PREFIX`, over `cascade.built_lines`; to replay on a graph rebuilt from
   the last full export.
 - `update_<label>.json`: the manifest, `{"label", "created" (UTC ISO

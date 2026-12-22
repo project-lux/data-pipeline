@@ -106,7 +106,7 @@ def check_ready(cfgs):
     graph does not answer either), or no update token (no built
     dataset)."""
     from lux_pipeline.process.phases.merge import read_update_token
-    from lux_pipeline.storage.refgraph import ReferenceGraph
+    from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
     problems = []
     graph = ReferenceGraph(cfgs)
     answers = graph.available()
@@ -457,7 +457,7 @@ class CommandHandler(BaseHandler):
             return result
         if step == "cascade":
             from lux_pipeline.process.update.cascade import run_cascade
-            from lux_pipeline.storage.refgraph import ReferenceGraph
+            from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
             result = run_cascade(cfgs, ReferenceGraph(cfgs), cfgs.get_idmap(), work)
             if self.run_record is not None:
                 self.run_record.update(counts={"deleted": len(result["deleted"]),

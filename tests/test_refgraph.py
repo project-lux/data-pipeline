@@ -1,4 +1,4 @@
-"""The reference graph (`lux_pipeline.storage.refgraph`) and `lux refgraph`.
+"""The reference graph (`lux_pipeline.storage.qlever.refgraph`) and `lux refgraph`.
 
 Queries and updates go over real HTTP to a fake SPARQL server: a thread
 answering the query shapes `ReferenceGraph` sends from a small in-memory
@@ -7,6 +7,7 @@ its updates to it. ``qlever`` is a shell script put first on PATH that
 records its arguments. No QLever, no database."""
 
 import json
+import inspect
 import os
 import re
 import stat
@@ -26,8 +27,9 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry, refgraph as refgraph_cli
 from lux_pipeline.cli._introspect import GROUPS, command_spec, confirm_needed
 from lux_pipeline.config import Config, ENV_SETTINGS
-from lux_pipeline.storage import refgraph
-from lux_pipeline.storage.refgraph import NS, RefGraphError, ReferenceGraph
+from lux_pipeline.storage.qlever import refgraph
+from lux_pipeline.storage.qlever.base import QleverError, QleverStorage, SparqlClient
+from lux_pipeline.storage.qlever.refgraph import NS, ReferenceGraph
 from webui_fixtures import make_installation
 
 D = "https://lux.collections.yale.edu/data/"
@@ -311,20 +313,20 @@ def test_replace_deletes_the_subjects_then_inserts_their_lines(graph, server):
 
 def test_a_server_not_answering_is_a_clear_error(tmp_path, server):
     g = ReferenceGraph(configs(tmp_path, "http://127.0.0.1:9"))
-    with pytest.raises(RefGraphError, match="not answering.*lux refgraph start"):
+    with pytest.raises(QleverError, match="not answering.*lux refgraph start"):
         g.exists(y("a"))
     assert g.available() is False
     g = ReferenceGraph(configs(tmp_path, server.url))
     assert g.available() is True
     server.fail = 500
-    with pytest.raises(RefGraphError, match="HTTP 500"):
+    with pytest.raises(QleverError, match="HTTP 500"):
         g.exists(y("a"))
     assert g.available() is False
 
 
 def test_an_update_with_the_wrong_token_is_refused(graph, server):
     server.token = "something else"
-    with pytest.raises(RefGraphError, match="HTTP 403"):
+    with pytest.raises(QleverError, match="HTTP 403"):
         graph.remove([y("a")])
 
 
@@ -408,7 +410,7 @@ def test_build_writes_the_qleverfile_runs_qlever_index_and_records_it(tmp_path, 
     for f, n in zip(files, names):
         link = Path(g.directory) / "input" / n
         assert link.is_symlink() and os.path.realpath(link) == os.path.realpath(f)
-    with pytest.raises(RefGraphError):
+    with pytest.raises(QleverError):
         g.qleverfile_text(files)                        # absolute paths refused
     assert "CAT_INPUT_FILES = gzip -cdf ${INPUT_FILES}" in text
     assert "NAME              = lux_refgraph" in text and "FORMAT            = nt" in text
@@ -425,22 +427,22 @@ def test_build_writes_the_qleverfile_runs_qlever_index_and_records_it(tmp_path, 
 def test_build_failures(tmp_path, qlever, monkeypatch):
     cfgs = configs(tmp_path)
     g = ReferenceGraph(cfgs)
-    with pytest.raises(RefGraphError, match="no refs files"):
+    with pytest.raises(QleverError, match="no refs files"):
         g.build()
     refs_files(cfgs, "export_merged_recordcache_refs.nt.gz")
     monkeypatch.setenv("QLEVER_INDEX_EXIT", "3")
-    with pytest.raises(RefGraphError, match=r"qlever index failed \(exit 3\)"):
+    with pytest.raises(QleverError, match=r"qlever index failed \(exit 3\)"):
         g.build()
     assert g.built() is None
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
-    with pytest.raises(RefGraphError, match="qlever is not on PATH"):
+    with pytest.raises(QleverError, match="qlever is not on PATH"):
         g.build()
 
 
 def test_start_and_stop(tmp_path, qlever, monkeypatch):
     cfgs = configs(tmp_path)
     g = ReferenceGraph(cfgs)
-    with pytest.raises(RefGraphError, match="never built"):
+    with pytest.raises(QleverError, match="never built"):
         g.start()
     refs_files(cfgs, "export_merged_recordcache_refs.nt.gz")
     g.build()
@@ -469,7 +471,7 @@ def test_check_levels(tmp_path, qlever, monkeypatch, server):
     g.build()
     # running and answering: nothing to say
     g.url = server.url
-    g.client = refgraph.SparqlClient(server.url, token=g.token)
+    g.client = SparqlClient(server.url, token=g.token)
     assert g.check() == []
     server.fail = 500                                    # listening, not answering
     assert g.check() == [("error", f"something listens at {server.url} but does not answer "
@@ -530,6 +532,30 @@ def test_nothing_runs_qlever_or_writes_when_it_is_made(tmp_path, qlever):
     cfgs = configs(tmp_path)
     ReferenceGraph(cfgs)
     assert qlever() == [] and not os.path.exists(cfgs.refgraph_dir)
+
+
+def test_another_store_shares_nothing_of_the_reference_graphs(tmp_path, qlever):
+    """QleverStorage is any store in QLever: its files, names and messages
+    are the subclass's."""
+    class Labels(QleverStorage):
+        name, command, dataset = "label index", "lux labels", "lux_labels"
+        input_pattern = re.compile(r"^labels.*\.nt$")
+        input_name, input_command, docs = "label files", "lux export --type labels", "docs/l.md"
+
+    nt = tmp_path / "nt"
+    nt.mkdir()
+    g = Labels(str(tmp_path / "labels"), "http://127.0.0.1:9", str(nt))
+    assert ("error", f"no label files in {nt}: lux export --type labels writes them") in g.check()
+    assert ("error", "never built: lux labels build") in g.check()
+    with pytest.raises(QleverError, match="the label index at .* not answering.*lux labels start"):
+        g.select("SELECT ?s WHERE { ?s ?p ?o }")
+    (nt / "labels.nt").write_text("x")
+    (nt / "export_merged_recordcache_refs.nt.gz").write_text("x")
+    assert [f["name"] for f in g.build()["files"]] == ["labels.nt"]
+    text = (tmp_path / "labels" / "Qleverfile").read_text()
+    assert "lux_labels" in text and "DESCRIPTION       = LUX label index" in text
+    base = inspect.getsource(sys.modules[QleverStorage.__module__].QleverStorage)
+    assert "refgraph" not in text + base and "reference graph" not in text + base
 
 
 # --- lux refgraph ---------------------------------------------------------------------------------

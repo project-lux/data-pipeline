@@ -18,7 +18,8 @@ from lux_pipeline.process.update import cascade as casc
 from lux_pipeline.process.update.cascade import CASCADE_LOG, PLAN_FILE, cascade
 from lux_pipeline.sources.lux.marklogic.mapper import MlMapper
 from lux_pipeline.storage.idmap.memory import IdMap
-from lux_pipeline.storage.refgraph import RefGraphError, ReferenceGraph
+from lux_pipeline.storage.qlever.base import QleverError
+from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import INTERNAL, MEMBER, REFS, TRUE, TYPE, server  # noqa: E402,F401
 
@@ -330,7 +331,7 @@ class Flaky(ReferenceGraph):
     def _count(self):
         self.n += 1
         if self.n == self.fail_at:
-            raise RefGraphError("the server went away")
+            raise QleverError("the server went away")
 
     def query(self, sparql, timeout=None):
         self._count()
@@ -358,7 +359,7 @@ def test_a_rerun_after_a_failure_anywhere_reaches_the_same_result(server, tmp_pa
         try:
             s.run(Flaky(s.cfgs, k))
             break                       # past the last request: nothing failed
-        except RefGraphError:
+        except QleverError:
             failures += 1
         # the graph is as far as the first attempt got; take it up again
         again = s.run()
@@ -372,7 +373,7 @@ def test_a_rerun_after_a_failure_anywhere_reaches_the_same_result(server, tmp_pa
 def test_the_plan_is_written_before_the_graph_changes(server, tmp_path):
     s = Scenario(server, tmp_path, before={"obj": (["work"], INT), "work": ([], EXT_)},
                  emptied=["obj"])
-    with pytest.raises(RefGraphError):
+    with pytest.raises(QleverError):
         # request 1 reads obj's targets; 2 is the first update
         s.run(Flaky(s.cfgs, 2))
     plan = json.loads((s.work / PLAN_FILE).read_text())

@@ -6,7 +6,7 @@
     lux refgraph status [--json]
     lux refgraph check [--json] # exit 1 on an error
 
-The reference graph (`lux_pipeline.storage.refgraph`, docs/refgraph.md)
+The reference graph (`lux_pipeline.storage.qlever.refgraph`, docs/refgraph.md)
 is a QLever index of ``export_merged_recordcache_refs[_<n>].nt.gz`` in
 ``nt_dir``, in ``LUX_REFGRAPH_DIR`` (default ``<indexes_dir>/refgraph``),
 served at ``LUX_REFGRAPH_URL`` (default ``http://localhost:7019``). It
@@ -24,7 +24,7 @@ import json
 import logging
 
 from lux_pipeline import runtime
-from lux_pipeline.storage.refgraph import ReferenceGraph
+from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from ._handler import BaseHandler, refuse_while_building
 

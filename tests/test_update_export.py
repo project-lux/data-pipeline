@@ -33,7 +33,7 @@ from lux_pipeline.process.update.cascade import built_lines
 from lux_pipeline.process.update.export import EXPORT_FILE, export_update
 from lux_pipeline.progress import read_run
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
-from lux_pipeline.storage.refgraph import PREFIX, ReferenceGraph
+from lux_pipeline.storage.qlever.refgraph import PREFIX, ReferenceGraph
 
 from test_update_merge import Map  # noqa: E402
 from webui_fixtures import FS, INTERNAL_URI, make_configs, make_installation  # noqa: E402
