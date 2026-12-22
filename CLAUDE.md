@@ -45,6 +45,33 @@ never `lxml.etree` directly (a test checks); components take
 `progress=null_progress` and nothing under `lux_pipeline/process` or
 `lux_pipeline/storage` imports `rich` or knows which engine runs it.
 
+## Fit the architecture
+
+New code belongs to the project's architecture: it extends the class whose
+job it is, and is configured and run the way its siblings are. It is never
+a stand-alone module of functions with a command of its own. Before writing
+any:
+
+1. **Find the abstraction.** `docs/codebase.md`, "Where new code goes",
+   lists them (an artifact, a rule, an uploader, a transfer, a source's
+   mapper, ...). Read the base class and its nearest existing subclass, and
+   follow them.
+2. **If you are unsure where something fits, ask Rob, the system architect,
+   before writing it.** Say what it reads, what it makes and when it runs,
+   the closest abstraction and what does not fit, and recommend one. The
+   same goes for a new abstraction, or a change to a base class to make
+   room.
+3. **Reuse before adding.** Look for the constant, setting or helper first:
+   on `Config`, on the source, in the module that does the nearest thing.
+   One that is nearly right is extended or shared, not copied.
+4. **State belongs to a class.** Several dicts with the same keys handed
+   from function to function are one class not yet written.
+
+The example: the plan of Wikidata's LUX ids was first 300 lines of
+module-level functions passing five dicts keyed by item, with its own
+command. It became an uploader (`LuxIdUploader`) and a class for one item
+(`WikidataItem`), run by `lux upload`, with the same output (PR #579).
+
 ## The web UI
 
 `lux serve` is a web application for configuring, inspecting and running
