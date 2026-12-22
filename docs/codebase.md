@@ -38,6 +38,25 @@ There is also at the sources level:
 * mapper_utils: utility functions that mappers use
 
 
+### Where new code goes
+
+New code extends the class whose job it is; it is not a stand-alone module of functions. Most are named by a configuration record (a `*Class` key), so a new one needs a record in pipeline-configs, not a new command.
+
+| It ... | It is | Extends |
+|---|---|---|
+| gets, reads or maps one source's data | that source's fetcher, loader, mapper, ... in `sources/<name>/` | the base of that name in `process/base/` |
+| makes a file a build reads, before the build | an artifact (docs/artifacts.md) | `artifacts/base.py` `ArtifactGenerator` |
+| compiles several artifacts into one lookup | a store | `artifacts/stores/base.py` `CompiledStore` |
+| changes records as they are mapped, from a table | a rule | `artifacts/rules/base.py` `Rule` |
+| decides what leaves the machine after a build | an uploader | `process/base/uploader.py` `BaseUploader` |
+| moves files or data to or from a kind of place | a transfer | `process/base/transfers.py` `Transfer` |
+| keeps records | a cache | `storage/cache/abstract.py` `AbstractCache` |
+| spreads work over the workers | a manager, with its command | `process/tasks/_task_manager.py` `TaskManager`, `cli/_handler.py` `CommandHandler` |
+| is one step in one process | a command | `cli/_handler.py` `BaseHandler` |
+| is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |
+
+If nothing here fits, or two things do, ask the system architect (Rob) before writing it.
+
 ### Harvester
 
 * Purpose: Consume activity streams data, which references records, and download the records into the appropriate data cache
