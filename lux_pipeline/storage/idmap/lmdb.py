@@ -52,7 +52,7 @@ logger = logging.getLogger("lux_pipeline")
 
 ### Storage Layer
 
-# The format a manifest entry names (storage/backup)
+# The format a manifest entry names (process/backup)
 LMDB_COPY = "lmdb-copy"
 
 # LMDB's own ceiling is 511 bytes (env.max_key_size()). This stays at 500
@@ -410,7 +410,7 @@ class Lmdb(object):
         db = self._main_db()
         self._write(lambda txn: txn.drop(db, delete=False))
 
-    # --- native backup (lux_pipeline.storage.backup) ---
+    # --- native backup (lux_pipeline.process.backup) ---
 
     def backup(self, dest_dir, stem, progress=null_progress):
         """LMDB's own hot copy, compacted, to ``<stem>.lmdb/`` in

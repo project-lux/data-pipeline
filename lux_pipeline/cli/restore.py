@@ -22,7 +22,7 @@ not touch ``idmap_update_token.txt``.
 import logging
 import os
 
-from lux_pipeline.storage import backup as bk
+from lux_pipeline.process.backup import IDMAP_JSONL, Backup, BackupRefused
 
 from . import _targets as targets
 from ._handler import BaseHandler, refuse_while_building
@@ -51,16 +51,12 @@ def is_empty(store):
             close()
 
 
-def describe(entry):
-    extra = entry.get("cache") or entry.get("index")
-    return f"{entry['kind']} {entry['name']}" + (f" {extra}" if extra else "")
-
-
-def render_manifest(m, src):
-    lines = [f"backup {m.get('label')} in {src}",
+def render_manifest(backup):
+    m = backup.manifest
+    lines = [f"backup {m.get('label')} in {backup.directory}",
              f"  created {m.get('created')} on {m.get('host')}, git {(m.get('git') or '?')[:10]}"]
-    for e in m["entries"]:
-        lines.append(f"  {describe(e):40} {e['rows']:>14,} rows  {e['format']:12} "
+    for e in backup.entries:
+        lines.append(f"  {backup.describe(e):40} {e['rows']:>14,} rows  {e['format']:12} "
                      f"{e.get('bytes', 0) / 1e6:>10,.1f} MB  {e.get('store_class', '')}")
     return "\n".join(lines)
 
@@ -129,16 +125,15 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        src = os.path.abspath(args.backup)
-        manifest = bk.read_manifest(src)
+        backup = Backup.open(os.path.abspath(args.backup))
         if args.list:
-            print(render_manifest(manifest, src))
-            return manifest
+            print(render_manifest(backup))
+            return backup.manifest
 
         refuse_while_building(self.configs, "restore", args.force)
-        chosen = self.select(args, manifest["entries"])
+        chosen = self.select(args, backup.entries)
         if not chosen:
-            raise ValueError(f"{src} holds no entries")
+            raise ValueError(f"{backup.directory} holds no entries")
 
         # everything resolved and checked before anything is touched
         plan, problems = [], []
@@ -146,24 +141,24 @@ class CommandHandler(BaseHandler):
         for entry in chosen:
             try:
                 store = self.open_target(entry)
-                bk.check_restorable(store, entry)
-            except (ValueError, bk.BackupRefused) as e:
-                problems.append(f"{describe(entry)}: {e}")
+                backup.check_restorable(store, entry)
+            except (ValueError, BackupRefused) as e:
+                problems.append(f"{backup.describe(entry)}: {e}")
                 continue
             is_idmap = entry["kind"] == "map" and (
-                entry["name"] in idmaps or entry.get("format") == bk.IDMAP_JSONL)
+                entry["name"] in idmaps or entry.get("format") == IDMAP_JSONL)
             if is_idmap and not args.force:
                 problems.append(f"{entry['name']}: refusing to replace the idmap without --force")
             elif not args.force and not is_empty(store):
-                problems.append(f"{describe(entry)}: not empty; --force replaces it")
+                problems.append(f"{backup.describe(entry)}: not empty; --force replaces it")
             plan.append((entry, store))
         if problems:
             raise ValueError("nothing restored:\n  " + "\n  ".join(problems))
 
         from lux_pipeline.process.base.uploader import backup_reminder
         for entry, store in plan:
-            n = bk.restore(store, src, entry)
-            print(f"{describe(entry)}: {n:,} rows restored ({entry['format']})")
+            n = backup.restore(store, entry)
+            print(f"{backup.describe(entry)}: {n:,} rows restored ({entry['format']})")
             if entry["kind"] == "map":
                 reminder = backup_reminder(self.configs, entry["name"])
                 if reminder:

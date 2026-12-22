@@ -204,10 +204,10 @@ def test_file_must_be_a_finished_backup_of_this_map(tmp_path, s3):
     up = make_uploader(cfgs, "idmap_backup")
     empty = tmp_path / "idmap-20261221T000000Z"
     empty.mkdir()
-    with pytest.raises(ValueError, match="has no manifest.json: not a finished backup"):
+    with pytest.raises(ValueError, match="did not finish"):
         up.uploads_from(str(empty))
-    (empty / "manifest.json").write_text(json.dumps({"entries": [{"name": "other"}],
-                                                     "change_marker": {}}))
+    (empty / "manifest.json").write_text(json.dumps({"version": 1, "change_marker": {},
+                                                     "entries": [{"name": "other"}]}))
     with pytest.raises(ValueError, match="is not a backup of idmap made by this upload"):
         up.uploads_from(str(empty))
 

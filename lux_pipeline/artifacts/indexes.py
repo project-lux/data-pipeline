@@ -375,7 +375,7 @@ class IndexFile:
             idx.close()
 
     def get(self, key):
-        """One entry, for `storage.backup.verify`'s sample."""
+        """One entry, for `process.backup.Backup.verify`'s sample."""
         idx = open_index(self.path)
         try:
             return idx.get(key)

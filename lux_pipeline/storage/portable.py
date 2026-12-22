@@ -1,5 +1,5 @@
 """A store's contents as gzipped JSON Lines, in a form any store of the same
-kind can load: what `storage/backup` writes for a store with no native copy
+kind can load: what `process/backup` writes for a store with no native copy
 of its own, and for every store with ``--portable``.
 
 * ``jsonl``: one ``{"k": key, "v": value}`` per key, the value as the store
@@ -31,7 +31,7 @@ from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
 from lux_pipeline.progress import null_progress
 
-# The formats a manifest entry names (storage/backup)
+# The formats a manifest entry names (process/backup)
 JSONL = "jsonl"
 IDMAP_JSONL = "idmap-jsonl"
 
