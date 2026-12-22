@@ -20,19 +20,32 @@ import os
 import sys
 from argparse import ArgumentParser
 
-import rlcompleter  # before readline, so the completer binds to the one imported below
+import rlcompleter
 
 from rich import pretty
 
 from ._handler import BaseHandler
 
-try:
-    import gnureadline as readline
-except ImportError:
+
+def line_editor():
+    """Python's own readline; gnureadline only where that is missing or is
+    libedit (macOS). gnureadline's wheel has its own copy of ncurses, which
+    does not look in ``/lib/terminfo``, where Ubuntu 22.04 keeps the common
+    terminals: it then cannot rub out, and delete shows as a space. Whichever
+    is imported last is what `input` uses."""
     try:
         import readline
     except ImportError:
         readline = None
+    if readline is None or "libedit" in (readline.__doc__ or ""):
+        try:
+            import gnureadline as readline
+        except ImportError:
+            pass
+    return readline
+
+
+readline = line_editor()
 
 logger = logging.getLogger("lux_pipeline")
 
