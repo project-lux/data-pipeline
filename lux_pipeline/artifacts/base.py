@@ -252,6 +252,28 @@ def sparql_tsv(endpoint, query, path, timeout=600, attempts=3, pause=10):
             time.sleep(wait)
 
 
+def sparql_rows(endpoint, query, path, names, timeout=600):
+    """Yield the cells of the variables `names` in each row of the SPARQL TSV
+    answer to `query` (`sparql_tsv`; `tsv_iri` / `tsv_literal` read one),
+    None for one a row is too short to have. The answer is streamed to the
+    file at `path`, removed at the end; one without those variables is an
+    `ArtifactError`."""
+    try:
+        got = sparql_tsv(endpoint, query, path, timeout=timeout)
+        if not set(names) <= set(got):
+            raise ArtifactError(f"{endpoint}: the answer has {', '.join(got)}, "
+                                f"not {' and '.join(names)}")
+        at = [got.index(n) for n in names]
+        with open(path, encoding="utf-8") as fh:
+            next(fh)
+            for line in fh:
+                cells = line.rstrip("\r\n").split("\t")
+                yield tuple(cells[i] if i < len(cells) else None for i in at)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+
 _TSV_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", '"': '"', "'": "'", "\\": "\\"}
 
 

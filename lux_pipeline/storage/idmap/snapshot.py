@@ -200,6 +200,10 @@ class Codec:
                 return bytes((code,)) + uuid.UUID(rest).bytes
         return b"\x00" + s.encode("utf-8")
 
+    def is_yuid(self, s):
+        """Whether `s` is ``yuid:<slug>/<uuid>`` with one of LUX's slugs."""
+        return self.yuid(s)[0] != 0
+
     def unyuid(self, b):
         if b[0]:
             return f"{self.yuid_prefix}{self.slugs[b[0] - 1]}/{uuid.UUID(bytes=bytes(b[1:17]))}"

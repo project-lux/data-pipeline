@@ -40,7 +40,7 @@ import os
 import re
 import tarfile
 
-from .base import ArtifactError, ArtifactGenerator, sparql_tsv, tsv_iri
+from .base import ArtifactError, ArtifactGenerator, sparql_rows, tsv_iri
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
 from .stores.pairs import RELATIONS
@@ -200,28 +200,16 @@ class SparqlPairs(ArtifactGenerator):
         """The set of pairs `query` gives, each ``(a, b)`` with ``a < b``:
         each cell made a URI by `value` (default: the IRI it holds), a row
         it makes None of left out."""
-        try:
-            names = sparql_tsv(endpoint, query, tsv, timeout=self.option("timeout"))
-            if "from" not in names or "to" not in names:
-                raise ArtifactError(f"{self.name}: {rel}: the answer has {', '.join(names)}, "
-                                    f"not from and to")
-            i, j = names.index("from"), names.index("to")
-            pairs, skipped, example = set(), 0, None
-            with open(tsv, encoding="utf-8") as fh:
-                next(fh)
-                for line in fh:
-                    cells = line.rstrip("\r\n").split("\t")
-                    a = value(cells[i]) if len(cells) > i else None
-                    b = value(cells[j]) if len(cells) > j else None
-                    if a is None or b is None:
-                        skipped += 1
-                        example = example or line.strip()
-                        continue
-                    if a != b:
-                        pairs.add((a, b) if a < b else (b, a))
-        finally:
-            if os.path.exists(tsv):
-                os.remove(tsv)
+        pairs, skipped, example = set(), 0, None
+        for cells in sparql_rows(endpoint, query, tsv, ("from", "to"),
+                                 timeout=self.option("timeout")):
+            a, b = (value(c) if c is not None else None for c in cells)
+            if a is None or b is None:
+                skipped += 1
+                example = example or "\t".join(c or "" for c in cells)
+                continue
+            if a != b:
+                pairs.add((a, b) if a < b else (b, a))
         if skipped:
             logger.warning(f"{self.name}: {rel}: {skipped:,} rows not two {self.row_kind} left "
                            f"out (the first: {example[:200]})")

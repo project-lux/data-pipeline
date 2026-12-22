@@ -5,6 +5,10 @@ import logging
 
 logger = logging.getLogger("lux_pipeline")
 
+# Wikidata's query service over the live data, and the property an item's
+# LUX record is given in (process/wikidata_ids.py)
+SPARQL_ENDPOINT = "https://query-next.wikidata.org/sparql"
+LUX_ID_PROPERTY = "P13591"
 
 # Wikidata's identifier properties for other authorities, and the key prefix
 # each one's values are indexed under (process_equivs: ``tgn:7000084`` ->

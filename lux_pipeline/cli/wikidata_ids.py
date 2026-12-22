@@ -50,14 +50,13 @@ class CommandHandler(BaseHandler):
         refuse_while_building(cfgs, "wikidata-ids", args.force)
         path = args.uploads or uploads_path(cfgs)
         if not os.path.exists(path):
-            raise ids.PlanError(f"no upload log at {path}: without it an id a person removed "
+            raise RuntimeError(f"no upload log at {path}: without it an id a person removed "
                                 f"cannot be told from one never added")
-        s = ids.plan(cfgs, cfgs.get_idmap(), cfgs.results["merged"]["recordcache"],
-                     ids.read_uploads(path), args.prefix, max_change=args.max_change / 100)
+        s = ids.plan(cfgs, path, args.prefix, max_change=args.max_change / 100)
         for line in ids.summary_lines(s, args.prefix):
             logger.info(line)
         if s["over_limit"]:
-            raise ids.PlanError(
+            raise RuntimeError(
                 f"the plan changes {s['altered_share']:.0%} of the values on Wikidata, more than "
                 f"{args.max_change:g}%: check the build and the idmap before using it")
         return s
