@@ -479,6 +479,21 @@ class SnapshotIdMap:
         raw = self._txn.get(ek, db=self._fwd)
         return self._out(self.codec.unyuid(raw)) if raw is not None else None
 
+    def iter_members(self, prefix):
+        """``(yuid, [identifier])`` for every YUID with a current member in
+        the external namespace `prefix` (``wikidata``), in YUID order: the
+        YUID in internal short form, the identifiers with neither prefix
+        nor ``##qua`` class. A scan of the whole file."""
+        code = self.codec._curies.get(prefix)
+        if code is None:
+            raise ValueError(f"the snapshot has no namespace {prefix!r}")
+        start = f"{prefix}:"
+        for y, raw in self._txn.cursor(db=self._members):
+            found = [self.codec.unkey(m).partition(_QUA)[0].removeprefix(start)
+                     for m in Codec.unpack(raw) if m[1] == code]
+            if found:
+                yield self.codec.unyuid(y), found
+
     def get(self, key, typ=""):
         key = self.live._check_qua(key, typ)
         return self._lookup(self._in(key))

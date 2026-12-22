@@ -261,6 +261,10 @@ ENV_SETTINGS = {
     # this machine's name where machines share a place: an upload's
     # {machine} (backups under backup/<alias>/); lux initialize asks for it
     "LUX_MACHINE_ALIAS": "machine_alias",
+    # on the production machine only: the name of the idmap LUX is published
+    # from (process/wikidata_ids.py, which reads it from the environment
+    # alone: the system record is every machine's)
+    "LUX_CANONICAL_IDMAP": "canonical_idmap",
     # the curators' Google Sheet (the google_sheets artifact): not in the
     # configuration, which is public
     "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
