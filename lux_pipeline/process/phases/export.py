@@ -13,11 +13,11 @@ formats. Every file has one name, `export_path`::
 record per line) or ``tabjson`` (``<key><TAB>{"data": <record>}``, what
 ``lux load``'s ``tabjson`` format reads back). `export_slice` is
 run-export.py's body: the merged records through the MarkLogic mapper,
-every record transformed as it is read, as `export_nt_slice` does; there
-is no cache of MarkLogic documents. `export_nt_slice` (manage-data.py's
-``--nt``) maps Linked Art records to N-Triples with `QleverMapper`.
-`export_refs_slice` writes the merged records' reference graph as
-N-Triples (`lux_pipeline.process.refgraph_triples`): what each references,
+every record transformed as it is read, as `export_triples_slice` does;
+there is no cache of MarkLogic documents. `export_triples_slice` writes
+N-Triples, from one reading of the records: Linked Art records through
+`QleverMapper` (`NtFile`), and the merged records' reference graph
+(`RefsFile`, `lux_pipeline.process.refgraph_triples`): what each references,
 its members, whether it has an internal one; the data an incremental update
 asks which records are still reachable.
 `export_used` writes the datacache records a source's recordcache was
@@ -47,6 +47,7 @@ trade on a box that is bound by random reads.
 import gzip
 import logging
 import os
+from contextlib import ExitStack
 
 import ujson
 
@@ -188,8 +189,8 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
                             rec2 = mapper.transform(rec, rec["data"]["type"])
                         except Exception as e:
                             event("exports", f"{yuid} errored in marklogic mapper: {e}",
-                                         failure="record", mapper="marklogic", yuid=yuid,
-                                         error=f"{type(e).__name__}: {e}")
+                                  failure="record", mapper="marklogic", yuid=yuid,
+                                  error=f"{type(e).__name__}: {e}")
                             continue
                         jstr = dumps(rec2)
                     with timer.stage("write"):
@@ -212,20 +213,119 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
     return {"records": summary, "written": written, "path": fn}
 
 
-def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=True,
-                    gzip_level=GZIP_LEVEL, progress=null_progress):
-    """manage-data.py ``--nt``, for any Linked Art records: slice `my_slice`
-    of `max_slice` of each ``(group, source, cache)`` in `targets` (default
-    the merged records) as N-Triples from `QleverMapper`, one file per
-    target in `out_dir` (``cfgs.exports_dir``),
-    ``export_<source>_<cache>_nt[_<n>].nt[.gz]``. The merged records are
-    mapped with the marklogic results' configuration, as they always were,
-    any other source's with its own. ``my_slice == -1`` is unsliced. A
-    record the mapper cannot express is logged and skipped rather than
-    ending the slice.
+class TripleFile:
+    """One slice of the N-Triples a cache's records become, written as they
+    are read (`export_triples_slice`): ``export_<source>_<cache>_<mapper>
+    [_<n>].nt[.gz]``. A subclass gives `lines`."""
 
-    Returns ``{"records": <summary>, "written": n, "paths": [fn, ...]}``.
+    mapper = None
+    # the mapper's name in a log line
+    called = None
+
+    def __init__(self, cfgs, target, out_dir, my_slice, max_slice, gz, gzip_level):
+        self.path = export_path(out_dir, export_stem(*target[1:], self.mapper), "nt", gz,
+                                my_slice, max_slice)
+        self.gz, self.gzip_level = gz, gzip_level
+        self.written = self.triples = self.skipped_iris = 0
+
+    def __enter__(self):
+        self.fh = _open(self.path, self.gz, self.gzip_level)
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()
+
+    def lines(self, rec):
+        """The triples of cache row `rec`, a line each."""
+        raise NotImplementedError
+
+    def write(self, rec):
+        """Write `rec`'s triples; False, with an ``exports`` event, for a
+        record the mapper cannot express."""
+        try:
+            lines = self.lines(rec)
+        except Exception as e:
+            event("exports", f"*** {row_key(rec) or '?'} failed in the {self.called}: {e}",
+                  failure="record", mapper=self.called.split()[0], key=row_key(rec),
+                  error=f"{type(e).__name__}: {e}")
+            return False
+        # One write per record rather than one per triple: there are tens of
+        # triples each, and every write goes through gzip
+        if lines:
+            self.fh.write("\n".join(lines))
+            self.fh.write("\n")
+            self.triples += len(lines)
+        self.written += 1
+        return True
+
+    def __str__(self):
+        return (f"{self.written:,} records, {self.triples:,} triples -> {self.path}"
+                + (f"; {self.skipped_iris:,} unusable IRIs left out" if self.skipped_iris else ""))
+
+
+class RefsFile(TripleFile):
+    """The merged records' reference graph (`refgraph_triples`): for each
+    record its type, the merged records it references, its members and
+    whether one is internal; no labels, no text. The data an incremental
+    update (``lux update``) loads into QLever to ask which merged records
+    are still reachable from an internal record. An IRI that is not usable
+    is left out and counted."""
+
+    mapper = "refs"
+    called = "refs export"
+
+    def __init__(self, cfgs, *args):
+        super().__init__(cfgs, *args)
+        self.prefix = getattr(cfgs, "internal_uri", None) or LUX_DATA
+        self.namespaces = tuple(src["namespace"]
+                                for src in (getattr(cfgs, "internal", None) or {}).values()
+                                if src.get("namespace"))
+
+    def lines(self, rec):
+        lines, skipped = refgraph_triples(rec["data"], self.namespaces, self.prefix)
+        self.skipped_iris += skipped
+        return lines
+
+
+class NtFile(TripleFile):
+    """The discovery QLever's triples (`QleverMapper`; manage-data.py's
+    ``--nt``). The merged records are mapped with the marklogic results'
+    configuration, as they always were, any other source's with its own."""
+
+    mapper = "nt"
+    called = "qlever mapper"
+
+    def __init__(self, cfgs, target, *args):
+        super().__init__(cfgs, target, *args)
+        group, name, _ = target
+        self.qlever = QleverMapper(cfgs.results["marklogic"]
+                                   if (group, name) == ("results", "merged")
+                                   else getattr(cfgs, group)[name])
+
+    def lines(self, rec):
+        return self.qlever.transform(rec)
+
+
+# in the order a record goes through them: the QLever mapper adds a
+# classification to a Set that has none, which is not a reference LUX's
+# record makes, so the reference graph is taken first
+TRIPLE_FILES = (RefsFile, NtFile)
+
+
+def export_triples_slice(cfgs, my_slice, max_slice, mappers=("nt",), targets=None, out_dir=None,
+                         gz=True, gzip_level=GZIP_LEVEL, progress=null_progress):
+    """Slice `my_slice` of `max_slice` (``-1``: unsliced) of each ``(group,
+    source, cache)`` in `targets` (default the merged records) as
+    N-Triples, one file in `out_dir` (``cfgs.exports_dir``) for each of
+    `mappers` (`TRIPLE_FILES`: ``refs``, ``nt``) and target. The records
+    are read once however many files they go to: reading them is most of
+    the time either takes. A record one mapper cannot express is an
+    ``exports`` event and still goes to the other.
+
+    Returns ``{"records": <summary>, "written": n, "paths": [fn, ...],
+    "triples": n, "skipped_iris": n}``, the counts summed over the files.
     """
+    kinds = [k for k in TRIPLE_FILES if k.mapper in mappers]
     if targets is None:
         targets = [MERGED]
     if out_dir is None:
@@ -233,21 +333,19 @@ def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=Tr
     os.makedirs(out_dir, exist_ok=True)
     caches = [getattr(cfgs, group)[name][ctype] for group, name, ctype in targets]
 
-    timer = PhaseTimer("export-nt", slice_n=my_slice, max_slice=max_slice,
-                       out_dir=timing_out_dir(cfgs),
+    timer = PhaseTimer(f"export-{kinds[0].mapper}" if len(kinds) == 1 else "export-triples",
+                       slice_n=my_slice, max_slice=max_slice, out_dir=timing_out_dir(cfgs),
                        progress=progress)
     progress(total=sum(_estimate(rc) for rc in caches) // max(max_slice, 1))
-    written = 0
-    paths = []
+    done = []
 
-    for (group, name, ctype), rc in zip(targets, caches):
-        fn = export_path(out_dir, export_stem(name, ctype, "nt"), "nt", gz, my_slice, max_slice)
-        cfg = (cfgs.results["marklogic"] if (group, name) == ("results", "merged")
-               else getattr(cfgs, group)[name])
-        mpr = QleverMapper(cfg)
+    for target, rc in zip(targets, caches):
+        files = [k(cfgs, target, out_dir, my_slice, max_slice, gz, gzip_level) for k in kinds]
         if len(targets) > 1:
-            timer.mark(f"{name} {ctype}")
-        with _open(fn, gz, gzip_level) as fh:
+            timer.mark(" ".join(target[1:]))
+        with ExitStack() as opened:
+            for f in files:
+                opened.enter_context(f)
             # Iterate whole records rather than keys-then-fetch-each-key: the rows
             # arrive in the server-side cursor that found them, so this drops a
             # round trip per record -- tens of millions of them. Nothing here
@@ -256,32 +354,21 @@ def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=Tr
             # The jsonb -> dict parse already runs through ujson: postgres.py
             # registers it as the global jsonb loads, so raw=True plus an explicit
             # ujson.loads would be the same work in a different place. It only
-            # pays where the JSON is passed straight through unparsed, as in
-            # export_slice, and the mapper needs the dict.
-            if my_slice == -1:
-                itr = rc.iter_records()
-            else:
-                itr = rc.iter_records_slice(my_slice, max_slice)
-
-            for rec in itr:
-                try:
-                    res = mpr.transform(rec)
-                except Exception as e:
-                    # One unmappable record used to end the whole slice's export
-                    event("exports", f"*** {row_key(rec) or '?'} failed in the qlever mapper: {e}",
-                                 failure="record", mapper="qlever", key=row_key(rec),
-                                 error=f"{type(e).__name__}: {e}")
+            # pays where the JSON is passed straight through unparsed, and the
+            # mappers need the dict.
+            itr = rc.iter_records() if my_slice == -1 else rc.iter_records_slice(my_slice, max_slice)
+            for rec in timer.timed("read", itr):
+                okay = False
+                for f in files:
+                    with timer.stage(f.mapper):
+                        okay = f.write(rec) or okay
+                if okay:
+                    timer.step()
+                else:
                     timer.skip()
-                    continue
-                # One write per record rather than one per triple: there are tens
-                # of triples each, and every write goes through gzip
-                if res:
-                    fh.write("\n".join(res))
-                    fh.write("\n")
-                written += 1
-                timer.step()
-        logger.info(f"{name} {ctype} -> {fn}")
-        paths.append(fn)
+        for f in files:
+            logger.info(str(f))
+        done += files
 
     summary = timer.finish()
 
@@ -289,73 +376,9 @@ def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=Tr
     poolman = PoolManager.get_instance()
     poolman.put_all("localsocket")
 
-    logger.info(f"{written:,} records -> {', '.join(paths)}")
-    return {"records": summary, "written": written, "paths": paths}
-
-
-def export_refs_slice(cfgs, my_slice, max_slice, out_dir=None, gz=True,
-                      gzip_level=GZIP_LEVEL, progress=null_progress):
-    """Slice `my_slice` of `max_slice` of the merged records (``-1``:
-    unsliced) as their reference graph, `refgraph_triples`, to
-    ``export_merged_recordcache_refs[_<n>].nt[.gz]`` in `out_dir`
-    (``cfgs.exports_dir``): for each record its type, the merged records
-    it references, its members and whether one is internal; no labels, no
-    text. The data an incremental update (``lux update``) loads into QLever
-    to ask which merged records are still reachable from an internal
-    record. A record that raises is an ``exports`` event and is skipped;
-    an IRI that is not usable is left out and counted.
-
-    Returns ``{"records": <summary>, "written": n, "paths": [fn],
-    "triples": n, "skipped_iris": n}``.
-    """
-    if out_dir is None:
-        out_dir = cfgs.exports_dir
-    os.makedirs(out_dir, exist_ok=True)
-    rc = cfgs.results["merged"]["recordcache"]
-    prefix = getattr(cfgs, "internal_uri", None) or LUX_DATA
-    namespaces = tuple(src["namespace"] for src in (getattr(cfgs, "internal", None) or {}).values()
-                       if src.get("namespace"))
-
-    timer = PhaseTimer("export-refs", slice_n=my_slice, max_slice=max_slice,
-                       out_dir=timing_out_dir(cfgs),
-                       progress=progress)
-    progress(total=_estimate(rc) // max(max_slice, 1))
-    fn = export_path(out_dir, export_stem("merged", "recordcache", "refs"), "nt", gz,
-                     my_slice, max_slice)
-    written = triples = skipped_iris = 0
-
-    with _open(fn, gz, gzip_level) as fh:
-        # whole records from the cursor, as export_nt_slice: never
-        # keys-then-fetch
-        itr = rc.iter_records() if my_slice == -1 else rc.iter_records_slice(my_slice, max_slice)
-        for rec in itr:
-            try:
-                lines, skipped = refgraph_triples(rec["data"], namespaces, prefix)
-            except Exception as e:
-                event("exports", f"*** {row_key(rec) or '?'} failed in the refs export: {e}",
-                             failure="record", mapper="refs", key=row_key(rec),
-                             error=f"{type(e).__name__}: {e}")
-                timer.skip()
-                continue
-            skipped_iris += skipped
-            if lines:
-                # one write per record, as export_nt_slice
-                fh.write("\n".join(lines))
-                fh.write("\n")
-                triples += len(lines)
-            written += 1
-            timer.step()
-
-    summary = timer.finish()
-
-    # force all postgres connections to close
-    poolman = PoolManager.get_instance()
-    poolman.put_all("localsocket")
-
-    logger.info(f"{written:,} records, {triples:,} triples -> {fn}"
-                + (f"; {skipped_iris:,} unusable IRIs left out" if skipped_iris else ""))
-    return {"records": summary, "written": written, "paths": [fn], "triples": triples,
-            "skipped_iris": skipped_iris}
+    return {"records": summary, "written": sum(f.written for f in done),
+            "paths": [f.path for f in done], "triples": sum(f.triples for f in done),
+            "skipped_iris": sum(f.skipped_iris for f in done)}
 
 
 def used_identifiers(cfgs, rc, progress=null_progress):

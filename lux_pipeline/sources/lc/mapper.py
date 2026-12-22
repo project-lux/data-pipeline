@@ -666,8 +666,8 @@ class LcnafMapper(LcMapper):
                         where = src["mapper"].get_reference(ident)
                     except:
                         event("maps", f"Failed to split birthPlace URI: {bpid}",
-                                     failure="link", property="born.took_place_at",
-                                     uri=str(top.id), value=bpid)
+                              failure="link", property="born.took_place_at",
+                              uri=str(top.id), value=bpid)
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "born"):
@@ -742,8 +742,8 @@ class LcnafMapper(LcMapper):
                         where = src["mapper"].get_reference(ident)
                     except:
                         event("maps", f"Failed to split deathPlace URI: {dpid} in {top.id}",
-                                     failure="link", property="died.took_place_at",
-                                     uri=str(top.id), value=dpid, text=str(txt)[:500])
+                              failure="link", property="died.took_place_at",
+                              uri=str(top.id), value=dpid, text=str(txt)[:500])
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "died"):

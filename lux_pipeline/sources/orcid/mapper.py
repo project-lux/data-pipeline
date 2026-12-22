@@ -58,7 +58,7 @@ class OrcidMapper(Mapper):
             # Some records are garbage HTML?
             # Need to refresh from dump?
             event("maps", f"orcid {ident}: could not parse xml: {e}",
-                         failure="unparseable", error=str(e))
+                  failure="unparseable", error=str(e))
             return None
         return dom
 

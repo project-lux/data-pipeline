@@ -41,7 +41,8 @@ PHASE_ORDER = (
     "download", "harvest", "load", "clear", "sheets",
     "reconcile", "reconcile-refs", "identify", "metatypes", "write-refs",
     "merge", "merge-refs", "portal",
-    "export", "export-merged", "export-nt", "export-sources", "export-external",
+    "export", "export-merged", "export-refs", "export-nt", "export-triples",
+    "export-sources", "export-external",
 )
 
 

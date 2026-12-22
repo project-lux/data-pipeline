@@ -202,8 +202,8 @@ def marklogic_line(mapper, row):
         rec2 = mapper.transform(row, row["data"]["type"])
     except Exception as e:
         event("exports", f"{yuid} errored in marklogic mapper: {e}",
-                     failure="record", mapper="marklogic", yuid=yuid,
-                     error=f"{type(e).__name__}: {e}")
+              failure="record", mapper="marklogic", yuid=yuid,
+              error=f"{type(e).__name__}: {e}")
         return None
     return dumps(rec2)
 
@@ -217,8 +217,8 @@ def discovery_lines(mapper, row, yuid):
         return subject, mapper.transform(row)
     except Exception as e:
         event("exports", f"*** {yuid} failed in the qlever mapper: {e}",
-                     failure="record", mapper="qlever", key=uuid_of(yuid),
-                     error=f"{type(e).__name__}: {e}")
+              failure="record", mapper="qlever", key=uuid_of(yuid),
+              error=f"{type(e).__name__}: {e}")
         return subject, None
 
 

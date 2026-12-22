@@ -701,7 +701,7 @@ class FastMapper(Mapper):
             root = safe_xml.fromstring(record["data"]['xml'])
         except Exception as e:
             event("maps", f"Error parsing XML of {record.get('identifier')}: {e}",
-                         failure="unparseable", error=str(e))
+                  failure="unparseable", error=str(e))
             return None  # Return None if XML parsing fails
 
         identifier = record["identifier"]

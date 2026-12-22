@@ -58,7 +58,7 @@ def test_in_a_run_events_go_to_their_files_with_the_record_and_not_the_log(tmp_p
     send_events_to(prefix, "w3")
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         Named().work("123", lambda: event("merges", "Can't merge a and b", level=logging.ERROR,
-                                                 failure="conflicting_value", values=["a", "b"]))
+                                          failure="conflicting_value", values=["a", "b"]))
         event("merges", "no record named", failure="x", uri=None)
     assert "Can't merge" not in caplog.text
     got = lines(Path(prefix, "errors", "merges-w3.jsonl"))

@@ -155,7 +155,7 @@ def resolve_deleted(cfgs, idmap, deleted):
                 found = [k for k in keys if isinstance(got.get(k), str) and got.get(k)]
             if not found:
                 event("identity", f"deleted record {source}:{entry['identifier']} is not in "
-                                  f"the idmap: nothing to take out of a cluster",
+                           f"the idmap: nothing to take out of a cluster",
                       failure="delete_unknown", source=source,
                       identifier=entry["identifier"], uri=entry.get("uri"),
                       type=entry.get("type"))

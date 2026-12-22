@@ -298,8 +298,8 @@ class Mapper(object):
                     self._walk_fix_links(data, data["id"])
                 else:
                     event("maps", f"Found record without a URI?? {str(data)[:500]}",
-                                 failure="no_uri", type=data.get("type"),
-                                 label=data.get("_label"))
+                          failure="no_uri", type=data.get("type"),
+                          label=data.get("_label"))
         return record
 
     def trash_different_from(self, record):
@@ -322,7 +322,7 @@ class Mapper(object):
                         except Exception:
                             origin = None
                     event("diffs", f"Removed a different from: {d} from {recid}",
-                                 conflict="own_id", uri=recid, equivalent=d, origin=origin)
+                          conflict="own_id", uri=recid, equivalent=d, origin=origin)
                     record["data"]["equivalent"].remove(hsh[d])
         return record
 

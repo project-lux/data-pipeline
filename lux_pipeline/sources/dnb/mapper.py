@@ -433,7 +433,7 @@ class DnbMapper(Mapper):
                     do.access_point = model.DigitalObject(ident=h)
                 except:
                     event("maps", f"Failed to build a DigitalObject with URI: {h}",
-                                 failure="link", property="homepage", value=str(h))
+                          failure="link", property="homepage", value=str(h))
                     continue
                 lo.digitally_carried_by = do
                 top.subject_of = lo

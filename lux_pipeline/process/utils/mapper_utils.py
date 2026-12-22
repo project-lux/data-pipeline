@@ -105,7 +105,7 @@ def walk_for_timespan(nodes):
                     except:
                         if not dt.startswith("9999"):
                             event("dates", f"Failed to make a date from {dt}; stripping",
-                                         problem="stripped", value=dt, property=tsp)
+                                  problem="stripped", value=dt, property=tsp)
                         del ts[tsp]
                         continue
                     if tsp.startswith("begin"):

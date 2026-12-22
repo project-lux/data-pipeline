@@ -314,7 +314,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
             distance = 0
             if not full_yuid:
                 event("identity", f" !!! Couldn't find YUID for internal record: {qrecid}",
-                             failure="no_yuid", source=src["name"], record=recid, key=qrecid)
+                      failure="no_yuid", source=src["name"], record=recid, key=qrecid)
                 timer.skip()
                 continue
             if already_built:
@@ -332,7 +332,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 (full_yuid, cluster) = idmap.get_cluster(qrecid)
             if not full_yuid:
                 event("identity", f" !!! Couldn't find YUID for internal record: {qrecid}",
-                             failure="no_yuid", source=src["name"], record=recid, key=qrecid)
+                      failure="no_yuid", source=src["name"], record=recid, key=qrecid)
                 timer.skip()
                 continue
             # Derived from what is actually in hand rather than trusting the
@@ -364,8 +364,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 # reidentify already reported why; indexing it would just turn
                 # that into a TypeError mid-build
                 event("identity", f" *** Could not reidentify {src['name']}/{recid}",
-                             failure="not_reidentified", source=src["name"], record=recid,
-                             yuid=yuid)
+                      failure="not_reidentified", source=src["name"], record=recid,
+                      yuid=yuid)
                 continue
             if rec2["yuid"] != yuid:
                 # This worker owns `yuid`, not whatever the reidentifier came
@@ -373,9 +373,9 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 # does own it. Means the idmap disagrees with itself about this
                 # record, so leave it for identify to fix rather than guessing.
                 event("identity", f"CLUSTER-ESCAPE: {src['name']}/{recid} is in {yuid} but "
-                             f"reidentifies to {rec2['yuid']}; skipping",
-                             failure="cluster_escape", source=src["name"], record=recid,
-                             yuid=yuid, reidentified_as=rec2["yuid"], outcome="record skipped")
+                      f"reidentifies to {rec2['yuid']}; skipping",
+                      failure="cluster_escape", source=src["name"], record=recid,
+                      yuid=yuid, reidentified_as=rec2["yuid"], outcome="record skipped")
                 continue
             with timer.stage("idmap_equivs"):
                 equivs = idmap[rec2["data"]["id"]]
@@ -397,9 +397,9 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                     rec3 = final.transform(rec3, rec3["data"]["type"])
             except BaseException as e:
                 event("merges", f"*** Final transform raised exception for {rec2['identifier']}",
-                             level=logging.ERROR, failure="final_transform_raised",
-                             source=src["name"], record=recid, yuid=rec2.get("yuid"),
-                             error=f"{type(e).__name__}: {e}")
+                      level=logging.ERROR, failure="final_transform_raised",
+                      source=src["name"], record=recid, yuid=rec2.get("yuid"),
+                      error=f"{type(e).__name__}: {e}")
                 raise
             # Store it
             if rec3 is not None:
@@ -411,8 +411,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                     merged_cache[rec3["yuid"]] = rec3
             else:
                 event("merges", f"*** Final transform returned None",
-                             failure="final_transform_none", source=src["name"], record=recid,
-                             yuid=rec2.get("yuid"))
+                      failure="final_transform_none", source=src["name"], record=recid,
+                      yuid=rec2.get("yuid"))
 
             # record complete: a safe point for the cache to commit its batch
             with timer.stage("checkpoint"):
@@ -436,7 +436,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
         for dist, uri, ext_uri in ref_mgr.iter_done_refs(my_slice, max_slice):
             if not uri:
                 event("merges", f" *** No YUID for reference {ext_uri} from done_refs",
-                             failure="reference_no_yuid", reference=ext_uri, distance=dist)
+                      failure="reference_no_yuid", reference=ext_uri, distance=dist)
                 continue
             yuid = uri.rsplit("/", 1)[-1]
             timer.step()
@@ -451,7 +451,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                 equivs = idmap[uri]
             if not equivs:
                 event("merges", f"FAILED TO BUILD: {uri}", failure="reference_no_equivalents",
-                             uri=uri, reference=ext_uri, distance=dist)
+                      uri=uri, reference=ext_uri, distance=dist)
                 timer.skip()
                 continue
 
@@ -492,12 +492,12 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                                     # another worker owns -- while this cluster
                                     # went unbuilt. Try the next candidate.
                                     event("identity", f"CLUSTER-ESCAPE: {src['name']}/{recid} is in "
-                                                 f"{yuid} but reidentifies to {rec2['yuid']}; "
-                                                 f"not using it as the base record",
-                                                 failure="cluster_escape", source=src["name"],
-                                                 record=recid, yuid=yuid,
-                                                 reidentified_as=rec2["yuid"],
-                                                 outcome="not the base record")
+                                          f"{yuid} but reidentifies to {rec2['yuid']}; "
+                                          f"not using it as the base record",
+                                          failure="cluster_escape", source=src["name"],
+                                          record=recid, yuid=yuid,
+                                          reidentified_as=rec2["yuid"],
+                                          outcome="not the base record")
                                     rec2 = None
                                 elif rec2:
                                     equivs.remove(baseUri)
@@ -506,15 +506,15 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                                     break
                                 else:
                                     event("identity", f" *** Could not reidentify {src['name']} {recid}",
-                                                 failure="not_reidentified", source=src["name"],
-                                                 record=recid, yuid=yuid)
+                                          failure="not_reidentified", source=src["name"],
+                                          record=recid, yuid=yuid)
                 if stop:
                     break
 
             if rec2 is None:
                 event("merges", f" *** Could not find ANY record for {uri} in {equivs}",
-                             failure="reference_no_record", uri=uri, reference=ext_uri,
-                             equivalents=sorted(equivs))
+                      failure="reference_no_record", uri=uri, reference=ext_uri,
+                      equivalents=sorted(equivs))
                 # raise ValueError()
             else:
                 # print(f" ... Processing equivs for {recid}")
@@ -529,8 +529,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                     # raised KeyError from inside the handler and buried the
                     # real exception
                     event("merges", f"*** Final transform raised exception for {uri}",
-                                 level=logging.ERROR, failure="final_transform_raised", uri=uri,
-                                 error=f"{type(e).__name__}: {e}")
+                          level=logging.ERROR, failure="final_transform_raised", uri=uri,
+                          error=f"{type(e).__name__}: {e}")
                 # Store it
                 if rec3 is not None:
                     try:
@@ -541,7 +541,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
                         merged_cache[rec3["yuid"]] = rec3
                 else:
                     event("merges", f"*** Final transform returned None",
-                                 failure="final_transform_none", uri=uri)
+                          failure="final_transform_none", uri=uri)
 
             with timer.stage("checkpoint"):
                 merged_cache.checkpoint()

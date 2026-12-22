@@ -286,7 +286,7 @@ class QleverMapper(Mapper):
             # TypeError: `which` is still an unhashable dict, i.e. a node with
             # no type at all
             event("exports", f"Failed to find a prefix for {which}", failure="field",
-                         mapper="qlever", problem="no_prefix", type=str(which)[:200])
+                  mapper="qlever", problem="no_prefix", type=str(which)[:200])
             return "other"
 
     @about_record(lambda self, record, *a, **kw: (

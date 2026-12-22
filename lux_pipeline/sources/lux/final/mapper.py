@@ -830,8 +830,8 @@ class Cleaner(Mapper):
         okay = self.process_names(data)
         if not okay:
             event("maps", f"Final mapper failed to find sane names in {data['id']}, dropping",
-                         failure="no_names", uri=data["id"], type=data.get("type"),
-                         outcome="record dropped")
+                  failure="no_names", uri=data["id"], type=data.get("type"),
+                  outcome="record dropped")
             return None
         self.process_images(data)
         self.check_for_metatypes(data)

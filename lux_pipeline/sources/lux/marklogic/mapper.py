@@ -131,8 +131,8 @@ class MlMapper(Mapper):
                         node[f"_seconds_since_epoch_{p}"] = int(secs)
                     except:
                         event("exports", f"Could not get seconds for {val}",
-                                     failure="field", mapper="marklogic", problem="date_seconds",
-                                     property=p, value=str(val))
+                              failure="field", mapper="marklogic", problem="date_seconds",
+                              property=p, value=str(val))
 
         for k, v in node.items():
             # `type(v) in [list, dict]` rebuilt the list on every key of
@@ -208,7 +208,7 @@ class MlMapper(Mapper):
             # Things that don't fall into the above categories
             # Probably due to bugs
             event("exports", f"Failed to find a prefix for {typ}", failure="field",
-                         mapper="marklogic", problem="no_prefix", type=str(typ))
+                  mapper="marklogic", problem="no_prefix", type=str(typ))
             prefix = "other"
             # facets["uiType"] = "Other"
 
