@@ -14,7 +14,8 @@ import os
 import sys
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
 
-from lux_pipeline import events, runtime
+from lux_pipeline import runtime
+from lux_pipeline.log import event_summary
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, command_argv, ensure_driver_log, exit_code,
                                        finish_record, free_prefix, run_extra)
 from lux_pipeline.progress import RunRecord
@@ -220,7 +221,7 @@ def run(argv=None):
         return _fail(f"lux {args.command}: {type(e).__name__}: {e}", 1)
     finally:
         # the events the driver itself wrote to its files: a count each
-        for line in events.summary_lines(args.prefix or getattr(hdlr, "run_prefix", None)):
+        for line in event_summary(args.prefix or getattr(hdlr, "run_prefix", None)):
             logger.warning(line)
     if own is not None:
         finish_record(own)

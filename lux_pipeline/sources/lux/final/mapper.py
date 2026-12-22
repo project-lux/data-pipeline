@@ -4,7 +4,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import ujson as json
 
-from lux_pipeline import events
+from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.mapper_utils import test_birth_death
@@ -121,7 +121,7 @@ class Cleaner(Mapper):
                         try:
                             do = self.get_commons_license(fn)
                         except:
-                            events.event(
+                            event(
                                 "maps", f"Failed to get WM license for {data.get('id', '????')}",
                                 failure="image_license", uri=data.get("id"), image=fn)
                             do = None
@@ -785,7 +785,7 @@ class Cleaner(Mapper):
         except Exception:
             return None
 
-    @events.about_record(lambda self, rec, *a, **kw: (
+    @about_record(lambda self, rec, *a, **kw: (
         "merged", rec.get("yuid") or rec["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, rec, rectype=None, reference=False):
         data = rec["data"]
@@ -829,7 +829,7 @@ class Cleaner(Mapper):
         ### Check names are sane
         okay = self.process_names(data)
         if not okay:
-            events.event("maps", f"Final mapper failed to find sane names in {data['id']}, dropping",
+            event("maps", f"Final mapper failed to find sane names in {data['id']}, dropping",
                          failure="no_names", uri=data["id"], type=data.get("type"),
                          outcome="record dropped")
             return None

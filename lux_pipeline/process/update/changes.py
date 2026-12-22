@@ -33,7 +33,7 @@ from datetime import datetime
 
 import ujson as json
 
-from lux_pipeline.events import event
+from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.identity_resolver import live_cluster
 from lux_pipeline.storage.idmap.strict import strict_get_multi

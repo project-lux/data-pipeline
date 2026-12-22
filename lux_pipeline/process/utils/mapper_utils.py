@@ -12,8 +12,7 @@ from edtf import parse_edtf, struct_time_to_datetime, text_to_edtf
 from edtf.parser.parser_classes import PartialUncertainOrApproximate as PUOA
 from edtf.parser.parser_classes import UncertainOrApproximate as UOA
 
-from lux_pipeline.log import logger
-from lux_pipeline import events
+from lux_pipeline.log import event, logger
 
 # Note -- MaskedPrecision was removed from edtf, so removing as fuzzy parser
 
@@ -105,7 +104,7 @@ def walk_for_timespan(nodes):
                         (b, e) = make_datetime(dt)
                     except:
                         if not dt.startswith("9999"):
-                            events.event("dates", f"Failed to make a date from {dt}; stripping",
+                            event("dates", f"Failed to make a date from {dt}; stripping",
                                          problem="stripped", value=dt, property=tsp)
                         del ts[tsp]
                         continue
@@ -249,11 +248,11 @@ def process_np_datetime(dt, value):
 def make_datetime(value, precision=""):
     """``(begin, end)`` ISO strings for a date or datetime string `value`
     (with a Wikidata `precision`), or None. A value no parser reads is an
-    event (`events`, ``dates``) on every call, though the answer is cached:
+    event (`log.event`, ``dates``) on every call, though the answer is cached:
     each record with it is named."""
     result, problems = _make_datetime_cached(value, precision)
     for problem, message, fields in problems:
-        events.event("dates", message, problem=problem, **dict(fields))
+        event("dates", message, problem=problem, **dict(fields))
     return result
 
 

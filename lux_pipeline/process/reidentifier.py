@@ -1,6 +1,6 @@
 import logging
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.utils import timing
 
 
@@ -254,7 +254,7 @@ class Reidentifier(object):
                 # it, and a reference typed differently from the record
                 # identify registered misses even though the URI has a YUID.
                 # The equivalents were looked up with the same class.
-                events.event("identity", f"!!! reidentifier couldn't find YUID for {qrecid} --> {equivs}",
+                event("identity", f"!!! reidentifier couldn't find YUID for {qrecid} --> {equivs}",
                              level=logging.ERROR, failure="no_yuid", key=qrecid,
                              equivalents=sorted(equivs) if equivs else None)
                 return result
@@ -293,7 +293,7 @@ class Reidentifier(object):
                     # it) -- writing here from 24 racing merge workers would
                     # reintroduce nondeterministic identity mutations. Use the resolved YUID for output and log
                     # the gap durably so identify can be fixed instead.
-                    events.event("identity", f"IDMAP-GAP: {qrecid} resolved to {uu} only via "
+                    event("identity", f"IDMAP-GAP: {qrecid} resolved to {uu} only via "
                                  f"equivalents; identify phase did not register it",
                                  failure="idmap_gap", key=qrecid, yuid=uu)
 
@@ -303,7 +303,7 @@ class Reidentifier(object):
             if top:
                 all_equivs = self._lookup(uu)
                 if not all_equivs:
-                    events.event("identity", f"!!! Found missing yuid: {uu} from: {recid} / {equivs}",
+                    event("identity", f"!!! Found missing yuid: {uu} from: {recid} / {equivs}",
                                  level=logging.ERROR, failure="yuid_without_members", yuid=uu,
                                  uri=recid, equivalents=sorted(equivs) if equivs else None)
                     all_equivs = []
@@ -407,7 +407,7 @@ class Reidentifier(object):
         try:
             new_id = res["id"]
         except:
-            events.event("identity", f"Couldn't find YUID for record {recid}",
+            event("identity", f"Couldn't find YUID for record {recid}",
                          level=logging.ERROR, failure="no_yuid", uri=recid)
             return None
         uu = new_id[new_id.rfind("/") + 1 :]

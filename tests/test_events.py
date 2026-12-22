@@ -1,4 +1,4 @@
-"""The event logs (`lux_pipeline.events`): dates, diffs and merges each in
+"""The event logs (`lux_pipeline.log`): dates, diffs and merges each in
 their own JSONL file in a run, a count in the worker's log, a plain warning
 outside a run."""
 
@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from lux_pipeline import events
+from lux_pipeline.log import (about_record, enter_record, event, event_counts, event_summary,
+                              leave_record, send_events_to)
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.process.tasks._task_manager import TaskManager, _run_worker
@@ -40,25 +41,25 @@ class Named:
 
     name = "ycba"
 
-    @events.about_record(lambda self, identifier, *rest: (self.name, identifier))
+    @about_record(lambda self, identifier, *rest: (self.name, identifier))
     def work(self, identifier, what):
         what()
 
 
 def test_outside_a_run_an_event_is_a_warning_as_before(caplog):
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        events.event("merges", "FAILED TO BUILD: x", failure="reference_no_equivalents")
+        event("merges", "FAILED TO BUILD: x", failure="reference_no_equivalents")
     assert "FAILED TO BUILD: x" in caplog.text
-    assert events.counts() == {}
+    assert event_counts() == {}
 
 
 def test_in_a_run_events_go_to_their_files_with_the_record_and_not_the_log(tmp_path, caplog):
     prefix = str(tmp_path / "merge-1")
-    events.send_events_to(prefix, "w3")
+    send_events_to(prefix, "w3")
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        Named().work("123", lambda: events.event("merges", "Can't merge a and b", level=logging.ERROR,
+        Named().work("123", lambda: event("merges", "Can't merge a and b", level=logging.ERROR,
                                                  failure="conflicting_value", values=["a", "b"]))
-        events.event("merges", "no record named", failure="x", uri=None)
+        event("merges", "no record named", failure="x", uri=None)
     assert "Can't merge" not in caplog.text
     got = lines(Path(prefix, "errors", "merges-w3.jsonl"))
     assert got[0]["message"] == "Can't merge a and b" and got[0]["level"] == "ERROR"
@@ -67,20 +68,20 @@ def test_in_a_run_events_go_to_their_files_with_the_record_and_not_the_log(tmp_p
     # the record is named only while the method runs; a field of None is left out
     assert "record" not in got[1] and "uri" not in got[1]
     assert not Path(prefix, "errors", "dates-w3.jsonl").exists()
-    assert events.summary_lines(prefix) == ["merges: 2 failed merges, in errors/merges-w3.jsonl"]
+    assert event_summary(prefix) == ["merges: 2 failed merges, in errors/merges-w3.jsonl"]
 
 
 def test_events_are_written_whatever_the_runs_log_level(tmp_path):
     prefix = str(tmp_path / "load-1")
     logger.setLevel(logging.ERROR)
-    events.send_events_to(prefix, "w0")
-    events.event("dates", "Failed to parse date: x", problem="unparseable")
+    send_events_to(prefix, "w0")
+    event("dates", "Failed to parse date: x", problem="unparseable")
     assert len(lines(Path(prefix, "errors", "dates-w0.jsonl"))) == 1
 
 
 def test_a_date_no_parser_reads_is_an_event_for_every_record_though_it_is_cached(tmp_path):
     prefix = str(tmp_path / "reconcile-1")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     named = Named()
     named.work("1", lambda: make_datetime(JUNK))
     named.work("2", lambda: make_datetime(JUNK))
@@ -147,14 +148,14 @@ def record(*equivalents):
 
 def test_a_prediction_different_from_says_is_different_is_a_diffs_event(tmp_path):
     prefix = str(tmp_path / "reconcile-2")
-    events.send_events_to(prefix, "w1")
+    send_events_to(prefix, "w1")
     rec = record("http://a/1")
     r = a_reconciler([("http://a/1", "http://b/2")], Predicts("http://b/2"))
-    token = events.enter_record("ycba", "obj/1")
+    token = enter_record("ycba", "obj/1")
     try:
         r.call_reconcilers(rec, reconcileType="uri")
     finally:
-        events.leave_record(token)
+        leave_record(token)
     assert [e["id"] for e in rec["data"]["equivalent"]] == ["http://a/1"]
     (got,) = lines(Path(prefix, "errors", "diffs-w1.jsonl"))
     assert got["conflict"] == "blocked" and got["reconciler"] == "wikidata"
@@ -165,7 +166,7 @@ def test_a_prediction_different_from_says_is_different_is_a_diffs_event(tmp_path
 
 def test_two_equivalents_already_different_are_a_diffs_event(tmp_path):
     prefix = str(tmp_path / "reconcile-3")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     rec = record("http://a/1", "http://b/2")
     a_reconciler([("http://a/1", "http://b/2")]).call_reconcilers(rec, reconcileType="uri")
     (got,) = lines(Path(prefix, "errors", "diffs-w0.jsonl"))
@@ -176,7 +177,7 @@ def test_two_equivalents_already_different_are_a_diffs_event(tmp_path):
 
 def test_an_equivalent_different_from_the_record_itself_is_a_diffs_event(tmp_path):
     prefix = str(tmp_path / "reconcile-4")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     m = object.__new__(Mapper)
     m.global_reconciler = Diffs([("https://ycba/obj/1", "http://b/2")])
     rec = record("http://b/2", "http://c/3")
@@ -195,7 +196,7 @@ def test_a_record_the_mapper_raises_on_is_a_maps_event_naming_it(tmp_path):
             raise KeyError("xml")
 
     prefix = str(tmp_path / "reconcile-5")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     a = object.__new__(Acquirer)
     a.name, a.fetcher, a.debug, a.mapper = "orcid", None, False, Raises()
     a.recordcache = type("Cache", (dict,), {"__missing__": lambda self, key: None})()

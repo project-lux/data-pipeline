@@ -2,7 +2,7 @@ import logging
 import os
 import traceback
 
-from lux_pipeline import events
+from lux_pipeline.log import about_record, event
 from lux_pipeline.process.utils import timing
 
 logger = logging.getLogger("lux_pipeline")
@@ -82,7 +82,7 @@ class Acquirer(object):
                     # err... now what? One event naming the record and every error
                     found = [{"path": "/" + "/".join(str(x) for x in error.absolute_path),
                               "message": error.message} for error in errs]
-                    events.event("maps", f"{identifier} in {self.name} fails the schema: "
+                    event("maps", f"{identifier} in {self.name} fails the schema: "
                                  + "; ".join(f"{f['path']} --> {f['message']}" for f in found[:5])
                                  + (f" (and {len(found) - 5} more)" if len(found) > 5 else ""),
                                  level=logging.ERROR, failure="invalid", errors=found[:50],
@@ -126,7 +126,7 @@ class Acquirer(object):
         return result
 
     # the events mapping it reports (a date no parser reads) name the record
-    @events.about_record(lambda self, identifier, *a, **kw: (self.name, identifier))
+    @about_record(lambda self, identifier, *a, **kw: (self.name, identifier))
     def acquire(self, identifier, rectype=None, dataonly=False, store=True, reference=False, refetch=False,
                 data=None, cached=True):
         # Given an identifier, ensure that datacache and recordcache are populated
@@ -192,7 +192,7 @@ class Acquirer(object):
             # field and answers it outright.
             tb = traceback.extract_tb(e.__traceback__)
             where = f" [{os.path.basename(tb[-1].filename)}:{tb[-1].lineno}]" if tb else ""
-            events.event("maps", f"Failed to map record {identifier} for {self.name}: {e}{where}",
+            event("maps", f"Failed to map record {identifier} for {self.name}: {e}{where}",
                          level=logging.ERROR, failure="exception", error=f"{type(e).__name__}: {e}",
                          at=where.strip(" []") or None, rectype=rectype, outcome="record dropped")
             return None

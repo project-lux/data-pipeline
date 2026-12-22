@@ -1,5 +1,5 @@
 import logging
-from lux_pipeline import events
+from lux_pipeline.log import about_record, event
 from .collector import Collector
 
 logger = logging.getLogger("lux_pipeline")
@@ -55,7 +55,7 @@ class Reconciler(object):
         except Exception:
             return None
 
-    @events.about_record(lambda self, record: _named(record))
+    @about_record(lambda self, record: _named(record))
     def reconcile(self, record):
         if self.global_reconciler is None:
             self.global_reconciler = self.config.results["merged"]["reconciler"]
@@ -165,7 +165,7 @@ class Reconciler(object):
             if diffs:
                 for d in sorted(diffs):
                     if d in ids and eq in ids and d != eq:
-                        events.event(
+                        event(
                             "diffs",
                             f"UHOH... Found two distinct entities already in equivalents: {d} and {eq} in {record['data']['id']}",
                             conflict="both_equivalent", uri=record["data"].get("id"),
@@ -220,7 +220,7 @@ class Reconciler(object):
                             okay_to_add = True
                             for d in diffs:
                                 if d in ids:
-                                    events.event(
+                                    event(
                                         "diffs",
                                         f"Found two distinct entities: {d} and {nid} in {record['data']['id']}",
                                         conflict="blocked", uri=record["data"].get("id"),

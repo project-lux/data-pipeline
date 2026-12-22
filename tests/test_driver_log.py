@@ -30,7 +30,8 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import events, runtime
+from lux_pipeline import runtime
+from lux_pipeline.log import event, logs_state, restore_logs
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import BaseHandler, CommandHandler, ensure_driver_log
 from lux_pipeline.cli._view import BuildView
@@ -208,7 +209,7 @@ class AlwaysARun(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         LOGGER.info("resolving")
-        events.event("diffs", "refused a = b", failure="refused_link", pair=["a", "b"])
+        event("diffs", "refused a = b", failure="refused_link", pair=["a", "b"])
 
 
 @pytest.fixture
@@ -219,9 +220,9 @@ def always_a_run(monkeypatch, tmp_path):
     cfgs = types.SimpleNamespace(log_dir=str(tmp_path / "logs"))
     monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: cfgs)
     monkeypatch.chdir(tmp_path)
-    state = events.events_state()
+    state = logs_state()
     yield cfgs
-    events.restore_events(state)
+    restore_logs(state)
 
 
 def test_a_command_that_is_always_a_run_gets_a_directory_without_a_prefix(tmp_path, always_a_run):

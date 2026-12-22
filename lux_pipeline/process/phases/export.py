@@ -50,7 +50,7 @@ import os
 
 import ujson
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.merge_batch import in_batches
 from lux_pipeline.process.refgraph_triples import LUX_DATA, refgraph_triples
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
@@ -187,7 +187,7 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
                         try:
                             rec2 = mapper.transform(rec, rec["data"]["type"])
                         except Exception as e:
-                            events.event("exports", f"{yuid} errored in marklogic mapper: {e}",
+                            event("exports", f"{yuid} errored in marklogic mapper: {e}",
                                          failure="record", mapper="marklogic", yuid=yuid,
                                          error=f"{type(e).__name__}: {e}")
                             continue
@@ -268,7 +268,7 @@ def export_nt_slice(cfgs, my_slice, max_slice, targets=None, out_dir=None, gz=Tr
                     res = mpr.transform(rec)
                 except Exception as e:
                     # One unmappable record used to end the whole slice's export
-                    events.event("exports", f"*** {row_key(rec) or '?'} failed in the qlever mapper: {e}",
+                    event("exports", f"*** {row_key(rec) or '?'} failed in the qlever mapper: {e}",
                                  failure="record", mapper="qlever", key=row_key(rec),
                                  error=f"{type(e).__name__}: {e}")
                     timer.skip()
@@ -332,7 +332,7 @@ def export_refs_slice(cfgs, my_slice, max_slice, out_dir=None, gz=True,
             try:
                 lines, skipped = refgraph_triples(rec["data"], namespaces, prefix)
             except Exception as e:
-                events.event("exports", f"*** {row_key(rec) or '?'} failed in the refs export: {e}",
+                event("exports", f"*** {row_key(rec) or '?'} failed in the refs export: {e}",
                              failure="record", mapper="refs", key=row_key(rec),
                              error=f"{type(e).__name__}: {e}")
                 timer.skip()

@@ -274,9 +274,9 @@ def test_nothing_is_looked_up_or_stored(harness):
 
 
 def test_in_a_run_a_record_the_mapper_cannot_transform_is_an_exports_event(harness, tmp_path):
-    from lux_pipeline import events
+    from lux_pipeline.log import send_events_to
     prefix = str(tmp_path / "export-run")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     h = harness
     h.configure(merged=[merged_row("Y1"), merged_row("Y2")], fail=["Y1"])
     h.export()
@@ -544,9 +544,9 @@ def test_unusable_iris_are_counted(harness):
 
 
 def test_a_record_that_raises_is_an_exports_event_and_skipped(harness, tmp_path, monkeypatch):
-    from lux_pipeline import events
+    from lux_pipeline.log import send_events_to
     prefix = str(tmp_path / "export-run")
-    events.send_events_to(prefix, "w0")
+    send_events_to(prefix, "w0")
     h = harness
     refs_configs(h, [refs_row("Y1"), refs_row("Y2")])
 
