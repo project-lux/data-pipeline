@@ -38,11 +38,27 @@ LUX_CANONICAL_IDMAP=idmap
 Never set it on another machine, or copy a `.env` that has it. A value in
 the shared system record does not count.
 
-Put the log of what the bot has uploaded (CSV, `Q42,person/<uuid>,...`; the
-2025 bot's is `lux_upload_success.csv`) at
-`<data_dir>/wikidata_ids/uploaded.csv`. Without it an identifier a person
-removed cannot be told from one never added, so it is required. Then, when
-a build is finished and is what LUX serves:
+What the bot has done is the `wikidata_lux_id_edits` artifact
+(`BotEdits`, `lux_pipeline/artifacts/wikidata.py`): each of YaleLuxBot's
+edits to P13591, from its contributions on Wikidata. Without it an
+identifier a person removed cannot be told from one never added, so it is
+required. No build reads it, so its record is disabled in pipeline-configs;
+switch it on for this machine and make it once:
+
+```
+lux config set wikidata_lux_id_edits disabled false --local
+lux artifact --type wikidata_lux_id_edits
+```
+
+The first make reads the whole history, 1.2 million edits at 500 a request.
+Wikidata allows 10 requests a minute (about four hours) to a client that
+does not say who to contact, and 200 to one whose User-Agent gives an
+address or a URL: the record's `userAgent`, with `perMinute` to match. It is
+only needed once anywhere: a file made on another machine is published with
+`lux artifact --type wikidata_lux_id_edits --from-file PATH`. After that
+only newer edits are asked for, which each plan does before it starts.
+
+Then, when a build is finished and is what LUX serves:
 
 ```
 lux upload --type wikidata_ids

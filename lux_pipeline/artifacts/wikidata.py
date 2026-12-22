@@ -1,4 +1,5 @@
-"""Artifacts from Wikidata's SPARQL endpoint.
+"""Artifacts from Wikidata: `SourceDifferents` from its SPARQL endpoint, and
+`BotEdits`, an account's edits, from its API (the class says how).
 
 `SourceDifferents`: different-from pairs inside each other source, through
 Wikidata. When Wikidata says two items are different (P1889, or both are
@@ -26,12 +27,21 @@ properties are those in the wikidata source's lists (``PREF_MAP``), which
 ``lux config check`` keeps in step with each source's ``wikidata_property``.
 """
 
+import csv
+import gzip
+import logging
 import re
+import shutil
+import time
+
+import requests
 
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
 
-from .base import tsv_literal
+from .base import USER_AGENT, ArtifactError, ArtifactGenerator, tsv_literal
 from .pairs import SparqlPairs, relation_problems
+
+logger = logging.getLogger("lux_pipeline")
 
 PROPERTY = "{property}"
 PROPERTY_RE = re.compile(r"^P[1-9][0-9]*$")
@@ -88,3 +98,144 @@ class SourceDifferents(SparqlPairs):
         def value(cell):
             return property_uri(prop, tsv_literal(cell))
         return value
+
+
+class BotEdits(ArtifactGenerator):
+    """What an account has done to one property of Wikidata's items, from its
+    contributions: what is on an item now does not say who put it there, or
+    what was there and is gone::
+
+        {"name": "wikidata_lux_id_edits", "type": "artifact",
+         "generatorClass": "lux_pipeline.artifacts.wikidata.BotEdits",
+         "files": ["wikidata_lux_id_edits.tsv.gz"],
+         "user": "YaleLuxBot", "property": "P13591"}
+
+    The file is a row an edit, oldest first (`COLS`): the revision, when,
+    the item, the action as Wikidata names it (``wbcreateclaim-create``,
+    ``wbremoveclaims-remove``, ...) and the value. An edit never changes, so
+    only the first make reads them all; a later one copies the published
+    file and appends the edits since its last (one published with ``lux
+    artifact --from-file`` too, so the first can be made anywhere). A
+    changed ``user`` or ``property`` starts again.
+
+    Wikidata lets a client that does not say who to contact make 10
+    requests a minute (``perMinute``), each 500 edits, and one whose
+    ``userAgent`` has an address or a URL 200."""
+
+    required_keys = ("user", "property")
+    optional_keys = {"api": "https://www.wikidata.org/w/api.php", "userAgent": USER_AGENT,
+                     "perMinute": 10, "note": None}
+
+    COLS = ("revision", "time", "item", "action", "value")
+    ATTEMPTS = 6
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = []
+        prop, rate = record.get("property"), record.get("perMinute")
+        if prop is not None and not (isinstance(prop, str) and PROPERTY_RE.match(prop)):
+            problems.append(f"property should be a Wikidata property, P..., not {prop!r}")
+        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int)
+                                 or not 0 < rate <= 200):
+            problems.append(f"perMinute should be a whole number of requests, 1 to 200, "
+                            f"not {rate!r}")
+        files = record.get("files") or []
+        if len(files) != 1 or not str(files[0]).endswith(".tsv.gz"):
+            problems.append("files should be one .tsv.gz file")
+        return problems
+
+    @classmethod
+    def read(cls, path):
+        """``(revision, time, item, action, value)`` for each edit in the
+        file at `path`, oldest first."""
+        with gzip.open(path, "rt", newline="", encoding="utf-8") as fh:
+            rows = csv.reader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)
+            if tuple(next(rows, ())) != cls.COLS:
+                raise ArtifactError(f"{path} is not a file of edits ({', '.join(cls.COLS)})")
+            yield from rows
+
+    def ask(self, session, params):
+        """One answer of the API, waiting as long as it asks to when it is
+        asked too often; an error after `ATTEMPTS`."""
+        api = self.option("api")
+        for attempt in range(1, self.ATTEMPTS + 1):
+            wait = 5 * 2 ** (attempt - 1)
+            try:
+                resp = session.get(api, params=params, timeout=60)
+                if resp.status_code == 200 and "query" in (js := resp.json()):
+                    return js
+                why = f"answered {resp.status_code}: {resp.text[:200]}"
+                asked = resp.headers.get("Retry-After", "")
+                wait = max(wait, int(asked)) if asked.isdigit() else wait
+            except (requests.RequestException, ValueError) as e:
+                why = f"{type(e).__name__}: {e}"
+            if attempt < self.ATTEMPTS:
+                logger.warning(f"{api}: {why}; asking again in {wait}s "
+                               f"({attempt} of {self.ATTEMPTS})")
+                time.sleep(wait)
+        raise ArtifactError(f"{api}: {why}")
+
+    def contributions(self, since=None):
+        """The account's edits to items, oldest first, from the time
+        `since` on (that second's included)."""
+        params = {"action": "query", "format": "json", "formatversion": 2, "maxlag": 5,
+                  "list": "usercontribs", "ucuser": self.config["user"], "ucnamespace": 0,
+                  "ucprop": "ids|title|timestamp|comment", "uclimit": "max", "ucdir": "newer"}
+        if since:
+            params["ucstart"] = since
+        pause = 60 / self.option("perMinute")
+        with requests.Session() as session:
+            session.headers["User-Agent"] = self.option("userAgent")
+            more = {}
+            while more is not None:
+                start = time.monotonic()
+                js = self.ask(session, {**params, **more})
+                yield from js["query"]["usercontribs"]
+                more = js.get("continue")
+                if more:
+                    time.sleep(max(0, pause - (time.monotonic() - start)))
+
+    def generate(self, out_dir):
+        rel = self.config["files"][0]
+        path = self.out_path(out_dir, rel)
+        cache = self.configs.artifacts_cache
+        what = {"user": self.config["user"], "property": self.config["property"]}
+        made = (cache.entry(self.name) or {}).get("from") or {}
+        previous = cache.path(self.name)
+        if previous and any(made.get(k, v) != v for k, v in what.items()):
+            previous = None
+        held, last, seen = 0, None, set()
+        if previous:
+            for revision, when, *_ in self.read(previous):
+                held += 1
+                if when != last:
+                    last, seen = when, set()
+                seen.add(revision)
+            shutil.copyfile(previous, path)
+        logger.info(f"artifact {self.name}: {what['user']}'s edits "
+                    + (f"since {last}, after the {held:,} there are" if last else "from the first"))
+        # "/* wbcreateclaim-create:1| */ [[Property:P13591]]: person/<uuid>"
+        comment = re.compile(rf"/\* ([\w-]+):.*?\*/ \[\[Property:{what['property']}\]\]: (.*)", re.S)
+        added = other = 0
+        # a gzip file may have a second member: what is there is not rewritten
+        with gzip.open(path, "at", newline="", encoding="utf-8") as fh:
+            if not previous:
+                fh.write("\t".join(self.COLS) + "\n")
+            for edit in self.contributions(last):
+                revision = str(edit["revid"])
+                if revision in seen:
+                    continue
+                m = comment.match(edit.get("comment") or "")
+                if not m:
+                    other += 1
+                    continue
+                value = " ".join(m[2].split())
+                fh.write("\t".join((revision, edit["timestamp"], edit["title"], m[1], value)) + "\n")
+                last = edit["timestamp"]
+                added += 1
+                if added % 100_000 == 0:
+                    logger.info(f"artifact {self.name}: {added:,} edits, to {last}")
+        logger.info(f"artifact {self.name}: {added:,} edits added"
+                    + (f"; {other:,} of something else left out" if other else ""))
+        self.made_from = {**what, "last": last, "added": added, "other": other}
+        return {rel: held + added}

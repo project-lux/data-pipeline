@@ -189,6 +189,7 @@ page. pipeline-configs has eighteen, and the sources' eight indexes:
 
 | Kind | Artifacts | Needs |
 |---|---|---|
+| Asked of Wikidata's API, on production only (disabled elsewhere; [wikidata-ids.md](wikidata-ids.md)) | `wikidata_lux_id_edits` |
 | Asked of a public service (SPARQL) | `getty_replacement_uris`, `getty_differents`, `unidentified_people_ulan`, `type_overrides`, `wikidata_differents`, `wikidata_source_differents`, `wikidata_merged` | the network |
 | Downloaded | `bnf_links`, `dnb_mappings`, `ils_ycba_links` | the network |
 | Made from the datacaches | `periods_by_name` (ils, lcsh), `place_parentheticals` (ils, lcnaf, lcsh, wikidata) | those sources loaded (section 4) |

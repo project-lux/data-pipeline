@@ -15,6 +15,7 @@ import os
 from collections import Counter
 
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
+from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader
 from lux_pipeline.process.merge_batch import built_yuids, in_batches
 from lux_pipeline.process.update.cascade import uuid_of
@@ -32,7 +33,8 @@ class WikidataItem:
 
     ``on_item`` its values now, ``deprecated`` the ones marked wrong there,
     ``malformed`` the ones that are not LUX ids, ``wanted`` the published
-    records it is in, ``uploaded`` what the bot has given it. `settle`
+    records it is in, ``uploaded`` what the bot gave it and did not take
+    back. `settle`
     gives ``changes`` (rows of ``plan.tsv``) and ``review`` (the kinds of
     look a person should take)."""
 
@@ -52,6 +54,11 @@ class WikidataItem:
             have.add(value)
         else:
             setattr(self, group, {value})
+
+    def drop(self, group, value):
+        """Take `value` out of the set named `group`, if it is there."""
+        if value in getattr(self, group):
+            getattr(self, group).remove(value)
 
     def absorb(self, old):
         """Take over from `old`, an item since merged into this one."""
@@ -130,8 +137,9 @@ class LuxIdUploader(BaseUploader):
     * the records each item is in (`read_lux`): the idmap's snapshot, only
       YUIDs the merged recordcache holds (what LUX publishes);
     * the ids on Wikidata now and the items merged there (`read_wikidata`);
-    * the log of what the bot has uploaded (`read_uploads`), which tells a
-      value a person removed or moved from one never added.
+    * the bot's edits (`read_uploads`), which tell a value a person removed
+      or moved from one never added: the artifact ``edits`` names
+      (`artifacts.wikidata.BotEdits`), brought up to date first.
 
     and writes ``plan.tsv``, ``review.tsv`` and ``plan.json`` to
     ``<data_dir>/wikidata_ids/plan-<UTC time>/``. That is all it does:
@@ -145,7 +153,7 @@ class LuxIdUploader(BaseUploader):
 
     needs_review = True
     dest_prefix = "https://www.wikidata.org/"
-    optional_keys = {"maxChange": 0.25}
+    optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits"}
 
     STATEMENTS = f"""PREFIX p: <http://www.wikidata.org/prop/>
 PREFIX ps: <http://www.wikidata.org/prop/statement/>
@@ -214,18 +222,22 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         return self.codec.is_yuid(f"{self.codec.yuid_prefix}{value}")
 
     def read_uploads(self):
-        """What the bot has uploaded, from its log: CSV lines starting
-        ``Q42,person/<uuid>``."""
-        path = os.path.join(self.local_dir(), "uploaded.csv")
-        if not os.path.exists(path):
-            raise RuntimeError(f"no upload log at {path}: without it an id a person removed "
-                               f"cannot be told from one never added")
-        with open(path, newline="", encoding="utf-8") as fh:
-            for row in csv.reader(fh):
-                if len(row) > 1 and self.is_lux_id(row[1]):
-                    self.item(row[0]).add("uploaded", row[1])
+        """What the bot has given each item, from its edits: the artifact
+        must have been made, and is brought up to date."""
+        name = self.record.get("edits") or self.optional_keys["edits"]
+        artifacts = self.configs.artifacts_cache
+        if name not in self.configs.artifacts or artifacts.path(name) is None:
+            raise RuntimeError(f"artifact {name} has not been made here, and without it an id a "
+                               f"person removed cannot be told from one never added "
+                               f"(docs/wikidata-ids.md)")
+        artifacts.make(name)
+        for _, _, qid, action, value in BotEdits.read(artifacts.path(name)):
+            if action.startswith("wbremoveclaims"):
+                self.item(qid).drop("uploaded", value)
+            elif self.is_lux_id(value):
+                self.item(qid).add("uploaded", value)
         if not any(i.uploaded for i in self.items.values()):
-            raise RuntimeError(f"{path} has no uploads in it (lines of Q42,person/<uuid>)")
+            raise RuntimeError(f"artifact {name} has no LUX id the bot added")
 
     def published(self, lux_ids):
         """Those of `lux_ids` whose record the merged recordcache holds."""

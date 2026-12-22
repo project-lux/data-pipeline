@@ -3,14 +3,17 @@
 is built from rows, the query service's answers are written as it gives them.
 """
 
+import gzip
 import json
 import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from lux_pipeline.artifacts import base
+from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_store import upload_problems
 from lux_pipeline.sources.wikidata.uploader import LuxIdUploader, WikidataItem
 from lux_pipeline.storage.idmap import snapshot
@@ -126,10 +129,19 @@ def uploader(cfgs, idmap=None, published=(A, B, C), **record):
     return u
 
 
-def write_log(cfgs, text):
-    os.makedirs(os.path.join(cfgs.data_dir, "wikidata_ids"), exist_ok=True)
-    with open(os.path.join(cfgs.data_dir, "wikidata_ids", "uploaded.csv"), "w") as fh:
-        fh.write(text)
+EDITS = "wikidata_lux_id_edits"
+
+
+def edited(cfgs, *edits):
+    """The artifact of the bot's `edits`: ``(item, action, value)``."""
+    path = Path(cfgs.data_dir) / "edits.tsv.gz"
+    with gzip.open(path, "wt") as fh:
+        fh.write("\t".join(BotEdits.COLS) + "\n")
+        for n, edit in enumerate(edits):
+            fh.write("\t".join((str(n), "2025-06-05T14:08:50Z", *edit)) + "\n")
+    cfgs.artifacts = {EDITS: {}}
+    cfgs.made = []
+    cfgs.artifacts_cache = SimpleNamespace(path=lambda name: str(path), make=cfgs.made.append)
 
 
 def test_only_the_machine_whose_env_says_so(cfgs):
@@ -202,8 +214,8 @@ def idmap(cfgs):
 
 
 def planned(cfgs, idmap, uploads, **record):
-    """The directory of a plan made with `uploads` in the bot's log."""
-    write_log(cfgs, "".join(f"{q},{v},added\n" for q, vals in uploads.items() for v in vals))
+    """The directory of a plan made with `uploads` the bot's edits."""
+    edited(cfgs, *((q, "wbcreateclaim-create", v) for q, vals in uploads.items() for v in vals))
     (made,) = uploader(cfgs, idmap, **record).get_uploads()
     assert made["dest"] == "https://www.wikidata.org/"
     return Path(made["src"]).parent
@@ -269,16 +281,28 @@ def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch):
     assert not list(Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.*"))
 
 
-def test_uploads_are_read_from_the_old_bots_log(cfgs, idmap):
+def test_uploads_are_what_the_bot_gave_and_did_not_take_back(cfgs, idmap):
+    edited(cfgs, ("Q1", "wbcreateclaim-create", A), ("Q1", "wbsetclaim-update", B),
+           ("Q2", "wbcreateclaim-create", C), ("Q2", "wbremoveclaims-remove", C),
+           ("Q3", "wbremoveclaims-remove", A), ("Q4", "wbcreateclaim-create", "nonsense"))
     u = uploader(cfgs, idmap)
-    with pytest.raises(RuntimeError, match="no upload log"):
-        u.read_uploads()
-    write_log(cfgs, "nothing\n")
-    with pytest.raises(RuntimeError, match="no uploads"):
-        u.read_uploads()
-    write_log(cfgs, f"Q1,{A},added,,\nQ1,{B},replaced,,\nitem,lux,what\nQ2,nonsense,added\n\n")
     u.read_uploads()
-    assert {q: i.uploaded for q, i in u.items.items()} == {"Q1": {A, B}}
+    assert {q: i.uploaded for q, i in u.items.items() if i.uploaded} == {"Q1": {A, B}}
+    assert cfgs.made == [EDITS]                 # brought up to date
+
+
+def test_no_plan_without_the_bots_edits(cfgs, idmap):
+    u = uploader(cfgs, idmap)
+    cfgs.artifacts = {}                         # disabled, as it is but on production
+    cfgs.artifacts_cache = None
+    with pytest.raises(RuntimeError, match="has not been made here"):
+        u.read_uploads()
+    edited(cfgs)
+    with pytest.raises(RuntimeError, match="no LUX id the bot added"):
+        u.read_uploads()
+    cfgs.artifacts_cache.path = lambda name: None   # never the whole history by surprise
+    with pytest.raises(RuntimeError, match="has not been made here"):
+        u.read_uploads()
 
 
 def test_a_lux_id_is_one_of_luxs_slugs_and_a_uuid(cfgs, idmap):
