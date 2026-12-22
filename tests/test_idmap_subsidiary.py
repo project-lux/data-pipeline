@@ -32,7 +32,7 @@ from lux_pipeline.storage.idmap import subsidiary
 from lux_pipeline.storage.idmap.subsidiary import (IdMap, MasterUnavailable,
                                                ReadOnlyMaster,
                                                ReadOnlyMasterError)
-from lux_pipeline.storage.uricache import URICache
+from lux_pipeline.process.utils.uricache import URICache
 
 INTERNAL = "https://lux.collections.yale.edu/data/"
 AAT = "http://vocab.getty.edu/aat/"

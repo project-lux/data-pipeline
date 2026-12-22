@@ -1,8 +1,9 @@
 """Bounded LRU cache for URI -> URI (or set of URIs) lookups.
 
-Lives here rather than alongside the redis idmap because config.py caches
-canonicalize() with it, and config sits at the bottom of the import stack --
-it must not pull in a storage backend (and `import redis` with it).
+Held in memory by one process. `Config.canonicalize` keeps its answers in
+one, and so does the Postgres idmap (`memory_cache`, its size the map's
+`memoryCacheSize`). config.py imports this module, so it imports nothing
+but the standard library.
 
 Optionally segmented, for the caller whose keys are not all worth the same
 amount. See `reusable` on __init__ and the note on the class.

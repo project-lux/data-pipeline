@@ -9,9 +9,8 @@ import random
 logger = logging.getLogger("lux_pipeline")
 
 
-# URICache moved to storage/uricache.py so config.py can use it without
-# importing a storage backend; re-exported here for existing callers.
-from lux_pipeline.storage.uricache import URICache, _MISSING
+# re-exported here for existing callers
+from lux_pipeline.process.utils.uricache import URICache, _MISSING
 
 
 class RedisCache(object):

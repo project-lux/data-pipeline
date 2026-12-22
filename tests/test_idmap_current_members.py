@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.process.identity_resolver import IdentityResolver
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
 from lux_pipeline.storage.idmap.postgres import PRESENCE_COLUMN, IdMap as PgIdMap
-from lux_pipeline.storage.uricache import URICache
+from lux_pipeline.process.utils.uricache import URICache
 
 from test_identity_streaming import StubConfigs, _prefix_maps, qua, write_assertions
 

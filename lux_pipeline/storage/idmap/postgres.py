@@ -41,7 +41,7 @@ from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap, AbstractMap
 from lux_pipeline.storage.postgres.base import LineReader, PostgresStorage, copy_text
-from lux_pipeline.storage.uricache import URICache
+from lux_pipeline.process.utils.uricache import URICache
 
 logger = logging.getLogger("lux_pipeline")
 
