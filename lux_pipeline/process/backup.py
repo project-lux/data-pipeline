@@ -17,8 +17,9 @@ written to files and read back is the store's, in ``storage/``: its class
 has an exact copy of its own by defining ``backup(dest_dir, stem,
 progress)`` and ``restore(src_dir, entry, progress)`` (every Postgres store
 from `storage/postgres/base.PostgresStorage`, ``pg-copy``; LMDB, ``lmdb-copy``).
-Any other, and every one when ``portable=True``, is written as gzipped JSON
-Lines by `storage/portable.PortableCopy` (``jsonl``, ``idmap-jsonl``). The
+Any other, and every cache and map when ``portable=True``, is written as
+gzipped JSON Lines by `storage/portable.PortableCopy` (``jsonl``,
+``idmap-jsonl``); an index is always copied as the file it is. The
 class of a format also checks its files (``check_files``, for `verify`).
 
 A store that cannot be backed up says why through ``backup_refused()`` (the
@@ -27,8 +28,8 @@ the reason. Native entries restore only into the class that wrote them,
 which the manifest records.
 
 A backup is a snapshot only per Postgres store (each one is a single
-transaction; the idmap's two tables are copied in one); filesystem and
-LMDB-portable iteration are not snapshots, so take a backup when no phase
+transaction; the idmap's two tables are copied in one); a filesystem
+store is not a snapshot, so take a backup when no phase
 is running. Everything streams: nothing collects a store in memory.
 
 No ``print`` and no ``rich`` here: ``progress`` (lux_pipeline.progress) is
@@ -57,7 +58,7 @@ NATIVE_FORMATS = (PG_COPY, LMDB_COPY)
 FORMATS = {PG_COPY: PostgresStorage, LMDB_COPY: Lmdb, JSONL: PortableCopy,
            IDMAP_JSONL: PortableIdMap}
 
-KINDS = tuple(BY_KIND)
+KINDS = (*BY_KIND, "index")
 
 
 class BackupRefused(RuntimeError):
@@ -156,7 +157,8 @@ class Backup:
         `kind` is cache, map or index and `name` the source or map name, as
         the commands take them; `labels` (``cache=``, ``index=``) go into
         the entry as they are. `stem` prefixes every file (default `name`).
-        The store's own ``backup()`` unless `portable` or it has none."""
+        The store's own ``backup()`` unless it has none, or `portable` and
+        its kind has a portable form (`storage.portable.BY_KIND`)."""
         if kind not in KINDS:
             raise ValueError(f"kind is one of {', '.join(KINDS)}, not {kind}")
         why = self.refused(store)
@@ -164,7 +166,7 @@ class Backup:
             raise BackupRefused(why)
         os.makedirs(self.directory, exist_ok=True)
         copy = store
-        if portable or getattr(store, "backup", None) is None:
+        if (portable and kind in BY_KIND) or getattr(store, "backup", None) is None:
             copy = PortableCopy.of(store, kind)
         start = time.monotonic()
         got = copy.backup(self.directory, stem or name, progress=progress)
@@ -196,10 +198,17 @@ class Backup:
 
     def check_restorable(self, store, entry):
         """Raise unless `entry` can be restored into `store`: not refused,
-        and a native entry only into the class that wrote it."""
+        a native entry only into the class that wrote it, and an index only
+        from a copy of its file."""
         why = self.refused(store)
         if why:
             raise BackupRefused(why)
+        if entry["kind"] not in BY_KIND and (entry["format"] not in NATIVE_FORMATS
+                                             or entry.get("store_class") != self.class_path(store)):
+            raise BackupRefused(
+                f"this backup is not a copy of the index's file ({entry['format']} from "
+                f"{entry.get('store_class')}); make the index again: lux artifact --type "
+                f"{entry['name']}.{entry.get('index')}")
         if entry["format"] in NATIVE_FORMATS:
             if entry.get("store_class") != self.class_path(store):
                 raise BackupRefused(

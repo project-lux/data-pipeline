@@ -13,9 +13,10 @@ finish has no manifest and `lux restore` refuses it. ``--dest`` defaults to
 ``backup_dir`` (``<data_dir>/backups`` when unset), ``--label`` to the time.
 
 ``--source`` without ``--cache`` backs up every cache the source has.
-Postgres stores are copied with COPY, one snapshot per store; LMDB with its
-own hot copy; everything else, and everything with ``--portable``, as
-gzipped JSON Lines (lux_pipeline.process.backup). Take a backup when no
+Postgres stores are copied with COPY, one snapshot per store; an index as
+the file it is, with ``--portable`` too; every other cache and map, and all
+of them with ``--portable``, as gzipped JSON Lines
+(lux_pipeline.process.backup). Take a backup when no
 phase is running: filesystem stores are not snapshots, so this
 refuses while a ``lux`` build is (``--force`` runs anyway). The space the
 stores need is checked against what ``--dest`` has free before anything is
@@ -107,7 +108,8 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--dest", type=str, help="Directory to write under (default: backup_dir)")
         ap.add_argument("--label", type=str, help="Name of this backup (default: the time)")
         ap.add_argument("--portable", action="store_true",
-                        help="JSON Lines for every store, restorable into any backend")
+                        help="JSON Lines for every cache and map, restorable into any backend "
+                             "(an index is copied as it is)")
         ap.add_argument("--verify", action="store_true",
                         help="Re-read every file against the manifest and sample the stores")
         ap.add_argument("--force", action="store_true",

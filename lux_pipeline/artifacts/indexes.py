@@ -45,7 +45,7 @@ import shutil
 from lux_pipeline.config import index_artifact_name, resolve_object
 from lux_pipeline.storage.lmdb.base import LMDB_COPY
 from lux_pipeline.storage.lmdb.index import (IndexRunWriter, index_entries, latest_rows,
-                                                   merge_index, open_index, prune_rows,
+                                                   merge_index, prune_rows,
                                                    rows_complete, rows_size, write_rows_record)
 
 from .base import ArtifactError, ArtifactGenerator
@@ -341,22 +341,6 @@ class IndexFile:
         # 0 for one never made: restore asks before replacing anything
         return index_entries(self.path) if os.path.isfile(self.path) else 0
 
-    def iter_items(self):
-        """Every entry, for a portable backup (`storage.portable`)."""
-        idx = open_index(self.path)
-        try:
-            yield from idx.items()
-        finally:
-            idx.close()
-
-    def get(self, key):
-        """One entry, for `process.backup.Backup.verify`'s sample."""
-        idx = open_index(self.path)
-        try:
-            return idx.get(key)
-        finally:
-            idx.close()
-
     def backup_size(self):
         rows = self.rows()
         return os.path.getsize(self.path) + (rows_size(rows[0]) if rows else 0)
@@ -382,10 +366,6 @@ class IndexFile:
     def restore(self, src_dir, entry, progress=None):
         """Put the copy back where the index is read, and its manifest
         entry; the entries restored."""
-        if entry.get("format") != LMDB_COPY:
-            raise ArtifactError(f"index {self.name} is restored from a copy of its file, not "
-                                f"{entry.get('format')}; or make it again: lux artifact "
-                                f"--type {self.name}")
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = f"{self.path}.tmp-{os.getpid()}"
         shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"), tmp)

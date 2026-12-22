@@ -1,6 +1,7 @@
 """A store's contents as gzipped JSON Lines, in a form any store of the same
 kind can load: what `process/backup` writes for a store with no native copy
-of its own, and for every store with ``--portable``.
+of its own, and for every cache and map with ``--portable``. An index has no
+such form: it is one LMDB file, copied as it is (`artifacts.indexes.IndexFile`).
 
 * ``jsonl``: one ``{"k": key, "v": value}`` per key, the value as the store
   hands it back (a string, a list for a set-valued map, the record with its
@@ -12,8 +13,8 @@ of its own, and for every store with ``--portable``.
   and minted YUIDs without members survive. A map supports it by having
   ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``.
 
-One class a kind of store: `PortableMap`, `PortableCache`, `PortableIndex`
-and `PortableIdMap`; `PortableCopy.of` picks. Everything streams: nothing
+One class a kind of store: `PortableMap`, `PortableCache` and
+`PortableIdMap`; `PortableCopy.of` picks. Everything streams: nothing
 collects a store in memory. A restore is not one transaction: a failure part
 way leaves the store part-loaded (restore again), except an idmap's, which
 its ``load_portable`` may do in one (Postgres).
@@ -80,7 +81,7 @@ class PortableCopy:
 
     @staticmethod
     def of(store, kind, fmt=None):
-        """The copy for `store`, a cache, map or index: to read `fmt`, a
+        """The copy for `store`, a cache or map: to read `fmt`, a
         manifest entry's format, or, with none, to write what it supports."""
         if fmt == IDMAP_JSONL or (fmt is None and kind == "map" and PortableIdMap.supports(store)):
             return PortableIdMap(store)
@@ -93,15 +94,11 @@ class PortableCopy:
 
     def items(self):
         """``(key, value)`` for every key in the store, streamed: the
-        store's own ``iter_items()`` when it has one, LMDB's ``items()``,
-        else each key of ``iter_keys()`` looked up."""
+        store's own ``iter_items()`` when it has one, else each key of ``iter_keys()`` looked up."""
         store = self.store
         fn = getattr(store, "iter_items", None)
         if fn is not None:
             yield from fn()
-            return
-        if hasattr(store, "env") and hasattr(store, "items"):
-            yield from store.items()
             return
         for k in store.iter_keys():
             yield k, store.get(k)
@@ -227,22 +224,6 @@ class PortableCache(PortableCopy):
         return got is not None and super().same(got["data"], value["data"])
 
 
-class PortableIndex(PortableCopy):
-    """An index: a value is one value, a list included, never a set."""
-
-    def put(self, chunk):
-        if hasattr(self.store, "update"):
-            self.store.update({r["k"]: r["v"] for r in chunk})
-        else:
-            for r in chunk:
-                self.store[r["k"]] = r["v"]
-
-    def end(self):
-        sync = getattr(self.store, "sync", None)
-        if sync is not None:
-            sync()
-
-
 class PortableIdMap(PortableCopy):
     """The identity map: its members, and its registry of YUIDs."""
 
@@ -286,4 +267,4 @@ class PortableIdMap(PortableCopy):
         return problems
 
 
-BY_KIND = {"cache": PortableCache, "map": PortableMap, "index": PortableIndex}
+BY_KIND = {"cache": PortableCache, "map": PortableMap}

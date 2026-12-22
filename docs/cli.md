@@ -1055,9 +1055,9 @@ lux backup --map all_refs,done_refs --verify
 
 Each run writes `<dest>/<label>/`: one file (or an LMDB copy) per store,
 and `manifest.json` last, so an unfinished backup has no manifest and
-`lux restore` refuses it. Postgres stores are copied with COPY, LMDB with
-its own hot copy, the rest (and everything with `--portable`) as gzipped
-JSON Lines. Free space is checked first. A store that cannot be backed up
+`lux restore` refuses it. Postgres stores are copied with COPY, an index
+as the file it is, the rest (and every cache and map with `--portable`) as
+gzipped JSON Lines. Free space is checked first. A store that cannot be backed up
 (a subsidiary idmap) is skipped, and the command then fails. For the
 off-site idmap backup, use `lux upload --type idmap_backup`.
 
@@ -1069,7 +1069,7 @@ off-site idmap backup, use `lux upload --type idmap_backup`.
 | `--all` | Everything. |
 | `--dest DIR` | Where to write (default `backup_dir`, else `<data_dir>/backups`). |
 | `--label NAME` | The backup's name (default the time). |
-| `--portable` | JSON Lines for every store, restorable into any backend. |
+| `--portable` | JSON Lines for every cache and map, restorable into any backend. An index is copied as it is. |
 | `--verify` | Re-read every file against the manifest and sample the stores. |
 | `--force` | Run even though a build looks to be running. |
 
@@ -1091,7 +1091,10 @@ replaced: a Postgres one in a single transaction (a failure leaves what
 was there), others emptied and loaded. Everything is checked before
 anything is touched. A non-empty store, and the idmap always, need
 `--force`. A native copy restores only into the same kind of store (use
-`--portable` backups to move between backends). The update token is not
+`--portable` backups to move between backends). An index restores only from
+a copy of its file: one backed up with `--portable` before 2026-12-22 is
+refused, before anything is touched, and has to be made again (`lux
+artifact`). The update token is not
 touched.
 
 | Option | Meaning |
