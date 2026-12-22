@@ -317,14 +317,15 @@ def test_a_stale_index_is_logged_once_as_it_is_opened(tmp_path, caplog):
 
 def test_backup_and_restore_keep_the_file_and_its_entry(tmp_path):
     from lux_pipeline.cli.backup import index_file
-    from lux_pipeline.storage import backup as bk
+    from lux_pipeline.process.backup import Backup
     cfgs = seeded(tmp_path)
     cache = cfgs.artifacts_cache
     made = cache.make(LABEL)
     out = tmp_path / "backup"
-    entry = bk.backup(index_file(cfgs, "aat", "reconcile_label"), "index", "aat", str(out),
-                      index="reconcile_label")
-    assert entry["rows"] == 3 and bk.verify(None, str(out), entry) == []
+    backup = Backup.new(str(out))
+    entry = backup.add(index_file(cfgs, "aat", "reconcile_label"), "index", "aat",
+                       index="reconcile_label")
+    assert entry["rows"] == 3 and backup.verify(entry) == []
     Path(cfgs.index_path("aat", "reconcile_label")).unlink()
     manifest = json.loads(Path(cache.manifest_path).read_text())
     del manifest[LABEL]
@@ -332,7 +333,7 @@ def test_backup_and_restore_keep_the_file_and_its_entry(tmp_path):
     assert cache.stale(LABEL) == ("error", "never made")
     target = index_file(cfgs, "aat", "reconcile_label")
     assert len(target) == 0
-    assert bk.restore(target, str(out), entry) == 3
+    assert backup.restore(target, entry) == 3
     assert cache.entry(LABEL) == made and cache.stale(LABEL) is None
     assert cache.check(LABEL) == []
 

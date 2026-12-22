@@ -468,7 +468,7 @@ class IdmapBackupUploader(BaseUploader):
     them all, as its own rules say).
 
     `get_uploads` reads the idmap's `change_marker`, then makes a native
-    backup (`storage.backup.backup`: both tables COPYed in one snapshot,
+    backup (`process.backup.Backup`: both tables COPYed in one snapshot,
     gzipped) in ``<backup_dir>/offsite/<name>/<map>-<UTC time>/`` with its
     ``manifest.json`` (which carries the marker and the update token); the
     directory goes to ``<dest><map>-<time>/``, the manifest last, so a
@@ -518,76 +518,66 @@ class IdmapBackupUploader(BaseUploader):
         return self.destination() + LATEST.format(map=self.map_name())
 
     def get_uploads(self):
-        from lux_pipeline.storage import backup as bk
+        from lux_pipeline.process.backup import Backup
         idmap = self.open_idmap()
         name = self.map_name()
-        why = bk.refused(idmap)
+        why = Backup.refused(idmap)
         if why:
             raise ValueError(f"upload {self.name}: {why}")
         marker = idmap.change_marker()
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        label = f"{name}-{stamp}"
-        out = os.path.join(self.local_dir(), label)
+        out = os.path.join(self.local_dir(), f"{name}-{stamp}")
         if os.path.exists(out):
             raise FileExistsError(f"upload {self.name}: {out} is there already")
-        os.makedirs(out)
-        size = getattr(idmap, "backup_size", None)
-        if callable(size):
-            need = size()
-            free = shutil.disk_usage(out).free
-            if need and need > free:
-                shutil.rmtree(out, ignore_errors=True)
-                raise OSError(f"upload {self.name}: the idmap's tables are {need / 1e9:.1f} GB "
-                              f"and {self.local_dir()} has {free / 1e9:.1f} GB free")
+        backup = Backup.new(out)
+        try:
+            backup.check_space([idmap])
+        except RuntimeError as e:
+            raise OSError(f"upload {self.name}: {e}") from e
         logger.info(f"upload {self.name}: backing up {name} to {out}")
         try:
-            entry = bk.backup(idmap, "map", name, out)
-            manifest = bk.new_manifest(label)
-            manifest["entries"].append(entry)
-            manifest["change_marker"] = marker
-            manifest["update_token"] = getattr(idmap, "update_token", None)
-            manifest["machine"] = getattr(self.configs, "machine_alias", None)
-            bk.write_manifest(out, manifest)
+            backup.add(idmap, "map", name)
+            backup.finish(change_marker=marker, update_token=getattr(idmap, "update_token", None),
+                          machine=getattr(self.configs, "machine_alias", None))
         except BaseException:
             shutil.rmtree(out, ignore_errors=True)
             raise
-        return [{"src": out, "dest": f"{self.destination()}{label}/", "last": [bk.MANIFEST],
-                 "label": f"{self.name}/{label}", "backup": label, "map": name,
-                 "marker": marker, "token": manifest["update_token"],
-                 "rows": entry.get("rows"), "bytes": entry.get("bytes")}]
+        return [self.upload_of(backup, backup.entries[0])]
+
+    def upload_of(self, backup, entry):
+        """The upload that sends `backup`, whose `entry` is the map."""
+        from lux_pipeline.process.backup import MANIFEST
+        label = os.path.basename(backup.directory)
+        return {"src": backup.directory, "dest": f"{self.destination()}{label}/",
+                "last": [MANIFEST], "label": f"{self.name}/{label}", "backup": label,
+                "map": self.map_name(), "marker": backup.manifest["change_marker"],
+                "token": backup.manifest.get("update_token"),
+                "rows": entry.get("rows"), "bytes": entry.get("bytes")}
 
     def uploads_from(self, path):
         """A backup `get_uploads` made whose upload failed, sent as it is:
         a directory with this map's ``manifest.json``. One made before
         the idmap last changed is still sent, and the pointer records its
         marker, so ``--check`` still finds the idmap's backup behind."""
-        from lux_pipeline.storage import backup as bk
-        out = os.path.abspath(os.path.expanduser(path)).rstrip("/")
+        from lux_pipeline.process.backup import Backup
+        out = os.path.abspath(os.path.expanduser(path))
         name = self.map_name()
-        label = os.path.basename(out)
-        manifest_path = os.path.join(out, bk.MANIFEST)
-        if not os.path.isfile(manifest_path):
-            raise ValueError(f"upload {self.name}: {out} has no {bk.MANIFEST}: not a finished "
-                             f"backup")
-        with open(manifest_path) as fh:
-            manifest = json.load(fh)
-        entries = [e for e in manifest.get("entries") or [] if e.get("name") == name]
-        if not entries or "change_marker" not in manifest:
+        try:
+            backup = Backup.open(out)
+        except ValueError as e:
+            raise ValueError(f"upload {self.name}: {e}") from e
+        entries = [e for e in backup.entries if e.get("name") == name]
+        if not entries or "change_marker" not in backup.manifest:
             raise ValueError(f"upload {self.name}: {out} is not a backup of {name} made by "
                              f"this upload (no entry for it, or no change marker)")
-        marker = manifest["change_marker"]
         now = json.loads(json.dumps(self.open_idmap().change_marker()))
-        if now != marker:
-            logger.warning(f"upload {self.name}: {name} has changed since {label} was made; "
-                           f"sending it anyway, and the idmap's backup stays behind until "
-                           f"a new one is sent")
-        made = manifest.get("created")
+        if now != backup.manifest["change_marker"]:
+            logger.warning(f"upload {self.name}: {name} has changed since {os.path.basename(out)} "
+                           f"was made; sending it anyway, and the idmap's backup stays behind "
+                           f"until a new one is sent")
+        made = backup.manifest.get("created")
         logger.info(f"upload {self.name}: sending {out}" + (f", made {made}" if made else ""))
-        entry = entries[0]
-        return [{"src": out, "dest": f"{self.destination()}{label}/", "last": [bk.MANIFEST],
-                 "label": f"{self.name}/{label}", "backup": label, "map": name,
-                 "marker": marker, "token": manifest.get("update_token"),
-                 "rows": entry.get("rows"), "bytes": entry.get("bytes")}]
+        return [self.upload_of(backup, entries[0])]
 
     def finish(self, uploads):
         """The pointer, then the local copies pruned."""
@@ -608,13 +598,14 @@ class IdmapBackupUploader(BaseUploader):
     def prune(self):
         """Remove all but the newest ``keep`` finished backups of this map
         from `local_dir` (only those named as `get_uploads` names them)."""
+        from lux_pipeline.process.backup import Backup
         keep = self.record.get("keep") or 2
         top = self.local_dir()
         prefix = f"{self.map_name()}-"
         if not os.path.isdir(top):
             return []
         done = sorted(d for d in os.listdir(top) if d.startswith(prefix)
-                      and os.path.exists(os.path.join(top, d, "manifest.json")))
+                      and Backup.is_finished(os.path.join(top, d)))
         gone = done[:-keep]
         for d in gone:
             shutil.rmtree(os.path.join(top, d), ignore_errors=True)

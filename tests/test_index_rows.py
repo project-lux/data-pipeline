@@ -293,23 +293,24 @@ def test_the_rows_record_is_read_back(tmp_path):
 def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
     import shutil
     from lux_pipeline.cli.backup import index_file
-    from lux_pipeline.storage import backup as bk
+    from lux_pipeline.process.backup import Backup
     cfgs = configs(tmp_path)
     cache = cfgs.artifacts_cache
     load(cfgs, "load-1")
     made = cache.make(IDS)
     out = tmp_path / "backup"
-    entry = bk.backup(index_file(cfgs, "ulan", "reconcile_id"), "index", "ulan", str(out),
-                      index="reconcile_id")
+    backup = Backup.new(str(out))
+    entry = backup.add(index_file(cfgs, "ulan", "reconcile_id"), "index", "ulan",
+                       index="reconcile_id")
     assert entry["extra"]["rows"] == "load-1" and len(entry["files"]) == 2
-    assert bk.verify(None, str(out), entry) == []
+    assert backup.verify(entry) == []
     # the disk lost: the index, its entry and the rows
     Path(cfgs.index_path("ulan", "reconcile_id")).unlink()
     shutil.rmtree(rows_root(cfgs, "ulan", "reconcile_id"))
     manifest = json.loads(Path(cache.manifest_path).read_text())
     del manifest[IDS]
     Path(cache.manifest_path).write_text(json.dumps(manifest))
-    assert bk.restore(index_file(cfgs, "ulan", "reconcile_id"), str(out), entry) == 3
+    assert backup.restore(index_file(cfgs, "ulan", "reconcile_id"), entry) == 3
     assert cache.entry(IDS) == made and cache.stale(IDS) is None
     # and it can be made again from the rows restored, with no load
     assert latest_load_rows(cfgs, "ulan", "reconcile_id")[1]["run"] == "load-1"

@@ -15,8 +15,8 @@ finish has no manifest and `lux restore` refuses it. ``--dest`` defaults to
 ``--source`` without ``--cache`` backs up every cache the source has.
 Postgres stores are copied with COPY, one snapshot per store; LMDB with its
 own hot copy; everything else, and everything with ``--portable``, as
-gzipped JSON Lines (lux_pipeline.storage.backup). Take a backup when no
-phase is running: Redis and filesystem stores are not snapshots, so this
+gzipped JSON Lines (lux_pipeline.process.backup). Take a backup when no
+phase is running: filesystem stores are not snapshots, so this
 refuses while a ``lux`` build is (``--force`` runs anyway). The space the
 stores need is checked against what ``--dest`` has free before anything is
 written. A store that cannot be backed up (the subsidiary idmap) is
@@ -25,10 +25,9 @@ reported and skipped, and the command then fails.
 
 import logging
 import os
-import shutil
 from datetime import datetime
 
-from lux_pipeline.storage import backup as bk
+from lux_pipeline.process.backup import Backup
 
 from . import _targets as targets
 from ._handler import BaseHandler, refuse_while_building
@@ -54,8 +53,7 @@ class Target:
         return f"{self.name}.{extra}" if extra else self.name
 
     def describe(self):
-        extra = self.labels.get("cache") or self.labels.get("index")
-        return f"{self.kind} {self.name}" + (f" {extra}" if extra else "")
+        return Backup.describe({"kind": self.kind, "name": self.name, **self.labels})
 
     def key(self):
         return (self.kind, self.name, self.labels.get("cache") or self.labels.get("index"))
@@ -135,33 +133,17 @@ class CommandHandler(BaseHandler):
         return out
 
     def destination(self, args):
+        """The backup to make."""
         dest = args.dest or getattr(self.configs, "backup_dir", None) \
             or os.path.join(self.configs.data_dir, "backups")
         label = args.label or datetime.now().strftime("%Y-%m-%d-%H%M%S")
-        out = os.path.join(dest, label)
-        if os.path.exists(os.path.join(out, bk.MANIFEST)):
-            raise ValueError(f"{out} already holds a backup; give another --label")
-        return out, label
-
-    @staticmethod
-    def check_space(out, sized):
-        """Refuse before writing when the stores that can say how big they
-        are need more than the destination has free."""
-        need = sum(n for n in sized if n)
-        probe = out
-        while not os.path.exists(probe):
-            probe = os.path.dirname(probe) or "."
-        free = shutil.disk_usage(probe).free
-        if need > free:
-            raise RuntimeError(f"the stores need about {need / 1e9:.1f} GB and {probe} has "
-                               f"{free / 1e9:.1f} GB free")
-        return need, free
+        return Backup.new(os.path.join(dest, label), label)
 
     def process(self, args, rest):
         super().process(args, rest)
         refuse_while_building(self.configs, "backup", args.force)
         todo = self.resolve_targets(args)
-        out, label = self.destination(args)
+        backup = self.destination(args)
 
         opened, failed, skipped = [], [], []
         for t in todo:
@@ -173,28 +155,25 @@ class CommandHandler(BaseHandler):
             except Exception as e:
                 failed.append((t, f"could not open: {e}"))
                 continue
-            why = bk.refused(store)
+            why = backup.refused(store)
             if why:
                 failed.append((t, why))
                 continue
             opened.append((t, store))
-        self.check_space(out, [s.backup_size() for _, s in opened if hasattr(s, "backup_size")])
+        backup.check_space([s for _, s in opened])
 
-        os.makedirs(out, exist_ok=True)
-        manifest = bk.new_manifest(label)
         for t, store in opened:
             try:
-                entry = bk.backup(store, t.kind, t.name, out, stem=t.stem,
-                                  portable=args.portable, **t.labels)
+                entry = backup.add(store, t.kind, t.name, stem=t.stem, portable=args.portable,
+                                   **t.labels)
             except Exception as e:
                 logger.exception(f"backup of {t.describe()} failed")
                 failed.append((t, f"{type(e).__name__}: {e}"))
                 continue
-            manifest["entries"].append(entry)
             print(f"{t.describe()}: {entry['rows']:,} rows, {entry['format']}, "
                   f"{entry['bytes'] / 1e6:,.1f} MB in {entry['seconds']:.1f}s")
             if args.verify:
-                problems = bk.verify(store, out, entry)
+                problems = backup.verify(entry, store)
                 for p in problems:
                     print(f"  verify: {p}")
                 if problems:
@@ -202,13 +181,13 @@ class CommandHandler(BaseHandler):
             close = getattr(store, "close", None) if t.kind == "index" else None
             if close:
                 close()
-        if manifest["entries"]:
-            bk.write_manifest(out, manifest)
-            print(f"backup in {out}")
+        if backup.entries:
+            backup.finish()
+            print(f"backup in {backup.directory}")
         for t in skipped:
             print(f"{t.describe()}: not built ({t.labels['path']}), nothing to back up")
         for t, why in failed:
             print(f"{t.describe()}: not backed up: {why}")
         if failed:
             raise RuntimeError(f"{len(failed)} of {len(todo)} stores not backed up")
-        return manifest
+        return backup.manifest

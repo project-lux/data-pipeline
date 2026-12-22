@@ -1,4 +1,4 @@
-"""lux_pipeline.storage.backup: the protocol, the portable formats
+"""lux_pipeline.process.backup: the protocol, the portable formats
 (storage.portable) and the native copies (storage.postgres, LMDB).
 
 Real files throughout for the portable format (memory idmap, filesystem
@@ -21,7 +21,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.storage import backup as bk
+from lux_pipeline.process import backup as bk
+from lux_pipeline.process.backup import Backup
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap import postgres as pgidmap
 from lux_pipeline.storage.idmap.filesystem import FsMap
@@ -31,6 +32,19 @@ from lux_pipeline.storage.portable import dumps, read_jsonl
 from lux_pipeline.storage.postgres import LineReader, PostgresStorage, copy_text
 
 LUX = "https://lux.collections.yale.edu/data/"
+
+
+def backup(store, kind, name, directory, **kw):
+    """One store in `directory`; its entry."""
+    return Backup(directory, {"entries": []}).add(store, kind, name, **kw)
+
+
+def restore(store, directory, entry, **kw):
+    return Backup(directory, {}).restore(store, entry, **kw)
+
+
+def verify(store, directory, entry, **kw):
+    return Backup(directory, {}).verify(entry, store, **kw)
 
 
 # --- fake postgres -------------------------------------------------------------
@@ -174,7 +188,7 @@ def pg(monkeypatch):
 
 def test_idmap_backup_copies_both_tables_in_one_snapshot(tmp_path, pg):
     m = fake_idmap(pg)
-    entry = bk.backup(m, "map", "idmap", str(tmp_path))
+    entry = backup(m, "map", "idmap", str(tmp_path))
     assert entry["format"] == bk.PG_COPY
     assert entry["store_class"] == "storage.idmap.postgres.IdMap"
     assert entry["files"] == ["idmap.idmap.copy.gz", "idmap.idmap_yuid.copy.gz"]
@@ -191,10 +205,10 @@ def test_idmap_backup_copies_both_tables_in_one_snapshot(tmp_path, pg):
 
 
 def test_idmap_restore_drops_truncates_loads_rebuilds_in_one_transaction(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     pg.log.clear()
     m = fake_idmap(pg)
-    assert bk.restore(m, str(tmp_path), entry) == 4
+    assert restore(m, str(tmp_path), entry) == 4
     log = [s for s in pg.log if s != "SELECT"]
     assert log == [
         'DROP INDEX "idmap_yuid_uri_idx"',
@@ -213,25 +227,25 @@ def test_idmap_restore_drops_truncates_loads_rebuilds_in_one_transaction(tmp_pat
 
 
 def test_a_failed_restore_rolls_back(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     pg.log.clear()
     pg.fail_on = "idmap_yuid"
     with pytest.raises(RuntimeError, match="COPY failed"):
-        bk.restore(fake_idmap(pg), str(tmp_path), entry)
+        restore(fake_idmap(pg), str(tmp_path), entry)
     assert pg.log[-1] == "ROLLBACK" and "COMMIT" not in pg.log
 
 
 def test_restore_into_a_scratch_table(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
-    bk.restore(fake_idmap(pg, table="scratch"), str(tmp_path), entry)
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    restore(fake_idmap(pg, table="scratch"), str(tmp_path), entry)
     assert pg.loaded == {"scratch": IDMAP_TABLES["idmap"], "scratch_yuid": IDMAP_TABLES["idmap_yuid"]}
 
 
 def test_restore_refuses_a_table_missing_a_backed_up_column(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     pg.columns["idmap"] = ["uri"]
     with pytest.raises(ValueError, match="has columns"):
-        bk.restore(fake_idmap(pg), str(tmp_path), entry)
+        restore(fake_idmap(pg), str(tmp_path), entry)
     assert not pg.loaded
 
 
@@ -239,9 +253,9 @@ def test_restore_into_a_table_that_gained_a_column(tmp_path, pg):
     """A backup from before the registry's missing_since column loads into
     a map that has it: COPY names the backup's columns and the new one
     takes its default."""
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     pg.columns["idmap_yuid"] = ["yuid", "token", "minted", "missing_since"]
-    bk.restore(fake_idmap(pg), str(tmp_path), entry)
+    restore(fake_idmap(pg), str(tmp_path), entry)
     assert "COPY idmap_yuid (yuid, token, minted) FROM STDIN" in pg.log
     assert pg.loaded == IDMAP_TABLES
 
@@ -265,9 +279,9 @@ def test_a_backup_kept_from_before_still_restores(tmp_path, pg):
         with gzip.open(tmp_path / spec["file"], "wt") as fh:
             fh.write(IDMAP_TABLES[spec["table"]])
     (tmp_path / "manifest.json").write_text(json.dumps(KEPT))
-    entry = bk.read_manifest(str(tmp_path))["entries"][0]
-    assert bk.verify(None, str(tmp_path), entry) == []
-    assert bk.restore(fake_idmap(pg), str(tmp_path), entry) == 4
+    entry = Backup.open(str(tmp_path)).entries[0]
+    assert verify(None, str(tmp_path), entry) == []
+    assert restore(fake_idmap(pg), str(tmp_path), entry) == 4
     assert pg.loaded == IDMAP_TABLES
 
 
@@ -280,9 +294,9 @@ def test_every_postgres_store_is_a_postgres_storage():
 
 
 def test_native_entries_restore_only_into_their_class(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     with pytest.raises(bk.BackupRefused, match="restore it from a portable backup"):
-        bk.restore(MemIdMap(), str(tmp_path), entry)
+        restore(MemIdMap(), str(tmp_path), entry)
 
 
 def test_idmap_portable_backup_keeps_tokens_and_memberless_yuids(tmp_path, monkeypatch):
@@ -291,14 +305,14 @@ def test_idmap_portable_backup_keeps_tokens_and_memberless_yuids(tmp_path, monke
         ("http://id.loc.gov/authorities/names/n1##quaPerson", f"{LUX}aaa")]))
     monkeypatch.setattr(m, "iter_yuid_registry", lambda: iter([
         (f"{LUX}aaa", "__20261027__", "2026-10-27T10:00:00"), (f"{LUX}bbb", None, None)]))
-    entry = bk.backup(m, "map", "idmap", str(tmp_path), portable=True)
+    entry = backup(m, "map", "idmap", str(tmp_path), portable=True)
     assert entry["format"] == bk.IDMAP_JSONL
     assert entry["extra"] == {"members": 1, "yuids": 2}
-    assert bk.verify(None, str(tmp_path), entry) == []
+    assert verify(None, str(tmp_path), entry) == []
 
     # ... restored into the memory idmap
     mem = MemIdMap()
-    assert bk.restore(mem, str(tmp_path), entry) == 1
+    assert restore(mem, str(tmp_path), entry) == 1
     assert mem["http://id.loc.gov/authorities/names/n1##quaPerson"] == f"{LUX}aaa"
     assert f"{LUX}bbb" in mem
     assert list(mem.iter_yuid_registry()) == [(f"{LUX}aaa", "__20261027__", None),
@@ -326,11 +340,11 @@ def test_memory_idmap_portable_round_trip(tmp_path):
     y = src.mint("http://test.example.com/1##quaPerson")
     src["http://test.example.com/2##quaPerson"] = y
     src._add(y, "__20261028__")
-    entry = bk.backup(src, "map", "idmap", str(tmp_path))
+    entry = backup(src, "map", "idmap", str(tmp_path))
     assert entry["format"] == bk.IDMAP_JSONL and entry["rows"] == 2
     dst = MemIdMap()
     dst.mint("http://test.example.com/old##quaPerson")
-    bk.restore(dst, str(tmp_path), entry)
+    restore(dst, str(tmp_path), entry)
     assert dst.data == src.data
 
 
@@ -343,10 +357,10 @@ def test_a_postgres_cache_copies_its_own_table(tmp_path, monkeypatch):
     c = object.__new__(pgcache.DataCache)
     c.name = "aat_data_cache"
     c.config = {"host": "", "user": "u", "dbname": "d"}
-    entry = bk.backup(c, "cache", "aat", str(tmp_path), cache="datacache")
+    entry = backup(c, "cache", "aat", str(tmp_path), cache="datacache")
     assert (entry["format"], entry["rows"], entry["cache"]) == (bk.PG_COPY, 1, "datacache")
     assert entry["store_class"] == "storage.cache.postgres.DataCache"
-    assert bk.restore(c, str(tmp_path), entry) == 1
+    assert restore(c, str(tmp_path), entry) == 1
     assert conn.loaded == {"aat_data_cache": "300001\t{}\n"}
     assert c.backup_size() == 4096
 
@@ -357,9 +371,9 @@ def test_a_postgres_reference_map_copies_its_own_table(tmp_path, pg):
     r = object.__new__(pgidmap.ReferenceMap)
     r.table = "all_refs"
     r._conn_kw = {}
-    entry = bk.backup(r, "map", "all_refs", str(tmp_path))
+    entry = backup(r, "map", "all_refs", str(tmp_path))
     assert entry["format"] == bk.PG_COPY and entry["rows"] == 1
-    bk.restore(r, str(tmp_path), entry)
+    restore(r, str(tmp_path), entry)
     assert pg.loaded["all_refs"] == "http://a\t1\tPerson\n"
 
 
@@ -399,14 +413,14 @@ def test_the_subsidiary_idmap_is_refused_naming_its_master(tmp_path):
     s = object.__new__(Sub)
     s.master_name = "idmap"
     with pytest.raises(bk.BackupRefused, match="back up the master map \\('idmap'\\)"):
-        bk.backup(s, "map", "sub", str(tmp_path))
+        backup(s, "map", "sub", str(tmp_path))
     with pytest.raises(bk.BackupRefused, match="master"):
-        bk.check_restorable(s, {"format": bk.PG_COPY, "name": "sub"})
+        Backup(str(tmp_path), {}).check_restorable(s, {"format": bk.PG_COPY, "name": "sub"})
 
 
 def test_unknown_kind():
     with pytest.raises(ValueError, match="kind is one of"):
-        bk.backup(MemIdMap(), "table", "x", "/nowhere")
+        backup(MemIdMap(), "table", "x", "/nowhere")
 
 
 # --- portable: caches and maps ------------------------------------------------------
@@ -421,7 +435,7 @@ def test_cache_portable_round_trip_on_the_filesystem(tmp_path):
     src = fs_cache(tmp_path / "a", "aat")
     for i in range(3):
         src.set({"id": f"aat:{i}", "type": "Type"}, identifier=f"30000{i}/x")
-    entry = bk.backup(src, "cache", "aat", str(tmp_path / "bk"), cache="datacache")
+    entry = backup(src, "cache", "aat", str(tmp_path / "bk"), cache="datacache")
     assert (entry["format"], entry["rows"], entry["cache"]) == (bk.JSONL, 3, "datacache")
     first = next(read_jsonl(str(tmp_path / "bk" / entry["files"][0])))
     # the file's time is the record's insert_time and record_time
@@ -434,13 +448,13 @@ def test_cache_portable_round_trip_on_the_filesystem(tmp_path):
     dst = fs_cache(tmp_path / "b", "aat")
     dst.set({"id": "stale"}, identifier="stale")
     seen = []
-    assert bk.restore(dst, str(tmp_path / "bk"), entry, progress=lambda **kw: seen.append(kw)) == 3
+    assert restore(dst, str(tmp_path / "bk"), entry, progress=lambda **kw: seen.append(kw)) == 3
     assert sorted(dst.iter_keys()) == ["300000/x", "300001/x", "300002/x"]
     assert dst["300002/x"]["data"] == {"id": "aat:2", "type": "Type"}
     # restore puts record_time back
     assert dst.metadata("300000/x", "record_time")["record_time"].isoformat() == t
     assert {"advance": 3} in seen and seen[-1] == {"done": True}
-    assert bk.verify(dst, str(tmp_path / "bk"), entry) == []
+    assert verify(dst, str(tmp_path / "bk"), entry) == []
 
 
 class RefsSource:
@@ -464,9 +478,9 @@ class Recorder:
 
 
 def test_a_reference_map_restores_into_another_backend(tmp_path):
-    entry = bk.backup(RefsSource(), "map", "all_refs", str(tmp_path), portable=True)
+    entry = backup(RefsSource(), "map", "all_refs", str(tmp_path), portable=True)
     dst = Recorder()
-    assert bk.restore(dst, str(tmp_path), entry) == 2
+    assert restore(dst, str(tmp_path), entry) == 2
     assert dst.cleared
     assert dst.calls == [("http://a", {"dist": 1, "type": "Person"}),
                          ("http://b", {"dist": 0, "type": None})]
@@ -485,11 +499,11 @@ class MultiSource:
 
 
 def test_a_set_valued_map_is_written_sorted_and_restored_member_by_member(tmp_path):
-    entry = bk.backup(MultiSource(), "map", "record_refs", str(tmp_path))
+    entry = backup(MultiSource(), "map", "record_refs", str(tmp_path))
     assert next(read_jsonl(str(tmp_path / entry["files"][0]))) == \
         {"k": "http://x", "v": ["http://y", "http://z"]}
     dst = Recorder()
-    bk.restore(dst, str(tmp_path), entry)
+    restore(dst, str(tmp_path), entry)
     assert dst.calls == [("http://x", "http://y"), ("http://x", "http://z")]
 
 
@@ -498,10 +512,10 @@ def test_fs_map_portable_round_trip(tmp_path):
     (tmp_path / "b").mkdir()
     src = FsMap({"base_dir": str(tmp_path / "a"), "name": "redirects", "all_configs": None})
     src["http://a"] = "http://b"
-    entry = bk.backup(src, "map", "redirects", str(tmp_path / "bk"))
+    entry = backup(src, "map", "redirects", str(tmp_path / "bk"))
     dst = FsMap({"base_dir": str(tmp_path / "b"), "name": "redirects", "all_configs": None})
     dst["old"] = "x"
-    bk.restore(dst, str(tmp_path / "bk"), entry)
+    restore(dst, str(tmp_path / "bk"), entry)
     assert dst.data == {"http://a": "http://b"}
 
 
@@ -518,16 +532,16 @@ def test_lmdb_native_round_trip(tmp_path):
     path = tmp_path / "idx" / "label_to_aat.lmdb"
     path.parent.mkdir()
     idx = make_index(path)
-    entry = bk.backup(idx, "index", "aat", str(tmp_path / "bk"), stem="aat.reconcile_label",
+    entry = backup(idx, "index", "aat", str(tmp_path / "bk"), stem="aat.reconcile_label",
                       index="reconcile_label")
     assert (entry["format"], entry["rows"], entry["files"]) == \
         (bk.LMDB_COPY, 5, ["aat.reconcile_label.lmdb"])
     assert entry["store_class"] == "storage.idmap.lmdb.TabLmdb"
-    assert bk.verify(None, str(tmp_path / "bk"), entry) == []
+    assert verify(None, str(tmp_path / "bk"), entry) == []
 
     idx.clear()
     idx["other"] = "x"
-    assert bk.restore(idx, str(tmp_path / "bk"), entry) == 5
+    assert restore(idx, str(tmp_path / "bk"), entry) == 5
     again = TabLmdb.open(str(path), "r")
     assert dict(again.items()) == {f"label {i}": [f"http://x/{i}", "Person"] for i in range(5)}
     again.close()
@@ -535,11 +549,11 @@ def test_lmdb_native_round_trip(tmp_path):
 
 def test_lmdb_portable_restores_into_another_lmdb_class(tmp_path):
     idx = make_index(tmp_path / "a.lmdb", n=3)
-    entry = bk.backup(idx, "index", "aat", str(tmp_path / "bk"), portable=True)
+    entry = backup(idx, "index", "aat", str(tmp_path / "bk"), portable=True)
     assert entry["format"] == bk.JSONL and entry["rows"] == 3
     idx.close()
     dst = JsonLmdb.open(str(tmp_path / "b.lmdb"), "c", map_size=2**22)
-    bk.restore(dst, str(tmp_path / "bk"), entry)
+    restore(dst, str(tmp_path / "bk"), entry)
     assert dst["label 1"] == ["http://x/1", "Person"]
     assert len(dst) == 3
     dst.close()
@@ -549,33 +563,39 @@ def test_lmdb_portable_restores_into_another_lmdb_class(tmp_path):
 
 
 def test_manifest_round_trip_and_refusals(tmp_path):
-    m = bk.new_manifest("before-clear")
-    assert m["version"] == 1 and m["label"] == "before-clear" and m["entries"] == []
-    m["entries"].append({"name": "x"})
-    bk.write_manifest(str(tmp_path), m)
-    assert bk.read_manifest(str(tmp_path)) == json.loads(json.dumps(m))
+    out = tmp_path / "before-clear"
+    b = Backup.new(str(out))
+    assert not out.exists() and not Backup.is_finished(str(out))
+    assert b.manifest["version"] == 1 and b.manifest["label"] == "before-clear"
+    b.add(MemIdMap(), "map", "idmap")
+    assert not Backup.is_finished(str(out))
+    b.finish(machine="prod")
+    again = Backup.open(str(out))
+    assert again.manifest == json.loads(json.dumps(b.manifest))
+    assert again.manifest["machine"] == "prod" and [e["name"] for e in again.entries] == ["idmap"]
+    with pytest.raises(ValueError, match="already holds a backup"):
+        Backup.new(str(out))
     with pytest.raises(ValueError, match="did not finish"):
-        bk.read_manifest(str(tmp_path / "nothing"))
-    m["version"] = 99
-    bk.write_manifest(str(tmp_path), m)
+        Backup.open(str(tmp_path / "nothing"))
+    b.finish(version=99)
     with pytest.raises(ValueError, match="version 99"):
-        bk.read_manifest(str(tmp_path))
+        Backup.open(str(out))
 
 
 def test_verify_finds_missing_and_short_files_and_changed_values(tmp_path, pg):
-    entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     entry["extra"]["tables"][0]["rows"] = 3
-    assert bk.verify(None, str(tmp_path), entry) == ["idmap.idmap.copy.gz: 2 rows, manifest says 3"]
+    assert verify(None, str(tmp_path), entry) == ["idmap.idmap.copy.gz: 2 rows, manifest says 3"]
     os.remove(tmp_path / "idmap.idmap_yuid.copy.gz")
-    assert bk.verify(None, str(tmp_path), entry) == ["idmap.idmap_yuid.copy.gz is missing"]
+    assert verify(None, str(tmp_path), entry) == ["idmap.idmap_yuid.copy.gz is missing"]
 
     src = FsMap({"base_dir": str(tmp_path), "name": "m", "all_configs": None})
     src["a"] = "1"
     src["b"] = "2"
-    entry = bk.backup(src, "map", "m", str(tmp_path / "bk"))
-    assert bk.verify(src, str(tmp_path / "bk"), entry) == []
+    entry = backup(src, "map", "m", str(tmp_path / "bk"))
+    assert verify(src, str(tmp_path / "bk"), entry) == []
     src["b"] = "3"
-    assert bk.verify(src, str(tmp_path / "bk"), entry, rng=random.Random(1)) == \
+    assert verify(src, str(tmp_path / "bk"), entry, rng=random.Random(1)) == \
         ["b: the store no longer matches the backup"]
 
 

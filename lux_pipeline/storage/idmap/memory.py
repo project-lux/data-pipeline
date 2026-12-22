@@ -85,7 +85,7 @@ class IdMap(object):
                     break
         return value
 
-    # --- backup and restore (lux_pipeline.storage.backup): portable only ---
+    # --- backup and restore (lux_pipeline.process.backup): portable only ---
 
     def iter_members(self):
         """``(uri, yuid)`` for every member."""

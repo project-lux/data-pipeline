@@ -35,7 +35,7 @@ def test_every_backend_provides_the_required_methods(cls):
 @pytest.mark.parametrize("name", ["backup", "restore", "backup_size", "get_like", "optimize",
                                   "bloat", "rewrite", "drop_time_index"])
 def test_optional_capabilities_are_not_in_the_interface(name):
-    """storage/backup.py and others find these with getattr; a stub here
+    """process/backup.py and others find these with getattr; a stub here
     would make FsCache look like it had native backup."""
     assert not hasattr(AbstractCache, name)
     assert not hasattr(FsCache, name)

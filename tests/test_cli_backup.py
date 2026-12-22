@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import backup as backup_cmd
 from lux_pipeline.cli import restore as restore_cmd
-from lux_pipeline.storage import backup as bk
+from lux_pipeline.process import backup as bk
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap
 from lux_pipeline.storage.index_build import open_index
@@ -105,7 +105,7 @@ def test_one_source_one_cache(cfgs, tmp_path, capsys):
     assert [(e["kind"], e["name"], e["cache"], e["rows"]) for e in m["entries"]] == \
         [("cache", "aat", "datacache", 2)]
     assert sorted(os.listdir(out)) == ["aat.datacache.jsonl.gz", "manifest.json"]
-    assert bk.read_manifest(str(out))["label"] == "one"
+    assert bk.Backup.open(str(out)).manifest["label"] == "one"
     text = capsys.readouterr().out
     assert "cache aat datacache: 2 rows, jsonl" in text and f"backup in {out}" in text
 
@@ -157,7 +157,7 @@ def test_a_refused_store_is_reported_and_the_rest_backed_up(cfgs, tmp_path, caps
     cfgs.map_stores["sub"] = {"name": "sub", "store": sub}
     with pytest.raises(RuntimeError, match="1 of 2 stores not backed up"):
         run_backup(cfgs, ["--map", "sub,redirects", "--label", "r"])
-    m = bk.read_manifest(str(tmp_path / "backups" / "r"))
+    m = bk.Backup.open(str(tmp_path / "backups" / "r")).manifest
     assert [e["name"] for e in m["entries"]] == ["redirects"]
     assert "map sub: not backed up: a subsidiary idmap" in capsys.readouterr().out
 

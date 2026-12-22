@@ -24,7 +24,7 @@ import psycopg2.extensions
 from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
 from lux_pipeline.progress import null_progress
 
-# The format a manifest entry names (storage/backup)
+# The format a manifest entry names (process/backup)
 PG_COPY = "pg-copy"
 
 
