@@ -18,7 +18,6 @@ what these loops do.
 
 import datetime
 import logging
-import os
 
 from lux_pipeline.log import event
 from lux_pipeline.process.merger import ClusterClaims, MergeHandler
@@ -28,23 +27,16 @@ from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.cache.postgres import PoolManager
 from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
 logger = logging.getLogger("lux_pipeline")
 
 
 def read_update_token(cfgs):
-    """The build token from ``<data_dir>/idmap_update_token.txt``, stripped.
-
-    Raises ``ValueError`` when it is not ``__...__``; a missing file raises
-    as ``open`` does. The Postgres idmap checks the same file when it is
-    built, so this normally only confirms what it already read.
-    """
-    with open(os.path.join(cfgs.data_dir, "idmap_update_token.txt")) as fh:
-        token = fh.read()
-    token = token.strip()
-    if not token.startswith("__") or not token.endswith("__"):
-        raise ValueError("Idmap Update Token is badly formed, should be 8 character date with leading/trailing __")
-    return token
+    """The build token (`AbstractIdmap.read_update_token`). The idmap reads
+    the same file when it is built, so this normally only confirms what it
+    already read."""
+    return AbstractIdmap.read_update_token(cfgs)
 
 
 def select_sources(cfgs, names=(), all_internal=False, only_refs=False, recids=()):

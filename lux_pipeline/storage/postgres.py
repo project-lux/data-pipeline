@@ -15,7 +15,10 @@ differs on purpose: the caches share a pool whose writes may be deferred
 import datetime
 import gzip
 import io
+import logging
 import os
+import random
+import time
 from contextlib import closing, contextmanager
 
 import psycopg2
@@ -23,6 +26,8 @@ import psycopg2.extensions
 
 from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
 from lux_pipeline.progress import null_progress
+
+logger = logging.getLogger("lux_pipeline")
 
 # The format a manifest entry names (process/backup)
 PG_COPY = "pg-copy"
@@ -130,6 +135,48 @@ class PostgresStorage:
     """A store whose rows are in Postgres tables: see the module. A
     subclass names its tables (`backup_tables`) and has ``_conn_kw``, what
     ``psycopg2.connect`` is given, or its own `_own_connection`."""
+
+    # Two workers writing the same rows can be picked as a deadlock's victim.
+    # It passes, so the statement is run again rather than the build killed:
+    # this many times in all, each after a wait of about `deadlock_backoff`
+    # seconds times the attempts so far. The configuration's keys of the same
+    # names, on the store or on the cache defaults (`_read_settings`).
+    deadlock_retries = 5
+    deadlock_backoff = 0.05
+
+    def _read_settings(self, *records):
+        """The settings every store in Postgres has, each from the first of
+        `records` that gives it, else the class's."""
+        for name, as_type in (("deadlock_retries", int), ("deadlock_backoff", float)):
+            for record in records:
+                if record.get(name) is not None:
+                    value = as_type(record[name])
+                    if value < (1 if as_type is int else 0):
+                        raise ValueError(f"{name} cannot be {value}")
+                    setattr(self, name, value)
+                    break
+
+    def _deadlock_wait(self, attempt):
+        """Before attempt `attempt` (from 0) is followed by another. Jittered,
+        so two victims do not collide again in step."""
+        time.sleep(self.deadlock_backoff * (attempt + 1) * (0.5 + random.random()))
+
+    def _retrying(self, run, what, rollback=None):
+        """``run()``, again when Postgres makes it a deadlock's victim; what
+        it returns. `run` must be safe to repeat, and is called after
+        `rollback` where the connection is not in autocommit. `what` names
+        it for the error logged when the last attempt fails too."""
+        for attempt in range(self.deadlock_retries):
+            try:
+                return run()
+            except psycopg2.extensions.TransactionRollbackError as e:
+                # the shared base of DeadlockDetected and SerializationFailure
+                if rollback is not None:
+                    rollback()
+                if attempt == self.deadlock_retries - 1:
+                    logger.error(f"{what}: deadlocked {self.deadlock_retries} times: {e}")
+                    raise
+                self._deadlock_wait(attempt)
 
     def backup_tables(self):
         """The names of the tables that are this store, in the order a

@@ -54,15 +54,12 @@ import lmdb
 
 from lux_pipeline.storage.distribution import (done_marker, missing_workers, read_buffer,
                                                worker_runs)
+from lux_pipeline.storage.idmap.lmdb import Lmdb, TabLmdb
 
 logger = logging.getLogger("lux_pipeline")
 
 # rows a worker holds per index before writing them out as a run
 RUN_ROWS = 2_000_000
-# pairs per write transaction in the merge
-WRITE_CHUNK = 100_000
-# doublings of the map size to try when the index outgrows it
-GROW_ATTEMPTS = 12
 # key length, recid length, type length
 _FRAME = struct.Struct(">HII")
 # what a load's rows directory says of the load that wrote it
@@ -157,7 +154,7 @@ def read_run(path, buffering=-1):
 def _put(env, chunk):
     """Append `chunk` (keys ascending) in one transaction, growing the map
     when it is full."""
-    for _ in range(GROW_ATTEMPTS):
+    for _ in range(Lmdb.GROW_ATTEMPTS):
         try:
             with env.begin(write=True) as txn, txn.cursor() as cur:
                 _, added = cur.putmulti(chunk, append=True)
@@ -166,14 +163,12 @@ def _put(env, chunk):
             return
         except lmdb.MapFullError:
             env.set_mapsize(env.info()["map_size"] * 2)
-    raise RuntimeError(f"index merge: the map did not grow enough after {GROW_ATTEMPTS} doublings")
+    raise RuntimeError(f"index merge: the map did not grow enough after {Lmdb.GROW_ATTEMPTS} doublings")
 
 
-def open_index(path, cls=None):
+def open_index(path, cls=TabLmdb):
     """The single-file index at `path` (a `TabLmdb` unless `cls`), read only
     and without a lock: nothing writes an index once it is made."""
-    if cls is None:
-        from lux_pipeline.storage.idmap.lmdb import TabLmdb as cls
     return cls.open(path, "r", subdir=False, lock=False, readahead=False)
 
 
@@ -228,7 +223,7 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
                 continue
             last = key
             chunk.append((key, recid + b"\t" + typ if typ else recid))
-            if len(chunk) >= WRITE_CHUNK:
+            if len(chunk) >= Lmdb.WRITE_CHUNK:
                 _put(env, chunk)
                 entries += len(chunk)
                 chunk = []

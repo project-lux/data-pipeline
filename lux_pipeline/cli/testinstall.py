@@ -31,6 +31,7 @@ from pathlib import Path
 
 from lux_pipeline import runtime
 from lux_pipeline.process.tasks._task_manager import TaskManager
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import read_status, status_path
 
 from . import _services
@@ -41,12 +42,6 @@ logger = logging.getLogger("lux_pipeline")
 # not backup_dir: `lux backup` creates it, and its default (under data_dir)
 # need not exist before the first backup
 DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "indexes_dir", "log_dir", "temp_dir")
-
-
-def size_text(n):
-    """`n` bytes as GB from 1e9, else MB (as ``lux pg-maintain --bloat``)."""
-    n = float(n or 0)
-    return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
 
 
 def schema_names(validator):

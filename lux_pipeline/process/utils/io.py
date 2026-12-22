@@ -6,6 +6,12 @@ import os
 COUNT_LINES_BELOW = 100_000_000
 
 
+def size_text(n):
+    """`n` bytes as GB from 1e9, else MB."""
+    n = float(n or 0)
+    return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
+
+
 def count_lines(fh, limit=COUNT_LINES_BELOW):
     """Count the lines in an open file and seek back to the start.
 

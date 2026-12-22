@@ -99,6 +99,7 @@ import requests
 from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, \
     machine_alias_problem, patch_between
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
 from . import _services
 from ._handler import BaseHandler
@@ -430,7 +431,7 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
                          f"idmap's map record) and rerun")
     map_fn, map_rec = record_file(cfgs, lambda r: r.get("type") == "map" and r.get("name") == idmap_name,
                                   local)
-    token_fn = Path(cfgs.data_dir) / "idmap_update_token.txt"
+    token_fn = Path(AbstractIdmap.update_token_path(cfgs))
     if cache_fn is None:
         raise ValueError("no cache defaults record (caches.json or default_cache.json) to point at the database")
     if map_fn is None:

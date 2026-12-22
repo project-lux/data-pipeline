@@ -1038,6 +1038,7 @@ def _database_sql(out, srv, idmap_table):
     """The statements for the pipeline's own database (comments and
     SQL only, so the lines run as a script): the reference queues'
     storage, the idmap's REINDEX and prewarm."""
+    from lux_pipeline.storage.idmap.postgres import REF_STORAGE
     ref = (srv or {}).get("ref_tables", {})
     need = [t for t, opts in ref.items()
             if not any(o.startswith("autovacuum_vacuum_scale_factor") for o in opts)]
@@ -1051,11 +1052,8 @@ def _database_sql(out, srv, idmap_table):
         out("-- scan that walks the corpse pile. REF_STORAGE applies these at")
         out("-- CREATE; tables that already exist need this once.")
         for t in (need or ["all_refs", "done_refs"]):
-            out(f"ALTER TABLE {t} SET (fillfactor = 70, autovacuum_enabled = true,")
-            out(f"    autovacuum_vacuum_scale_factor = 0.02,")
-            out(f"    autovacuum_vacuum_threshold = 5000,")
-            out(f"    autovacuum_vacuum_cost_delay = 0,")
-            out(f"    autovacuum_analyze_scale_factor = 0.05);")
+            for line in f"ALTER TABLE {t} SET ({REF_STORAGE});".splitlines():
+                out(line)
     else:
         out("\n-- all_refs / done_refs already carry their storage parameters.")
 

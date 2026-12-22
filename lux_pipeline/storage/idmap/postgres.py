@@ -29,9 +29,7 @@ import datetime
 import functools
 import logging
 import os
-import random
 import time
-import uuid
 
 import psycopg2
 import psycopg2.errors
@@ -39,22 +37,14 @@ import psycopg2.extras
 
 from lux_pipeline.log import LoopProgress
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import null_progress
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap, AbstractMap
 from lux_pipeline.storage.postgres import LineReader, PostgresStorage, copy_text
 from lux_pipeline.storage.uricache import URICache
 
 logger = logging.getLogger("lux_pipeline")
 
-
-def _fmt_bytes(n):
-    """GB for the indexes this is really about, MB below that."""
-    n = float(n or 0)
-    return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
-
-# Two workers merging overlapping classes can be picked as a deadlock victim.
-# Same treatment as the record caches: it is transient, so retry.
-DEADLOCK_RETRIES = 5
-DEADLOCK_BACKOFF = 0.05
 
 # One connection per process per target, shared by every map store in this
 # module. Each worker already opens two for the record caches (PoolManager);
@@ -73,6 +63,12 @@ _SERVER_SYNC_COMMIT = {}
 _SHARE_NOTED = set()
 
 
+def _cache_defaults(configs):
+    """The caches' settings, which the maps in Postgres share."""
+    defaults = getattr(configs, "defaults", None) or {}
+    return dict(defaults.get("cache") or getattr(configs, "caches", {}) or {})
+
+
 def _connect_kwargs(config, configs):
     """Where to find postgres.
 
@@ -83,8 +79,7 @@ def _connect_kwargs(config, configs):
     single "caches" record when an instance has only that. Reading `caches`
     alone sent the maps to $USER's database whenever the defaults were in
     default_cache.json. pgHost/pgPort/pgUser/pgDbname override per map."""
-    defaults = getattr(configs, "defaults", None) or {}
-    db = dict(defaults.get("cache") or getattr(configs, "caches", {}) or {})
+    db = _cache_defaults(configs)
     kw = {"user": config.get("pgUser") or db.get("user") or os.getenv("USER"),
           "dbname": config.get("pgDbname") or db.get("dbname") or os.getenv("USER"),
           "keepalives": 1, "keepalives_idle": 30}
@@ -246,7 +241,7 @@ def _changes_members(method):
     return wrapper
 
 
-class IdMap(PostgresStorage):
+class IdMap(AbstractIdmap, PostgresStorage):
     # True when the table is the map's name for want of a tableName
     _table_from_name = False
 
@@ -266,10 +261,7 @@ class IdMap(PostgresStorage):
         # to keep their YUIDs when they come back
         self.keep_missing = list(config.get("keepMissing") or [])
 
-        self.prefix_map_out = {"yuid": self.configs.internal_uri}
-        for cf in self.configs.external.values():
-            self.prefix_map_out[cf["name"]] = cf["namespace"]
-        self.prefix_map_in = {v: k for (k, v) in self.prefix_map_out.items()}
+        self._set_prefixes(self.configured_prefixes(self.configs))
 
         # Curie prefixes of the external sources. Keys are stored shortened
         # and only external namespaces are in the prefix map -- an internal
@@ -284,13 +276,9 @@ class IdMap(PostgresStorage):
                                      reusable=self._reusable_key)
         self.clean_on_remove = False
 
-        with open(os.path.join(self.configs.data_dir, "idmap_update_token.txt")) as fh:
-            token = fh.read().strip()
-        if not token.startswith("__") or not token.endswith("__"):
-            logger.warning("Idmap Update Token is badly formed, should be 8 character date with leading/trailing __")
-            raise ValueError("update token")
-        self.update_token = token
+        self.update_token = self.read_update_token(self.configs)
 
+        self._read_settings(config, _cache_defaults(self.configs))
         self._conn_kw = _connect_kwargs(config, self.configs)
         self.conn = _connect(self._conn_kw)
         self._ensure_schema()
@@ -431,11 +419,6 @@ class IdMap(PostgresStorage):
             self._hot = None
         self.conn = None
 
-    # --------------------------------------------------- prefix compression
-    # Identical to the redis backend: callers pass and receive full URIs, and
-    # what is stored is the CURIE form. Keeping the same on-disk shape means a
-    # fingerprint or an export is comparable across the two.
-
     def _reusable_key(self, ikey):
         """Whether this key is worth protecting from the one-shot churn.
 
@@ -453,25 +436,6 @@ class IdMap(PostgresStorage):
         """
         i = ikey.find(":")
         return i > 0 and ikey[:i] in self._external_prefixes
-
-    def _manage_key_in(self, key):
-        if key.startswith("http"):
-            for (k, v) in self.prefix_map_in.items():
-                if key.startswith(k):
-                    key = key.replace(k, f"{v}:")
-                    break
-        return key
-
-    def _manage_key_out(self, key):
-        if not key.startswith("http"):
-            for (k, v) in self.prefix_map_out.items():
-                if key.startswith(f"{k}:"):
-                    key = key.replace(f"{k}:", v)
-                    break
-        return key
-
-    _manage_value_in = _manage_key_in
-    _manage_value_out = _manage_key_out
 
     # -------------------------------------------------------------- snapshot
 
@@ -722,9 +686,6 @@ class IdMap(PostgresStorage):
             for (yuid,) in cur:
                 yield self._manage_key_out(yuid)
 
-    def keys(self, **kw):
-        return list(self.iter_keys(**kw))
-
     def __len__(self):
         """Estimated, not exact -- and deliberately so.
 
@@ -758,16 +719,9 @@ class IdMap(PostgresStorage):
         The INSERT decides the race: whoever gets the row wins, and the value
         that comes back is the YUID to use. In redis this was an SADD followed
         by a separate SET, with a window in between."""
-        if typ in self.configs.ok_record_types:
-            key = self.configs.make_qua(key, typ)
-        elif typ:
-            raise ValueError(f"Unknown type: {typ}")
-        elif not self.configs.is_qua(key):
-            raise ValueError(f"Need a type: {key}")
+        key = self._typed_key(key, typ)
 
-        uu = str(uuid.uuid4())
-        base = self.prefix_map_out["yuid"]
-        value = f"{base}{slug}/{uu}" if slug else f"{base}{uu}"
+        value = self._new_yuid(slug)
         ikey = self._manage_key_in(key)
         ivalue = self._manage_value_in(value)
 
@@ -805,28 +759,16 @@ class IdMap(PostgresStorage):
         The merge is the whole point: if key already belongs to another YUID,
         every member of that class moves too, so the two become one. That is a
         single UPDATE here."""
-        if typ in self.configs.ok_record_types:
-            key = self.configs.make_qua(key, typ)
-        elif typ:
-            raise ValueError(typ)
-        elif not self.configs.is_qua(key):
-            raise ValueError(f"Need a type: {key}")
+        key = self._typed_key(key, typ)
 
         if value not in self:
             raise ValueError(f"Unknown YUID {value}")
         ikey = self._manage_key_in(key)
         ivalue = self._manage_value_in(value)
 
-        for attempt in range(DEADLOCK_RETRIES):
-            try:
-                return self._set_once(ikey, ivalue, key, value)
-            except psycopg2.extensions.TransactionRollbackError as e:
-                # Two workers merging overlapping classes; one is chosen as
-                # the victim. Transient -- run it again.
-                if attempt == DEADLOCK_RETRIES - 1:
-                    logger.error(f"idmap.set({key}) deadlocked {DEADLOCK_RETRIES} times: {e}")
-                    raise
-                time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
+        # Two workers merging overlapping classes can deadlock
+        return self._retrying(lambda: self._set_once(ikey, ivalue, key, value),
+                              f"idmap.set({key})")
 
     def _set_once(self, ikey, ivalue, key, value):
         self.conn.autocommit = False
@@ -1377,12 +1319,7 @@ class IdMap(PostgresStorage):
 
     @_changes_members
     def delete(self, key, typ=""):
-        if typ in self.configs.ok_record_types:
-            key = self.configs.make_qua(key, typ)
-        elif typ:
-            raise ValueError(typ)
-        elif not self.configs.is_qua(key):
-            raise ValueError(f"Need a type: {key}")
+        key = self._typed_key(key, typ)
         ikey = self._manage_key_in(key)
         if ikey.startswith("yuid:"):
             raise ValueError(f"{key} is a YUID and cannot be manually deleted")
@@ -1496,7 +1433,7 @@ class IdMap(PostgresStorage):
         new = self.covering_yuid_index
         if report:
             for name, size in sorted(before.items()):
-                logger.info(f"{name}: {_fmt_bytes(size)}")
+                logger.info(f"{name}: {size_text(size)}")
         if new in before:
             logger.warning(f"{new} already exists")
         else:
@@ -1517,12 +1454,12 @@ class IdMap(PostgresStorage):
             # leave the yuid lookup on a sequential scan if the build failed.
             with self._cursor() as cur:
                 cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {old}")
-            logger.info(f"dropped {old}, {_fmt_bytes(before.get(old, 0))} returned")
+            logger.info(f"dropped {old}, {size_text(before.get(old, 0))} returned")
         elif not drop_old:
             logger.warning(f"keeping {old} -- drop it once plans have moved over")
         if report:
             for name, size in sorted(self.index_sizes().items()):
-                logger.info(f"{name}: {_fmt_bytes(size)}")
+                logger.info(f"{name}: {size_text(size)}")
         return True
 
     def optimize(self, analyze=True, freeze=True, report=True):
@@ -1626,10 +1563,6 @@ class IdMap(PostgresStorage):
         self._run("token_set", (ikey, self.update_token))
 
     # -------------------------------------------------------------- lifecycle
-
-    def commit(self):
-        # autocommit: every write has already landed
-        pass
 
     @_changes_members
     def clear(self):
@@ -1750,19 +1683,6 @@ class IdMap(PostgresStorage):
                 cur, f"INSERT INTO {self.table} (uri, yuid) VALUES %s "
                      f"ON CONFLICT (uri) DO UPDATE SET yuid = EXCLUDED.yuid", rows)
 
-    # ------------------------------------------------------------ dict facade
-
-    def __getitem__(self, key):
-        return self.get(key)
-
-    def __setitem__(self, key, value):
-        return self.set(key, value)
-
-    def __delitem__(self, key):
-        return self.delete(key)
-
-    def __contains__(self, key):
-        return self.has_item(key)
 
 
 # A queue table, not a store: every reference is inserted, updated by later
@@ -1804,7 +1724,7 @@ REF_CLAIM_INDEX = "{table}_dist_uri_idx"
 REF_CLAIMED = "claimed"
 
 
-class ReferenceMap(PostgresStorage):
+class ReferenceMap(AbstractMap, PostgresStorage):
     """The reference queue and distance map, on postgres.
 
     Same interface as the Redis ReferenceMap: a URI maps to a small
@@ -1838,6 +1758,7 @@ class ReferenceMap(PostgresStorage):
     def __init__(self, config):
         self.configs = config["all_configs"]
         self.table = config.get("tableName") or config["name"]
+        self._read_settings(config, _cache_defaults(self.configs))
         self._conn_kw = _connect_kwargs(config, self.configs)
         # Both reference maps share one connection per process, kept apart
         # from the identity map's so their synchronous_commit = off does not
@@ -2023,17 +1944,11 @@ class ReferenceMap(PostgresStorage):
             # a concurrent set() or delete_multi() can still make one, so a
             # deadlock is retried rather than thrown at the phase. Safe to
             # replay: least()/coalesce() make the batch idempotent.
-            for attempt in range(DEADLOCK_RETRIES):
-                try:
-                    with self.conn.cursor() as cur:
-                        psycopg2.extras.execute_values(cur, sql, page, page_size=chunk)
-                    break
-                except psycopg2.errors.DeadlockDetected:
-                    if attempt == DEADLOCK_RETRIES - 1:
-                        logger.error(f"{self.table}: deadlocked {DEADLOCK_RETRIES} times "
-                              f"merging {len(page)} references")
-                        raise
-                    time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
+            def run(page=page):
+                with self.conn.cursor() as cur:
+                    psycopg2.extras.execute_values(cur, sql, page, page_size=chunk)
+
+            self._retrying(run, f"{self.table}: merging {len(page)} references")
 
     def merge_ref(self, key, dist, ctype=""):
         self.merge_refs([(key, dist, ctype)])
@@ -2142,7 +2057,7 @@ class ReferenceMap(PostgresStorage):
                f"ORDER BY a.uri FOR UPDATE OF a)")
         gone = 0
         for page in in_batches(rows, chunk):
-            gone += self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
+            gone += self._execute(sql, ([u for u, _ in page], [d for _, d in page]),
                                    f"finishing {len(page)} claimed references")
         return gone
 
@@ -2165,7 +2080,7 @@ class ReferenceMap(PostgresStorage):
                f"ON CONFLICT (uri) DO UPDATE SET dist = least({t}.dist, EXCLUDED.dist) "
                f"WHERE {t}.dist IS DISTINCT FROM least({t}.dist, EXCLUDED.dist)")
         for page in in_batches(rows, chunk):
-            self._retrying(sql, ([u for u, _ in page], [d for _, d in page]),
+            self._execute(sql, ([u for u, _ in page], [d for _, d in page]),
                            f"marking {len(page)} references done")
 
     def release_claims(self):
@@ -2180,19 +2095,14 @@ class ReferenceMap(PostgresStorage):
             cur.execute(f"UPDATE {self.table} SET {REF_CLAIMED} = NULL WHERE {REF_CLAIMED}")
             return cur.rowcount
 
-    def _retrying(self, sql, params, what):
-        """One statement, retried on a deadlock as merge_refs retries.
-        Returns its row count."""
-        for attempt in range(DEADLOCK_RETRIES):
-            try:
-                with self.conn.cursor() as cur:
-                    cur.execute(sql, params)
-                    return cur.rowcount
-            except psycopg2.errors.DeadlockDetected:
-                if attempt == DEADLOCK_RETRIES - 1:
-                    logger.error(f"{self.table}: deadlocked {DEADLOCK_RETRIES} times {what}")
-                    raise
-                time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
+    def _execute(self, sql, params, what):
+        """One statement, retried on a deadlock; its row count."""
+        def run():
+            with self.conn.cursor() as cur:
+                cur.execute(sql, params)
+                return cur.rowcount
+
+        return self._retrying(run, f"{self.table}: {what}")
 
     # -------------------------------------------------------------- the rest
 
@@ -2279,10 +2189,6 @@ class ReferenceMap(PostgresStorage):
                 f"ctype = coalesce(EXCLUDED.ctype, {self.table}.ctype)",
                 (key, None if dist is None else int(dist), fields.get("type")))
 
-    def update(self, values):
-        for (k, v) in values.items():
-            self.set(k, v)
-
     def delete_multi(self, keys, chunk=1000):
         # sorted for the same reason merge_refs sorts: consistent lock order
         keys = sorted(set(keys))
@@ -2311,9 +2217,6 @@ class ReferenceMap(PostgresStorage):
         for (uri, _fields) in self.iter_items():
             yield uri
 
-    def keys(self, **kw):
-        return list(self.iter_keys())
-
     def _getitem(self, db_key, key):
         got = self.get(db_key)
         return None if got is None else got.get(key)
@@ -2335,10 +2238,6 @@ class ReferenceMap(PostgresStorage):
 
     def backup_tables(self):
         return [self.table]
-
-    def commit(self):
-        # autocommit: every write has already landed
-        pass
 
     def queue_length(self, ceiling):
         """How many references are waiting, counted no further than `ceiling`.
@@ -2364,18 +2263,6 @@ class ReferenceMap(PostgresStorage):
             cur.execute(f"SELECT count(*) FROM {self.table}")
             return cur.fetchone()[0]
 
-    def __getitem__(self, key):
-        return self.get(key)
-
-    def __setitem__(self, key, value):
-        return self.set(key, value)
-
-    def __delitem__(self, key):
-        return self.delete(key)
-
-    def __contains__(self, key):
-        return self.has_item(key)
-
 
 # What the Redis NetworkOperationMap expires errors after: a week, so
 # a transient failure is retried by a later build; successes and redirects
@@ -2391,7 +2278,7 @@ CREATE TABLE IF NOT EXISTS {table} (
 """
 
 
-class NetworkOperationMap(PostgresStorage):
+class NetworkOperationMap(AbstractMap, PostgresStorage):
     """The fetchers' record of what a URL answered, on postgres.
 
     Same interface as the Redis NetworkOperationMap, so an
@@ -2409,6 +2296,7 @@ class NetworkOperationMap(PostgresStorage):
     def __init__(self, config):
         self.configs = config["all_configs"]
         self.table = config.get("tableName") or config["name"]
+        self._read_settings(config, _cache_defaults(self.configs))
         self._conn_kw = _connect_kwargs(config, self.configs)
         self.conn = _connect(self._conn_kw)
         with self.conn.cursor() as cur:
@@ -2465,19 +2353,12 @@ class NetworkOperationMap(PostgresStorage):
         for (key, _value) in self.iter_items():
             yield key
 
-    def keys(self, **kw):
-        return list(self.iter_keys())
-
     def _export_state(self):
         return dict(self.iter_items())
 
     def clear(self):
         with self.conn.cursor() as cur:
             cur.execute(f"TRUNCATE {self.table}")
-
-    def commit(self):
-        # autocommit: every write has already landed
-        pass
 
     def backup_tables(self):
         return [self.table]
@@ -2486,15 +2367,3 @@ class NetworkOperationMap(PostgresStorage):
         with self.conn.cursor() as cur:
             cur.execute(f"SELECT count(*) FROM {self.table} WHERE {self.LIVE}")
             return cur.fetchone()[0]
-
-    def __getitem__(self, key):
-        return self.get(key)
-
-    def __setitem__(self, key, value):
-        return self.set(key, value)
-
-    def __delitem__(self, key):
-        return self.delete(key)
-
-    def __contains__(self, key):
-        return self.has_item(key)

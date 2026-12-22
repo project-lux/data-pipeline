@@ -141,6 +141,13 @@ BASE = {
     "web": _k("dict", "lux serve settings (host, port); --host/--port win."),
 }
 
+_DEADLOCK_RETRIES = _k("int", "Postgres stores: how many times a statement is tried when "
+                              "Postgres makes it a deadlock's victim (default 5). On the cache "
+                              "defaults it is every cache's and map's.")
+_DEADLOCK_BACKOFF = _k("any", "Postgres stores: seconds waited after the first deadlock, longer "
+                              "after each (default 0.05). On the cache defaults it is every "
+                              "cache's and map's.")
+
 CACHES = {
     "name": _k("str", "A label; the caches record is found by its type."),
     "type": _TYPE,
@@ -154,6 +161,8 @@ CACHES = {
     "change_types": _k("bool", "Not read.", unused=True),
     "refresh_delta": _k("any", "Not read.", nullable=True, unused=True),
     "cursor_size": _k("int", "Rows a server-side cursor fetches at a time."),
+    "deadlock_retries": _DEADLOCK_RETRIES,
+    "deadlock_backoff": _DEADLOCK_BACKOFF,
     "export_path": _k("path", "Not read.", unused=True),
     "base_dir": _k("path", "For filesystem caches: the directory they live under."),
     "json_format": _JSON_FORMAT,
@@ -172,6 +181,20 @@ MAP = {
                               "one is kept whole."),
     "prefix_map_out": _k("dict", "Short prefix -> namespace for the keys the map stores."),
     "base_dir": _k("path", "Filesystem maps: the directory the map's file is in."),
+    "memoryCacheSize": _k("int", "Postgres idmap: lookups a worker keeps in memory (default "
+                                 "200000)."),
+    "asyncCommit": _k("bool", "Reference queues: whether to commit without waiting for the disk "
+                              "(default true: they are rebuilt every build)."),
+    "copyUpdateToken": _k("bool", "A subsidiary idmap: whether a YUID copied from the master is "
+                                  "registered under this build's token (default true)."),
+    "logChanges": _k("bool", "A subsidiary idmap: whether to keep the <table>_changes audit "
+                             "trail (default true)."),
+    "pgHost": _k("str", "Postgres maps: the server, when not the caches'."),
+    "pgPort": _k("int", "Postgres maps: its port, when not the caches'."),
+    "pgUser": _k("str", "Postgres maps: its user, when not the caches'."),
+    "pgDbname": _k("str", "Postgres maps: its database, when not the caches'."),
+    "deadlock_retries": _DEADLOCK_RETRIES,
+    "deadlock_backoff": _DEADLOCK_BACKOFF,
 }
 
 CONFIG = {
