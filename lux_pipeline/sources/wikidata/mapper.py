@@ -348,9 +348,8 @@ class WdMapper(Mapper, WdConfigManager):
                 for ki in data[k]:
                     sames.append(v.format(ident=ki))
 
-        # P349 is both japan (ndlna) / japansh (ndlsh)
-        # No way to distinguish, unlike LC (P244: names or subjects by its
-        # first letter) and WOF (P6766: a path), which property_uri builds
+        # not plain templates: LC (P244: names or subjects by its first
+        # letter) and WOF (P6766: a path)
         for prop in ("P244", "P6766"):
             for x in data.get(prop) or []:
                 u = property_uri(prop, x, data.get("id"))

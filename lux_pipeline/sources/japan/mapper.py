@@ -1,5 +1,6 @@
-"""NDL (Japan) names and subjects as Linked Art. Not configured (only the
-out of date docs/sample_config has japan and japansh)."""
+"""NDL (Japan) names and subjects as Linked Art, from NDL's own JSON.
+`JapanShMapper` maps the subject headings (``japansh``). `JapanMapper`, the
+names, is not configured, and not finished."""
 
 import logging
 from lux_pipeline.process.base.mapper import Mapper
@@ -287,63 +288,74 @@ class JapanMapper(GenericJapanMapper):
         return {'identifier': record['identifier'], 'data': data, 'source': 'japan'}
 
 
-class JapanShMapper(GenericJapanMapper):
-    
-    def transform(self, record, rectype="", reference=False):
-        rec = record['data']
-        (top, topcls) = self.do_setup(record, rectype)
-        self.handle_common(rec, top)
+TOPICAL = "http://id.ndl.go.jp/auth#topicalTerms"
+# the classes with a ``broader``; a heading asked for as another class (a
+# Wikidata place whose P349 is a topical heading) has no parent to name
+CONCEPTS = (model.Type, model.Language, model.Material, model.Currency, model.MeasurementUnit)
 
-        equivs = rec.get('closeMatch', [])
-        if type(equivs) != list:
-            equivs = [equivs]
-        for eq in equivs:
-            uri = eq.get('uri', '')
-            if uri:
-                top.equivalent = topcls(ident=uri, label=preflbl)
 
-        broader = rec.get('broader',[])
-        if type(broader) != list:
-            broader = [broader]
-        for broad in broader:
-            uri = broad.get('uri','')
-            label = broad.get('label','')
-            if uri:
-                top.broader = topcls(ident=uri, label=label)
+class JapanShMapper(Mapper):
+    """The NDLSH subject headings (loader.py). Only topical headings are
+    concepts of their own; a subdivision (``#generalSubdivision``,
+    ``#formSubdivision``) is part of a heading, and not mapped.
 
-        seeAlsos = rec.get('seeAlso', [])
-        if seeAlsos:
-            if type(seeAlsos) != list:
-                seeAlsos = [seeAlsos]
-        fetcher = self.configs.external['japansh']['fetcher']
-        cre = model.Creation()
-        top.created_by = cre
+    Its ``closeMatch`` links to LCSH are not equivalents: a close match is a
+    similar concept, not the same one. Its ``exactMatch`` links are."""
 
-        for see in seeAlsos:
-            uri = see.get('uri', '')
-            # this URI uses the name form, and not the number/identifier
-            # so fetch the record, cache it and then use the number
-            rest, identifier = uri.rsplit('/', 1)
+    def guess_type(self, data):
+        return model.Type if (data.get("inScheme") or {}).get("uri") == TOPICAL else None
 
-            # XXX FIXME: We should check that we haven't already fetched the record
-            ref_rec = fetcher.fetch(identifier)
-            # XXX FIXME: This should cache the record
-            ref_uri = ref_rec['data']['uri']
+    def add_name(self, top, cls, content, seen, language=None):
+        content = (content or "").strip()
+        if not content or content in seen:
+            return
+        seen.add(content)
+        name = cls(content=content)
+        if language is not None:
+            name.language = language
+        top.identified_by = name
 
-            # This is unlikely to matter, as it seems to always only refer to
-            # concepts. BUT in case there is a reference to a person, then
-            # this code should catch it.
-            # FIXME: If it /does/ catch it, then it would already have needed
-            #  to use the ndlna fetcher to retrieve it above
-            guess = self.guess_type(ref_rec['data'])
-            if guess is not None:
-                ref = guess(ident=ref_uri, label=identifier)
-                cre.influenced_by = ref
+    def add_label(self, top, cls, label, seen, language=None):
+        """A label and, as alternates, its readings (in kana and in Latin
+        letters: Japanese, both)."""
+        self.add_name(top, cls, label.get("literalForm"), seen, language)
+        for said in label.get("transcription-l") or []:
+            japanese = str(said.get("@language", "")).split("-", 1)[0] == "ja"
+            self.add_name(top, vocab.AlternateName, said.get("@value"), seen,
+                          self.process_langs.get("ja") if japanese else None)
 
-        # Class specific features
-        fn = getattr(self, f"handle_{rectype.lower()}", None)
-        if fn:
-            fn(rec, top)
+    def transform(self, record, rectype=None, reference=False):
+        rec = record["data"]
+        guess = self.guess_type(rec)
+        if guess is None:
+            return None
+        topcls = getattr(model, rectype) if rectype else guess
+        pref = rec.get("prefLabel") or {}
+        label = pref.get("literalForm") or rec.get("label") or ""
+        if not label:
+            logger.debug(f"{self.name}: no name in {rec.get('uri')}")
+            return None
+        top = topcls(ident=self.expand_uri(record["identifier"]), label=label)
 
-        data = model.factory.toJSON(top)
-        return {'identifier': record['identifier'], 'data': data, 'source': 'japan'}
+        if not reference:
+            seen = set()
+            self.add_label(top, vocab.PrimaryName, {**pref, "literalForm": label}, seen,
+                           self.process_langs.get("ja"))
+            for alt in rec.get("altLabel") or []:
+                # one with a reading in kana is Japanese; of the others
+                # (mostly English headings, some Japanese in kana already)
+                # NDL does not say, so they have no language
+                kana = any(t.get("@language") == "ja-Kana" for t in alt.get("transcription-l") or [])
+                self.add_label(top, vocab.AlternateName, alt, seen,
+                               self.process_langs.get("ja") if kana else None)
+            for same in rec.get("exactMatch") or []:
+                if same.get("uri"):
+                    top.equivalent = topcls(ident=same["uri"], label=label)
+            if topcls in CONCEPTS:
+                for parent in rec.get("broader") or []:
+                    # a parent under ndlna is a place or a body, not a concept
+                    if str(parent.get("uri", "")).startswith(self.namespace):
+                        top.broader = topcls(ident=parent["uri"], label=parent.get("label", ""))
+
+        return {"identifier": record["identifier"], "data": model.factory.toJSON(top),
+                "source": self.name}

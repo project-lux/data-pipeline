@@ -35,7 +35,6 @@ Fix them or delete them.
 | `sources/mds/loader.py:60-65` **[checked]** | `MdsLoader.load`'s JSON-parse error message uses `what` before it is set on the first line. |
 | `sources/fast/mapper.py` | `FastMapper.transform` never returns the record. |
 | `sources/bnf/mapper.py` (`BnfMapper`) | `guess_type` reads an undefined `new`. The class is unused; `bnf.json` names `BnfXmlMapper`. |
-| `sources/japan/loader.py` | `requests` is not imported, and what it fetches is never stored. |
 | `sources/artic/` | `exhrequests.py` reads a personal directory on import, and its `from ..mapper` names no module. `mapper.py`'s `transform` returns a cromulent object, not a record, and reads a personal path. |
 | `sources/yale/arches/harvester.py` | Defines nothing. |
 | `storage/marklogic/ml_lexer.py` | Uses `request`, `Parser` and `query_token_rules` without defining them. Imported by nothing. |
