@@ -329,8 +329,8 @@ def update_run(tmp_path, missing=False):
     for what, name in (("manifest", "update_2026-12-21-101010.json"),
                        ("marklogic", "update_2026-12-21-101010.jsonl.gz"),
                        ("deletes", "update_2026-12-21-101010_deletes.txt"),
-                       ("discovery", "update_2026-12-21-101010.ru"),
-                       ("refs", "update_2026-12-21-101010_refs.ru")):
+                       ("discovery", "update_2026-12-21-101010.ru.gz"),
+                       ("refs", "update_2026-12-21-101010_refs.ru.gz")):
         files[what] = str(out / name)
         if not (missing and what == "refs"):
             (out / name).write_text(name)

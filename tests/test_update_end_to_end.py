@@ -179,10 +179,11 @@ def test_lux_update(tmp_path, monkeypatch, server):
     assert sorted(d["json"]["id"] for d in docs) == sorted([y1, y2, yc])
     assert Path(rec["exports"]["deletes"]).read_text() == "".join(
         f"{y}\n" for y in sorted([y9, yw]))
-    discovery = Path(rec["exports"]["discovery"]).read_text()
+    with gzip.open(rec["exports"]["discovery"], "rt") as fh:
+        discovery = fh.read()
     assert f"<{y9}>" in discovery and "INSERT DATA" in discovery
-    assert f"<{y1}> <https://lux.collections.yale.edu/ns/refs> <{yc}> ." in \
-        Path(rec["exports"]["refs"]).read_text()
+    with gzip.open(rec["exports"]["refs"], "rt") as fh:
+        assert f"<{y1}> <https://lux.collections.yale.edu/ns/refs> <{yc}> ." in fh.read()
     with gzip.open(rec["exports"]["records"], "rt") as fh:
         records = [json.loads(line) for line in fh]
     assert sorted(r["id"] for r in records) == sorted([y1, y2, yc])

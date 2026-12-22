@@ -129,6 +129,11 @@ class World:
     def path(self, suffix):
         return self.out / f"update_{LABEL}{suffix}"
 
+    def text(self, suffix):
+        """The file's text, gunzipped when it is gzipped."""
+        data = self.path(suffix).read_bytes()
+        return (gzip.decompress(data) if suffix.endswith(".gz") else data).decode("utf-8")
+
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
@@ -151,13 +156,13 @@ def test_the_six_files_named_for_the_run(world):
     result = world.export()
     names = sorted(p.name for p in world.out.iterdir())
     assert names == sorted([f"update_{LABEL}.jsonl.gz", f"update_{LABEL}_records.jsonl.gz",
-                            f"update_{LABEL}_deletes.txt", f"update_{LABEL}.ru",
-                            f"update_{LABEL}_refs.ru", f"update_{LABEL}.json"])
+                            f"update_{LABEL}_deletes.txt", f"update_{LABEL}.ru.gz",
+                            f"update_{LABEL}_refs.ru.gz", f"update_{LABEL}.json"])
     assert result["files"] == {"marklogic": str(world.path(".jsonl.gz")),
                                "records": str(world.path("_records.jsonl.gz")),
                                "deletes": str(world.path("_deletes.txt")),
-                               "discovery": str(world.path(".ru")),
-                               "refs": str(world.path("_refs.ru")),
+                               "discovery": str(world.path(".ru.gz")),
+                               "refs": str(world.path("_refs.ru.gz")),
                                "manifest": str(world.path(".json"))}
 
 
@@ -240,7 +245,7 @@ def test_the_deletes_file_is_the_cascades_list(world):
 
 def test_the_discovery_patch_deletes_every_subject_and_inserts_the_qlever_triples(world):
     world.export()
-    text = world.path(".ru").read_text()
+    text = world.text(".ru.gz")
     deletes = [op for op in operations(text) if op.startswith("DELETE")]
     for y in world.built + world.deleted:
         assert any(f"<{y}>" in op for op in deletes), y
@@ -258,8 +263,8 @@ def test_the_discovery_patch_deletes_every_subject_and_inserts_the_qlever_triple
 
 def test_batches_of_the_discovery_and_refs_patches(world):
     world.export(batch_size=2)
-    for suffix in (".ru", "_refs.ru"):
-        ops = operations(world.path(suffix).read_text())
+    for suffix in (".ru.gz", "_refs.ru.gz"):
+        ops = operations(world.text(suffix))
         # one DELETE for the two deleted, then the three built in two
         # batches: DELETE and INSERT DATA each
         kinds = [op.split("\n", 1)[0] if not op.startswith("PREFIX") else
@@ -279,7 +284,7 @@ def test_the_refs_patch_is_what_the_reference_graph_is_sent(world):
     assert sorted(lines) == sorted(world.built)
     graph.remove(sorted(world.deleted))
     graph.replace([(y, lines[y]) for y in world.built])
-    text = world.path("_refs.ru").read_text()
+    text = world.text("_refs.ru.gz")
     assert text == " ;\n".join(sent) + "\n"
     assert all(op.startswith(PREFIX) for op in sent)
     for y in world.built:
@@ -311,7 +316,7 @@ def test_a_marklogic_mapper_failure_is_an_event_and_counted(world, monkeypatch, 
     events = [r for r in caplog.records if r.name == "lux_pipeline.exports"]
     assert events and "errored in marklogic mapper: cannot map" in events[0].getMessage()
     # the discovery patch still has it
-    assert f"<{O2}> " in world.path(".ru").read_text()
+    assert f"<{O2}> " in world.text(".ru.gz")
 
 
 def test_a_qlever_failure_deletes_the_subject_and_inserts_nothing(world, monkeypatch):
@@ -325,7 +330,7 @@ def test_a_qlever_failure_deletes_the_subject_and_inserts_nothing(world, monkeyp
     monkeypatch.setattr(QleverMapper, "transform", transform)
     result = world.export()
     assert result["discovery_failures"] == 1 and result["exported"] == 3
-    ops = operations(world.path(".ru").read_text())
+    ops = operations(world.text(".ru.gz"))
     assert any(f"<{C1}>" in op for op in ops if op.startswith("DELETE"))
     inserted = [line for op in ops if op.startswith("INSERT") for line in op.splitlines()]
     assert not any(line.startswith(f"<{C1}> ") for line in inserted)
@@ -359,14 +364,14 @@ def test_a_failure_midway_moves_no_change_log_and_leaves_no_file(world, monkeypa
 
 def test_a_rerun_rewrites_the_files(world):
     first = world.export()
-    ru = world.path(".ru").read_text()
-    world.path(".ru").write_text("junk")
+    ru = world.text(".ru.gz")
+    world.path(".ru.gz").write_text("junk")
     world.path("_deletes.txt").unlink()
     records = world.path("_records.jsonl.gz").read_bytes()
     world.path("_records.jsonl.gz").write_bytes(b"junk")
     world.path(".json").write_text("junk")
     again = world.export()
-    assert world.path(".ru").read_text() == ru
+    assert world.text(".ru.gz") == ru
     assert world.path("_deletes.txt").read_text() == DELETES
     assert gzip.decompress(world.path("_records.jsonl.gz").read_bytes()) == \
         gzip.decompress(records)
@@ -396,7 +401,7 @@ def test_a_work_dir_not_under_an_update_prefix_is_labelled_with_the_time(world):
         (other / name).write_text((world.work / name).read_text())
     result = export_update(world.cfgs, str(other))
     name = os.path.basename(result["files"]["refs"])
-    assert name.startswith("update_") and name.endswith("_refs.ru")
+    assert name.startswith("update_") and name.endswith("_refs.ru.gz")
     assert LABEL not in name
 
 
@@ -409,8 +414,8 @@ def test_nothing_built_or_deleted_still_writes_the_six_files(world):
     assert jsonl(world.path("_records.jsonl.gz")) == []
     man = json.loads(world.path(".json").read_text())
     assert man["exported"] == 0 and man["sizes"]["deletes"] == 0
-    for suffix in ("_deletes.txt", ".ru", "_refs.ru"):
-        assert world.path(suffix).read_text() == ""
+    for suffix in ("_deletes.txt", ".ru.gz", "_refs.ru.gz"):
+        assert world.text(suffix) == ""
 
 
 # --- the step ---------------------------------------------------------------------------
@@ -425,7 +430,7 @@ def test_lux_update_step_export(world, monkeypatch):
     rec = read_run(prefix)
     assert rec["step"] == "export" and rec["exit"] == 0
     assert rec["counts"]["exported"] == 3
-    assert rec["exports"]["refs"] == str(world.path("_refs.ru"))
+    assert rec["exports"]["refs"] == str(world.path("_refs.ru.gz"))
     assert rec["exports"]["records"] == str(world.path("_records.jsonl.gz"))
     assert rec["exports"]["manifest"] == str(world.path(".json"))
     assert (world.work / EXPORT_FILE).exists()
