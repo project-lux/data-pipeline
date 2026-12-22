@@ -220,7 +220,11 @@ An update sends files off the machine as a build does (docs/rebuild.md,
 | `upload-export` | after `export` | `lux upload --type <the records whose after is update>`: the patch files this update wrote, through `UpdatePatchUploader` (`lux_pipeline/process/base/uploader.py`), which reads `P/work/export.json` and sends exactly the files it names, each to its name below the record's `dest`. `lux upload --type NAME --file P` sends one update's files again by hand. |
 
 A build's uploads (`after` one of its phases) are not run by an update, nor
-an update's (`after: update`) by a build. An upload step that fails is
+an update's (`after: update`) by a build. A full build's LMDB export
+(`lux export --format lmdb`, the build's `export-lmdb` step) records the
+build's label as `baseline` in the store's description, so the middle
+tier's `apply_update` knows which updates the full load already holds
+and applies only the later ones. An upload step that fails is
 logged, the update carries on, and ends failed once everything else is
 done: what the step would have sent is still there to send again.
 

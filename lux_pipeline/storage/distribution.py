@@ -17,7 +17,10 @@ A store is an LMDB environment (a directory) with three databases:
     ``b"store"`` -> JSON describing the store: ``format``, ``keys``,
     ``compression``, ``index`` (how a block is packed), ``records``,
     ``classes`` (records per class), ``unindexed``, ``sources``,
-    ``created``. A reader should check ``keys`` before decoding.
+    ``created``, and what the export adds (`export_task.build_stores`:
+    ``cache``, ``used``, ``baseline``, the label of the full build the
+    store belongs to: every incremental update at or before it is in the
+    store). A reader should check ``keys`` before decoding.
 
 Keys come in two forms (`KEY_FORMATS`):
 

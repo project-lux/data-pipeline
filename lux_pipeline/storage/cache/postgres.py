@@ -65,6 +65,12 @@ psycopg2.extras.register_default_jsonb(globally=True, loads=ujson.loads)
 # This means we can't iterate two different tables at the same time, but that's fine.
 
 
+def usable(conn):
+    """Whether `conn` is a connection that is open (psycopg2 marks one it
+    closed with ``closed``; a fake without the attribute counts as open)."""
+    return conn is not None and not getattr(conn, "closed", False)
+
+
 class PoolManager(object):
     _instance = None
     _lock = threading.Lock()
@@ -116,26 +122,38 @@ class PoolManager(object):
 
     def make_pool(self, name, host=None, port=None, user=None, password=None, dbname=None):
         if self.conn is None:
-            if host:
-                # TCP/IP
-                self.conn = psycopg2.connect(host=host, port=port, user=user, password=password, dbname=dbname)
-                self.iterating_conn = psycopg2.connect(
-                    host=host, port=port, user=user, password=password, dbname=dbname
-                )
-            else:
-                # local socket
-                self.conn = psycopg2.connect(user=user, dbname=dbname)
-                self.iterating_conn = psycopg2.connect(user=user, dbname=dbname)
+            # kept so a connection put_all closed can be made again
+            self.params = {"host": host, "port": port, "user": user, "password": password,
+                           "dbname": dbname}
+            self.conn = self._connect()
+            self.iterating_conn = self._connect()
             # Write connection only. The iterating connection carries
             # server-side cursors, which need a transaction to live in.
             self.conn.autocommit = self.write_autocommit
             self.pool = name
 
+    def _connect(self):
+        p = self.params
+        if p.get("host"):
+            # TCP/IP
+            return psycopg2.connect(host=p["host"], port=p["port"], user=p["user"],
+                                    password=p["password"], dbname=p["dbname"])
+        # local socket
+        return psycopg2.connect(user=p["user"], dbname=p["dbname"])
+
     def get_conn(self, name, itr=False):
-        if itr == False:
-            return self.conn
-        else:
+        """The pool's write or iterating connection, made again when
+        `put_all` closed it (the end of `merge_slice` closes every
+        connection on the pool, and an update's worker calls it once a
+        source): every cache on the pool asks here before each cursor."""
+        if itr:
+            if not usable(self.iterating_conn) and getattr(self, "params", None):
+                self.iterating_conn = self._connect()
             return self.iterating_conn
+        if not usable(self.conn) and getattr(self, "params", None):
+            self.conn = self._connect()
+            self.conn.autocommit = self.write_autocommit
+        return self.conn
 
     def put_conn(self, name, close=False, itr=False):
         if close:
@@ -406,7 +424,7 @@ class PooledCache(AbstractCache):
     def flush(self):
         """Commit outstanding writes on the shared write connection. Safe to
         call when nothing is deferred (an empty commit is a no-op)."""
-        if self.conn is None:
+        if not usable(self.conn):
             self.conn = self.pools.get_conn(self.pool_name)
         self.pools.commit_all()
 
@@ -415,9 +433,13 @@ class PooledCache(AbstractCache):
         # will return EVERYTHING into python (without a manual LIMIT/OFFSET)
         # Get a connection from the pool
 
-        if iter and not self.iterating_conn:
+        # A connection another cache on the pool closed (put_all: the end of
+        # merge_slice closes every connection on "localsocket", and an
+        # update's worker calls merge_slice once a source) is taken again
+        # from the pool, which reconnects
+        if iter and not usable(self.iterating_conn):
             self.iterating_conn = self.pools.get_conn(self.pool_name, itr=True)
-        elif iter is False and not self.conn:
+        elif iter is False and not usable(self.conn):
             self.conn = self.pools.get_conn(self.pool_name, itr=False)
         if iter:
             conn = self.iterating_conn
@@ -1304,7 +1326,7 @@ class PooledCache(AbstractCache):
         would silently leave the shared connection in the other mode for the
         rest of the run."""
         self.flush()
-        if self.conn is None:
+        if not usable(self.conn):
             self.conn = self.pools.get_conn(self.pool_name)
         old_auto = self.conn.autocommit
         self.conn.autocommit = True
