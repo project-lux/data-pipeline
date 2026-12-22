@@ -16,6 +16,7 @@ import ujson
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from lux_pipeline.process import merger
 from lux_pipeline.process.phases import merge as phase
 from lux_pipeline.process.phases.merge import merge_slice
 
@@ -195,6 +196,9 @@ def make_stubs(log, done_refs, escapes, fail_reidentify):
     class MergeHandler:
         def __init__(self, cfgs, idmap, ref_mgr):
             log.append(("MergeHandler", cfgs, idmap, type(ref_mgr).__name__))
+            self.config, self.idmap = cfgs, idmap
+
+        prefetched = merger.MergeHandler.prefetched
 
         def merge(self, rec2, equivs):
             log.append(("merge", rec2["yuid"], sorted(equivs)))

@@ -84,7 +84,8 @@ from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases.export import GZIP_LEVEL, dumps
 from lux_pipeline.process.update.cascade import CASCADE_FILE, built_lines, uuid_of
 from lux_pipeline.process.update.changes import CHANGES_FILE, read_json, run_label, write_json
-from lux_pipeline.process.update.merge import chunks, read_merge_list
+from lux_pipeline.process.update.merge import read_merge_list
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.ntriples import clean_iri
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
 from lux_pipeline.storage.refgraph import PREFIX, remove_updates, replace_updates
@@ -184,7 +185,7 @@ def built_records(merged_cache, yuids):
     recordcache row whose data is a record, in `yuids`' order, and the
     YUIDs without one."""
     records, missing = [], []
-    for chunk in chunks(yuids, 500):
+    for chunk in in_batches(yuids, 500):
         got = merged_cache.get_multi([uuid_of(y) for y in chunk])
         for y in chunk:
             row = got.get(uuid_of(y))

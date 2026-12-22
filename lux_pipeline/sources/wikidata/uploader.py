@@ -18,9 +18,9 @@ from collections import Counter
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader
-from lux_pipeline.process.merge_batch import built_yuids, in_batches
 from lux_pipeline.process.update.cascade import uuid_of
 from lux_pipeline.process.update.changes import write_json
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap import snapshot
 
@@ -254,7 +254,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         """Those of `lux_ids` whose record the merged recordcache holds."""
         out = set()
         for part in in_batches(sorted(lux_ids, key=uuid_of), self.BATCH):
-            built = built_yuids(self.cache, [uuid_of(x) for x in part])
+            built = self.cache.has_multi([uuid_of(x) for x in part])
             out.update(x for x in part if uuid_of(x) in built)
         return out
 

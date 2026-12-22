@@ -41,6 +41,7 @@ from lux_pipeline.process.reference_manager import references_path
 from lux_pipeline.process.update.changes import (CHANGES_FILE, DELETED_FILE, member_keys,
                                                  read_json)
 from lux_pipeline.process.update.identify import IDENTITY_FILE
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
@@ -56,18 +57,12 @@ def is_token(member):
     return member.startswith("__") and member.endswith("__")
 
 
-def chunks(items, n=CHUNK):
-    items = list(items)
-    for i in range(0, len(items), n):
-        yield items[i:i + n]
-
-
 def members_of(idmap, yuids):
     """``{yuid: set of members}`` in the live map now, asked strictly;
     update tokens are not members, a YUID with none maps to an empty
     set."""
     out = {}
-    for chunk in chunks(yuids):
+    for chunk in in_batches(yuids, CHUNK):
         got = strict_get_multi(idmap, chunk)
         for y in chunk:
             ms = got.get(y)
@@ -160,7 +155,7 @@ def affected(cfgs, idmap, identity, changes, deleted, graph=None, previous=()):
         add(y, "cluster changed")
 
     keys = changed_record_keys(cfgs, (changes or {}).get("changed") or {})
-    for chunk in chunks(keys):
+    for chunk in in_batches(keys, CHUNK):
         got = strict_get_multi(idmap, chunk)
         for k in chunk:
             y = got.get(k)
