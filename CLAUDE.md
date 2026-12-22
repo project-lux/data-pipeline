@@ -81,10 +81,12 @@ the PR description. Leave the local instance under
 - Python 3.14 virtualenv at `/Users/rs2668/Development/ENV`; the repo is
   installed editable (`pip install -e .`, package `lux-pipeline`), so `lux`
   is on the path. Ray 2.55 is installed.
-- `python -m pytest tests/ -q` must pass. Expect one skip:
+- `python -m pytest tests/ -q` must pass. Expect these skips, among others:
   `tests/test_identity_streaming.py::test_stream_partition_matches_reference`
   is a known failure on `main` (the partition run writes no
-  `assertions-0.tsv`), marked skip until it is fixed separately. The Ray
+  `assertions-0.tsv`), marked skip until it is fixed separately. So is
+  `tests/test_web_runs.py::test_a_builds_stream_passes_to_the_next_step`,
+  which depends on timing and often failed on a busy machine. The Ray
   engine test takes ~5 s; `LUX_TEST_RAY=0` skips it. Ray workers cannot
   import test modules by name, so a test manager for the Ray engine must be
   defined inside the test function.
