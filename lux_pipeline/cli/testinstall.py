@@ -250,11 +250,11 @@ class CommandHandler(BaseHandler):
 
     def check_refgraph(self):
         """The reference graph incremental updates read
-        (`storage.refgraph.ReferenceGraph.check`): an error (no qlever,
+        (`storage.qlever.refgraph.ReferenceGraph.check`): an error (no qlever,
         no refs files, never built, a server not answering) fails, a
         warning (stale, not running) is an `Advice`. Not required: a
         machine that only runs full builds has no use for it."""
-        from lux_pipeline.storage.refgraph import ReferenceGraph
+        from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
         graph = ReferenceGraph(self.cfgs)
         problems = graph.check()
         errors = [msg for level, msg in problems if level == "error"]

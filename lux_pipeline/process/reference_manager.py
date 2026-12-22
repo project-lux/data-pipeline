@@ -6,7 +6,7 @@ import ujson as json
 
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.ntriples import clean_iri, literal
-from lux_pipeline.storage.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
+from lux_pipeline.storage.qlever.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -776,7 +776,7 @@ class ReferenceManager(object):
 # (``internal_uri``)
 LUX_DATA = "https://lux.collections.yale.edu/data/"
 
-# the reference graph's predicates (`lux_pipeline.storage.refgraph`), as
+# the reference graph's predicates (`lux_pipeline.storage.qlever.refgraph`), as
 # N-Triples has them
 RECORD_TYPE, REFS, MEMBER, INTERNAL = (f"<{p}>" for p in (P_TYPE, P_REFS, P_MEMBER, P_INTERNAL))
 TRUE = '"true"^^<http://www.w3.org/2001/XMLSchema#boolean>'
@@ -788,7 +788,7 @@ class RecordGraph:
     ``lux export --type refs`` writes these for every merged record and
     ``lux update`` for each it built. They are the working data for
     incremental updates: a QLever index of them alone (no labels, no text;
-    `lux_pipeline.storage.refgraph`) answers which merged records are still
+    `lux_pipeline.storage.qlever.refgraph`) answers which merged records are still
     reachable from an internal record once a source record is deleted. For
     a merged record ``<y>`` (its ``id``, the YUID URI), in this order:
 

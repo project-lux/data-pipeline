@@ -4,8 +4,9 @@ Which merged records reference which, kept in a QLever index of its own on
 the build machine. An incremental update (`lux update`, to come) reads it
 to decide which records a delete leaves orphaned, and writes to it as it
 decides, so at the end of an update it describes the dataset as published.
-The code is `lux_pipeline/storage/refgraph.py` (`ReferenceGraph`); the
-command is `lux refgraph`.
+The code is `lux_pipeline/storage/qlever/`: `ReferenceGraph` (`refgraph.py`)
+and the class it extends, `QleverStorage` (`base.py`: the client, the
+Qleverfile, the token, build, start, stop and check); the command is `lux refgraph`.
 
 ## What it holds
 

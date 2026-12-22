@@ -196,7 +196,7 @@ def plan_merge(cfgs, idmap, work_dir, graph=None):
     deleted = read_json(deleted_path) if os.path.exists(deleted_path) else []
     previous = [y for y, _b in read_merge_list(work_dir)]
     if identity.get("absorbed") and graph is None:
-        from lux_pipeline.storage.refgraph import ReferenceGraph
+        from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
         graph = ReferenceGraph(cfgs)
     wanted = affected(cfgs, idmap, identity, changes, deleted, graph=graph, previous=previous)
 

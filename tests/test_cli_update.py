@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli import _handler, update
 from lux_pipeline.progress import RunRecord, read_run
-from lux_pipeline.storage import refgraph
+from lux_pipeline.storage.qlever import refgraph
 
 
 class Cfgs:

@@ -48,7 +48,7 @@ update's writes to it never touch the public instance. It is the working
 store of an update run, kept current by SPARQL Update as decisions are
 made, so at the end of a run it describes the dataset as published. The
 pipeline reaches it through one class, `ReferenceGraph`
-(`lux_pipeline/storage/refgraph.py`), so the backend is a seam. `lux
+(`lux_pipeline/storage/qlever/refgraph.py`), so the backend is a seam. `lux
 refgraph build|check` builds and checks it; `lux testinstall` reports
 its state.
 

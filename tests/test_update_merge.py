@@ -25,7 +25,7 @@ from lux_pipeline.process.update import merge as update_merge
 from lux_pipeline.process.update.merge import MERGE_FILE, plan_merge, read_merge_list
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.idmap.memory import IdMap
-from lux_pipeline.storage.refgraph import ReferenceGraph
+from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import REFS, INTERNAL, TRUE, TYPE, server  # noqa: E402,F401
 from webui_fixtures import TOKEN, make_configs  # noqa: E402

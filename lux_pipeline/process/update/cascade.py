@@ -2,7 +2,7 @@
 (docs/incremental-update-spec.md, "Step 5"; docs/incremental.md, "The
 orphan rule").
 
-`cascade` works on the reference graph (`storage/refgraph.ReferenceGraph`)
+`cascade` works on the reference graph (`storage/qlever/refgraph.ReferenceGraph`)
 and the merged recordcache, after the update's merge has built the
 affected clusters:
 

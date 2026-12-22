@@ -39,8 +39,9 @@ thousands of records, not millions. It writes six files into
                                  mapper's triples (`QleverMapper.transform`)
     update_<label>_refs.ru.gz    the same patch for the reference graph,
                                  the text `ReferenceGraph.remove` /
-                                 `replace` send (`storage/refgraph.
-                                 remove_updates` / `replace_updates`), the
+                                 `replace` send (`storage/qlever/base.
+                                 QleverStorage.remove_updates` /
+                                 `replace_updates`), the
                                  lines `cascade.built_lines` gives: to
                                  replay on a graph rebuilt from the last
                                  full export
@@ -88,7 +89,8 @@ from lux_pipeline.process.update.merge import read_merge_list
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.ntriples import clean_iri
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
-from lux_pipeline.storage.refgraph import PREFIX, remove_updates, replace_updates
+from lux_pipeline.storage.qlever.base import QleverStorage
+from lux_pipeline.storage.qlever.refgraph import PREFIX
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -299,9 +301,9 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
         # the discovery QLever: what is gone, then the built records
         patch = _Patch(files["discovery"])
         gone_iris = [i for i in (clean_iri(y) for y in deleted) if i]
-        for _batch, text in remove_updates(gone_iris, batch_size):
+        for _batch, text in QleverStorage.remove_updates(gone_iris, batch_size):
             patch.add(text)
-        for _batch, text in replace_updates(discovery, batch_size):
+        for _batch, text in QleverStorage.replace_updates(discovery, batch_size):
             patch.add(text)
         patch.finish()
 
@@ -309,9 +311,9 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
         # them (each with its PREFIX)
         patch = _Patch(files["refs"], PREFIX)
         lines = built_lines(cfgs, merged, built)
-        for _batch, text in remove_updates(deleted, batch_size):
+        for _batch, text in QleverStorage.remove_updates(deleted, batch_size):
             patch.add(text)
-        for _batch, text in replace_updates([(y, lines[y]) for y in built if y in lines],
+        for _batch, text in QleverStorage.replace_updates([(y, lines[y]) for y in built if y in lines],
                                             batch_size):
             patch.add(text)
         patch.finish()
