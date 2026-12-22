@@ -354,3 +354,71 @@ checks at most, minutes of queries.
 | ils | 0 (stream last published 2026-04-05) | | |
 | aat | 49,788 (one day, 12-19) | | |
 | getty_museum | 0 | | |
+
+## The first live update and the rule on the real graph (databox_dev, 2026-12-22)
+
+The first `lux update` over the harvested changes of ycba, ypm and yuag
+(a week of their feeds to 2026-12-14: 1,052 creates, 26,199 updates,
+3,819 deletes): changes 6 s; reconcile of 27,251 records 2 min; identify
+87 s (1,054 clusters changed, 1,051 YUIDs minted, 1,253 links refused);
+the idmap backup 4 min; merge of 27,245 clusters 29 s; cascade 2.5 min
+over 117 candidates (93 deleted, all clusters left with no member; 98
+kept as reachable; 19 kept as never deleted); export 84 s. The merge
+first failed on a Postgres connection the cache's `put_all` had closed
+(PR #574). The patch: 24 MB of records, a 45 MB MarkLogic file, 93
+deletes, and the two SPARQL Update files at 212 MB and 190 MB plain,
+19 MB each gzipped, which is why they are written gzipped (PR #575).
+
+The middle tier's side (qlever-middletier PR #70, `apply_update`): the
+distribution store of 44,214,584 records (111 GB) exported in 25 min;
+the patch applied to its overlay in 49 s (27,245 records, 93 tombstones,
+a 111 MB overlay), and through `LmdbCache` 2,000 sampled records equal
+the patch's lines, every deleted key is served as absent, and a record
+outside the patch comes from the store. The discovery QLever is not on
+the build box, so the SPARQL Update side ran against a stand-in index of
+the patch's own `INSERT DATA` triples (994,836) with planted differences:
+57 operations in 28 requests took 58 s, the differences came out right,
+and the result survived `qlever stop` / `start --persist-updates`.
+
+### The deletion shapes, found in the real graph
+
+Each synthetic pattern's shape was looked for in the reference graph of
+build-2026-12-21-023258 (901M triples), and the rule asked of the real
+instance as the cascade asks it (`ReferenceGraph.reachable`, then the
+same chains with the deleted record excluded from every hop):
+
+| pattern | real instance | now | after the deletion |
+|---|---|---|---|
+| `work_only_referrer` | an external text with one internal referrer | reachable | gone |
+| `work_second_referrer` | none: the graph holds 3 external works in all; the shape is `concept_broader_sibling`'s | | |
+| `concept_broader_alone` | a concept with one referrer, its broader referenced by it alone | reachable | both gone |
+| `concept_broader_sibling` | the same, the broader with 20 referrers | reachable | the concept gone, the broader kept |
+| `externals_cycle_via_deleted` | a person and a group referencing each other, the person's only other referrer internal | reachable | both gone |
+| `only_internal_member_unreferenced` | a person cluster of an LC and a ypm record, no referrer | internal | gone once the member goes |
+| `only_internal_member_referenced` | the same shape, two internal texts referencing it | internal | kept |
+| `distance_three_and_four` | records at exactly distance 3 exist (28 of a 120 sample of unreferenced externals) | reachable | depends on the other paths, as the rule says |
+
+Every query took 10 to 60 ms. Two things the search turned up:
+
+- **The build makes records nothing references.** Of the 460,505
+  external records in the graph, 186,099 have no direct internal
+  referrer: 133,271 concepts, 45,189 places, 4,364 people, 3,084 groups,
+  152 activities. Per type, 40 of each classified: the places, people and
+  groups are nearly all reached at two or three hops, but 38 of the 40
+  concepts, 5 of the 40 people and 3 of the 40 activities have **no
+  referrer at all**, and a search of the whole MarkLogic export found no
+  record referencing three of them. They were reached by the reconcile
+  walk through references the merged records no longer carry. The
+  cascade never meets them: a record with no inbound edge is never a
+  candidate, so they stay as a full build leaves them. Where a change
+  does make such a record a candidate, the rule deletes what a full build
+  would still build from the pre-merge reference; that is the rule
+  working as designed, and the only known divergence from the build.
+- **The chains on a hub.** The two-hop chains alone on the concept with
+  36,351,079 inbound edges ask QLever for 1.3 GB and fail when the
+  server has less to give (it had 1.1 GB of its 8 GB left during the
+  search). `reachable` never runs them for such a record: its direct
+  check answers in 30 ms, and no record with more than 500 referrers
+  lacks a direct internal referrer. A broad shape search (every
+  person-group cycle, a self-join of `refs`) wanted 6 GB and failed the
+  same way: ask the graph about one record at a time, as the cascade does.
