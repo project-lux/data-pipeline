@@ -31,12 +31,13 @@ thousands of records, not millions. It writes six files into
                                  and the keys to delete from the record
                                  store (each URI's last path segment its
                                  UUID)
-    update_<label>.ru            SPARQL Update for the discovery QLever:
+    update_<label>.ru.gz         SPARQL Update for the discovery QLever,
+                                 gzipped (a tenth of the size):
                                  a DELETE of every deleted subject, then per
                                  batch of built records a DELETE of their
                                  subjects and an INSERT DATA of the QLever
                                  mapper's triples (`QleverMapper.transform`)
-    update_<label>_refs.ru       the same patch for the reference graph,
+    update_<label>_refs.ru.gz    the same patch for the reference graph,
                                  the text `ReferenceGraph.remove` /
                                  `replace` send (`storage/refgraph.
                                  remove_updates` / `replace_updates`), the
@@ -113,8 +114,8 @@ def export_paths(out_dir, label):
     manifest (``manifest``) last."""
     stem = os.path.join(out_dir, f"update_{label}")
     return {"marklogic": f"{stem}.jsonl.gz", "records": f"{stem}_records.jsonl.gz",
-            "deletes": f"{stem}_deletes.txt", "discovery": f"{stem}.ru",
-            "refs": f"{stem}_refs.ru", "manifest": f"{stem}.json"}
+            "deletes": f"{stem}_deletes.txt", "discovery": f"{stem}.ru.gz",
+            "refs": f"{stem}_refs.ru.gz", "manifest": f"{stem}.json"}
 
 
 def manifest(label, paths, counts):
@@ -260,8 +261,8 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
     files = {"marklogic": _Replacing(paths["marklogic"], gz=True),
              "records": _Replacing(paths["records"], gz=True),
              "deletes": _Replacing(paths["deletes"]),
-             "discovery": _Replacing(paths["discovery"]),
-             "refs": _Replacing(paths["refs"])}
+             "discovery": _Replacing(paths["discovery"], gz=True),
+             "refs": _Replacing(paths["refs"], gz=True)}
     exported = ml_failures = q_failures = 0
     try:
         # MarkLogic and the record store: the built records, then the

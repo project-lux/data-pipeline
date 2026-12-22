@@ -101,7 +101,7 @@ def make(tmp_path, results=None, changes=None, deleted=(), identity=None, token=
         if name == "export" and not (results or {}).get(name):
             (work / "export.json").write_text(json.dumps(
                 {"files": {"marklogic": "/e/update_T.jsonl.gz", "deletes": "/e/update_T_deletes.txt",
-                           "discovery": "/e/update_T.ru", "refs": "/e/update_T_refs.ru"},
+                           "discovery": "/e/update_T.ru.gz", "refs": "/e/update_T_refs.ru.gz"},
                  "exported": 2, "export_failures": 1, "discovery_failures": 0, "deleted": 2,
                  "missing": 0, "change_logs_done": ["/x/done/ycba.T.jsonl"]}))
         return (results or {}).get(name, 0)
@@ -215,7 +215,7 @@ def test_a_whole_update_records_the_export(tmp_path):
     assert rec["exit"] == 0 and rec["phases"] == list(update.STEPS)
     assert rec["exports"] == {"marklogic": "/e/update_T.jsonl.gz",
                               "deletes": "/e/update_T_deletes.txt",
-                              "discovery": "/e/update_T.ru", "refs": "/e/update_T_refs.ru"}
+                              "discovery": "/e/update_T.ru.gz", "refs": "/e/update_T_refs.ru.gz"}
     counts = rec["counts"]
     # the spec's final counts
     assert {k: counts[k] for k in ("changed", "deleted_members", "clusters_built", "absorbed",

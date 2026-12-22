@@ -407,7 +407,7 @@ otherwise):
 - `update_<label>_deletes.txt`: the deleted YUIDs, one URI a line,
   sorted: the documents to remove from MarkLogic, and the record store's
   keys to delete (each URI's last path segment its UUID).
-- `update_<label>.ru`: SPARQL Update for the discovery QLever: a `DELETE {
+- `update_<label>.ru.gz`: SPARQL Update for the discovery QLever, gzipped: a `DELETE {
   ?s ?p ?o } WHERE { VALUES ?s { ... } ?s ?p ?o }` of the deleted subjects
   (the batched form, not one `DELETE WHERE` a subject), then per batch of
   `batch_size` built records a DELETE of their subjects and an `INSERT
@@ -417,7 +417,7 @@ otherwise):
   deleting the subject removes a record's old triples whole. A record the
   mapper cannot express is an event; its subject is still deleted with
   nothing inserted, as a full export leaves it out (`discovery_failures`).
-- `update_<label>_refs.ru`: the same patch for the reference graph: the
+- `update_<label>_refs.ru.gz`: the same patch for the reference graph, gzipped: the
   very requests the cascade sent, built by the functions
   `ReferenceGraph.remove` / `replace` use (`storage/refgraph.py`
   `delete_operation`, `remove_updates`, `replace_updates`), each with its
@@ -443,7 +443,7 @@ driver's `after_step("export")` puts `exported`, `export_failures`,
 `counts` (now the full set: changed, deleted_members, clusters_built,
 absorbed, cascade_deleted, exported, files), the paths in `exports`, and
 `change_logs.done`. Loading the JSONL and the deletes into MarkLogic and
-sending the `.ru` to the discovery QLever are the operator's steps.
+sending the `.ru.gz` to the discovery QLever are the operator's steps.
 
 Tests (`tests/test_update_export.py`, the real MarkLogic and QLever
 mappers on the W00 installation): the six files and names; the JSONL is
