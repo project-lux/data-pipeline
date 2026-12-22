@@ -47,11 +47,13 @@ import ujson as json
 
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.backup import LMDB_COPY
 
 logger = logging.getLogger("lux_pipeline")
 
 ### Storage Layer
+
+# The format a manifest entry names (storage/backup)
+LMDB_COPY = "lmdb-copy"
 
 # LMDB's own ceiling is 511 bytes (env.max_key_size()). This stays at 500
 # because the index loaders check their names against 500 before writing, and
@@ -408,7 +410,7 @@ class Lmdb(object):
         db = self._main_db()
         self._write(lambda txn: txn.drop(db, delete=False))
 
-    # --- backup (lux_pipeline.storage.backup) ---
+    # --- native backup (lux_pipeline.storage.backup) ---
 
     def backup(self, dest_dir, stem, progress=null_progress):
         """LMDB's own hot copy, compacted, to ``<stem>.lmdb/`` in
@@ -433,6 +435,18 @@ class Lmdb(object):
                         os.path.join(path, "data.mdb"))
         progress(advance=entry["rows"])
         return entry["rows"]
+
+    @staticmethod
+    def check_files(src_dir, entry):
+        """The problems with a `backup` entry's files: a copy whose entries
+        are not as many as the manifest says."""
+        f = entry["files"][0]
+        env = lmdb.open(os.path.join(src_dir, f), readonly=True, lock=False, max_dbs=1)
+        try:
+            n = env.stat()["entries"]
+        finally:
+            env.close()
+        return [] if n == entry["rows"] else [f"{f}: {n:,} entries, manifest says {entry['rows']:,}"]
 
     def backup_size(self):
         """Bytes the copy needs at most: the data file."""

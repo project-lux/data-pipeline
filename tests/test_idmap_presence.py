@@ -419,10 +419,9 @@ def test_the_registry_backs_up_and_restores_with_the_column(monkeypatch):
     """Portable rows gain a fourth element; a three-element row (a backup
     from before) still loads."""
     loads = []
-    monkeypatch.setattr(pgmap, "pg_load", lambda conn, specs: loads.append(
-        [(t, cols, reader.read().decode()) for t, cols, reader in specs]))
-    monkeypatch.setattr(pgmap.psycopg2, "connect", lambda **kw: Conn())
     m = idmap()
+    monkeypatch.setattr(m, "_replace_rows", lambda specs: loads.append(
+        [(t, cols, reader.read().decode()) for t, cols, reader in specs]))
     m.load_portable([], [(f"{Configs.internal_uri}concept/A", "__20260901__", None, "__20261001__"),
                          (f"{Configs.internal_uri}concept/B", "__20260901__", None)])
     [(table, cols, text), _members] = loads[0]

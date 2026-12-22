@@ -45,7 +45,7 @@ import os
 import shutil
 
 from lux_pipeline.config import index_artifact_name, resolve_object
-from lux_pipeline.storage.backup import LMDB_COPY
+from lux_pipeline.storage.idmap.lmdb import LMDB_COPY
 from lux_pipeline.storage.index_build import (IndexRunWriter, index_entries, latest_rows,
                                               md5_file, merge_index, open_index, prune_rows,
                                               rows_complete, rows_size, write_rows_record)
@@ -367,7 +367,7 @@ class IndexFile:
         return index_entries(self.path) if os.path.isfile(self.path) else 0
 
     def iter_items(self):
-        """Every entry, for a portable backup (`storage.backup.iter_items`)."""
+        """Every entry, for a portable backup (`storage.portable`)."""
         idx = open_index(self.path)
         try:
             yield from idx.items()

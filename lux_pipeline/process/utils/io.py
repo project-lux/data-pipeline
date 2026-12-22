@@ -1,5 +1,6 @@
 """Small file helpers shared by components that read line-oriented files."""
 
+import gzip
 import os
 
 COUNT_LINES_BELOW = 100_000_000
@@ -23,3 +24,19 @@ def count_lines(fh, limit=COUNT_LINES_BELOW):
     lines = sum(1 for _ in fh)
     fh.seek(0)
     return lines
+
+
+# The gzip level of a backup's files (storage/postgres, storage/portable).
+# The build machine is bound by random reads, not CPU or sequential writes,
+# so the fast level: the backup of a data cache is dominated by the size of
+# the table either way.
+BACKUP_GZIP_LEVEL = 1
+
+
+def count_gzip_lines(path):
+    """Lines in a gzipped file, all of it read."""
+    n = 0
+    with gzip.open(path, "rb") as fh:
+        for _ in fh:
+            n += 1
+    return n
