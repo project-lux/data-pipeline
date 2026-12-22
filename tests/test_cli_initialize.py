@@ -643,7 +643,6 @@ def stub_build(monkeypatch):
     monkeypatch.setattr(Config, "get_idmap", lambda self: {})
     monkeypatch.setattr(Config, "cache_globals", lambda self, idmap=None: None)
     monkeypatch.setattr(Config, "instantiate", lambda self, name, which=None: getattr(self, which)[name])
-    monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
 
 
 class LoadedDatacache:
@@ -751,7 +750,6 @@ def test_testinstall_all_ok_with_stubbed_databases_and_real_workers(tmp_path, mo
         return cfg
 
     monkeypatch.setattr(Config, "instantiate", fake_instantiate)
-    monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
     tuned_server(monkeypatch, pending=[])
     # a machine whose reference graph is built and running
     from lux_pipeline.storage.refgraph import ReferenceGraph
@@ -786,7 +784,6 @@ def test_testinstall_names_every_source_that_fails_to_build(tmp_path, monkeypatc
         return getattr(self, which)[name]
 
     monkeypatch.setattr(Config, "instantiate", flaky)
-    monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
     with pytest.raises(SystemExit):
         run_testinstall(cwd=root, monkeypatch=monkeypatch)
     line = [l for l in capsys.readouterr().out.splitlines() if l.startswith("FAIL")][0]
@@ -802,7 +799,6 @@ def test_testinstall_skip_workers(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Config, "get_idmap", lambda self: {})
     monkeypatch.setattr(Config, "cache_globals", lambda self, idmap=None: None)
     monkeypatch.setattr(Config, "instantiate", lambda self, name, which=None: getattr(self, which)[name])
-    monkeypatch.setattr(Config, "instantiate_ml", lambda self, name: None)
     assert run_testinstall(["--skip-workers"], cwd=root, monkeypatch=monkeypatch) is True
     assert "worker processes" not in capsys.readouterr().out
 

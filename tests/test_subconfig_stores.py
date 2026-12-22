@@ -35,7 +35,6 @@ LCNAF = {"type": "external", "name": "lcnaf", "namespace": "http://id.loc.gov/au
 YCBA = {"type": "internal", "name": "ycba", "namespace": "https://ycba-lux.s3.amazonaws.com/v3/",
         "matches": ["ycba-lux.s3.amazonaws.com/v3/"]}
 IDMAP = {"type": "map", "name": "idmap", "storeClass": "storage.idmap.memory.IdMap"}
-ML = {"type": "marklogic", "name": "ml_local", "rest": "http://localhost:8000/LATEST/documents"}
 
 
 def write(directory, records):
@@ -67,17 +66,15 @@ def store(name, base_dir="../subs", **extra):
 
 def test_sub_store_records_land_where_the_main_directory_s_would(tmp_path, caplog):
     bp = layout(tmp_path,
-                config_records={"sources": store("sources"), "maps": store("maps"), "mls": store("mls")},
+                config_records={"sources": store("sources"), "maps": store("maps")},
                 subs={"sources": {"lcnaf": LCNAF, "ycba": YCBA},
-                      "maps": {"map_idmap": IDMAP},
-                      "mls": {"ml_local": ML}})
+                      "maps": {"map_idmap": IDMAP}})
     with caplog.at_level("DEBUG", logger="lux_pipeline"):
         cfgs = Config(basepath=bp)
     assert cfgs.external["lcnaf"] is not None and cfgs.external["lcnaf"]["name"] == "lcnaf"
     assert cfgs.internal["ycba"]["namespace"] == YCBA["namespace"]
     assert cfgs.map_stores["idmap"]["storeClass"] == IDMAP["storeClass"]
-    assert cfgs.marklogic_stores["ml_local"]["rest"] == ML["rest"]
-    assert sorted(cfgs.subconfig_stores) == ["maps", "mls", "sources"]
+    assert sorted(cfgs.subconfig_stores) == ["maps", "sources"]
     # at DEBUG only: nothing is written to the console while a configuration loads
     assert "Read 2 configuration records from sub-config store sources" in caplog.text
     assert all(r.levelname == "DEBUG" for r in caplog.records if "configuration records" in r.getMessage())
@@ -219,12 +216,12 @@ def test_instantiate_config_is_idempotent(tmp_path):
 @pytest.mark.skipif(not (PIPELINE_CONFIGS / "system").is_dir(),
                     reason="pipeline-configs checkout not beside this repo")
 def test_pipeline_configs_repository_loads_from_a_copy(tmp_path, machine_settings):
-    """The sibling repository's files, copied, with its three store records
+    """The sibling repository's files, copied, with its source and map store records
     pointed at ``../subs`` (the one edit the repository needs). No
     instantiation: that is what item 34 and the per-machine values are for."""
     shutil.copytree(PIPELINE_CONFIGS, tmp_path / "configs", ignore=shutil.ignore_patterns(".git"))
     cc = tmp_path / "configs" / "system" / "config_cache"
-    for fn in ("sources", "maps", "mls"):
+    for fn in ("sources", "maps"):
         rec = json.loads((cc / f"{fn}.json").read_text())
         rec["base_dir"] = "../subs"
         (cc / f"{fn}.json").write_text(json.dumps(rec))
@@ -233,7 +230,5 @@ def test_pipeline_configs_repository_loads_from_a_copy(tmp_path, machine_setting
     assert {"ycba", "ypm", "ils"} <= set(cfgs.internal)
     assert {"merged", "marklogic"} <= set(cfgs.results)
     assert {"idmap", "all_refs", "done_refs", "networkmap"} <= set(cfgs.map_stores)
-    assert "ml_local" in cfgs.marklogic_stores
     assert cfgs.defaults["cache"]["cursor_size"] == 1000
-    assert cfgs.defaults["marklogic"]["database"] == "lux-content"
     assert cfgs.globals_cfg["primaryName"] == "300404670"

@@ -46,8 +46,9 @@ never `lxml.etree` directly (a test checks); components take
 `lux_pipeline/storage` imports `rich` or knows which engine runs it.
 
 `old/` is not part of the pipeline: code it no longer needs, kept for other
-users of the code (`old/README.md`; the Redis stores). Nothing imports it, no
-test runs it, and it is not kept up to date.
+users of the code (`old/README.md`; the Redis stores, the client of a
+MarkLogic server). Nothing imports it, no test runs it, and it is not kept
+up to date.
 
 ## Fit the architecture
 

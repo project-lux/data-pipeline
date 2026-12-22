@@ -23,7 +23,7 @@ from lux_pipeline.storage.idmap.postgres import IdMap, _connect_kwargs
 class Cfgs:
     def __init__(self, caches=None, default_cache=None):
         self.caches = caches or {}
-        self.defaults = {"cache": default_cache or {}, "map": {}, "marklogic": {}}
+        self.defaults = {"cache": default_cache or {}, "map": {}}
 
 
 PG = {"host": "db.example", "port": 5433, "user": "lux", "dbname": "luxdb", "password": "pw"}

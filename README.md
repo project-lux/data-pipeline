@@ -151,7 +151,6 @@ maintenance and the installation checks. See [docs/web.md](docs/web.md).
 * sources/\*/Reconciler: Determine if the entity in the given record is described in the external source.
 * sources/\*/Loader: Load a dump of the data into the data cache.
 * sources/\*/IndexLoader: Create an inverted index to reconcile records against this dataset.
-* storage/MarkLogic: Marklogic storage of data
 * storage/cache: Data caches (Postgresql, file system); `abstract.AbstractCache` is the API they share.
 * storage/idmap: Identifier maps and key/value stores (Postgresql, LMDB, file system, in-memory, and the subsidiary idmap).
 * storage/backup: `lux backup` / `lux restore`: native copies (Postgres COPY, LMDB hot copy) or portable gzipped JSON Lines.

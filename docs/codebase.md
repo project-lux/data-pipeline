@@ -23,8 +23,8 @@ The rest of the code is divided according to function:
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)
   * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)
-* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map (Postgres, in-memory), MarkLogic, and backup / restore
-* `old/`, beside the package and not part of it: code the pipeline no longer needs but another user might, the Redis stores (`old/README.md`)
+* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map (Postgres, in-memory), and backup / restore
+* `old/`, beside the package and not part of it: code the pipeline no longer needs but another user might, the Redis stores and the MarkLogic client (`old/README.md`)
 
 The sources each contain:
 
@@ -116,8 +116,8 @@ machine-specific settings. Besides the `*_dir` paths, which are made absolute ag
 * `temp_dir`: scratch space for sorts and partial downloads. Defaults to `tmp` under
   `base_dir`.
 
-Per-kind defaults for stores can be given as `{"type": "default", "name": "cache" | "map"
-| "marklogic", ...}` records; keys in them are merged under every store config of that
+Per-kind defaults for stores can be given as `{"type": "default", "name": "cache" |
+"map", ...}` records; keys in them are merged under every store config of that
 kind that does not set them itself. An instance without them keeps using the single
 `caches.json` record for its caches.
 

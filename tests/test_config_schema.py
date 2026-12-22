@@ -23,7 +23,7 @@ def test_every_record_type_has_a_catalogue_and_every_key_a_known_type():
             assert spec.help, (typ, k)
 
 
-@pytest.mark.parametrize("typ", ["internal", "external", "results", "map", "marklogic", "config"])
+@pytest.mark.parametrize("typ", ["internal", "external", "results", "map", "config"])
 def test_every_default_class_imports(typ):
     for key, path in schema.class_defaults(typ).items():
         cls, error, legacy = store.resolve_class(path)
@@ -44,8 +44,9 @@ def test_class_defaults_depend_on_the_role():
 
 
 def test_default_records_get_the_keys_of_their_kind_none_required():
-    keys = schema.keys_for({"type": "default", "name": "ml"})
-    assert "rest" in keys and not keys["rest"].required
+    keys = schema.keys_for({"type": "default", "name": "map"})
+    assert "storeClass" in keys and not any(k.required for n, k in keys.items()
+                                            if n not in ("name", "type"))
     assert "host" in schema.keys_for({"type": "default", "name": "cache"})
 
 

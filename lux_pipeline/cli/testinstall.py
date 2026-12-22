@@ -173,8 +173,7 @@ class CommandHandler(BaseHandler):
         return f"{len(self.cfgs.globals)} globals"
 
     def check_components(self):
-        """Build every source and MarkLogic store, as instantiate_all()
-        does, but carry on past a failure so one run names every source
+        """Build every source, as instantiate_all() does, but carry on past a failure so one run names every source
         that cannot be built, not just the first."""
         cfgs = self.cfgs
         failures = []
@@ -186,11 +185,6 @@ class CommandHandler(BaseHandler):
                     built += 1
                 except Exception as e:
                     failures.append(f"{name}: {type(e).__name__}: {e}")
-        for name in list(cfgs.marklogic_stores):
-            try:
-                cfgs.instantiate_ml(name)
-            except Exception as e:
-                failures.append(f"marklogic {name}: {type(e).__name__}: {e}")
         if failures:
             raise RuntimeError(f"{len(failures)} of {built + len(failures)} failed to build -- "
                                + "; ".join(failures))

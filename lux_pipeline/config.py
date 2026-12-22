@@ -334,8 +334,7 @@ def env_values(names, environ=None):
 # record is read but treated as not there (Config.handle_config_record),
 # so ``lux config set <key> disabled true`` (or a local override) switches
 # a source, map, store, artifact, rule or upload off and ``unset`` brings it back.
-DISABLEABLE = ("internal", "external", "results", "map", "marklogic", "config", "artifact", "rule",
-               "upload")
+DISABLEABLE = ("internal", "external", "results", "map", "config", "artifact", "rule", "upload")
 
 # A record's key is shared by every store: one in a later store replaces
 # one of the same key read before, but only a record of the same kind (a
@@ -509,13 +508,12 @@ class Config(object):
         self.internal = {}
         self.external = {}
         self.caches = {}
-        # Per-kind defaults merged under every cache / map / marklogic store
-        # config. Populated from {"type": "default", "name": "cache"|"map"|
-        # "marklogic"} records; "cache" falls back to a legacy "caches"
-        # record when no default record exists.
-        self.defaults = {"cache": {}, "map": {}, "marklogic": {}}
+        # Per-kind defaults merged under every cache / map config. Populated
+        # from {"type": "default", "name": "cache"|"map"} records; "cache"
+        # falls back to a legacy "caches" record when no default record
+        # exists.
+        self.defaults = {"cache": {}, "map": {}}
         self.results = {}
-        self.marklogic_stores = {}
         self.map_stores = {}
         # {record key: record} for "type": "artifact" records: files a build
         # reads that a generator makes (docs/artifacts.md); read, never
@@ -797,8 +795,6 @@ class Config(object):
             self.caches = rec
         elif typ == "default":
             name = rec.get("name", "")
-            if name == "ml":
-                name = "marklogic"
             if name not in self.defaults:
                 raise ValueError(
                     f"Config record {k} is a default for unknown kind {rec.get('name')!r}; "
@@ -810,8 +806,6 @@ class Config(object):
             self.globals_cfg = rec
         elif typ in ("base", "system"):
             pass
-        elif typ == "marklogic":
-            self.marklogic_stores[rec["name"]] = rec
         elif typ == "map":
             self.map_stores[rec["name"]] = rec
         elif typ == "config":
@@ -848,8 +842,8 @@ class Config(object):
             f"record across every store, so rename one of them")
 
     def forget(self, k, rec):
-        """Drop an earlier record of key `k` (or, for a map or MarkLogic
-        store, of `rec`'s name) from where it was filed: a disabled record
+        """Drop an earlier record of key `k` (or, for a map, of
+        `rec`'s name) from where it was filed: a disabled record
         replaces it with nothing."""
         for where in (self.internal, self.external, self.results, self.artifacts, self.rules,
                       self.uploads, self.subconfig_stores):
@@ -857,8 +851,6 @@ class Config(object):
         name = rec.get("name", k)
         if self.map_stores.get(name) is not None and rec.get("type") == "map":
             del self.map_stores[name]
-        if self.marklogic_stores.get(name) is not None and rec.get("type") == "marklogic":
-            del self.marklogic_stores[name]
 
     @property
     def artifacts_cache(self):
@@ -1183,23 +1175,6 @@ class Config(object):
             self.instantiate(k, "external")
         for k in self.results.keys():
             self.instantiate(k, "results")
-        for k in self.marklogic_stores.keys():
-            self.instantiate_ml(k)
-
-    def instantiate_ml(self, key):
-        if not key or not key in self.marklogic_stores:
-            raise ValueError("No such marklogic store config")
-        else:
-            cfg = self.marklogic_stores[key]
-        if "store" in cfg and cfg["store"] is not None:
-            return cfg
-
-        cfg["all_configs"] = self
-        tmp_cfg = self.merge_configs(cfg, self.defaults["marklogic"])
-        clss = tmp_cfg.get("storeClass", "storage.marklogic.rest.MarkLogicStore")
-        clso = importObject(clss)
-        cfg["store"] = clso(tmp_cfg)
-        return cfg
 
     def instantiate_map(self, key):
         if not key or not key in self.map_stores:

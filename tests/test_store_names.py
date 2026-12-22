@@ -73,8 +73,6 @@ def test_handle_config_record_checks_the_name_given_or_the_key(tmp_path):
     with pytest.raises(ValueError, match="'Upper'"):
         cfgs.handle_config_record("x", {"type": "internal", "name": "Upper"})
     assert "Upper" not in cfgs.internal and "new-source" not in cfgs.external
-    # a MarkLogic store's name is not a table
-    cfgs.handle_config_record("ml", {"type": "marklogic", "name": "ml-dev"})
 
 
 def test_testinstall_fails_on_it(tmp_path, monkeypatch):

@@ -29,7 +29,7 @@ GROUPS = (("base", "Base", ("base", "system")), ("caches", "Cache settings", ("c
           ("default", "Defaults", ("default",)), ("globals", "Globals", ("globals",)),
           ("internal", "Internal sources", ("internal",)),
           ("external", "External sources", ("external",)), ("results", "Results", ("results",)),
-          ("map", "Maps", ("map",)), ("marklogic", "MarkLogic stores", ("marklogic",)),
+          ("map", "Maps", ("map",)),
           ("artifact", "Artifacts", ("artifact",)), ("rule", "Record rules", ("rule",)),
           ("upload", "Uploads", ("upload",)),
           ("config", "Sub-config stores", ("config",)))
@@ -54,8 +54,6 @@ def summary(data):
         return data.get("base_dir", "")
     if typ == "caches":
         return f"{data.get('host') or 'local socket'}, database {data.get('dbname') or '(user)'}"
-    if typ == "marklogic":
-        return data.get("rest", "")
     if typ == "default":
         return f"defaults for {data.get('name')}"
     if typ == "globals":

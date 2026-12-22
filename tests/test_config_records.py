@@ -60,7 +60,6 @@ def refactor_layout(tmp_path, **extra):
         "system": base_record(tmp_path, typ="system", **extra),
         "default_cache": dict(CACHE_SETTINGS, name="cache", type="default"),
         "default_map": {"type": "default", "name": "map", "host": "localhost", "port": 6379},
-        "default_ml": {"type": "default", "name": "ml", "user": "admin"},
         "map_idmap": {"type": "map", "name": "idmap", "storeClass": "storage.idmap.memory.IdMap"},
         "lcnaf": {"type": "external", "name": "lcnaf", "namespace": "http://id.loc.gov/authorities/names/",
                   "matches": ["id.loc.gov/authorities/names/"]},
@@ -78,7 +77,6 @@ def test_todays_layout_loads(tmp_path):
     # the single caches record is the cache default
     assert cfgs.defaults["cache"] is cfgs.caches
     assert cfgs.defaults["map"] == {}
-    assert cfgs.defaults["marklogic"] == {}
 
 
 def test_refactor_layout_loads(tmp_path):
@@ -86,8 +84,6 @@ def test_refactor_layout_loads(tmp_path):
     assert "lcnaf" in cfgs.external
     assert cfgs.defaults["cache"]["user"] == "u"
     assert cfgs.defaults["map"]["port"] == 6379
-    # "ml" is accepted as the name of the marklogic defaults
-    assert cfgs.defaults["marklogic"]["user"] == "admin"
     assert cfgs.caches == {}
 
 
@@ -204,12 +200,10 @@ def test_handle_config_record_files_each_type(tmp_path):
     cfgs = Config(basepath=todays_layout(tmp_path))
     cfgs.handle_config_record("ycba", {"type": "internal", "name": "ycba"})
     cfgs.handle_config_record("merged", {"type": "results", "name": "merged"})
-    cfgs.handle_config_record("ml", {"type": "marklogic", "name": "ml_dev"})
     cfgs.handle_config_record("map2", {"type": "map", "name": "redirects"})
     cfgs.handle_config_record("globals", {"type": "globals", "english": "300388277"})
     assert "ycba" in cfgs.internal
     assert "merged" in cfgs.results
-    assert "ml_dev" in cfgs.marklogic_stores
     assert "redirects" in cfgs.map_stores
     assert cfgs.globals_cfg == {"english": "300388277"}
 
@@ -222,13 +216,11 @@ class RecordingStore:
         self.config = config
 
 
-def test_map_and_marklogic_defaults_are_merged_under_the_store_config(tmp_path, monkeypatch):
+def test_map_defaults_are_merged_under_the_store_config(tmp_path, monkeypatch):
     bp = write_configs(tmp_path, {
         "system": base_record(tmp_path, typ="system"),
         "default_map": {"type": "default", "name": "map", "host": "redis-host", "port": 6379},
-        "default_ml": {"type": "default", "name": "marklogic", "user": "admin", "port": 8000},
         "map_idmap": {"type": "map", "name": "idmap", "port": 6380},
-        "ml_dev": {"type": "marklogic", "name": "ml_dev", "user": "dev"},
     })
     import lux_pipeline.config as config_mod
     monkeypatch.setattr(config_mod, "importObject", lambda path: RecordingStore)
@@ -236,9 +228,6 @@ def test_map_and_marklogic_defaults_are_merged_under_the_store_config(tmp_path, 
     idmap = cfgs.instantiate_map("idmap")["store"]
     assert idmap.config["host"] == "redis-host"      # from the default
     assert idmap.config["port"] == 6380              # the store's own value wins
-    ml = cfgs.instantiate_ml("ml_dev")["store"]
-    assert ml.config["port"] == 8000
-    assert ml.config["user"] == "dev"
 
 
 def test_downloader_class_defaults_to_the_base_downloader(tmp_path, monkeypatch):

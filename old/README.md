@@ -54,3 +54,35 @@ contents before changing its record.
 5. For the installer's questions and check, put back the pieces in
    `redis/cli/redis_services.py`; `git diff c94081eb -- lux_pipeline/cli`
    shows where each was.
+
+## marklogic/
+
+The client of a running MarkLogic server: reading, writing and searching its
+records over REST. Nothing in the pipeline talked to a server any more. It was
+taken out on 2026-12-22; the last commit with it in place is `39a9251c`.
+
+**The MarkLogic export is not here and has not changed.** The documents are
+still made by `lux export --type marklogic`, with the mapper
+`lux_pipeline/sources/lux/marklogic/mapper.py` and the `marklogic` source
+record, and loaded into MarkLogic with MLCP.
+
+| Here | What it is | Was |
+|---|---|---|
+| `storage/marklogic/rest.py` | `MarkLogicStore`: documents, search and SPARQL over REST | `lux_pipeline/storage/marklogic/` |
+| `storage/marklogic/cts.py`, `ml_lexer.py`, `query_token_rules.py`, `searchConfig.json` | building and parsing queries. `ml_lexer.py` uses names it does not define, and did before it moved | `lux_pipeline/storage/marklogic/` |
+| `config_store_records.py` | what the configuration did with `"type": "marklogic"` records: pieces to put back, not a module that runs | `lux_pipeline/config.py`, `config_schema.py` |
+| `sample_config/` | sample store records | `docs/sample_config/` |
+| `experiments/experiment-incremental-update.py` | an early incremental update that wrote to a server; `lux update` replaced it | `experiments/` |
+
+A configuration must no longer have a default record named `ml` or `marklogic`
+(it stops the configuration loading), nor records of `"type": "marklogic"` (read
+as an unknown type, logged and ignored). The `marklogic` record of `"type":
+"results"` stays.
+
+### Bringing it back
+
+1. Copy `marklogic/storage/marklogic/` to `lux_pipeline/storage/`.
+2. Put back the pieces in `marklogic/config_store_records.py`;
+   `git diff 39a9251c -- lux_pipeline` shows where each was, and the lines in
+   `lux testinstall` and the web UI that built and listed the stores.
+3. Add the store's record, as in `marklogic/sample_config/`.

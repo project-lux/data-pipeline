@@ -16,11 +16,10 @@ from dataclasses import dataclass, field
 
 # What Config.handle_config_record accepts.
 RECORD_TYPES = ("base", "system", "caches", "default", "globals", "internal", "external",
-                "results", "map", "marklogic", "config", "artifact", "rule",
-                "upload")
+                "results", "map", "config", "artifact", "rule", "upload")
 SOURCE_TYPES = ("internal", "external", "results")
 # default records: name -> the kind of store they hold defaults for
-DEFAULT_KINDS = {"cache": "caches", "map": "map", "marklogic": "marklogic", "ml": "marklogic"}
+DEFAULT_KINDS = {"cache": "caches", "map": "map"}
 
 # JSON types: str, int, bool, list, dict, any; path and class are strings
 # with a meaning; class keys may be null (switches the component off)
@@ -173,21 +172,6 @@ MAP = {
                               "one is kept whole."),
     "prefix_map_out": _k("dict", "Short prefix -> namespace for the keys the map stores."),
     "base_dir": _k("path", "Filesystem maps: the directory the map's file is in."),
-}
-
-MARKLOGIC = {
-    "name": _NAME,
-    "type": _TYPE,
-    "storeClass": _k("class", "The store.", default="storage.marklogic.rest.MarkLogicStore"),
-    "rest": _k("url", "The REST endpoint.", required=True),
-    "search": _k("url", "The search endpoint.", required=True),
-    "sparql": _k("url", "The SPARQL endpoint.", required=True),
-    "xquery": _k("url", "Not read: the eval endpoint of MarkLogicStore.do_eval, which was removed.",
-                 unused=True),
-    "auth": _k("dict", "How to authenticate: type and credentials.", required=True),
-    "database": _k("str", "The content database (default lux-content)."),
-    "verify_ssl": _k("bool", "Whether to verify TLS certificates (default true)."),
-    "apps": _k("str", "Read by the MarkLogic store."),
 }
 
 CONFIG = {
@@ -392,10 +376,10 @@ SOURCE = {
 _DISABLED = _k("bool", "true: the record is read but treated as not there (config.DISABLEABLE): "
                        "lux config set <key> disabled true switches it off (--local on this "
                        "machine only), unset brings it back.")
-for _keys in (SOURCE, MAP, MARKLOGIC, CONFIG, ARTIFACT, RULE, UPLOAD):
+for _keys in (SOURCE, MAP, CONFIG, ARTIFACT, RULE, UPLOAD):
     _keys["disabled"] = _DISABLED
 
-KEYS = {"base": BASE, "system": BASE, "caches": CACHES, "map": MAP, "marklogic": MARKLOGIC,
+KEYS = {"base": BASE, "system": BASE, "caches": CACHES, "map": MAP,
         "config": CONFIG, "globals": GLOBALS, "internal": SOURCE, "external": SOURCE,
         "results": SOURCE, "artifact": ARTIFACT, "rule": RULE, "upload": UPLOAD}
 
@@ -408,8 +392,8 @@ def keys_for(record):
         if typ == "default":
             kind = DEFAULT_KINDS.get(record.get("name"))
             keys = dict(KEYS.get(kind, {})) if kind else {}
-            keys.update({"name": _k("str", "The kind of store these defaults are for: cache, "
-                                           "map or marklogic.", required=True),
+            keys.update({"name": _k("str", "The kind of store these defaults are for: cache "
+                                           "or map.", required=True),
                          "type": _TYPE})
             for k in keys:
                 if keys[k].required and k not in ("name", "type"):
@@ -444,8 +428,6 @@ TEMPLATES = {
                            "fetch": "", "merge_order": 100},
     "results": lambda n: {"name": n, "type": "results", "namespace": "", "acquirerClass": None},
     "map": lambda n: {"name": n, "type": "map", "storeClass": ""},
-    "marklogic": lambda n: {"name": n, "type": "marklogic", "rest": "", "search": "",
-                            "sparql": "", "auth": {}},
     "config": lambda n: {"name": n, "type": "config", "base_dir": ""},
     "artifact": lambda n: {"name": n, "type": "artifact", "generatorClass": "",
                            "files": [], "maxAgeDays": 90, "errorAgeDays": 365},
