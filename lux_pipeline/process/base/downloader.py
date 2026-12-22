@@ -60,6 +60,12 @@ Configuration keys, all per source and all optional:
     host whose certificate chain is known to be broken; the same key on the
     base configuration applies to every source.
 
+``download_connections``
+    How many connections to fetch each big file over (default 1), for a
+    server that limits the speed of one and allows several
+    (`HttpTransfer`). Each worker downloads its own file, so a source with
+    several files opens this many for each.
+
 A file is streamed to ``<path>.part`` and renamed into place when the
 transfer completes, so an interrupted download never leaves a truncated
 file for the loader to find. A download entry may carry a ``checksum``
@@ -96,6 +102,8 @@ class BaseDownloader(Sliced):
     chunk_size = 64 * 1024
     timeout = (10, 60)
     user_agent = USER_AGENT
+    # the servers we use are other people's
+    max_connections = 8
 
     def __init__(self, config):
         self.config = config
@@ -241,11 +249,20 @@ class BaseDownloader(Sliced):
 
     # --- fetching ----------------------------------------------------------
 
+    def connections(self):
+        """``download_connections``, checked."""
+        n = self.config.get("download_connections") or 1
+        if isinstance(n, bool) or not isinstance(n, int) or not 0 < n <= self.max_connections:
+            raise ValueError(f"{self.name}: download_connections should be a number from 1 to "
+                             f"{self.max_connections}, not {n!r}")
+        return n
+
     def http_transfer(self):
         """The `HttpTransfer` this source's files are streamed with: its
-        timeout, chunk size, TLS verification and headers."""
+        timeout, chunk size, TLS verification, headers and connections."""
         return HttpTransfer(timeout=self.timeout, chunk_size=self.chunk_size,
-                            verify=self.verify_ssl(), headers=self.headers())
+                            verify=self.verify_ssl(), headers=self.headers(),
+                            connections=self.connections())
 
     def process(self, download, overwrite=True):
         """Fetch one of `get_urls`'s downloads: an ``rsync`` or ``s3`` entry

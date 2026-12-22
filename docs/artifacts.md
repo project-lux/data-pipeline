@@ -172,6 +172,7 @@ A downloaded artifact uses a source's download keys and code, not new ones:
 | `remoteDumpFile` + `dumpFilePath` | one URL and the file it is saved to, `dumpFilePath` being one of `files` |
 | `rsync`, `s3` | the same entries; see below |
 | `download_verify_ssl` | the same, and the base configuration's applies too |
+| `download_connections` | the same: connections to fetch each big file over (default 1) |
 | `downloaderClass` | optional, default `BaseDownloader`: a subclass finds the real URL behind a splash page (`get_urls`, `get_value_from_json`, …), as sources' do |
 
 `artifacts/download.py`'s `Download` is the generator a record with any of
