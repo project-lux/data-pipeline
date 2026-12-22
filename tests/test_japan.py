@@ -41,7 +41,10 @@ AUDIT = """
     <rdfs:label>会計検査</rdfs:label>
     <owl:sameAs rdf:resource="http://id.ndl.go.jp/auth/ndlsh/会計検査"/>
     <xl:altLabel rdf:nodeID="n00564570-4"/>
+    <xl:altLabel rdf:nodeID="n00564570-02"/>
     <skos:closeMatch rdf:resource="http://id.loc.gov/authorities/subjects/sh85009477"/>
+    <skos:closeMatch>http://id.loc.gov/authorities/subjects/sh 85095200</skos:closeMatch>
+    <rdfs:seeAlso rdf:resource="http://id.ndl.go.jp/auth/ndlsh/世界史"/>
     <skos:exactMatch rdf:resource="http://id.loc.gov/authorities/subjects/sh1"/>
     <skos:broader rdf:resource="http://id.ndl.go.jp/auth/ndlsh/00564569"/>
     <skos:broader rdf:resource="http://id.ndl.go.jp/auth/ndlna/00569730"/>
@@ -54,7 +57,10 @@ AUDIT = """
     <ndl:transcription xml:lang="ja-Kana">カイケイケンサ</ndl:transcription>
     <ndl:transcription xml:lang="ja-Latn">Kaikeikensa</ndl:transcription>
   </rdf:Description>
-  <rdf:Description rdf:nodeID="n00564570-4"><xl:literalForm>Auditing</xl:literalForm></rdf:Description>
+  <rdf:Description rdf:nodeID="n00564570-4"><xl:literalForm>Auditing</xl:literalForm>
+    <dct:description>LCSH (20120601)</dct:description></rdf:Description>
+  <rdf:Description rdf:nodeID="n00564570-02"><xl:literalForm>監査</xl:literalForm>
+    <ndl:transcription xml:lang="ja-Kana">カンサ</ndl:transcription></rdf:Description>
 """
 SUBDIVISION = """
   <skos:Concept rdf:about="http://id.ndl.go.jp/auth/ndlsh/001119859">
@@ -76,8 +82,12 @@ AUDIT_JSON = {
     "prefLabel": {"literalForm": "会計検査", "transcription": "カイケイケンサ",
                   "transcription-l": [{"@value": "カイケイケンサ", "@language": "ja-Kana"},
                                       {"@value": "Kaikeikensa", "@language": "ja-Latn"}]},
-    "label": "会計検査", "altLabel": [{"literalForm": "Auditing"}],
-    "closeMatch": [{"uri": LCSH + "sh85009477"}], "exactMatch": [{"uri": LCSH + "sh1"}],
+    "label": "会計検査",
+    "altLabel": [{"literalForm": "Auditing", "description": "LCSH (20120601)"},
+                 {"literalForm": "監査", "transcription": "カンサ",
+                  "transcription-l": [{"@value": "カンサ", "@language": "ja-Kana"}]}],
+    "closeMatch": [{"uri": LCSH + "sh85009477"}, {"uri": LCSH + "sh 85095200"}],
+    "seeAlso": [{"uri": SH + "世界史"}], "exactMatch": [{"uri": LCSH + "sh1"}],
     "broader": [{"uri": SH + "00564569"}, {"uri": NA + "00569730"}],
     "source": ["世界大百科事典 第2版"], "note": ["地理区分"],
     "inScheme": {"uri": "http://id.ndl.go.jp/auth#topicalTerms"},
@@ -144,7 +154,9 @@ def test_a_heading_is_a_concept(mapper):
     assert names == [("会計検査", "Primary Name", ["Japanese"]),
                      ("カイケイケンサ", "Alternate Name", ["Japanese"]),
                      ("Kaikeikensa", "Alternate Name", ["Japanese"]),
-                     ("Auditing", "Alternate Name", [])]
+                     ("Auditing", "Alternate Name", []),
+                     ("監査", "Alternate Name", ["Japanese"]),
+                     ("カンサ", "Alternate Name", ["Japanese"])]
     # the exact match, not the close one; the parent concept, not the place
     assert [e["id"] for e in data["equivalent"]] == [LCSH + "sh1"]
     assert [b["id"] for b in data["broader"]] == [SH + "00564569"]

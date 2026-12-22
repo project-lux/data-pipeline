@@ -342,9 +342,12 @@ class JapanShMapper(Mapper):
             self.add_label(top, vocab.PrimaryName, {**pref, "literalForm": label}, seen,
                            self.process_langs.get("ja"))
             for alt in rec.get("altLabel") or []:
-                # often the English heading, sometimes another Japanese
-                # form: NDL does not say which, so it has no language
-                self.add_label(top, vocab.AlternateName, alt, seen)
+                # one with a reading in kana is Japanese; of the others
+                # (mostly English headings, some Japanese in kana already)
+                # NDL does not say, so they have no language
+                kana = any(t.get("@language") == "ja-Kana" for t in alt.get("transcription-l") or [])
+                self.add_label(top, vocab.AlternateName, alt, seen,
+                               self.process_langs.get("ja") if kana else None)
             for same in rec.get("exactMatch") or []:
                 if same.get("uri"):
                     top.equivalent = topcls(ident=same["uri"], label=label)

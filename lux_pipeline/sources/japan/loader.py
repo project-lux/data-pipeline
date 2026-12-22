@@ -31,6 +31,7 @@ LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 # element -> its JSON key, a list whatever the count, as NDL's JSON has it
 LINKS = {SKOS + k: k for k in ("exactMatch", "closeMatch", "relatedMatch", "broader",
                                "narrower", "related")}
+LINKS[RDFS + "seeAlso"] = "seeAlso"
 TEXTS = {DCT + "source": "source", SKOS + "note": "note", SKOS + "historyNote": "historyNote"}
 
 
@@ -42,6 +43,8 @@ def label_json(node):
     if said:
         label["transcription"] = said[0]["@value"]
         label["transcription-l"] = said
+    if node.findtext(DCT + "description"):
+        label["description"] = node.findtext(DCT + "description").strip()
     return label
 
 
@@ -53,6 +56,8 @@ def concept_json(concept, labels):
         uri = el.get(RDF + "resource")
         text = (el.text or "").strip()
         if el.tag in LINKS:
+            # a few LCSH links are the element's text (".../sh 85095200")
+            uri = uri or text
             if uri:
                 data.setdefault(LINKS[el.tag], []).append({"uri": uri})
         elif el.tag in TEXTS:
