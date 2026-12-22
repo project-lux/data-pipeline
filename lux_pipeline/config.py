@@ -5,7 +5,7 @@ import re
 import logging
 import importlib
 import multiprocessing
-from .storage.uricache import URICache, _MISSING
+from .process.utils.uricache import URICache, _MISSING
 
 
 logger = logging.getLogger("lux_pipeline")

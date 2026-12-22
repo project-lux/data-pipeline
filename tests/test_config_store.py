@@ -164,7 +164,7 @@ def test_a_short_match_says_what_happens_and_what_to_write():
     src = {**SAM, "matches": ["data.example.org/datasets/source-records"], "mapper": None}
     c.internal, c.external, c.external_uri_rewrites, c.other_external_matches = {"sam": src}, {}, {}, []
     c._match_pairs = None
-    from lux_pipeline.storage.uricache import URICache
+    from lux_pipeline.process.utils.uricache import URICache
     c._canon_cache = URICache(capacity=10)
     assert c.split_uri(SAM["namespace"] + "ID")[1] == "/ID"
     assert c.canonicalize(SAM["namespace"] + "ID") == "https://data.example.org/datasets/source-records//ID"

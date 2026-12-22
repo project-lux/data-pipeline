@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.storage.uricache import URICache
+from lux_pipeline.process.utils.uricache import URICache
 
 
 def external(key):

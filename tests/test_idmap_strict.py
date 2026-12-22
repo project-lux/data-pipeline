@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
 from lux_pipeline.storage.idmap.postgres import IdMap
 from lux_pipeline.storage.idmap.strict import strict_get_multi, supports_strict
-from lux_pipeline.storage.uricache import URICache
+from lux_pipeline.process.utils.uricache import URICache
 
 INTERNAL = "https://lux.collections.yale.edu/data/"
 AAT = "http://vocab.getty.edu/aat/"
