@@ -12,6 +12,7 @@ import csv
 import datetime
 import logging
 import os
+import re
 from collections import Counter
 
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
@@ -26,6 +27,8 @@ from lux_pipeline.storage.idmap import snapshot
 logger = logging.getLogger("lux_pipeline")
 
 NONE = frozenset()
+# an item's id; records reach a few hundred by ``q123``, which is the same item
+QID = re.compile(r"[Qq]([1-9][0-9]*)")
 
 
 class WikidataItem:
@@ -250,14 +253,22 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
             raise RuntimeError(f"no usable idmap snapshot: {why} (lux identify and lux merge "
                                f"make it)")
         reader = snapshot.SnapshotIdMap(snapshot.snapshot_path(self.configs), self.idmap)
+        broken = set()
         try:
             for part in in_batches(reader.iter_members("wikidata"), self.BATCH):
                 clusters = {yuid.removeprefix(self.codec.yuid_prefix): qids for yuid, qids in part}
                 for lux_id in self.published(clusters):
-                    for qid in clusters[lux_id]:
-                        self.item(qid).add("wanted", lux_id)
+                    for ident in clusters[lux_id]:
+                        if m := QID.fullmatch(ident):
+                            self.item(f"Q{m[1]}").add("wanted", lux_id)
+                        else:
+                            broken.add(ident)
         finally:
             reader.shutdown()
+        if broken:
+            logger.warning(f"upload {self.name}: {len(broken):,} Wikidata identifiers in LUX "
+                           f"records are not an item's, left out: "
+                           f"{', '.join(sorted(broken)[:20])}")
 
     def ask(self, query, names, path):
         """The rows of `query`'s answer, its items (IRIs in the wikidata
