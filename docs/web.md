@@ -281,6 +281,7 @@ Beside the runs, in `log_dir` itself:
 |---|---|
 | `timing-*.json`, `profile-*.prof` | only from a run with no prefix (a root script); still read |
 | `pipeline_process_status.txt` | `lux build`'s one line per build (the Dashboard) |
+| `timing-report.txt` | `lux timing-report` at the end of the last `lux build` that reached it |
 | `web_actions.log` | the action log |
 
 The configuration pages read and write the configuration records' own

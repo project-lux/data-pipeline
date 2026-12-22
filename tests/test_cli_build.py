@@ -605,3 +605,56 @@ def test_a_failed_refs_export_fails_the_build(tmp_path, monkeypatch):
     rec = read_run(str(tmp_path / "logs" / "b3"))
     assert [(s["phase"], s["prefix"].rsplit(os.sep, 1)[-1], s["exit"]) for s in rec["steps"]] == [
         ("export", "export", 0), ("export", "export-refs", 4)]
+
+
+# --- the timing report ---------------------------------------------------------
+
+
+def timed(hdlr):
+    """The merge step leaves a timing file, as its workers do."""
+    ran = hdlr.run_step
+
+    def run_step(argv):
+        if name_of(argv) == "merge":
+            from test_cli_timing_report import write_timing
+            d = Path(hdlr.step_prefix(argv))
+            d.mkdir(parents=True)
+            write_timing(d, "merge", 0, 1234, 60.0, 30.0, {"read": (1234, 20.0)})
+        return ran(argv)
+    hdlr.run_step = run_step
+    return os.path.join(hdlr.configs.log_dir, "timing-report.txt")
+
+
+def test_the_end_of_a_build_writes_the_timing_report(tmp_path, capsys):
+    from lux_pipeline.process.utils import timing_report
+    hdlr = make(tmp_path)
+    path = timed(hdlr)
+    run(hdlr, [])
+    text = Path(path).read_text()
+    assert "1,234" in text and "merge" in text
+    assert text == "\n".join(timing_report.directory_report(hdlr.configs.log_dir)) + "\n"
+
+
+def test_a_failed_upload_still_gets_a_timing_report(tmp_path, monkeypatch):
+    hdlr = make(tmp_path, results={"upload": 1})
+    monkeypatch.setattr(hdlr, "uploads_after", lambda p: ["x"] if p == "export" else [])
+    path = timed(hdlr)
+    with pytest.raises(RuntimeError, match="the uploads after export failed"):
+        run(hdlr, [])
+    assert os.path.exists(path)
+
+
+def test_a_build_that_stops_leaves_the_last_report(tmp_path):
+    hdlr = make(tmp_path, results={"export": 1})
+    path = timed(hdlr)
+    Path(path).write_text("the last build's\n")
+    with pytest.raises(RuntimeError, match="stopped in export"):
+        run(hdlr, [])
+    assert Path(path).read_text() == "the last build's\n"
+
+
+def test_no_timing_to_report_is_only_a_warning(tmp_path, caplog):
+    hdlr = make(tmp_path)
+    run(hdlr, [])
+    assert "could not write the timing report" in caplog.text
+    assert read_run(hdlr.build_prefix)["exit"] == 0

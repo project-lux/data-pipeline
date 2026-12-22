@@ -53,7 +53,9 @@ files, old export slices) before its workers start. The first step to fail stops
 build. The files the phases hand to each other (``metatypes-*.json``,
 ``reference_uris.txt``) live under ``temp_dir``, so it may be run from any
 directory. Success and failure are appended to
-``--status-file`` (default ``<log_dir>/pipeline_process_status.txt``).
+``--status-file`` (default ``<log_dir>/pipeline_process_status.txt``). A
+build that gets to its end writes ``lux timing-report``, as plain text, to
+``<log_dir>/timing-report.txt``, in place of the last one's.
 
 Before the first phase the build checks the artifacts (docs/artifacts.md):
 one stale enough to be an error (never made, older than its
@@ -98,6 +100,7 @@ import time
 from datetime import datetime
 
 from lux_pipeline import runtime
+from lux_pipeline.process.utils import timing_report
 from lux_pipeline.progress import RUN_DEPTH, RunRecord, read_run
 
 from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv, default_prefix,
@@ -114,6 +117,8 @@ logger = logging.getLogger("lux_pipeline")
 PHASES = ("clear", "artifacts", "reconcile", "identify", "merge", "portal", "export")
 
 
+# where a build that reached its end leaves `lux timing-report`, in log_dir
+TIMING_REPORT = "timing-report.txt"
 # the phase that makes the artifacts (`lux artifact --stale`) before anything
 # in the build reads them
 ALL_ARTIFACTS = "artifacts"
@@ -563,6 +568,21 @@ class CommandHandler(BaseHandler):
         except OSError as e:
             logger.warning(f"could not write the status file {path}: {e}")
 
+    def write_timing_report(self, log_dir):
+        """What ``lux --no-ui timing-report`` prints, to `TIMING_REPORT` in
+        `log_dir`, in place of the last build's. A build is as good without
+        it: a problem is a warning."""
+        path = os.path.join(log_dir, TIMING_REPORT)
+        try:
+            lines = timing_report.directory_report(log_dir)
+            with open(f"{path}.tmp", "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            os.replace(f"{path}.tmp", path)
+        except Exception as e:
+            logger.warning(f"could not write the timing report {path}: {e}")
+            return
+        logger.info(f"timing report: {path}")
+
     def process(self, args, rest):
         super().process(args, rest)
         if args.my_worker > -1:
@@ -643,6 +663,8 @@ class CommandHandler(BaseHandler):
                     self.record(status_file, f"[Error] Error in {phase}")
                     raise RuntimeError(f"build stopped in {phase}: {shlex.join(step)} "
                                        f"exited with {code}")
+            if getattr(cfgs, "log_dir", None):
+                self.write_timing_report(cfgs.log_dir)
             if failed_uploads:
                 raise RuntimeError(f"build finished, but the uploads after "
                                    f"{', '.join(failed_uploads)} failed: lux upload --type ... "

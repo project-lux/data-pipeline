@@ -675,6 +675,11 @@ phases, the current step and each step's outcome. The first step that
 fails stops the build. Success or failure is also appended to
 `--status-file`.
 
+A build that gets to its end writes `lux timing-report` as plain text to
+`<log_dir>/timing-report.txt`, in place of the last build's: each phase's
+latest run, so after `--from merge` the earlier phases are those of the
+build it carries on. A build that stops leaves the file as it was.
+
 **Options passed on.** Reconcile, merge and export get every worker
 option (`--max-workers`, `--max-records`, `--engine`, `--no-ui`,
 `--profile`). The artifacts phase, portal and the uploads get
