@@ -2,7 +2,7 @@ import logging
 
 from cromulent import model, vocab
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 
@@ -432,8 +432,8 @@ class DnbMapper(Mapper):
                 try:
                     do.access_point = model.DigitalObject(ident=h)
                 except:
-                    events.event("maps", f"Failed to build a DigitalObject with URI: {h}",
-                                 failure="link", property="homepage", value=str(h))
+                    event("maps", f"Failed to build a DigitalObject with URI: {h}",
+                          failure="link", property="homepage", value=str(h))
                     continue
                 lo.digitally_carried_by = do
                 top.subject_of = lo

@@ -4,7 +4,7 @@ import re
 from cromulent import model, vocab
 from lxml import etree
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 
@@ -297,9 +297,9 @@ class Mapper(object):
                 if "id" in data:
                     self._walk_fix_links(data, data["id"])
                 else:
-                    events.event("maps", f"Found record without a URI?? {str(data)[:500]}",
-                                 failure="no_uri", type=data.get("type"),
-                                 label=data.get("_label"))
+                    event("maps", f"Found record without a URI?? {str(data)[:500]}",
+                          failure="no_uri", type=data.get("type"),
+                          label=data.get("_label"))
         return record
 
     def trash_different_from(self, record):
@@ -321,8 +321,8 @@ class Mapper(object):
                             origin = find(recid, d)
                         except Exception:
                             origin = None
-                    events.event("diffs", f"Removed a different from: {d} from {recid}",
-                                 conflict="own_id", uri=recid, equivalent=d, origin=origin)
+                    event("diffs", f"Removed a different from: {d} from {recid}",
+                          conflict="own_id", uri=recid, equivalent=d, origin=origin)
                     record["data"]["equivalent"].remove(hsh[d])
         return record
 

@@ -14,7 +14,7 @@ import lxml.etree
 import lxml.html
 from shapely.wkt import loads
 
-from lux_pipeline import events
+from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.phases.portal import portal_tags
 
@@ -285,11 +285,11 @@ class QleverMapper(Mapper):
         except (KeyError, TypeError):
             # TypeError: `which` is still an unhashable dict, i.e. a node with
             # no type at all
-            events.event("exports", f"Failed to find a prefix for {which}", failure="field",
-                         mapper="qlever", problem="no_prefix", type=str(which)[:200])
+            event("exports", f"Failed to find a prefix for {which}", failure="field",
+                  mapper="qlever", problem="no_prefix", type=str(which)[:200])
             return "other"
 
-    @events.about_record(lambda self, record, *a, **kw: (
+    @about_record(lambda self, record, *a, **kw: (
         "merged", record.get("yuid") or record.get("identifier")
         or record["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, record, rectype=None, reference=False):

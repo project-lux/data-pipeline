@@ -55,7 +55,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 
 
-from lux_pipeline.events import event
+from lux_pipeline.log import event
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.config import CONTROL_CHARS
 from lux_pipeline.storage.idmap.strict import strict_get_multi
@@ -1185,7 +1185,7 @@ class IdentityResolver(object):
         return counts
 
     def report_conflicts(self, conflicts, **fields):
-        """Each refused link as a ``diffs`` event (`lux_pipeline.events`):
+        """Each refused link as a ``diffs`` event (`lux_pipeline.log.event`):
         the run's ``errors/diffs-driver.jsonl``, beside its log, where
         reconcile's refused predictions go too. Used to be
         ``identity_conflicts.jsonl`` in whatever directory ``lux`` was

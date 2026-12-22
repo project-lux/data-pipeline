@@ -8,7 +8,7 @@ import lxml.html
 import numpy as np
 import ujson as json
 
-from lux_pipeline import events
+from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.phases.portal import portal_tags
 
@@ -130,9 +130,9 @@ class MlMapper(Mapper):
                         secs = np.datetime64(val).astype("<M8[s]").astype(np.int64)
                         node[f"_seconds_since_epoch_{p}"] = int(secs)
                     except:
-                        events.event("exports", f"Could not get seconds for {val}",
-                                     failure="field", mapper="marklogic", problem="date_seconds",
-                                     property=p, value=str(val))
+                        event("exports", f"Could not get seconds for {val}",
+                              failure="field", mapper="marklogic", problem="date_seconds",
+                              property=p, value=str(val))
 
         for k, v in node.items():
             # `type(v) in [list, dict]` rebuilt the list on every key of
@@ -207,8 +207,8 @@ class MlMapper(Mapper):
         else:
             # Things that don't fall into the above categories
             # Probably due to bugs
-            events.event("exports", f"Failed to find a prefix for {typ}", failure="field",
-                         mapper="marklogic", problem="no_prefix", type=str(typ))
+            event("exports", f"Failed to find a prefix for {typ}", failure="field",
+                  mapper="marklogic", problem="no_prefix", type=str(typ))
             prefix = "other"
             # facets["uiType"] = "Other"
 
@@ -227,7 +227,7 @@ class MlMapper(Mapper):
 
         return coords
 
-    @events.about_record(lambda self, record, *a, **kw: (
+    @about_record(lambda self, record, *a, **kw: (
         "merged", record.get("yuid") or record.get("identifier")
         or record["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, record, rectype=None, reference=False):

@@ -84,9 +84,9 @@ EQUIVS = ["https://d-nb.info/gnd/118540238##quaPerson"]
 
 
 def escapes(monkeypatch):
-    from lux_pipeline import events
+    from lux_pipeline.process import merger
     seen = []
-    monkeypatch.setattr(events, "event",
+    monkeypatch.setattr(merger, "event",
                         lambda kind, message, **f: seen.append((kind, f)))
     return seen
 

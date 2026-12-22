@@ -33,7 +33,7 @@ from datetime import datetime
 
 import ujson as json
 
-from lux_pipeline.events import event
+from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.identity_resolver import live_cluster
 from lux_pipeline.storage.idmap.strict import strict_get_multi
@@ -155,7 +155,7 @@ def resolve_deleted(cfgs, idmap, deleted):
                 found = [k for k in keys if isinstance(got.get(k), str) and got.get(k)]
             if not found:
                 event("identity", f"deleted record {source}:{entry['identifier']} is not in "
-                                  f"the idmap: nothing to take out of a cluster",
+                           f"the idmap: nothing to take out of a cluster",
                       failure="delete_unknown", source=source,
                       identifier=entry["identifier"], uri=entry.get("uri"),
                       type=entry.get("type"))

@@ -1,5 +1,5 @@
 import logging
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
@@ -57,8 +57,8 @@ class OrcidMapper(Mapper):
         except Exception as e:
             # Some records are garbage HTML?
             # Need to refresh from dump?
-            events.event("maps", f"orcid {ident}: could not parse xml: {e}",
-                         failure="unparseable", error=str(e))
+            event("maps", f"orcid {ident}: could not parse xml: {e}",
+                  failure="unparseable", error=str(e))
             return None
         return dom
 

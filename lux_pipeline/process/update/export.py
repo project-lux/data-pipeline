@@ -79,7 +79,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases.export import GZIP_LEVEL, dumps
 from lux_pipeline.process.update.cascade import CASCADE_FILE, built_lines, uuid_of
@@ -201,9 +201,9 @@ def marklogic_line(mapper, row):
     try:
         rec2 = mapper.transform(row, row["data"]["type"])
     except Exception as e:
-        events.event("exports", f"{yuid} errored in marklogic mapper: {e}",
-                     failure="record", mapper="marklogic", yuid=yuid,
-                     error=f"{type(e).__name__}: {e}")
+        event("exports", f"{yuid} errored in marklogic mapper: {e}",
+              failure="record", mapper="marklogic", yuid=yuid,
+              error=f"{type(e).__name__}: {e}")
         return None
     return dumps(rec2)
 
@@ -216,9 +216,9 @@ def discovery_lines(mapper, row, yuid):
     try:
         return subject, mapper.transform(row)
     except Exception as e:
-        events.event("exports", f"*** {yuid} failed in the qlever mapper: {e}",
-                     failure="record", mapper="qlever", key=uuid_of(yuid),
-                     error=f"{type(e).__name__}: {e}")
+        event("exports", f"*** {yuid} failed in the qlever mapper: {e}",
+              failure="record", mapper="qlever", key=uuid_of(yuid),
+              error=f"{type(e).__name__}: {e}")
         return subject, None
 
 

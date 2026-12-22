@@ -51,7 +51,7 @@ from contextlib import ExitStack
 
 import ujson
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.merge_batch import in_batches
 from lux_pipeline.process.refgraph_triples import LUX_DATA, refgraph_triples
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
@@ -188,9 +188,9 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
                         try:
                             rec2 = mapper.transform(rec, rec["data"]["type"])
                         except Exception as e:
-                            events.event("exports", f"{yuid} errored in marklogic mapper: {e}",
-                                         failure="record", mapper="marklogic", yuid=yuid,
-                                         error=f"{type(e).__name__}: {e}")
+                            event("exports", f"{yuid} errored in marklogic mapper: {e}",
+                                  failure="record", mapper="marklogic", yuid=yuid,
+                                  error=f"{type(e).__name__}: {e}")
                             continue
                         jstr = dumps(rec2)
                     with timer.stage("write"):
@@ -245,9 +245,9 @@ class TripleFile:
         try:
             lines = self.lines(rec)
         except Exception as e:
-            events.event("exports", f"*** {row_key(rec) or '?'} failed in the {self.called}: {e}",
-                         failure="record", mapper=self.called.split()[0], key=row_key(rec),
-                         error=f"{type(e).__name__}: {e}")
+            event("exports", f"*** {row_key(rec) or '?'} failed in the {self.called}: {e}",
+                  failure="record", mapper=self.called.split()[0], key=row_key(rec),
+                  error=f"{type(e).__name__}: {e}")
             return False
         # One write per record rather than one per triple: there are tens of
         # triples each, and every write goes through gzip

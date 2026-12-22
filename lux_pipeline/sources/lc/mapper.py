@@ -5,7 +5,7 @@ import sys
 import ujson as json
 from cromulent import model, vocab
 
-from lux_pipeline import events
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from lux_pipeline.artifacts.rules.periods import drop_unresolved
@@ -106,7 +106,7 @@ class LcMapper(Mapper):
         return reconrec
 
     def fix_identifier(self, identifier):
-        if identifier == "@@LMI-SPECIAL-TERM@@":
+        if identifier == "eventLMI-SPECIAL-TERMevent":
             return None
         elif identifier.endswith("-781"):
             return identifier[:-4]
@@ -665,9 +665,9 @@ class LcnafMapper(LcMapper):
                         src, ident = self.config["all_configs"].split_uri(bpid)
                         where = src["mapper"].get_reference(ident)
                     except:
-                        events.event("maps", f"Failed to split birthPlace URI: {bpid}",
-                                     failure="link", property="born.took_place_at",
-                                     uri=str(top.id), value=bpid)
+                        event("maps", f"Failed to split birthPlace URI: {bpid}",
+                              failure="link", property="born.took_place_at",
+                              uri=str(top.id), value=bpid)
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "born"):
@@ -741,9 +741,9 @@ class LcnafMapper(LcMapper):
                         src, ident = self.config["all_configs"].split_uri(dpid)
                         where = src["mapper"].get_reference(ident)
                     except:
-                        events.event("maps", f"Failed to split deathPlace URI: {dpid} in {top.id}",
-                                     failure="link", property="died.took_place_at",
-                                     uri=str(top.id), value=dpid, text=str(txt)[:500])
+                        event("maps", f"Failed to split deathPlace URI: {dpid} in {top.id}",
+                              failure="link", property="died.took_place_at",
+                              uri=str(top.id), value=dpid, text=str(txt)[:500])
                         where = None
                 if where and where.__class__ == model.Place:
                     if not hasattr(top, "died"):
