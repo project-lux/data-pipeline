@@ -43,14 +43,18 @@ class UpdateManager(object):
             data = None
             if rec:
                 data = rec["data"]
-                uri = data["id"]
-                cls = data["type"]
-                quaUri = self.configs.make_qua(uri, cls)
                 del storage[ident]
                 if config["type"] == "internal":
                     del storage2[ident]
-                else:
+                elif data.get("type") in self.configs.ok_record_types:
+                    quaUri = self.configs.make_qua(data["id"], data["type"])
                     del storage2[quaUri.rsplit("/", 1)[-1]]
+                else:
+                    # raw data that is not Linked Art (Wikidata's) does not
+                    # say what its record was mapped to
+                    for key in {self.configs.make_qua(ident, cls)
+                                for cls in self.configs.ok_record_types}:
+                        del storage2[key]
             # a delete of a record never harvested is logged too (no uri or
             # type): the update checks the idmap itself
             self.log_change(config, "delete", ident, data, changeTime)

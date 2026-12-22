@@ -70,7 +70,7 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   date; `--skip-missing-indexes` reconciles without it.
 * `lux counts --index <name>` shows their sizes.
 
-### 1.4. Fetch the latest internal records
+### 1.4. Fetch the latest records
 
 * Run the harvesters for the internal sources: `lux harvest --source <name>`
   walks the activity stream back to the last harvest.
@@ -79,6 +79,17 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * A harvest logs every record it stores or deletes in
   `<data_dir>/changes/<source>.jsonl`, for `lux update`; it does not touch
   the idmap. A build with `--clear` does not need the log.
+* `lux harvest --source wikidata` brings the Wikidata items the last build
+  used (1.5 million of 120 million) up to date without a new dump: the
+  changed are fetched from Wikidata's API, and the deleted and merged
+  removed, as in the next dump. Run it before the build, not after its
+  `lux clear`: the recordcache is the list of what was used. One worker,
+  at the rate Wikidata allows. Expect a few hours: looking up 1.5 million
+  rows in the datacache takes up to an hour and a half when none is in
+  memory, and 100 items a second at best are fetched (27,000 of those used
+  changed in a day, 95,000 in a week, 450,000 in a month, December 2026).
+  A harvest that is stopped goes on where it was. A new dump is still needed now and then: items no build has used
+  and the `wikidata.reconcile_id` index only come from one.
 * These can take a long time too. For big change sets, loading a dump file
   is faster.
 * As above, use `lux counts` to verify.

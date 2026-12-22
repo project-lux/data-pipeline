@@ -44,6 +44,8 @@ logger = logging.getLogger("lux_pipeline")
 
 # what a generator says it is to the services it asks (no contact details)
 USER_AGENT = "lux-pipeline (artifact generator)"
+# a SPARQL query longer than this is posted, not put in the URL
+MAX_URL_QUERY = 2000
 
 
 class ArtifactError(Exception):
@@ -217,9 +219,14 @@ def sparql_json(endpoint, query, timeout=600, attempts=3, pause=10):
 
 
 def _sparql_tsv_once(endpoint, query, path, timeout):
-    with requests.get(endpoint, params={"query": query}, timeout=timeout, stream=True,
-                      headers={"Accept": "text/tab-separated-values",
-                               "User-Agent": USER_AGENT}) as resp:
+    headers = {"Accept": "text/tab-separated-values", "User-Agent": USER_AGENT}
+    if len(query) > MAX_URL_QUERY:
+        asked = requests.post(endpoint, data={"query": query}, timeout=timeout, stream=True,
+                              headers=headers)
+    else:
+        asked = requests.get(endpoint, params={"query": query}, timeout=timeout, stream=True,
+                             headers=headers)
+    with asked as resp:
         if resp.status_code != 200:
             raise ArtifactError(f"{endpoint} answered {resp.status_code}: {resp.text[:200]}")
         with open(path, "wb") as fh:

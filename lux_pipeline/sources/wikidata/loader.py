@@ -103,7 +103,11 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
                     logger.error(f"Failed to process {l}")
                     raise
                     continue
-                self.out_cache.set(new, identifier=what)
+                # when Wikidata last changed it, which the harvest compares
+                # (harvester.py); whole seconds, and without the Z every
+                # cache stores the time as it is
+                modified = (js.get("modified") or "").rstrip("Z") or None
+                self.out_cache.set(new, identifier=what, record_time=modified)
 
                 # the identifier index's rows: <prefix>:<identifier> -> Q id
                 sames, _ = self.process_equivs({'data':new})

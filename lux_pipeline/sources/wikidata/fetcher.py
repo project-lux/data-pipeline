@@ -1,10 +1,18 @@
 
 import logging
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+
 from lux_pipeline.process.base.fetcher import Fetcher
+
+from .api import WikidataApi
 
 logger = logging.getLogger("lux_pipeline")
 
 class WdFetcher(Fetcher):
+
+    # the client of Wikidata's API, made when first asked for
+    api = None
 
     def validate_identifier(self, identifier):
         if not identifier.startswith('Q') or not len(identifier) >= 2 or not identifier[1:].isdigit():
@@ -15,6 +23,41 @@ class WdFetcher(Fetcher):
         if identifier.startswith('q'):
             identifier = "Q" + identifier[1:]
         return Fetcher.make_fetch_uri(self, identifier)
+
+    def fetch_many(self, identifiers):
+        """Yield ``(identifier, record, modified)`` for each of `identifiers`,
+        asked of Wikidata's API a batch at a time: the record as `fetch`
+        returns it and when the item was last changed, both None for one
+        that was deleted. A merged one's record is that of the item it was
+        merged into, and says so (its ``identifier``). One that cannot be
+        read is logged and left out."""
+        if not self.enabled:
+            logger.warning(f"Called fetch_many for {self.name} but network is disabled")
+            return
+        if self.api is None:
+            self.api = WikidataApi()
+        api = self.api
+        identifiers = list(identifiers)
+        batches = deque(identifiers[i:i + api.BATCH]
+                        for i in range(0, len(identifiers), api.BATCH))
+        with ThreadPoolExecutor(api.PARALLEL) as pool:
+            # no more asked for than are being read: an answer is megabytes
+            asked = deque()
+            while batches or asked:
+                while batches and len(asked) < api.PARALLEL:
+                    asked.append(pool.submit(api.entities, batches.popleft()))
+                for ident, entity in asked.popleft().result().items():
+                    if entity is None:
+                        yield ident, None, None
+                        continue
+                    try:
+                        data, modified = self.post_process(entity, ident), entity["modified"]
+                    except Exception as e:
+                        logger.error(f"{self.name}: could not read {ident}: "
+                                     f"{type(e).__name__}: {e}")
+                        continue
+                    yield ident, {"data": data, "source": self.name,
+                                  "identifier": data["id"]}, modified
 
     def post_process(self, js, identifier):
         new = {}

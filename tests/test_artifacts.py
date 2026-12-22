@@ -618,3 +618,23 @@ def test_lux_list_artifacts(tmp_path, monkeypatch, capsys):
     assert entry.run(["list", "--artifacts", "--no-ui"]) == 0
     out = capsys.readouterr().out
     assert "Artifacts" in out and "lines" in out and "never made" in out
+
+
+def test_a_long_sparql_query_is_posted(monkeypatch, tmp_path):
+    import contextlib
+    from types import SimpleNamespace
+    asked = []
+
+    def answer(how):
+        def ask(url, **kw):
+            asked.append((how, kw.get("params") or kw.get("data")))
+            return contextlib.nullcontext(SimpleNamespace(
+                status_code=200, iter_content=lambda chunk_size: [b"?a\n<x>\n"]))
+        return ask
+    for how in ("get", "post"):
+        monkeypatch.setattr(artifact_base.requests, how, answer(how))
+    long = "SELECT ?a" + " " * artifact_base.MAX_URL_QUERY
+    for query in ("SELECT ?a", long):
+        assert list(artifact_base.sparql_rows("https://x", query, str(tmp_path / "t"), ("a",))) \
+            == [("<x>",)]
+    assert asked == [("get", {"query": "SELECT ?a"}), ("post", {"query": long})]

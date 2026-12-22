@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from lux_pipeline.artifacts import wikidata
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_store import artifact_problems
+from lux_pipeline.sources.wikidata import api as wikidata_api
 from webui_fixtures import make_configs
 
 NAME = "wikidata_lux_id_edits"
@@ -75,8 +75,8 @@ class Api:
 def api(monkeypatch):
     api = Api(list(FIRST))
     api.waits = []
-    monkeypatch.setattr(wikidata.requests, "Session", api)
-    monkeypatch.setattr(wikidata.time, "sleep", api.waits.append)
+    monkeypatch.setattr(wikidata_api.requests, "Session", api)
+    monkeypatch.setattr(wikidata_api.time, "sleep", api.waits.append)
     return api
 
 
@@ -144,12 +144,12 @@ def test_another_property_starts_again(cfgs, api):
 def test_it_waits_as_long_as_wikidata_asks(cfgs, api):
     api.refuse = [Answer(status=429, headers={"Retry-After": "40"}), Answer(status=200)]
     make(cfgs)
-    assert api.waits[:2] == [40, 10]
+    assert [w for w in api.waits if w in (40, 10)] == [40, 10]
 
 
 def test_giving_up_leaves_the_published_file(cfgs, api):
     _, before = make(cfgs)
-    api.refuse = [Answer(status=429)] * BotEdits.ATTEMPTS
+    api.refuse = [Answer(status=429)] * wikidata_api.WikidataApi.ATTEMPTS
     with pytest.raises(ArtifactError, match="answered 429"):
         cfgs.artifacts_cache.make(NAME)
     assert [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))] == before

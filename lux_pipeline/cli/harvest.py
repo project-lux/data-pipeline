@@ -5,6 +5,7 @@
     lux harvest --source ypm --until 2025-01-01T00:00:00
     lux harvest --source ycba --pages --max-workers 24      # fetch feed pages into the page cache
     lux harvest --source yuag --two-phase --endpoint https://media.art.yale.edu/discovery/lux-full/collection.json
+    lux harvest --source wikidata                           # the items the last build used, brought up to date
 
 Replaces `run-harvest.py` and `harvest_parallel.sh`. `--phase 1` or
 `--phase 2` runs one half of a two-phase harvest, for a shell loop on the

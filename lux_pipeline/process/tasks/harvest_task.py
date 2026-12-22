@@ -93,12 +93,13 @@ class HarvestManager(TaskManager):
 
     def maybe_add(self, which, cfg):
         """A source with a harvester and a feed: ``activitystreams`` or
-        ``pmhEndpoint``, ``--endpoint`` giving one, or a harvester that
-        reads its own (``reads_files``: `process/base/file_feed`)."""
+        ``pmhEndpoint``, ``--endpoint`` giving one, or a harvester with
+        one of its own (``own_feed``: `process/base/file_feed`,
+        `sources/wikidata/harvester`)."""
         if cfg.get("harvester") is None:
             return
         if not (self.endpoint or cfg.get("activitystreams") or cfg.get("pmhEndpoint")
-                or getattr(cfg["harvester"], "reads_files", False)):
+                or getattr(cfg["harvester"], "own_feed", False)):
             return
         if (which, cfg["name"]) not in self.sources:
             self.sources.append((which, cfg["name"]))

@@ -292,3 +292,15 @@ def test_the_cast_is_not_shared_between_caches():
     b.has_multi(["abc"], _key_type="identifier")
     assert "uuid" not in b.conn.queries[-1][0]
     assert PooledCache._col_types is None
+
+
+def test_metadata_multi_is_one_query_for_the_one_field():
+    c = cache()
+    c.key, conn = "identifier", c.conn
+    conn.rows_all = [{c.key: "a", "record_time": 1}, {c.key: "b", "record_time": None}]
+    assert c.metadata_multi(["a", "b", "gone"], "record_time") == {"a": 1, "b": None}
+    qry, params = conn.queries[-1]
+    assert qry.startswith(f"SELECT {c.key}, record_time FROM") and "ANY(%s" in qry
+    assert params == (["a", "b", "gone"],)
+    with pytest.raises(ValueError):
+        c.metadata_multi(["a"], "data; DROP TABLE x")

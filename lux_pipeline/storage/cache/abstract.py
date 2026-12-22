@@ -161,6 +161,16 @@ class AbstractCache(object):
         `field` is one of METADATA_FIELDS (ValueError otherwise)."""
         raise NotImplementedError()
 
+    def metadata_multi(self, keys, field="insert_time", _key_type=None):
+        """``{key: value}`` of `metadata`'s one field, for those of `keys`
+        the cache holds."""
+        out = {}
+        for k in keys:
+            md = self.metadata(k, field, _key_type=_key_type)
+            if md is not None:
+                out[k] = md[field]
+        return out
+
     def set_metadata(self, key, field, value, _key_type=None):
         """Set one of WRITABLE_METADATA_FIELDS on an existing record
         (ValueError for any other field)."""
