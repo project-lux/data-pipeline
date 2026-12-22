@@ -1,5 +1,5 @@
 """Artifacts from Wikidata: `SourceDifferents` from its SPARQL endpoint, and
-`BotEdits`, an account's edits, from its API (the class says how).
+`BotEdits`, a bot's edits, from its API (the class says how).
 
 `SourceDifferents`: different-from pairs inside each other source, through
 Wikidata. When Wikidata says two items are different (P1889, or both are
@@ -29,6 +29,7 @@ properties are those in the wikidata source's lists (``PREF_MAP``), which
 
 import csv
 import gzip
+import heapq
 import logging
 import re
 import shutil
@@ -101,28 +102,29 @@ class SourceDifferents(SparqlPairs):
 
 
 class BotEdits(ArtifactGenerator):
-    """What an account has done to one property of Wikidata's items, from its
-    contributions: what is on an item now does not say who put it there, or
-    what was there and is gone::
+    """What a bot has done to one property of Wikidata's items, from its
+    accounts' contributions: what is on an item now does not say who put it
+    there, or what was there and is gone::
 
         {"name": "wikidata_lux_id_edits", "type": "artifact",
          "generatorClass": "lux_pipeline.artifacts.wikidata.BotEdits",
          "files": ["wikidata_lux_id_edits.tsv.gz"],
-         "user": "YaleLuxBot", "property": "P13591"}
+         "users": ["YaleLuxBot", "Kkdavis14"], "property": "P13591"}
 
-    The file is a row an edit, oldest first (`COLS`): the revision, when,
+    ``users`` is every account it has run as (before its approval YaleLuxBot
+    ran as its operator's own, 2025-06-02 and 03). The file is a row an edit, oldest first (`COLS`): the revision, when,
     the item, the action as Wikidata names it (``wbcreateclaim-create``,
     ``wbremoveclaims-remove``, ...) and the value. An edit never changes, so
     only the first make reads them all; a later one copies the published
     file and appends the edits since its last (one published with ``lux
     artifact --from-file`` too, so the first can be made anywhere). A
-    changed ``user`` or ``property`` starts again.
+    changed ``users`` or ``property`` starts again.
 
     Wikidata lets a client that does not say who to contact make 10
     requests a minute (``perMinute``), each 500 edits, and one whose
     ``userAgent`` has an address or a URL 200."""
 
-    required_keys = ("user", "property")
+    required_keys = ("users", "property")
     optional_keys = {"api": "https://www.wikidata.org/w/api.php", "userAgent": USER_AGENT,
                      "perMinute": 10, "note": None}
 
@@ -133,6 +135,10 @@ class BotEdits(ArtifactGenerator):
     def record_problems(cls, record):
         problems = []
         prop, rate = record.get("property"), record.get("perMinute")
+        users = record.get("users")
+        if users is not None and not (isinstance(users, list) and users
+                                      and all(isinstance(u, str) and u for u in users)):
+            problems.append(f"users should be a list of account names, not {users!r}")
         if prop is not None and not (isinstance(prop, str) and PROPERTY_RE.match(prop)):
             problems.append(f"property should be a Wikidata property, P..., not {prop!r}")
         if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int)
@@ -175,11 +181,11 @@ class BotEdits(ArtifactGenerator):
                 time.sleep(wait)
         raise ArtifactError(f"{api}: {why}")
 
-    def contributions(self, since=None):
-        """The account's edits to items, oldest first, from the time
-        `since` on (that second's included)."""
+    def contributions(self, user, since=None):
+        """The edits of the account `user` to items, oldest first, from the
+        time `since` on (that second's included)."""
         params = {"action": "query", "format": "json", "formatversion": 2, "maxlag": 5,
-                  "list": "usercontribs", "ucuser": self.config["user"], "ucnamespace": 0,
+                  "list": "usercontribs", "ucuser": user, "ucnamespace": 0,
                   "ucprop": "ids|title|timestamp|comment", "uclimit": "max", "ucdir": "newer"}
         if since:
             params["ucstart"] = since
@@ -199,7 +205,7 @@ class BotEdits(ArtifactGenerator):
         rel = self.config["files"][0]
         path = self.out_path(out_dir, rel)
         cache = self.configs.artifacts_cache
-        what = {"user": self.config["user"], "property": self.config["property"]}
+        what = {"users": self.config["users"], "property": self.config["property"]}
         made = (cache.entry(self.name) or {}).get("from") or {}
         previous = cache.path(self.name)
         if previous and any(made.get(k, v) != v for k, v in what.items()):
@@ -212,7 +218,7 @@ class BotEdits(ArtifactGenerator):
                     last, seen = when, set()
                 seen.add(revision)
             shutil.copyfile(previous, path)
-        logger.info(f"artifact {self.name}: {what['user']}'s edits "
+        logger.info(f"artifact {self.name}: {', '.join(what['users'])}'s edits "
                     + (f"since {last}, after the {held:,} there are" if last else "from the first"))
         # "/* wbcreateclaim-create:1| */ [[Property:P13591]]: person/<uuid>"
         comment = re.compile(rf"/\* ([\w-]+):.*?\*/ \[\[Property:{what['property']}\]\]: (.*)", re.S)
@@ -221,7 +227,8 @@ class BotEdits(ArtifactGenerator):
         with gzip.open(path, "at", newline="", encoding="utf-8") as fh:
             if not previous:
                 fh.write("\t".join(self.COLS) + "\n")
-            for edit in self.contributions(last):
+            for edit in heapq.merge(*(self.contributions(u, last) for u in what["users"]),
+                                    key=lambda e: e["timestamp"]):
                 revision = str(edit["revid"])
                 if revision in seen:
                     continue

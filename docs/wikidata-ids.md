@@ -39,8 +39,10 @@ Never set it on another machine, or copy a `.env` that has it. A value in
 the shared system record does not count.
 
 What the bot has done is the `wikidata_lux_id_edits` artifact
-(`BotEdits`, `lux_pipeline/artifacts/wikidata.py`): each of YaleLuxBot's
-edits to P13591, from its contributions on Wikidata. Without it an
+(`BotEdits`, `lux_pipeline/artifacts/wikidata.py`): each of the bot's
+edits to P13591, from its accounts' contributions on Wikidata (`users`:
+YaleLuxBot, and Kkdavis14, its operator's own, which it ran as on 2 and 3
+June 2025, before it was approved). Without it an
 identifier a person removed cannot be told from one never added, so it is
 required. No build reads it, so its record is disabled in pipeline-configs;
 switch it on for this machine and make it once:

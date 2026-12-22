@@ -33,8 +33,7 @@ class WikidataItem:
 
     ``on_item`` its values now, ``deprecated`` the ones marked wrong there,
     ``malformed`` the ones that are not LUX ids, ``wanted`` the published
-    records it is in, ``uploaded`` what the bot gave it and did not take
-    back. `settle`
+    records it is in, ``uploaded`` what the bot has given it. `settle`
     gives ``changes`` (rows of ``plan.tsv``) and ``review`` (the kinds of
     look a person should take)."""
 
@@ -54,11 +53,6 @@ class WikidataItem:
             have.add(value)
         else:
             setattr(self, group, {value})
-
-    def drop(self, group, value):
-        """Take `value` out of the set named `group`, if it is there."""
-        if value in getattr(self, group):
-            getattr(self, group).remove(value)
 
     def absorb(self, old):
         """Take over from `old`, an item since merged into this one."""
@@ -223,7 +217,9 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
 
     def read_uploads(self):
         """What the bot has given each item, from its edits: the artifact
-        must have been made, and is brought up to date."""
+        must have been made, and is brought up to date. What the bot took
+        back stays: its removals of July 2025 were corrections by hand, so
+        those are not put back either."""
         name = self.record.get("edits") or self.optional_keys["edits"]
         artifacts = self.configs.artifacts_cache
         if name not in self.configs.artifacts or artifacts.path(name) is None:
@@ -232,9 +228,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
                                f"(docs/wikidata-ids.md)")
         artifacts.make(name)
         for _, _, qid, action, value in BotEdits.read(artifacts.path(name)):
-            if action.startswith("wbremoveclaims"):
-                self.item(qid).drop("uploaded", value)
-            elif self.is_lux_id(value):
+            if self.is_lux_id(value) and not action.startswith("wbremoveclaims"):
                 self.item(qid).add("uploaded", value)
         if not any(i.uploaded for i in self.items.values()):
             raise RuntimeError(f"artifact {name} has no LUX id the bot added")

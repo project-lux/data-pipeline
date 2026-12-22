@@ -1,4 +1,4 @@
-"""`BotEdits` (lux_pipeline/artifacts/wikidata.py): an account's edits to one
+"""`BotEdits` (lux_pipeline/artifacts/wikidata.py): a bot's edits to one
 property, read whole once and then only what is new. Wikidata's API is a
 stub that answers as it does: by time, 2 edits at once."""
 
@@ -15,7 +15,7 @@ from webui_fixtures import make_configs
 NAME = "wikidata_lux_id_edits"
 RECORD = {"name": NAME, "type": "artifact",
           "generatorClass": "lux_pipeline.artifacts.wikidata.BotEdits",
-          "files": [f"{NAME}.tsv.gz"], "user": "YaleLuxBot", "property": "P13591"}
+          "files": [f"{NAME}.tsv.gz"], "users": ["YaleLuxBot"], "property": "P13591"}
 
 
 def edit(n, second, item, comment):
@@ -63,7 +63,7 @@ class Api:
         if self.refuse:
             return self.refuse.pop(0)
         self.asked.append(params)
-        found = [e for e in self.edits if e["timestamp"] >= params.get("ucstart", "")]
+        found = [e for e in self.edits if e.get("user", "YaleLuxBot") == params["ucuser"] and e["timestamp"] >= params.get("ucstart", "")]
         at = int(params.get("uccontinue", 0))
         js = {"query": {"usercontribs": found[at:at + 2]}}
         if at + 2 < len(found):
@@ -96,7 +96,7 @@ def test_the_first_make_reads_every_edit(cfgs, api):
     assert rows == [("1", "2025-06-05T14:08:01Z", "Q1", "wbcreateclaim-create", "person/a"),
                     ("2", "2025-06-05T14:08:02Z", "Q2", "wbcreateclaim-create", "person/b"),
                     ("4", "2025-06-05T14:08:05Z", "Q3", "wbcreateclaim-create", "place/c")]
-    assert entry["from"] == {"user": "YaleLuxBot", "property": "P13591",
+    assert entry["from"] == {"users": ["YaleLuxBot"], "property": "P13591",
                              "last": "2025-06-05T14:08:05Z", "added": 3, "other": 1}
     assert len(api.asked) == 2 and api.waits and 5 < api.waits[0] <= 6     # 10 a minute
 
@@ -127,6 +127,13 @@ def test_it_carries_on_from_a_file_made_on_another_machine(cfgs, api, tmp_path):
     assert not entry.get("stand_in")
 
 
+def test_every_account_it_ran_as_in_the_order_things_happened(cfgs, api):
+    make(cfgs)
+    api.edits.append({**add(9, 2, "Q8", "person/z"), "user": "Operator"})
+    _, rows = make(cfgs, users=["YaleLuxBot", "Operator"])      # another account: all again
+    assert [r[0] for r in rows] == ["1", "2", "9", "4"]
+
+
 def test_another_property_starts_again(cfgs, api):
     make(cfgs)
     api.edits.append(edit(7, 9, "Q1", "/* wbcreateclaim-create:1| */ [[Property:P1]]: x"))
@@ -153,5 +160,6 @@ def test_the_record():
         return " ".join(artifact_problems(NAME, {**RECORD, **kw}))
     assert problems() == problems(perMinute=200, userAgent="x (https://example.org)") == ""
     assert "perMinute" in problems(perMinute=1000)
+    assert "users should be a list" in problems(users="YaleLuxBot")
     assert "property should be" in problems(property="LUX")
     assert ".tsv.gz" in problems(files=["x.csv"])

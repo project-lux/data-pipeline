@@ -281,13 +281,13 @@ def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch):
     assert not list(Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.*"))
 
 
-def test_uploads_are_what_the_bot_gave_and_did_not_take_back(cfgs, idmap):
+def test_uploads_are_what_the_bot_gave_even_if_it_took_it_back(cfgs, idmap):
     edited(cfgs, ("Q1", "wbcreateclaim-create", A), ("Q1", "wbsetclaim-update", B),
            ("Q2", "wbcreateclaim-create", C), ("Q2", "wbremoveclaims-remove", C),
            ("Q3", "wbremoveclaims-remove", A), ("Q4", "wbcreateclaim-create", "nonsense"))
     u = uploader(cfgs, idmap)
     u.read_uploads()
-    assert {q: i.uploaded for q, i in u.items.items() if i.uploaded} == {"Q1": {A, B}}
+    assert {q: i.uploaded for q, i in u.items.items() if i.uploaded} == {"Q1": {A, B}, "Q2": {C}}
     assert cfgs.made == [EDITS]                 # brought up to date
 
 
