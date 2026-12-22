@@ -31,7 +31,7 @@ and what it references. That is the reference graph.
 The export phase writes a second, small set of N-Triples beside the
 discovery triples: `lux export --type refs`, files
 `export_merged_recordcache_refs[_<n>].nt.gz` in `nt_dir`, written by
-`lux build`'s export phase as the step `export-refs`. One group of
+`lux build`'s export phase in the step `export-triples` (`--type refs,nt`). One group of
 triples per merged record, no labels, no text (`L` is
 `https://lux.collections.yale.edu/ns/`):
 

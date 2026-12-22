@@ -28,7 +28,7 @@ What `run-all.sh` did, as one command. The phases, in order:
                merge the metatypes, write the referenced URIs for merge
     merge      lux merge --source <S> [--resume]
     portal     lux portal [--force]: tag the records the portals need
-    export     lux export --type marklogic, --type refs, --type nt, --format lmdb:
+    export     lux export --type marklogic, --type refs,nt, --format lmdb:
                the MarkLogic documents, the merged records' reference graph
                (N-Triples in nt_dir, the data an incremental update reads), the
                discovery QLever's N-Triples and the LMDB distribution store (what
@@ -39,8 +39,7 @@ configuration and is a run of its own for ``lux watch``, a directory in
 the build's: ``<P>/<phase>`` (the clear phase's three steps:
 ``<P>/clear``, ``<P>/clear-refs``, ``<P>/new-token``; the identify phase's:
 ``<P>/identify``, ``<P>/metatypes``, ``<P>/write-refs``; the export
-phase's: ``<P>/export``, ``<P>/export-refs``, ``<P>/export-nt``,
-``<P>/export-lmdb``), where ``P`` is
+phase's: ``<P>/export``, ``<P>/export-triples``, ``<P>/export-lmdb``), where ``P`` is
 ``--prefix`` or the build's own ``<log_dir>/build-<timestamp>``. A
 one-shot step logs to ``<P>/<phase>/driver.log`` and has a record too, so
 ``lux watch <P>`` follows the build from step to step. The build writes
@@ -456,14 +455,13 @@ class CommandHandler(BaseHandler):
             elif phase == "export":
                 out.append((phase, self.lux(args, "export", "--type", "marklogic",
                                             prefix=prefix)))
-                # the reference graph an incremental update reads: every
-                # full build writes it
-                out.append((phase, self.lux(args, "export", "--type", "refs",
-                                            prefix=prefix, name="export-refs")))
-                # the discovery QLever's N-Triples and the LMDB distribution
-                # store: what the uploads after this phase send
-                out.append((phase, self.lux(args, "export", "--type", "nt",
-                                            prefix=prefix, name="export-nt")))
+                # the reference graph an incremental update reads, and the
+                # discovery QLever's N-Triples, from one reading of the
+                # merged records
+                out.append((phase, self.lux(args, "export", "--type", "refs,nt",
+                                            prefix=prefix, name="export-triples")))
+                # the LMDB distribution store: with the N-Triples, what the
+                # uploads after this phase send
                 out.append((phase, self.lux(args, "export", "--format", "lmdb",
                                             prefix=prefix, name="export-lmdb")))
             names = self.uploads_after(phase)

@@ -5,6 +5,7 @@
     lux export --type nt --max-workers 24            # N-Triples for QLever, in nt_dir
     lux export --type nt --source aat                # one source's Linked Art records as N-Triples
     lux export --type refs --max-workers 24          # the merged records' reference graph, in nt_dir
+    lux export --type refs,nt --max-workers 24       # both of those, reading the merged records once
     lux export --source wikidata --cache datacache --format tabjson --max-workers 24   # the whole datacache
     lux export --source external --cache datacache --used --format tabjson   # the external records the build used
     lux export --format lmdb --max-workers 24        # export_merged_recordcache.lmdb in distribution_dir
@@ -24,7 +25,8 @@ maps the records first: ``marklogic`` (the merged records only), ``nt``
 records' reference graph as N-Triples: each record's type, the merged
 records it references, its member URIs and whether one is internal; what
 an incremental update loads into QLever to find the records no internal
-record reaches any more). Without it the records are
+record reaches any more); ``refs,nt`` writes both files from one reading
+of the merged records. Without it the records are
 written as they are, as ``--format jsonl`` (the record per line, the
 default), ``tabjson`` (``<key><TAB>{"data": <record>}``, which ``lux load
 --source S --file <dir> --file-type dir/lines.gz/tabjson`` reads back) or
@@ -52,7 +54,7 @@ and the store is built from them in key order when they are done. Run as
 ``--my-worker`` slices, finish with the same command and ``--merge-only``.
 """
 
-from lux_pipeline.process.tasks.export_task import DEFAULT_CACHE, FORMATS, MAPPERS, ExportManager
+from lux_pipeline.process.tasks.export_task import DEFAULT_CACHE, FORMATS, TYPES, ExportManager
 
 from ._handler import CommandHandler as CH
 from ._handler import add_profile_arg, enable_profiling
@@ -64,11 +66,11 @@ class CommandHandler(CH):
         self.default_source = "merged"
 
     def add_args(self, ap):
-        ap.add_argument("--type", dest="export_type", default=None, choices=MAPPERS,
+        ap.add_argument("--type", dest="export_type", default=None, choices=TYPES,
                         help="Map the records first: marklogic (the merged records), nt "
-                             "(N-Triples of Linked Art records) or refs (the merged records' "
-                             "reference graph as N-Triples). Without it, the records as "
-                             "they are")
+                             "(N-Triples of Linked Art records), refs (the merged records' "
+                             "reference graph as N-Triples) or refs,nt (both, reading the "
+                             "merged records once). Without it, the records as they are")
         ap.add_argument("--cache", default=DEFAULT_CACHE,
                         help="The caches of each --source to export, separated by commas "
                              "(default recordcache: with --source merged, the merged records)")

@@ -316,7 +316,7 @@ one. A worker that cannot use it reads the live map and says so.
 ### 2.5. Move the previous dataset
 
 `lux build`'s last phase, `export` (`lux export --type marklogic`, then
-`--type refs`, `--type nt` and `--format lmdb`), first removes the previous
+`--type refs,nt` and `--format lmdb`), first removes the previous
 `export_merged_recordcache_marklogic*` files (and the older
 `export_full_*`) from `exports_dir`, and the previous
 `export_merged_recordcache_refs*` from `nt_dir`, so do this before starting the
@@ -331,13 +331,12 @@ build (or build `--to portal`, move it, then `lux build --from export`).
 
 ```
 lux export --type marklogic --max-workers 24   # MarkLogic JSONL in exports_dir
-lux export --type nt --max-workers 24          # N-Triples in nt_dir, for QLever
-lux export --type refs --max-workers 24        # the reference graph, N-Triples in nt_dir
+lux export --type refs,nt --max-workers 24     # N-Triples in nt_dir: the reference graph, and QLever's
 lux export --format lmdb --max-workers 24      # the LMDB distribution store in distribution_dir
 ```
 
-`lux build`'s export phase runs these four, as the steps `export`,
-`export-refs`, `export-nt` and `export-lmdb`, and then the upload records
+`lux build`'s export phase runs these three, as the steps `export`,
+`export-triples` and `export-lmdb`, and then the upload records
 whose `after` is `export` (pipeline-configs `subs/uploads_cache/`:
 `nt_export` sends the N-Triples, `lmdb_export` the LMDB store, both to
 S3). An incremental update sends only its patch files (docs/update.md,
@@ -364,8 +363,11 @@ source's namespace, `lux:internal true` (`lux:` is
 working data for incremental updates: loaded into a QLever index of its
 own, it answers which merged records are still reachable from an internal
 record once a source record is deleted. `lux build`'s export phase writes
-it after the MarkLogic export, as the run `<P>/export-refs`, so every full
-build leaves a current copy.
+it after the MarkLogic export, in the run `<P>/export-triples`, so every
+full build leaves a current copy. That run writes QLever's N-Triples too
+(`--type refs,nt`): reading the merged records is most of the time either
+takes, so both files come from one reading. `--type refs` or `--type nt`
+alone writes one of them again.
 
 `lux export --format lmdb --max-workers 24` builds the LMDB distribution
 store (`export_merged_recordcache.lmdb` in `distribution_dir`: every
