@@ -16,6 +16,7 @@ import random
 import sys
 from pathlib import Path
 
+import psycopg2
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -46,6 +47,7 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params=None):
+        self.conn.begin()
         self.conn.log.append(sql.split()[0] if "pg_" in sql else sql)
         table = params[0] if params else None
         if "FROM pg_attribute" in sql:
@@ -66,6 +68,7 @@ class FakeCursor:
         return self.result[0] if self.result else None
 
     def copy_expert(self, sql, fh):
+        self.conn.begin()
         self.conn.log.append(sql)
         table = sql.split()[1]
         if "TO STDOUT" in sql:
@@ -88,7 +91,8 @@ class FakeConn:
         self.indexes = indexes or {}
         self.loaded = {}
         self.log = []
-        self.autocommit = True
+        self.in_transaction = False
+        self._autocommit = True
         self.session = None
         self.fail_on = None
         self.closed = False
@@ -96,16 +100,39 @@ class FakeConn:
     def cursor(self, name=None):
         return FakeCursor(self)
 
+    @property
+    def autocommit(self):
+        return self._autocommit
+
+    @autocommit.setter
+    def autocommit(self, value):
+        self.outside_a_transaction()
+        self._autocommit = value
+
+    def begin(self):
+        """A statement was run: it begins a transaction unless in autocommit."""
+        self.in_transaction = not self._autocommit
+
+    def outside_a_transaction(self):
+        # psycopg2 raises for either inside a transaction, whatever the value
+        if self.in_transaction:
+            raise psycopg2.ProgrammingError("set_session cannot be used inside a transaction")
+
     def set_session(self, **kw):
+        self.outside_a_transaction()
         self.session = kw
 
     def commit(self):
+        self.in_transaction = False
         self.log.append("COMMIT")
 
     def rollback(self):
+        self.in_transaction = False
         self.log.append("ROLLBACK")
 
     def close(self):
+        # closing ends the transaction; these tests hand the same one out again
+        self.in_transaction = False
         self.closed = True
 
 
