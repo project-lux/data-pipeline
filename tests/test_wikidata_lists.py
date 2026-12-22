@@ -14,6 +14,25 @@ from lux_pipeline.sources.wikidata.base import (EQUIVALENT_URIS, NAMESPACE_PREFI
 from lux_pipeline.sources.wikidata.mapper import WdMapper
 
 
+@pytest.mark.parametrize("written,item", [
+    ("https://www.wikidata.org/entity/q107444967", "Q107444967"),
+    ("http://www.wikidata.org/wiki/q42", "Q42"),
+    ("http://www.wikidata.org/entity/Q42", "Q42"),
+    # not an item's id: as it was
+    ("http://www.wikidata.org/entity/q107444961117.2", "q107444961117.2"),
+    ("http://www.wikidata.org/entity/qq7", "qq7"),
+])
+def test_an_items_id_in_lower_case_is_put_right(tmp_path, written, item):
+    from webui_fixtures import make_configs
+    cfgs = make_configs(tmp_path)
+    cfgs.external["wikidata"] = {
+        "name": "wikidata", "type": "external", "namespace": "http://www.wikidata.org/entity/",
+        "matches": ["wikidata.org/entity/", "wikidata.org/wiki/"],
+        "mapperClass": "lux_pipeline.sources.wikidata.mapper.WdMapper"}
+    cfgs.build_match_index()
+    assert cfgs.canonicalize(written) == f"http://www.wikidata.org/entity/{item}"
+
+
 def reconciler_key(uri):
     """WdReconciler.reconcile's lookup key for an equivalent URI."""
     for ns, prefix in NAMESPACE_PREFIXES.items():
