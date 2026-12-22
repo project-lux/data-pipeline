@@ -1058,6 +1058,21 @@ Members:
   canonical form, added to `NAMESPACE_PREFIXES`, which had only `https`:
   no record was reconciled to Wikidata through VIAF. These take effect
   when wikidata is loaded again and its index rebuilt.
+* `wikidata_merged` (Rob, 2026-12-22): every item merged into another on
+  Wikidata, as a same-as pair (`SparqlPairs`: the redirects,
+  `?from owl:sameAs ?to`, from `query-next.wikidata.org`; 5,027,425 pairs
+  in 35 s). The dump leaves a merged item out without saying where it went,
+  so a source still citing it reached nothing; and one merged since the
+  dump was made is still a record of its own in our copy, beside the one it
+  is now, with nothing to join them (Q31856553 and Q57719, both Xuzhou).
+  Reconcile follows the pair to the current item, and the collector drops
+  the merged ones Wikidata's dump has no record of, so the long lists some
+  items have (422 for one) stay off the records; only one the record itself
+  cites stays, beside the current item. It needs `allow_network` off, as it
+  is: on, each merged item met would be fetched. People make these merges
+  and some are wrong: a *Different From* row in the sheet keeps the two
+  apart. `maxAgeDays` 7, so a build asks again. Compiling it takes about
+  a minute and 9 GB of memory;
 * the Getty different-from CSVs: origin unknown; a generator if they
   turn out to come from Getty's data;
 * `yul-wiki-recon.csv`;

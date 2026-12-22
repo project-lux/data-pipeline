@@ -54,7 +54,7 @@ flowchart TB
         direction TB
         subgraph GEN["Generators and copies: files in artifacts_dir"]
             g_getty["Getty SPARQL<br/>getty_replacement_uris, getty_differents,<br/>unidentified_people_ulan"]
-            g_wd["Wikidata SPARQL<br/>type_overrides, wikidata_differents,<br/>wikidata_source_differents"]
+            g_wd["Wikidata SPARQL<br/>type_overrides, wikidata_differents,<br/>wikidata_source_differents,<br/>wikidata_merged"]
             g_sheet["google_sheets<br/>Same As, Different From, Fixes,<br/>Replacements, Parenthetical Places"]
             g_dl["Downloads<br/>dnb_mappings, bnf_links, ils_ycba_links"]
             g_ai["ai_links<br/>pulled from chai"]
