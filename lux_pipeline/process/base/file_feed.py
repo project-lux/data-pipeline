@@ -32,6 +32,7 @@ import logging
 import os
 
 from lux_pipeline.process.base.harvester import ASHarvester, ASProtocol
+from lux_pipeline.process.utils.batches import in_batches
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -151,7 +152,7 @@ def write_feed(directory, activities, records=None, page_size=PAGE_SIZE):
     for fn in os.listdir(directory):
         if fn == COLLECTION or (fn.startswith("page-") and fn.endswith(".json")):
             os.remove(os.path.join(directory, fn))
-    pages = [activities[i:i + page_size] for i in range(0, len(activities), page_size)] or [[]]
+    pages = list(in_batches(activities, page_size)) or [[]]
     for n, items in enumerate(pages, 1):
         page = {"type": "OrderedCollectionPage", "id": f"page-{n}.json",
                 "orderedItems": list(items)}

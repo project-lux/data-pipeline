@@ -45,6 +45,7 @@ from pathlib import Path
 import lmdb
 import ujson as json
 
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.backup import LMDB_COPY
 
@@ -388,8 +389,7 @@ class Lmdb(object):
             items.extend((pre_k(k), pre_v(v)) for k, v in kwds.items())
         items.sort(key=lambda kv: kv[0])
 
-        for start in range(0, len(items), WRITE_CHUNK):
-            chunk = items[start : start + WRITE_CHUNK]
+        for chunk in in_batches(items, WRITE_CHUNK):
             self._write(lambda txn, c=chunk: self._putmulti(txn, c))
 
     @staticmethod

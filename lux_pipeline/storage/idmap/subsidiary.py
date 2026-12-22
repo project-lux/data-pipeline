@@ -71,6 +71,7 @@ import uuid
 import psycopg2
 import psycopg2.extras
 
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap import postgres
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
@@ -514,8 +515,7 @@ class IdMap(postgres.IdMap):
     def _hydrated_multi(self, ikeys, chunk=1000):
         """Which of these keys have already been resolved against the master."""
         out = set()
-        for i in range(0, len(ikeys), chunk):
-            batch = ikeys[i:i + chunk]
+        for batch in in_batches(ikeys, chunk):
             with self._cursor() as cur:
                 cur.execute(f"SELECT key FROM {self.origin_table} "
                             f"WHERE key = ANY(%s)", (batch,))
@@ -580,8 +580,7 @@ class IdMap(postgres.IdMap):
     def _local_yuids(self, ikeys, chunk=1000):
         """Current local yuid per internal key. The before-state for logging."""
         out = {}
-        for i in range(0, len(ikeys), chunk):
-            batch = ikeys[i:i + chunk]
+        for batch in in_batches(ikeys, chunk):
             with self._cursor() as cur:
                 cur.execute(f"SELECT uri, yuid FROM {self.table} "
                             f"WHERE uri = ANY(%s)", (batch,))
