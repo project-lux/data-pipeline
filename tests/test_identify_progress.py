@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.process.utils.timing import PhaseTimer
 
 
@@ -43,9 +44,9 @@ def test_durations_are_readable_at_every_scale():
 
 
 def test_sizes_are_readable():
-    b = IdentityResolver._bytes
-    assert b(31_400_000_000) == "31.4GB"
-    assert b(13_000_000) == "13MB"
+    assert size_text(31_400_000_000) == "31.4GB"
+    assert size_text(13_000_000) == "13MB"
+    assert size_text(None) == "0MB"
 
 
 # --- the announcements ------------------------------------------------------

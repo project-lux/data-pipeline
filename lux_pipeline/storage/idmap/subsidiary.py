@@ -19,7 +19,7 @@ master, a postgres one, or the in-memory one, without caring which. Two
 places where that difference is real and handled here: get_cluster only
 exists on the postgres backend (`_master_cluster` falls back to the two
 lookups it replaces), and redis keeps update tokens as pseudo-members of the
-YUID set while postgres keeps them in a column (`_is_token` filters them out
+YUID set while postgres keeps them in a column (`is_token` filters them out
 on the way in).
 
 Isolation is enforced three ways, because "must not affect the master" is the
@@ -66,7 +66,6 @@ review that deserves.
 
 import logging
 import time
-import uuid
 
 import psycopg2
 import psycopg2.extras
@@ -153,16 +152,6 @@ class ReadOnlyMaster:
     def __delitem__(self, key):
         raise ReadOnlyMasterError(
             f"cannot delete from the master idmap '{self._name}'")
-
-
-def _is_token(value):
-    """Update tokens look like __20250101__.
-
-    The redis backend keeps them as members of the YUID set, so they arrive
-    mixed in with real members and have to be dropped; this schema keeps them
-    in a column.
-    """
-    return value.startswith("__") and value.endswith("__")
 
 
 # `key` holds either a member URI (kind 'u') or a YUID (kind 'y'), in the same
@@ -431,7 +420,7 @@ class IdMap(postgres.IdMap):
         for yuid, members in classes:
             iyuid = self._manage_value_in(yuid)
             imembers = sorted({self._manage_key_in(m)
-                               for m in members if not _is_token(m)})
+                               for m in members if not self.is_token(m)})
             yuid_rows.append((iyuid, tokens.get(yuid)))
             member_rows.extend((m, iyuid) for m in imembers)
             origin_rows.append((iyuid, "y", None, len(imembers)))
@@ -465,7 +454,7 @@ class IdMap(postgres.IdMap):
         out = {}
         ask = []
         for yuid, members in classes:
-            token = next((m for m in members if _is_token(m)), None)
+            token = next((m for m in members if self.is_token(m)), None)
             if token is not None:
                 out[yuid] = token
             else:
@@ -749,21 +738,6 @@ class IdMap(postgres.IdMap):
     # it would be invisible to the divergence report, which is the point of
     # the whole exercise.
 
-    def _qua_write(self, key, typ):
-        """The parent's write-path key validation, run early.
-
-        set(), mint() and delete() each run it again themselves; hydration
-        has to happen first, and it needs the same qua'd key the write will
-        land on.
-        """
-        if typ in self.configs.ok_record_types:
-            return self.configs.make_qua(key, typ)
-        if typ:
-            raise ValueError(typ)
-        if not self.configs.is_qua(key):
-            raise ValueError(f"Need a type: {key}")
-        return key
-
     def mint(self, key, slug, typ=""):
         """Mint locally, or adopt what the master already had.
 
@@ -774,7 +748,7 @@ class IdMap(postgres.IdMap):
         already knows returns the master's YUID and changes nothing. Use
         remint() to deliberately give it a new one.
         """
-        ckey = self._qua_write(key, typ)
+        ckey = self._typed_key(key, typ)
         ikey = self._manage_key_in(ckey)
         self._hydrate(ckey, ikey)
         old = self._db_get(ikey)
@@ -791,14 +765,12 @@ class IdMap(postgres.IdMap):
         thought it was". Only this key moves -- the rest of its old class
         stays where it is, which is the difference from set().
         """
-        ckey = self._qua_write(key, typ)
+        ckey = self._typed_key(key, typ)
         ikey = self._manage_key_in(ckey)
         self._hydrate(ckey, ikey)
         old = self._db_get(ikey)
 
-        base = self.prefix_map_out["yuid"]
-        uu = str(uuid.uuid4())
-        value = f"{base}{slug}/{uu}" if slug else f"{base}{uu}"
+        value = self._new_yuid(slug)
         ivalue = self._manage_value_in(value)
 
         with self._cursor() as cur:
@@ -830,7 +802,7 @@ class IdMap(postgres.IdMap):
         class that was only half here would leave the rest of it resolving to
         the old YUID out of the master.
         """
-        ckey = self._qua_write(key, typ)
+        ckey = self._typed_key(key, typ)
         ikey = self._manage_key_in(ckey)
         self._hydrate(ckey, ikey)
         self._hydrate(value, self._manage_value_in(value))
@@ -907,7 +879,7 @@ class IdMap(postgres.IdMap):
         return stats
 
     def delete(self, key, typ=""):
-        ckey = self._qua_write(key, typ)
+        ckey = self._typed_key(key, typ)
         ikey = self._manage_key_in(ckey)
         self._hydrate(ckey, ikey)
         old = self._db_get(ikey)
@@ -937,10 +909,10 @@ class IdMap(postgres.IdMap):
     def _remove(self, key, value):
         ikey = self._manage_key_in(key)
         ivalue = self._manage_value_in(value)
-        if not _is_token(ivalue):
+        if not self.is_token(ivalue):
             self._hydrate(self._manage_key_out(ikey), ikey)
         out = super()._remove(key, value)
-        if not _is_token(ivalue):
+        if not self.is_token(ivalue):
             self._log("detach", ivalue, ikey, None)
         return out
 

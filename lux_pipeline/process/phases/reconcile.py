@@ -17,10 +17,10 @@ what these loops produce, so the loops are the phase.
 
 import datetime
 import logging
-import os
 
 from lux_pipeline.process.identity_resolver import IdentityResolver
 from lux_pipeline.process.phases.merge import read_update_token
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.process.reference_manager import ReferenceManager, references_path
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
@@ -134,8 +134,7 @@ def new_update_token(cfgs, idmap=None):
                            f"starting from today's first")
             current = None
     tok = next_update_token(current)
-    fn = os.path.join(cfgs.data_dir, "idmap_update_token.txt")
-    with open(fn, "w") as fh:
+    with open(AbstractIdmap.update_token_path(cfgs), "w") as fh:
         fh.write(f"{tok}\n")
     if idmap is not None:
         idmap.update_token = tok

@@ -42,6 +42,7 @@ from lux_pipeline.process.update.changes import (CHANGES_FILE, DELETED_FILE, mem
                                                  read_json)
 from lux_pipeline.process.update.identify import IDENTITY_FILE
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
@@ -51,10 +52,6 @@ MERGE_FILE = "to_merge.txt"
 REF_DISTANCE = 0
 # keys a strict lookup asks at a time
 CHUNK = 1000
-
-
-def is_token(member):
-    return member.startswith("__") and member.endswith("__")
 
 
 def members_of(idmap, yuids):
@@ -67,7 +64,7 @@ def members_of(idmap, yuids):
         for y in chunk:
             ms = got.get(y)
             out[y] = {m for m in (ms if isinstance(ms, (set, frozenset, list, tuple)) else ())
-                      if isinstance(m, str) and not is_token(m)}
+                      if isinstance(m, str) and not AbstractIdmap.is_token(m)}
     return out
 
 

@@ -57,6 +57,7 @@ from contextlib import contextmanager
 
 from lux_pipeline.log import event
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.config import CONTROL_CHARS
 from lux_pipeline.storage.idmap.strict import strict_get_multi
@@ -634,10 +635,6 @@ class IdentityResolver(object):
         h, m = divmod(m, 60)
         return f"{h}h{m:02d}m{s:02d}s" if h else (f"{m}m{s:02d}s" if m else f"{s}s")
 
-    @staticmethod
-    def _bytes(n):
-        return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
-
     def _sort(self, inputs, output, keys, tmpdir, merge=False):
         """Run ``LC_ALL=C sort`` (byte order == Python str order for UTF-8, so
         the on-disk order matches every in-memory min/max the code does).
@@ -666,7 +663,7 @@ class IdentityResolver(object):
                 pass
         name = os.path.basename(str(output))
         how = "merge" if merge else f"-S {self.sort_buffer_size}"
-        self._say(f"    sort -> {name} ({self._bytes(size)}, {how}) ...")
+        self._say(f"    sort -> {name} ({size_text(size)}, {how}) ...")
         t0 = time.time()
         cmd = ["sort", *keys, "-t", "\t", "-T", tmpdir, "-S", self.sort_buffer_size,
                f"--parallel={self.sort_parallel}"]
@@ -675,7 +672,7 @@ class IdentityResolver(object):
         cmd += ["-o", output, *[str(i) for i in inputs]]
         subprocess.run(cmd, env=self._sort_env(), check=True)
         el = time.time() - t0
-        rate = f", {self._bytes(size / el)}/s" if el > 0.5 and size else ""
+        rate = f", {size_text(size / el)}/s" if el > 0.5 and size else ""
         self._say(f"    sort -> {name} done in {self._hms(el)}{rate}")
         if self._timer:
             # nested under the step that contains it, so the stage table adds
@@ -1214,7 +1211,7 @@ class IdentityResolver(object):
         if not files:
             raise ValueError("No assertions-*.tsv files found; did reconcile run?")
         total = sum(os.path.getsize(f) for f in files)
-        self._say(f"identify: {len(files)} assertion files, {self._bytes(total)}")
+        self._say(f"identify: {len(files)} assertion files, {size_text(total)}")
                     
         if work_dir is None:
             work_dir = self.configs.temp_dir

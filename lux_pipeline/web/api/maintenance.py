@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_tune import pipeline_settings
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.storage import pg_tune
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.security import from_this_server
@@ -62,13 +63,6 @@ def bloat_targets(state, source="", cache=""):
     return h.tables(Namespace(source=source or None, cache=cache or None))
 
 
-def fmt_bytes(n):
-    """As `lux pg-maintain --bloat` writes sizes (the cache's own
-    bloat_line: decimal MB, GB from 1e9)."""
-    from lux_pipeline.storage.cache.postgres import _fmt_bytes
-    return _fmt_bytes(n)
-
-
 def iter_bloat(state, source="", cache=""):
     """A row per cache table, in configuration order; ``skipped`` for one
     that is not in Postgres."""
@@ -92,8 +86,8 @@ def iter_bloat(state, source="", cache=""):
             notes.append(f"lux pg-maintain --rewrite --source {name} --cache {t}")
         yield {"source": name, "cache": t, "table": b["name"], "live": b["live"], "dead": b["dead"],
                "total": b["total"], "rewrite": bool(rewrite),
-               "cells": [name, t, f"{b['live']:,}", fmt_bytes(b["total"]), fmt_bytes(b["heap"]),
-                         fmt_bytes(b["toast"]), fmt_bytes(b["indexes"]),
+               "cells": [name, t, f"{b['live']:,}", size_text(b["total"]), size_text(b["heap"]),
+                         size_text(b["toast"]), size_text(b["indexes"]),
                          f"{free:.0f}%" if free is not None else (f"{dead_share:.0f}% dead" if b["dead"] else "-"),
                          "; ".join(notes)]}
 

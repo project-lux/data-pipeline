@@ -5,13 +5,14 @@
 
 import logging
 import os
-import sys
-import uuid
+
 import ujson as json
+
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap, AbstractMap
 
 logger = logging.getLogger("lux_pipeline")
 
-class FsMap(object):
+class FsMap(AbstractMap):
 
     def __init__(self, config):
         self.prefix_map_in = {}
@@ -65,7 +66,7 @@ class FsMap(object):
     def has_item(self, key):
         return key in self.data
 
-    def iter_keys(self):
+    def iter_keys(self, **kw):
         for key in self.data.keys():
             yield key
 
@@ -74,53 +75,18 @@ class FsMap(object):
         self._persist()
         return val
 
-    def update(self, values):
-        # Iter through all of the pairs in the dict and set
-        for (k,v) in values.items():
-            self.set(k, v)
-
-    def keys(self):
-        return list(self.data.keys())
-
-    # Present our dict as a dict
     def __len__(self):
         return len(self.data)
 
-    def __getitem__(self, key):
-        return self.get(key)
 
-    def __setitem__(self, key, value):
-        return self.set(key, value)
-
-    def __delitem__(self, key):
-        return self.delete(key)
-
-    def __contains__(self, key):
-        return self.has_item(key)
-
-
-class IdMap(FsMap):
-
+class IdMap(FsMap, AbstractIdmap):
+    """An identity map in a file, for a small installation's lookups and
+    tests. `assign_bulk`, identify's write path, is not implemented."""
 
     def __init__(self, config):
         FsMap.__init__(self, config)
-        with open(os.path.join(self.configs.data_dir, 'idmap_update_token.txt')) as fh:
-            token = fh.read()
-        token = token.strip()
-        if not token.startswith('__') or not token.endswith('__'):
-            logger.warning("Idmap Update Token is badly formed, should be 8 character date with leading/trailing __")
-            raise ValueError("update token")
-        else:
-            self.update_token = token
-
-        self.prefix_map_out = {
-            "yuid": self.configs.internal_uri
-        }
-        for cf in self.configs.external.values():
-            self.prefix_map_out[cf['name']] = cf['namespace']
-        self.prefix_map_in = {}
-        for (k,v) in self.prefix_map_out.items():
-            self.prefix_map_in[v] = k
+        self.update_token = self.read_update_token(self.configs)
+        self._set_prefixes(self.configured_prefixes(self.configs))
 
     def has_update_token(self, key):
         return self.update_token in self.data[key]
@@ -129,7 +95,7 @@ class IdMap(FsMap):
         # Delete previous
         to_remove = []
         for k in self.data[key]:
-            if k.startswith('__') and k.endswith('__'):
+            if self.is_token(k):
                 to_remove.append(k)
         for k in to_remove:
             self.data[key].remove(k)
@@ -137,22 +103,10 @@ class IdMap(FsMap):
         self._persist()
 
     def mint(self, key, slug, typ=""):
-
-        if typ in self.configs.ok_record_types:
-            key = self.configs.make_qua(key, typ)
-        elif typ:
-            raise ValueError(f"Unknown type: {typ}")
-        elif not self.configs.is_qua(key):
-            raise ValueError(f"Need to provide a type for: {key}")
-
+        key = self._typed_key(key, typ)
         if self.should_mint_new_ids:
-            # Make a new id of the form: yuid:{uuid}
-            uu = str(uuid.uuid4())
-            logger.info(f"Minting new YUID {slug}/{uu} for {key}")
-            if slug:
-                value = f"{self.prefix_map_out['yuid']}{slug}/{uu}"
-            else:
-                value = f"{self.prefix_map_out['yuid']}{uu}"
+            value = self._new_yuid(slug)
+            logger.info(f"Minting new YUID {value} for {key}")
             self.data[key] = value
             self.data[value] = [key]
             self._persist()

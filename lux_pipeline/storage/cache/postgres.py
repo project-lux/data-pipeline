@@ -1,37 +1,19 @@
 import logging
 import datetime
-import random
 import threading
 import time
 from contextlib import contextmanager
 
 import psycopg2
 import ujson
-
-logger = logging.getLogger("lux_pipeline")
-
-# Parallel workers upserting the same row can be picked as a deadlock victim.
-# It is transient, so retry the statement rather than killing the build.
-DEADLOCK_RETRIES = 5
-DEADLOCK_BACKOFF = 0.05
-# While deferring, a deadlock rolls back the whole batch. It is replayed this
-# many times in one transaction; if it deadlocks again, its writes are
-# committed one statement at a time instead (PoolManager.commit_singly), so
-# no row lock is held across statements and nothing is lost. A batch that
-# deadlocks twice means workers are writing the same keys (duplicates in a
-# load's input), and replaying it whole again would only collide again.
-DEFERRED_REPLAYS = 2
 from psycopg2.extras import Json, RealDictCursor
 
+from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.cache.abstract import METADATA_FIELDS, AbstractCache
 from lux_pipeline.storage.postgres import PostgresStorage
 
-
-def _fmt_bytes(n):
-    """GB for the tables this is really about, MB below that."""
-    n = float(n or 0)
-    return f"{n / 1e9:.1f}GB" if n >= 1e9 else f"{n / 1e6:.0f}MB"
+logger = logging.getLogger("lux_pipeline")
 
 
 def _dumps(obj):
@@ -238,12 +220,13 @@ class PoolManager(object):
                 cursor.execute(qry, params)
         self.pending_writes = len(self.deferred_stmts)
 
-    def commit_singly(self, extra=()):
+    def commit_singly(self, retrying, extra=()):
         """After a rollback: run the deferred batch, then `extra` (``(query,
         params)`` pairs), each statement in a transaction of its own,
         committed at once. Holding no lock past its own statement, none of
         them can be part of a deadlock cycle for long; each is still
-        retried. Leaves nothing deferred. Returns the statements run.
+        retried, by `retrying` (the cache's `_retrying`). Leaves nothing
+        deferred. Returns the statements run.
 
         Every deferred statement is an upsert, so one that had landed before
         the rollback changes nothing when it runs again."""
@@ -251,24 +234,19 @@ class PoolManager(object):
         self.deferred_stmts.clear()
         self.pending_writes = 0
         for n, (qry, params) in enumerate(stmts):
-            for attempt in range(DEADLOCK_RETRIES):
-                try:
-                    with self.conn.cursor() as cursor:
-                        cursor.execute(qry, params)
-                    self.conn.commit()
-                    break
-                except psycopg2.extensions.TransactionRollbackError as e:
-                    self.conn.rollback()
-                    if attempt == DEADLOCK_RETRIES - 1:
-                        logger.error(f"Deadlock committing a deferred batch one statement at a "
-                                     f"time: {len(stmts) - n} of {len(stmts)} statements lost: {e}")
-                        raise
-                    time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
-                except Exception:
-                    self.conn.rollback()
-                    logger.error(f"Committing a deferred batch one statement at a time failed: "
-                                 f"{len(stmts) - n} of {len(stmts)} statements lost")
-                    raise
+            def run(qry=qry, params=params):
+                with self.conn.cursor() as cursor:
+                    cursor.execute(qry, params)
+                self.conn.commit()
+
+            try:
+                retrying(run, "committing a deferred batch one statement at a time",
+                         rollback=self.conn.rollback)
+            except Exception:
+                self.conn.rollback()
+                logger.error(f"Committing a deferred batch one statement at a time failed: "
+                             f"{len(stmts) - n} of {len(stmts)} statements lost")
+                raise
         self.singly_batches += 1
         self.singly_stmts += len(stmts)
         return len(stmts)
@@ -285,6 +263,14 @@ class PooledCache(AbstractCache, PostgresStorage):
     # per-instance once _array_cast fills it; None here so an instance made
     # without __init__ still works, and so it is never shared between tables
     _col_types = None
+
+    # While deferring, a deadlock rolls back the whole batch. It is replayed
+    # this many times in one transaction; if it deadlocks again, its writes
+    # are committed one statement at a time instead (PoolManager.commit_singly),
+    # so no row lock is held across statements and nothing is lost. A batch
+    # that deadlocks twice means workers are writing the same keys (duplicates
+    # in a load's input), and replaying it whole again would only collide again.
+    DEFERRED_REPLAYS = 2
 
     # Rows buffered for the next multi-row upsert, {key: (column names,
     # values)}. Keyed by primary key, so a record written twice before the
@@ -310,6 +296,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         self._cols = None
         self._batch = {}
         self.pools = PoolManager.get_instance()
+        self._read_settings(config)
 
         if config["host"]:
             # TCP/IP
@@ -1028,7 +1015,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         deferred statements are all upserts, so replaying one that had
         already landed changes nothing."""
         replay = False
-        for attempt in range(DEADLOCK_RETRIES):
+        for attempt in range(self.deadlock_retries):
             try:
                 if replay:
                     self.pools.replay_deferred()
@@ -1053,10 +1040,10 @@ class PooledCache(AbstractCache, PostgresStorage):
                 # workers upsert the same rows. Transient by definition --
                 # the statement just needs running again.
                 self.conn.rollback()
-                if self.pools.deferring and attempt >= DEFERRED_REPLAYS - 1:
+                if self.pools.deferring and attempt >= self.DEFERRED_REPLAYS - 1:
                     # the batch deadlocked again: commit it, and this write,
                     # a statement at a time rather than lose it
-                    n = self.pools.commit_singly(extra=[(qry, params)])
+                    n = self.pools.commit_singly(self._retrying, extra=[(qry, params)])
                     logger.warning(f"Deadlock in {self.name} while deferring "
                                    f"({identifier or 'a batch'}): committed its {n} writes one "
                                    f"at a time instead. Workers are writing the same keys -- "
@@ -1066,20 +1053,19 @@ class PooledCache(AbstractCache, PostgresStorage):
                     # the rollback threw the batch away; put it back before
                     # retrying, otherwise the retry succeeds into a hole
                     replay = True
-                if attempt == DEADLOCK_RETRIES - 1:
+                if attempt == self.deadlock_retries - 1:
                     if self.pools.deferring:
                         logger.error(f"Deadlock in {self.name} while deferring, and "
                               f"{len(self.pools.deferred_stmts)} replayed writes "
                               f"could not land either. Deferral expects workers "
                               f"to write disjoint keys -- see defer_commits().")
                     logger.error(f"Failed to upsert {identifier}/{yuid} in "
-                          f"{self.name} after {DEADLOCK_RETRIES} "
+                          f"{self.name} after {self.deadlock_retries} "
                           f"attempts: {e}")
                     self.pools.deferred_stmts.clear()
                     self.pools.pending_writes = 0
                     raise
-                # jittered so two victims don't collide again in step
-                time.sleep(DEADLOCK_BACKOFF * (attempt + 1) * (0.5 + random.random()))
+                self._deadlock_wait(attempt)
             except Exception as e:
                 # A swallowed failure here silently loses the write; log
                 # and re-raise so the caller/build sees it
@@ -1422,9 +1408,9 @@ class PooledCache(AbstractCache, PostgresStorage):
     def bloat_line(self):
         b = self.bloat()
         parts = [
-            f"{b['name']}: {b['live']} live rows, {_fmt_bytes(b['total'])} "
-            f"({_fmt_bytes(b['heap'])} heap + {_fmt_bytes(b['toast'])} documents "
-            f"+ {_fmt_bytes(b['indexes'])} indexes)"
+            f"{b['name']}: {b['live']} live rows, {size_text(b['total'])} "
+            f"({size_text(b['heap'])} heap + {size_text(b['toast'])} documents "
+            f"+ {size_text(b['indexes'])} indexes)"
         ]
         if not b["live"] and b["total"]:
             # n_live_tup comes from the stats collector, so a table that has
@@ -1459,7 +1445,7 @@ class PooledCache(AbstractCache, PostgresStorage):
                 logger.warning(f"{self.name}: no insert_time index")
                 return False
             cursor.execute(f"DROP INDEX IF EXISTS {idx}")
-            logger.info(f"{self.name}: dropped {idx}, {_fmt_bytes(row['size'])} returned")
+            logger.info(f"{self.name}: dropped {idx}, {size_text(row['size'])} returned")
         return True
 
     def identifier_to_text(self):
@@ -1516,7 +1502,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         if idx is None:
             raise ValueError(f"{self.name} has no primary key index to cluster on")
         before = self.bloat()
-        logger.info(f"{before['name']}: rewriting {_fmt_bytes(before['total'])} on {idx} "
+        logger.info(f"{before['name']}: rewriting {size_text(before['total'])} on {idx} "
               f"(exclusive lock, needs that much free disk)")
         start = time.time()
         with self._maintenance() as cursor:
@@ -1524,8 +1510,8 @@ class PooledCache(AbstractCache, PostgresStorage):
             # CLUSTER leaves the statistics alone
             cursor.execute(f"ANALYZE {self.name}")
         after = self.bloat()
-        logger.info(f"{_fmt_bytes(after['total'])} after {time.time() - start:.0f}s "
-              f"({_fmt_bytes(before['total'] - after['total'])} returned)")
+        logger.info(f"{size_text(after['total'])} after {time.time() - start:.0f}s "
+              f"({size_text(before['total'] - after['total'])} returned)")
 
 
 class DataCache(PooledCache):

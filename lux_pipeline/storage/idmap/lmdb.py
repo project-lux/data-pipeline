@@ -60,15 +60,6 @@ LMDB_COPY = "lmdb-copy"
 # moving it would change which names get dropped.
 MAX_KEY_BYTES = 500
 
-# Pairs per write transaction in update(). Large enough that the per-commit
-# cost is noise against the sort, small enough that a 40M-entry bulk load
-# never asks one transaction to hold the lot as dirty pages.
-WRITE_CHUNK = 100_000
-
-# Doublings of map_size to try before giving up on a MapFullError.
-GROW_ATTEMPTS = 12
-
-
 def remove_lmdb(path, missing_ok=True):
     """Delete an LMDB directory, as the "n" open flag needs."""
     base = Path(path)
@@ -92,6 +83,15 @@ class Lmdb(object):
     instance, not per thread. Every caller in this pipeline is a process, so
     that is the trade being made deliberately. Open one instance per process.
     """
+
+    # Pairs per write transaction in update() and an index's merge
+    # (storage/index_build). Large enough that the per-commit cost is noise
+    # against the sort, small enough that a 40M-entry bulk load never asks one
+    # transaction to hold the lot as dirty pages.
+    WRITE_CHUNK = 100_000
+
+    # Doublings of map_size to try before giving up on a MapFullError.
+    GROW_ATTEMPTS = 12
 
     def __init__(self, env, autogrow=True, writable=False):
         self.env = env
@@ -217,7 +217,7 @@ class Lmdb(object):
                 f"{self.env.path()} was opened read-only (flag 'r'); "
                 f"reopen with 'w' or 'c' to write to it"
             )
-        for _attempt in range(GROW_ATTEMPTS):
+        for _attempt in range(self.GROW_ATTEMPTS):
             try:
                 with self.env.begin(write=True) as txn:
                     result = fn(txn)
@@ -231,7 +231,7 @@ class Lmdb(object):
                 # invariant in one place
                 self.map_size = self.map_size * 2
         raise lmdb.MapFullError(
-            f"Could not grow {self.env.path()} in {GROW_ATTEMPTS} doublings "
+            f"Could not grow {self.env.path()} in {self.GROW_ATTEMPTS} doublings "
             f"(map_size is now {self.map_size} bytes). Is there disk space?"
         )
 
@@ -391,7 +391,7 @@ class Lmdb(object):
             items.extend((pre_k(k), pre_v(v)) for k, v in kwds.items())
         items.sort(key=lambda kv: kv[0])
 
-        for chunk in in_batches(items, WRITE_CHUNK):
+        for chunk in in_batches(items, self.WRITE_CHUNK):
             self._write(lambda txn, c=chunk: self._putmulti(txn, c))
 
     @staticmethod
