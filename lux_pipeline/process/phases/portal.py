@@ -27,7 +27,7 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from lux_pipeline import runtime
-from lux_pipeline.process.merge_batch import in_batches
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.storage.pinned import pinned
 

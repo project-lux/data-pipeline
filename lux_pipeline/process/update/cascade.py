@@ -62,7 +62,8 @@ import os
 from lux_pipeline.config import importObject
 from lux_pipeline.process.reference_manager import INTERNAL, REFS, RecordGraph
 from lux_pipeline.process.update.changes import read_json, write_json
-from lux_pipeline.process.update.merge import chunks, members_of, read_merge_list
+from lux_pipeline.process.update.merge import CHUNK, members_of, read_merge_list
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
@@ -109,7 +110,7 @@ def never_delete(cfgs, idmap):
         keys.extend(getattr(cls, "NON_GLOBAL_EXTERNALS", ()) or ())
     out = {v for v in (getattr(cfgs, "globals", None) or {}).values()
            if isinstance(v, str) and v}
-    for chunk in chunks(dict.fromkeys(keys)):
+    for chunk in in_batches(dict.fromkeys(keys), CHUNK):
         got = strict_get_multi(idmap, chunk)
         for k in chunk:
             y = got.get(k)
@@ -141,7 +142,7 @@ def built_lines(cfgs, merged_cache, yuids):
     no merged record, or one whose ``id`` is another YUID, is left out."""
     graph = RecordGraph(cfgs)
     out = {}
-    for chunk in chunks(yuids, 500):
+    for chunk in in_batches(yuids, 500):
         got = merged_cache.get_multi([uuid_of(y) for y in chunk])
         for y in chunk:
             rec = got.get(uuid_of(y))

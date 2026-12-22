@@ -808,8 +808,8 @@ class PooledCache(AbstractCache):
 
     # NOTE: none of the iter_records* methods set the "source" key that
     # get() adds, so rows from an iterator and rows from a per-key fetch are
-    # not quite the same shape. Callers that need it (process/merge_batch.py,
-    # reconcile_slice) set it themselves; changing it here would add a key
+    # not quite the same shape. Callers that need it (merger.py's
+    # `prefetched`, reconcile_slice) set it themselves; changing it here would add a key
     # to every existing iterator caller's rows.
     def iter_records_slice(self, mySlice=0, maxSlice=10, raw=False):
         self._read_barrier()

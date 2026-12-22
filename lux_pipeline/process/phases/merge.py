@@ -22,7 +22,6 @@ import logging
 import os
 
 from lux_pipeline.log import event
-from lux_pipeline.process.merge_batch import MERGE_BATCH, prefetched
 from lux_pipeline.process.merger import MergeHandler
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.reidentifier import Reidentifier
@@ -309,8 +308,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
         # the cursor's fetches, timed: what was most of "(unattributed)"
         records = timer.timed("read", records)
 
-        for (rec, recid, recuri, qrecid, full_yuid, already_built) in prefetched(
-                records, src, cfgs, idmap, merged_cache, timer, resume, MERGE_BATCH):
+        for (rec, recid, recuri, qrecid, full_yuid, already_built) in merger.prefetched(
+                records, src, timer, resume):
             distance = 0
             if not full_yuid:
                 event("identity", f" !!! Couldn't find YUID for internal record: {qrecid}",

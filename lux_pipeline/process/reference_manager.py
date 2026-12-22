@@ -4,6 +4,7 @@ import os
 import time
 import ujson as json
 
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.ntriples import clean_iri, literal
 from lux_pipeline.storage.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
 
@@ -175,17 +176,6 @@ class ReferenceManager(object):
         return mt
 
     @staticmethod
-    def _batched(itr, size):
-        batch = []
-        for item in itr:
-            batch.append(item)
-            if len(batch) >= size:
-                yield batch
-                batch = []
-        if batch:
-            yield batch
-
-    @staticmethod
     def _yuid_token(yuid):
         """Compact stand-in for a YUID, for the dedupe set in
         write_done_refs(). Tens of millions of these are held at once and a
@@ -230,7 +220,7 @@ class ReferenceManager(object):
         x = kept = deduped = unresolved = reported = 0
         path = references_path(self.configs, self.work_dir)
         with open(path, "w") as fh:
-            for chunk in self._batched(self.done_refs.iter_items(), 10000):
+            for chunk in in_batches(self.done_refs.iter_items(), 10000):
                 wanted = []
                 for (key, vals) in chunk:
                     x += 1

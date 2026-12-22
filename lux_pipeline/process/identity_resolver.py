@@ -56,6 +56,7 @@ from contextlib import contextmanager
 
 
 from lux_pipeline.log import event
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.config import CONTROL_CHARS
 from lux_pipeline.storage.idmap.strict import strict_get_multi
@@ -725,17 +726,6 @@ class IdentityResolver(object):
             yield cur, batch
     
     
-    def _chunks(self, iterable, n):
-        chunk = []
-        for x in iterable:
-            chunk.append(x)
-            if len(chunk) >= n:
-                yield chunk
-                chunk = []
-        if chunk:
-            yield chunk
-    
-    
     def _aggregate_edges(self):
         """Stream the sorted assertions; collapse each (a,b) run to one voted
         edge (distinct asserters = votes). Real edges (a!=b) go to edges_path
@@ -861,7 +851,7 @@ class IdentityResolver(object):
         clusters file and writes ``root<TAB>member<TAB>prior`` (prior blank when
         the member had none), preserving order so the file stays grouped."""
         with open(self.prior_path, "w") as fout:
-            for chunk in self._chunks(self._iter_tsv(self.clusters_path), self.batch_size):
+            for chunk in in_batches(self._iter_tsv(self.clusters_path), self.batch_size):
                 got = self.idmap.get_multi([member for _root, member in chunk])
                 for (root, member) in chunk:
                     val = got.get(member)
@@ -1509,7 +1499,7 @@ class IdentityResolver(object):
             while todo:
                 ask = [n for n in todo if n not in prior]
                 todo = []
-                for chunk in self._chunks(ask, self.batch_size):
+                for chunk in in_batches(ask, self.batch_size):
                     got = strict_get_multi(idmap, [self.expand(n) for n in chunk])
                     for n in chunk:
                         if n in prior:
@@ -1598,7 +1588,7 @@ class IdentityResolver(object):
                 # a rerun finds these clusters unchanged
                 before_write(out)
             stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
-            for chunk in self._chunks(plan, self.batch_size):
+            for chunk in in_batches(plan, self.batch_size):
                 for k, v in idmap.assign_bulk(chunk).items():
                     stats[k] = stats.get(k, 0) + v
             out["stats"] = stats

@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.process.merge_batch import built_yuids, in_batches, prefetched
+from lux_pipeline.process.merger import MergeHandler
+from lux_pipeline.process.utils.batches import in_batches
 
 
 NS = "https://europeana.linked.art/data/"
@@ -73,20 +74,11 @@ class IdMap:
         return self.fwd.get(key)
 
 
-class PlainMerged:
-    """Single-key only, as a filesystem-backed merged cache is."""
-
+class Merged:
     def __init__(self, built):
         self.built = set(built)
         self.multi = []
-        self.items = []
 
-    def has_item(self, y):
-        self.items.append(y)
-        return y in self.built
-
-
-class Merged(PlainMerged):
     def has_multi(self, yuids):
         self.multi.append(list(yuids))
         return {y for y in yuids if y in self.built}
@@ -101,16 +93,18 @@ def qua(i):
 
 
 def setup(n, yuid_of=None, built=(), batch=10, resume=True,
-          fail_batch=False, merged_batched=True):
+          fail_batch=False):
     yuid_of = yuid_of or {i: f"{INT}person/y{i}" for i in range(n)}
     fwd = {qua(i): y for i, y in yuid_of.items() if y}
     members = {y: {qua(i)} for i, y in yuid_of.items() if y}
     idmap = IdMap(fwd, members, fail_batch=fail_batch)
-    merged = (Merged if merged_batched else PlainMerged)(built)
+    merged = Merged(built)
     timer = Timer()
     src = {"name": "europeana", "namespace": NS}
-    out = list(prefetched((rec(i) for i in range(n)), src, Cfgs(), idmap,
-                          merged, timer, resume, batch))
+    handler = object.__new__(MergeHandler)
+    handler.config, handler.idmap = Cfgs(), idmap
+    handler.config.results = {"merged": {"recordcache": merged}}
+    out = list(handler.prefetched((rec(i) for i in range(n)), src, timer, resume, batch))
     return out, idmap, merged, timer
 
 
@@ -228,24 +222,6 @@ def test_only_the_unresolved_keys_are_asked_for_singly():
     out, idmap, _, _ = setup(4, yuid_of={0: f"{INT}person/y0", 1: None,
                                          2: f"{INT}person/y2", 3: None})
     assert idmap.singles == [qua(1), qua(3)]
-
-
-def test_a_merged_cache_without_has_multi_still_works():
-    """A store with only has_item() (the in-memory doubles)."""
-    out, _, merged, _ = setup(4, built={"y1"}, merged_batched=False)
-    assert [o[5] for o in out] == [False, True, False, False]
-    assert len(merged.items) == 4
-
-
-def test_built_yuids_prefers_the_batch_call():
-    class C:
-        def has_multi(self, ys):
-            return {"a"}
-
-        def has_item(self, y):
-            raise AssertionError("should not be reached")
-
-    assert built_yuids(C(), ["a", "b"]) == {"a"}
 
 
 # --- the stages the timing report will show ---------------------------------

@@ -52,8 +52,8 @@ from contextlib import ExitStack
 import ujson
 
 from lux_pipeline.log import event
-from lux_pipeline.process.merge_batch import in_batches
 from lux_pipeline.process.reference_manager import RecordGraph
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
