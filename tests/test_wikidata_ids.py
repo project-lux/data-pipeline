@@ -20,10 +20,11 @@ def lux(n, slug="person"):
 
 
 A, B, C, D = (lux(n) for n in range(1, 5))
+K = lux(8, "concept")
 NONE = frozenset()
 
 
-def settled(on_item=NONE, wanted=NONE, uploaded=NONE, deprecated=NONE, live=(A, B, C)):
+def settled(on_item=NONE, wanted=NONE, uploaded=NONE, deprecated=NONE, live=(A, B, C, K)):
     return ids.decide(set(on_item), set(deprecated), set(wanted), set(uploaded),
                       set(live).__contains__)
 
@@ -41,15 +42,27 @@ def settled(on_item=NONE, wanted=NONE, uploaded=NONE, deprecated=NONE, live=(A, 
     (dict(on_item={B}, uploaded={B}), [("remove", B, "", "other_record")], []),
     # somebody else's, naming a live record: left alone, and nothing added
     (dict(on_item={B}, wanted={A}), [], ["added_by_hand"]),
-    (dict(on_item={B, D}, wanted={A}), [], ["added_by_hand"]),
+    (dict(on_item={B, D}, wanted={A}), [("remove", D, "", "dead")], ["added_by_hand"]),
     (dict(on_item={B}), [], ["added_by_hand"]),
     # taken off since it was uploaded: not put back, whichever record it is now
     (dict(wanted={A}, uploaded={A}), [], ["removed_since_upload"]),
     (dict(wanted={A}, uploaded={B}), [], ["removed_since_upload"]),
     (dict(wanted={A}, deprecated={A}), [], ["deprecated"]),
-    # two records: right with either, no guess with neither
-    (dict(on_item={B}, wanted={A, B}), [], []),
-    (dict(wanted={A, B}), [], ["several_records"]),
+    # a record of each class: all of them
+    (dict(wanted={A, K}), [("add", "", K, "new"), ("add", "", A, "new")], []),
+    (dict(on_item={A}, wanted={A, K}, uploaded={A}), [("add", "", K, "new")], []),
+    (dict(on_item={A, K}, wanted={A, K}), [], []),
+    (dict(on_item={D}, wanted={A, K}), [("replace", D, A, "dead"), ("add", "", K, "new")], []),
+    # each class settled by itself
+    (dict(on_item={B}, wanted={A, K}), [("add", "", K, "new")], ["added_by_hand"]),
+    (dict(wanted={A, K}, uploaded={A}), [("add", "", K, "new")], ["removed_since_upload"]),
+    (dict(wanted={A, K}, deprecated={A}), [("add", "", K, "new")], ["deprecated"]),
+    # two of one class: a bug in LUX, neither listed; another class is
+    (dict(wanted={A, B}), [], ["same_class"]),
+    (dict(wanted={A, B, K}), [("add", "", K, "new")], ["same_class"]),
+    (dict(on_item={B}, wanted={A, B}, uploaded={B}), [("remove", B, "", "same_class")],
+     ["same_class"]),
+    (dict(on_item={B}, wanted={A, B}), [], ["added_by_hand", "same_class"]),
     # the right one and others
     (dict(on_item={A, B, D}, wanted={A}, uploaded={B}),
      [("remove", B, "", "other_record"), ("remove", D, "", "dead")], []),
@@ -194,6 +207,16 @@ def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch, tmp_pat
                     ["Q3", "removed_since_upload", "", B, "", "Q8"],
                     ["Q8", "added_by_hand", B, "", "Q3", ""]]
     assert s["changes"] == {} and s["items_to_edit"] == 0
+
+
+def test_items_merged_on_wikidata_show_two_records_of_one_class(cfgs, idmap, monkeypatch, tmp_path):
+    # Q3 (record B) was merged into Q1 (record A): A and B are one person
+    monkeypatch.setattr(ids, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C)],
+                                                   merged=[("Q3", "Q1")]))
+    ids.plan(cfgs, idmap, Cache(A, B, C), {1: {A}, 2: {A}, 4: {C}}, str(tmp_path / "o"))
+    text = (tmp_path / "o" / "review.tsv").read_text()
+    assert text.splitlines()[1].split("\t")[:4] == ["Q1", "same_class", A, f"{A} {B}"]
+    assert f"Q1\tremove\t{A}\t\tsame_class" in (tmp_path / "o" / "plan.tsv").read_text()
 
 
 def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch, tmp_path):

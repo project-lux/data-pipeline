@@ -6,7 +6,8 @@ change; nothing here can edit Wikidata.
 
 * **Wanted** (`wanted_ids`): item -> the LUX records its cluster is, from the
   idmap's snapshot, only YUIDs the merged recordcache holds (what LUX
-  publishes). Usually one; an item reconciled under two classes has two.
+  publishes). Usually one; an item reconciled under several classes has one
+  of each, and all of them belong on it.
 * **There now** (`current_ids`): every P13591 statement with its rank, and the
   items merged into one that has a statement (`merged_items`), from Wikidata's
   query service.
@@ -206,42 +207,61 @@ def follow_merges(by_item, merged):
 
 # --------------------------------------------------------------- the answer
 
+def _class(lux_id):
+    return lux_id.partition("/")[0]
+
+
 def decide(on_item, deprecated, wanted, uploaded, live):
     """What one item needs: ``(changes, kinds)``, changes ``(action, old,
     new, reason)`` with action ``add``, ``replace`` or ``remove``, and the
     kinds of review it wants. `on_item` its values, `deprecated` the ones
     marked wrong there, `wanted` the records it is in LUX, `uploaded` what
-    the bot gave it; `live(value)` whether LUX publishes that record."""
-    changes, kinds = [], []
+    the bot gave it; `live(value)` whether LUX publishes that record.
+
+    An item may be a record of each class (a person, and the concept of
+    them as a subject): it gets all of them. Two records of one class are
+    one thing LUX failed to merge: it gets neither."""
+    changes, kinds = [], set()
     valid = {v for v in on_item if LUX_ID.fullmatch(v)}
     if valid != on_item:
-        kinds.append("malformed")
-
-    def why(v):
-        return "other_record" if live(v) else "dead"
+        kinds.add("malformed")
+    per_class = Counter(map(_class, wanted))
+    twice = {v for v in wanted if per_class[_class(v)] > 1}
+    if twice:
+        kinds.add("same_class")
+    right = wanted - twice
 
     # a live record's value somebody else gave the item: theirs to change
-    theirs = {v for v in valid - wanted if live(v) and v not in uploaded}
-    wrong = sorted(valid - wanted - theirs)
-    if valid & wanted or not wanted:
-        if theirs:
-            kinds.append("added_by_hand")
-        return [("remove", v, "", why(v)) for v in wrong], kinds
+    theirs = {v for v in valid - right if live(v) and v not in uploaded}
     if theirs:
-        return [], [*kinds, "added_by_hand"]
-    if wanted & deprecated:
-        return [], [*kinds, "deprecated"]
-    if len(wanted) > 1:
-        return [], [*kinds, "several_records"]
-    new = next(iter(wanted))
-    if wrong:
-        changes.append(("replace", wrong[0], new, why(wrong[0])))
-        changes += [("remove", v, "", why(v)) for v in wrong[1:]]
-    elif uploaded:
-        kinds.append("removed_since_upload")
-    elif not on_item:
-        changes.append(("add", "", new, "new"))
-    return changes, kinds
+        kinds.add("added_by_hand")
+    wrong = sorted(valid - right - theirs)
+
+    def why(v):
+        return "same_class" if v in twice else "other_record" if live(v) else "dead"
+
+    put = []
+    for new in sorted(right - valid):
+        cls = _class(new)
+        if new in deprecated:
+            kinds.add("deprecated")
+        elif cls in map(_class, theirs):
+            pass                            # already under added_by_hand
+        elif old := next((v for v in wrong if _class(v) == cls), None):
+            wrong.remove(old)
+            changes.append(("replace", old, new, why(old)))
+        elif cls in map(_class, uploaded - valid):
+            kinds.add("removed_since_upload")
+        elif valid == on_item:
+            put.append(new)
+    # what is left over in other classes: a record that changed class
+    for old in wrong:
+        if put:
+            changes.append(("replace", old, put.pop(0), why(old)))
+        else:
+            changes.append(("remove", old, "", why(old)))
+    changes += [("add", "", new, "new") for new in put]
+    return changes, sorted(kinds)
 
 
 def _write(path, cols, rows):

@@ -45,7 +45,8 @@ In the run's directory:
   | `add` | `new` | The item is in a LUX record and has no LUX ID. |
   | `replace` | `dead` | Its ID names a record LUX no longer has. |
   | `replace` | `other_record` | Its ID, which the bot uploaded, names another record. |
-  | `remove` | `dead`, `other_record` | The same, where the item is in no LUX record, or already has the right ID too. |
+  | `remove` | `dead`, `other_record` | The same, where there is no right ID to put in its place. |
+  | `replace`, `remove` | `same_class` | Its ID, which the bot uploaded, is one of two records of one class (below). |
 
 * `review.tsv`: items for a person, with what is on the item, what LUX has,
   and where else those IDs were uploaded to or are now. Several of these are
@@ -57,7 +58,7 @@ In the run's directory:
   | `removed_since_upload` | The bot gave it an ID and it has none now: never put back. |
   | `added_by_hand` | It has the ID of a live record LUX does not have it in, which the bot did not upload: left alone. |
   | `deprecated` | The ID LUX would give is on the item, marked deprecated. |
-  | `several_records` | The item is in several LUX records (reconciled as two classes) and has none of their IDs. |
+  | `same_class` | The item is in two LUX records of one class: they are one thing LUX has not merged, often two items since merged on Wikidata. Neither is listed until that is fixed. |
   | `malformed` | It has a value that is not a LUX ID. |
 
 * `plan.json`: the counts. `over_limit` is true, and the command fails, when
@@ -67,3 +68,8 @@ In the run's directory:
 An item merged into another on Wikidata is followed to the one it is now,
 where that one has a LUX ID. Several items in one LUX record each get its
 ID.
+
+An item in LUX records of different classes (a person, and the concept of
+them as a subject) gets the ID of each, and each class is settled by itself:
+a person's ID removed by hand does not hold back the concept's. The class is
+the first part of the ID, so a Type and a Material are both `concept`.
