@@ -149,7 +149,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 
 ### process/phases/
 
-The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_nt_slice`, `export_cache_slice`, `export_used`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
+The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_triples_slice`, `export_cache_slice`, `export_used`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
 
 
 ### The loader's input_files grammar

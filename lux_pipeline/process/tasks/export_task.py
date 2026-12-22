@@ -9,9 +9,11 @@ results), so ``lux export`` alone writes the merged records. Then:
 * ``mapper`` (``--type``) maps each record first: ``marklogic`` the merged
   records into MarkLogic documents (`export_slice`; nothing stores them),
   ``nt`` any Linked Art records into
-  N-Triples (`export_nt_slice`), ``refs`` the merged records' reference
-  graph as N-Triples (`export_refs_slice`: what each references, its
-  members, whether one is internal; for incremental updates). No mapper
+  N-Triples, ``refs`` the merged records' reference
+  graph as N-Triples (what each references, its
+  members, whether one is internal; for incremental updates);
+  ``refs,nt`` both, from one reading of the merged records
+  (`export_triples_slice`). No mapper
   writes the records as they are (`export_cache_slice`).
 * ``format`` (``--format``): ``jsonl`` (the record per line, the default),
   ``tabjson`` (``<key><TAB>{"data": <record>}``, what ``lux load``'s
@@ -59,9 +61,8 @@ from datetime import datetime
 
 from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, cache_records,
                                                 export_cache_slice, export_lmdb_runs,
-                                                export_nt_slice, export_refs_slice,
                                                 export_slice, export_stem,
-                                                export_used, stale_patterns, used_records)
+                                                export_triples_slice, export_used, stale_patterns, used_records)
 from lux_pipeline.storage.distribution import KEY_FORMATS, build_store, missing_workers
 from ._task_manager import TaskManager, remove_stale
 
@@ -97,6 +98,9 @@ MAPPERS = ("marklogic", "nt", "refs")
 
 # The mappers whose output is N-Triples, written to nt_dir
 NT_MAPPERS = ("nt", "refs")
+
+# What --type takes: a mapper, or the two whose files one reading can make
+TYPES = (*MAPPERS, "refs,nt")
 
 # The mappers that take only the merged records
 MERGED_ONLY = ("marklogic", "refs")
@@ -163,8 +167,8 @@ class ExportManager(TaskManager):
         """Refuse the options that do not go together, before anything
         else is looked at."""
         m, fmt, caches = self.mapper, self.format, self.caches
-        if m is not None and m not in MAPPERS:
-            raise ValueError(f"Unknown export type: {m} (one of {', '.join(MAPPERS)})")
+        if m is not None and m not in TYPES:
+            raise ValueError(f"Unknown export type: {m} (one of {'; '.join(TYPES)})")
         if fmt not in FORMATS:
             raise ValueError(f"Unknown format: {fmt} (one of {', '.join(FORMATS)})")
         if self.lmdb_keys is not None and self.lmdb_keys not in KEY_FORMATS:
@@ -187,9 +191,22 @@ class ExportManager(TaskManager):
                 raise ValueError(f"--type marklogic writes JSONL, not --format {fmt}")
         elif fmt != "jsonl":
             raise ValueError(f"--type {m} writes N-Triples; --format {fmt} does not apply")
-        if m in MERGED_ONLY and caches != [DEFAULT_CACHE]:
+        if self.merged_only and caches != [DEFAULT_CACHE]:
             raise ValueError(f"--type {m} maps the merged records: --source merged "
                              f"--cache recordcache")
+
+    @property
+    def mappers(self):
+        """The mappers ``--type`` names, in order; none without it."""
+        return self.mapper.split(",") if self.mapper else []
+
+    @property
+    def merged_only(self):
+        return any(m in MERGED_ONLY for m in self.mappers)
+
+    @property
+    def triples(self):
+        return any(m in NT_MAPPERS for m in self.mappers)
 
     @property
     def lmdb(self):
@@ -208,7 +225,7 @@ class ExportManager(TaskManager):
         nt``. What each
         has is checked in `check`."""
         name = cfg["name"]
-        if self.mapper in MERGED_ONLY and (which, name) != MERGED:
+        if self.merged_only and (which, name) != MERGED:
             raise ValueError(f"--type {self.mapper} maps the merged records, not {name}")
         if self.mapper == "nt" and (which, name) == ("results", "marklogic"):
             raise ValueError("--type nt maps Linked Art records; the marklogic results are "
@@ -265,14 +282,14 @@ class ExportManager(TaskManager):
     def outputs(self):
         """``[(directory, stem, format)]``: the files a run over every
         slice writes, for `clear_stale`."""
-        if self.mapper in NT_MAPPERS:
+        if self.triples:
             out_dir = self.out_dir or getattr(self.configs, "nt_dir", None) \
                 or self.configs.exports_dir
         else:
             out_dir = self.out_dir or self.configs.exports_dir
-        fmt = "nt" if self.mapper in NT_MAPPERS else self.format
-        return [(out_dir, export_stem(name, c, self.mapper, self.used), fmt)
-                for _, name, c in self.targets]
+        fmt = "nt" if self.triples else self.format
+        return [(out_dir, export_stem(name, c, m, self.used), fmt)
+                for _, name, c in self.targets for m in self.mappers or [None]]
 
     # ----------------------------------------------------------- workers
 
@@ -302,14 +319,10 @@ class ExportManager(TaskManager):
                                 progress=progress, **self._gzip_kw())
         # one worker reads each cache whole, unsliced
         sl, ms = (n, mx) if mx > 1 else (-1, -1)
-        if self.mapper == "nt":
+        if self.triples:
             out_dir = self.out_dir or getattr(cfgs, "nt_dir", None)
-            return export_nt_slice(cfgs, sl, ms, targets=self.targets, out_dir=out_dir,
-                                   progress=progress, **self._gzip_kw())
-        if self.mapper == "refs":
-            out_dir = self.out_dir or getattr(cfgs, "nt_dir", None)
-            return export_refs_slice(cfgs, sl, ms, out_dir=out_dir, progress=progress,
-                                     **self._gzip_kw())
+            return export_triples_slice(cfgs, sl, ms, mappers=self.mappers, targets=self.targets,
+                                        out_dir=out_dir, progress=progress, **self._gzip_kw())
         return export_cache_slice(cfgs, self.targets, sl, ms, fmt=self.format,
                                   out_dir=self.out_dir, progress=progress, **self._gzip_kw())
 

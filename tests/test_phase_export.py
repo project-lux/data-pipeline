@@ -3,7 +3,7 @@ the caches, the mappers and the pool stubbed. `export_slice`: every record
 transformed as it is read with nothing looked up or stored (there is no
 marklogic cache), --no-ml writing the stored text untransformed, gzip on
 and off, the mapper error, the file names, no done flag, progress and the
-return value. `export_nt_slice`: each record's path to the file,
+return value. `export_triples_slice`: each record's path to the file,
 sliced and unsliced iteration, a source's records through its own
 configuration, one file per target, the record the qlever mapper cannot
 express and the tidy-up."""
@@ -21,7 +21,7 @@ import ujson
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.phases import export as phase
-from lux_pipeline.process.phases.export import export_nt_slice, export_slice
+from lux_pipeline.process.phases.export import export_slice, export_triples_slice
 
 LUX = "https://lux.collections.yale.edu/data/"
 AAT = "http://vocab.getty.edu/aat/"
@@ -221,7 +221,10 @@ def harness(tmp_path, monkeypatch):
         def nt(self, my_slice=-1, max_slice=-1, **kw):
             if self.cfgs is None:
                 self.configure()
-            return export_nt_slice(self.cfgs, my_slice, max_slice, **kw)
+            return export_triples_slice(self.cfgs, my_slice, max_slice, **kw)
+
+        def refs(self, *args, **kw):
+            return export_triples_slice(self.cfgs, *args, mappers=["refs"], **kw)
 
         def names(self):
             return [c[0] for c in self.log]
@@ -394,7 +397,7 @@ def test_a_cache_without_an_estimate_gives_no_total(harness):
     assert [c["total"] for c in p.calls if "total" in c] == [0]
 
 
-# --- export_nt_slice: manage-data.py --nt -------------------------------------
+# --- export_triples_slice: the QLever mapper's (manage-data.py --nt) ----------
 
 
 def test_each_merged_record_becomes_its_triples(harness):
@@ -453,7 +456,7 @@ def test_nt_out_dir_progress_and_tidy_up(harness, tmp_path):
     assert [c["advance"] for c in p.calls if "advance" in c] == [1, 1]
     assert p.calls[-1] == {"completed": 2, "done": True}
     assert h.log[-1] == ("put_all", "localsocket")
-    assert set(result) == {"records", "written", "paths"}
+    assert set(result) == {"records", "written", "paths", "triples", "skipped_iris"}
     assert (Path(h.cfgs.log_dir) / "timing-export-nt-0.json").exists()
 
 
@@ -481,7 +484,7 @@ def test_nt_without_gzip_is_plain(harness):
         assert fh.readline().startswith(f"<{LUX}Y1>")
 
 
-# --- export_refs_slice: the merged records' reference graph -----------------
+# --- export_triples_slice: the merged records' reference graph ----------------
 
 
 NS = "https://lux.collections.yale.edu/ns/"
@@ -506,7 +509,7 @@ def test_each_merged_record_becomes_its_reference_triples(harness):
     h = harness
     refs_configs(h, [refs_row("Y1", ["Y2"], [f"{YCBA}obj/1", f"{AAT}300001"]),
                      refs_row("Y2", members=[f"{AAT}300002"], rectype="Set")])
-    result = phase.export_refs_slice(h.cfgs, -1, -1, gz=False)
+    result = h.refs(-1, -1, gz=False)
     assert h.only("iter_records") == [("iter_records", "merged", False)]
     assert result["paths"] == [os.path.join(h.cfgs.exports_dir,
                                             "export_merged_recordcache_refs.nt")]
@@ -527,7 +530,7 @@ def test_a_sliced_refs_run_reads_its_slice_and_names_its_file(harness, tmp_path)
     h = harness
     refs_configs(h, [refs_row(f"Y{i}") for i in range(4)])
     out = tmp_path / "nt"
-    result = phase.export_refs_slice(h.cfgs, 1, 2, out_dir=str(out))
+    result = h.refs(1, 2, out_dir=str(out))
     assert h.only("iter_records_slice") == [("iter_records_slice", "merged", 1, 2, False)]
     assert result["paths"] == [str(out / "export_merged_recordcache_refs_1.nt.gz")]
     assert [l.split()[0] for l in h.lines(result["paths"][0])] == [f"<{LUX}Y1>", f"<{LUX}Y3>"]
@@ -537,7 +540,7 @@ def test_a_sliced_refs_run_reads_its_slice_and_names_its_file(harness, tmp_path)
 def test_unusable_iris_are_counted(harness):
     h = harness
     refs_configs(h, [refs_row("Y1", members=["not an iri", f"{AAT}300001"])])
-    result = phase.export_refs_slice(h.cfgs, -1, -1)
+    result = h.refs(-1, -1)
     assert result["skipped_iris"] == 1
     assert [l for l in h.lines(result["paths"][0]) if f"<{NS}member>" in l] == [
         f"<{LUX}Y1> <{NS}member> <{AAT}300001> ."]
@@ -557,8 +560,55 @@ def test_a_record_that_raises_is_an_exports_event_and_skipped(harness, tmp_path,
             raise ValueError("bad record")
         return real(data, *a)
     monkeypatch.setattr(phase, "refgraph_triples", boom)
-    result = phase.export_refs_slice(h.cfgs, -1, -1)
+    result = h.refs(-1, -1)
     assert result["written"] == 1 and result["records"]["skipped"] == 1
     (got,) = [ujson.loads(line) for line in
               Path(prefix, "errors", "exports-w0.jsonl").read_text().splitlines()]
     assert (got["failure"], got["mapper"], got["key"]) == ("record", "refs", "Y1")
+
+
+# --- both from one reading --------------------------------------------------
+
+
+def test_both_files_come_from_one_reading(harness):
+    h = harness
+    rows = [refs_row("Y1", ["Y2"], [f"{YCBA}obj/1"]), refs_row("Y2")]
+    refs_configs(h, rows)
+    alone = [h.lines(p) for r in (h.refs(-1, -1), h.nt()) for p in r["paths"]]
+    h.log.clear()
+    result = h.nt(mappers=["nt", "refs"])
+    assert h.only("iter_records") == [("iter_records", "merged", False)]
+    assert [os.path.basename(p) for p in result["paths"]] == [
+        "export_merged_recordcache_refs.nt.gz", "export_merged_recordcache_nt.nt.gz"]
+    assert [h.lines(p) for p in result["paths"]] == alone
+    assert (result["written"], result["triples"]) == (4, sum(map(len, alone)))
+    assert result["records"]["phase"] == "export-triples"
+    assert set(result["records"]["stages"]) == {"read", "refs", "nt"}
+
+
+def test_a_record_one_mapper_cannot_express_still_goes_to_the_other(harness):
+    h = harness
+    refs_configs(h, [refs_row("Y1"), refs_row("Y2")])
+    h.configure(merged=[refs_row("Y1"), refs_row("Y2")], qlever_fail=[f"{LUX}Y1"])
+    h.cfgs.internal_uri = LUX
+    result = h.nt(mappers=["refs", "nt"])
+    refs, nt = (" ".join(h.lines(p)) for p in result["paths"])
+    assert f"{LUX}Y1" in refs and f"{LUX}Y1" not in nt and f"{LUX}Y2" in nt
+    assert result["records"]["skipped"] == 0 and result["written"] == 3
+
+
+def test_the_reference_graph_is_taken_before_the_mapper_changes_the_record(harness, monkeypatch):
+    """QleverMapper gives a Set with no classification one."""
+    h = harness
+    refs_configs(h, [refs_row("Y1", rectype="Set")])
+
+    class Changes:
+        def __init__(self, config):
+            pass
+
+        def transform(self, rec):
+            rec["data"]["classified_as"] = [{"id": f"{LUX}T1", "type": "Type"}]
+            return []
+    monkeypatch.setattr(phase, "QleverMapper", Changes)
+    refs, _ = h.nt(mappers=["nt", "refs"])["paths"]
+    assert h.lines(refs) == [f'<{LUX}Y1> <{NS}recordType> "Set" .']
