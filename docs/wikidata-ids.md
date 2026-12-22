@@ -82,6 +82,7 @@ In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
   | `replace` | `dead` | Its ID names a record LUX no longer has. |
   | `replace` | `other_record` | Its ID, which the bot uploaded, names another record. |
   | `remove` | `dead`, `other_record` | The same, where there is no right ID to put in its place. |
+  | `remove` | `unlinked` | Only with `--remove-unlinked` (below). |
   | `replace`, `remove` | `same_class` | Its ID, which the bot uploaded, is one of two records of one class (below). |
 
 * `review.tsv`: items for a person, with what is on the item, what LUX has,
@@ -97,9 +98,22 @@ In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
   | `same_class` | The item is in two LUX records of one class: they are one thing LUX has not merged, often two items since merged on Wikidata. Neither is listed until that is fixed. |
   | `malformed` | It has a value that is not a LUX ID. |
 
-* `plan.json`: the counts. `over_limit` is true, and the command fails, when
+* `plan.json`: the counts, `unlinked` among them (below). `over_limit` is true, and the command fails, when
   more than the record's `maxChange` (0.25) of the values on Wikidata would
   be replaced or removed.
+
+An ID the bot uploaded is *wrong* when its record is gone, when LUX has
+another item for that record, or when LUX has another record of that class
+for the item. Where there is none of these it is *unlinked*: LUX has the
+record but nothing that joins it to Wikidata any more. Most were joined
+through VIAF, which is no longer a source because it brought in many errors,
+so some are wrong and nothing here can say which. The first plan
+(2026-12-22) had about 200,000, too many to review. They are left alone and
+counted; to remove them all:
+
+```
+lux upload --type wikidata_ids --remove-unlinked
+```
 
 An item merged into another on Wikidata is followed to the one it is now,
 where that one has a LUX ID. Several items in one LUX record each get its

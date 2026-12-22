@@ -37,17 +37,18 @@ class WikidataItem:
     ``on_item`` its values now, ``deprecated`` the ones marked wrong there,
     ``malformed`` the ones that are not LUX ids, ``wanted`` the published
     records it is in, ``uploaded`` what the bot has given it. `settle`
-    gives ``changes`` (rows of ``plan.tsv``) and ``review`` (the kinds of
-    look a person should take)."""
+    gives ``changes`` (rows of ``plan.tsv``), ``review`` (the kinds of
+    look a person should take) and ``unlinked`` (the bot's ids nothing in
+    LUX confirms or contradicts any more)."""
 
     __slots__ = ("qid", "on_item", "deprecated", "malformed", "wanted", "uploaded",
-                 "changes", "review")
+                 "changes", "review", "unlinked")
 
     def __init__(self, qid):
         self.qid = qid
         # over a million of these, most with one or two of the sets filled
         self.on_item = self.deprecated = self.malformed = self.wanted = self.uploaded = NONE
-        self.changes, self.review = (), ()
+        self.changes, self.review, self.unlinked = (), (), NONE
 
     def add(self, group, value):
         """Put `value` in the set named `group`."""
@@ -68,15 +69,22 @@ class WikidataItem:
     def class_of(lux_id):
         return lux_id.split("/")[0]
 
-    def settle(self, live):
-        """Work out ``changes`` and ``review``; `live(value)` is whether
-        LUX publishes that record.
+    def settle(self, live, linked, remove_unlinked=False):
+        """Work out ``changes``, ``review`` and ``unlinked``; `live(value)`
+        is whether LUX publishes that record, `linked(value)` whether that
+        record has any Wikidata item.
 
         An item may be a record of each class (a person, and the concept
         of them as a subject): it gets all of them. Two records of one
         class are one thing LUX failed to merge: it gets neither. A value
         gone since the bot uploaded it is never put back, and a live
-        record's value somebody else gave the item is theirs to change."""
+        record's value somebody else gave the item is theirs to change.
+
+        A value is wrong when its record is gone, or LUX has another item
+        for the record or another record of its class for the item. One
+        with neither is unlinked: LUX lost what joined them (mostly
+        VIAF, no longer a source), which does not make it wrong. It stays, unless
+        `remove_unlinked`."""
         class_of, changes, kinds = self.class_of, [], set()
         if self.malformed:
             kinds.add("malformed")
@@ -88,10 +96,14 @@ class WikidataItem:
         theirs = {v for v in self.on_item - right if live(v) and v not in self.uploaded}
         if theirs:
             kinds.add("added_by_hand")
-        wrong = sorted(self.on_item - right - theirs)
+        wrong = self.on_item - right - theirs
+        self.unlinked = {v for v in wrong if live(v) and not linked(v)
+                         and class_of(v) not in per_class}
+        wrong = sorted(wrong if remove_unlinked else wrong - self.unlinked)
 
         def change(action, old, new):
             why = ("new" if not old else "same_class" if old in twice
+                   else "unlinked" if old in self.unlinked
                    else "other_record" if live(old) else "dead")
             changes.append((self.qid, action, old, new, why))
 
@@ -143,12 +155,14 @@ class LuxIdUploader(BaseUploader):
     a plan is for a person to check (`needs_review`). ``maxChange`` is the
     share of the values on Wikidata a plan may replace or remove before it
     is refused: a merged cache half built, or another map, looks like that.
+    ``--remove-unlinked`` removes the ids LUX no longer has a link for too.
 
     The idmap must be the published one: YUIDs are random, so another
     machine's (a development build's) mean nothing on Wikidata.
     `check_canonical` refuses unless the machine's own ``.env`` says so."""
 
     needs_review = True
+    options = ("remove_unlinked",)
     dest_prefix = "https://www.wikidata.org/"
     optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits"}
 
@@ -311,8 +325,11 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         live = (wanted | self.published(there - wanted)).__contains__
         items = sorted((i for i in self.items.values() if i.on_item or i.malformed or i.wanted),
                        key=lambda i: int(i.qid[1:]))
+        # by uuid: a record that changed class is still the same one
+        uuids = {uuid_of(v) for v in wanted}
         for i in items:
-            i.settle(live)
+            i.settle(live, lambda v: uuid_of(v) in uuids,
+                     bool(self.params.get("remove_unlinked")))
         return items
 
     def review_rows(self, items):
@@ -352,7 +369,9 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
             "items_in_lux": sum(bool(i.wanted) for i in items),
             "items_on_wikidata": sum(bool(i.on_item) for i in items),
             "statements_on_wikidata": statements,
-            "items_unchanged": sum(not i.changes and not i.review for i in items),
+            "items_unchanged": sum(not (i.changes or i.review or i.unlinked)
+                                   for i in items),
+            "unlinked": sum(len(i.unlinked) for i in items),
             "changes": dict(sorted(Counter(f"{c[1]}: {c[4]}" for c in changes).items())),
             "items_to_edit": sum(bool(i.changes) for i in items),
             "review": dict(sorted(Counter(k for i in items for k in i.review).items())),
@@ -391,6 +410,8 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         write_json(os.path.join(out, "plan.json"), s)
         logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
                     f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
+                    f"{s['unlinked']:,} unlinked ids "
+                    f"{'removed' if self.params.get('remove_unlinked') else 'left alone'}; "
                     f"in review.tsv: {self.counts(s['review'])}")
         if s["over_limit"]:
             raise RuntimeError(
