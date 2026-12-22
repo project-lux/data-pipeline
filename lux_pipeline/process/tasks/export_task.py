@@ -54,6 +54,8 @@ import shutil
 
 import logging
 import os
+import re
+from datetime import datetime
 
 from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, cache_records,
                                                 export_cache_slice, export_lmdb_runs,
@@ -62,6 +64,31 @@ from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, ca
                                                 export_used, stale_patterns, used_records)
 from lux_pipeline.storage.distribution import KEY_FORMATS, build_store, missing_workers
 from ._task_manager import TaskManager, remove_stale
+
+# a run's label at the end of its prefix: <log_dir>/<command>-<label>
+RUN_LABEL = re.compile(r"-(\d{4}-\d{2}-\d{2}-\d{6})$")
+# the build a step belongs to (cli/_handler.PARENT_RUN_ENV, not imported: the
+# cli is not read by the process layer)
+PARENT_RUN_ENV = "LUX_PARENT_RUN"
+
+
+def run_label(prefix):
+    """The label of the run at `prefix` (``<command>-<label>``), or None."""
+    m = RUN_LABEL.search(os.path.basename((prefix or "").rstrip(os.sep)))
+    return m.group(1) if m else None
+
+
+def baseline_label(prefix=None, now=None):
+    """The ``baseline`` an LMDB store records: the label of the full build
+    it belongs to (`PARENT_RUN_ENV`, a ``lux build``'s prefix), else this
+    run's (`prefix`), else the time now in the same form. Every update
+    (``lux update``) whose label is at or before it is already in the
+    store, so a reader applying updates starts after it."""
+    for candidate in (os.environ.get(PARENT_RUN_ENV), prefix):
+        label = run_label(candidate)
+        if label:
+            return label
+    return (now or datetime.now()).strftime("%Y-%m-%d-%H%M%S")
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -324,7 +351,8 @@ class ExportManager(TaskManager):
                                    f"not finished their runs in {st['runs']}; run those "
                                    f"slices (same --max-workers), then --merge-only")
             logger.info(f"Merging the runs into {st['path']}")
-            meta = {"sources": sorted(name for _, name in st["sources"]), "cache": st["cache"]}
+            meta = {"sources": sorted(name for _, name in st["sources"]), "cache": st["cache"],
+                    "baseline": baseline_label(self.prefix)}
             if self.used:
                 meta["used"] = True
             self.store_stats.append(build_store(st["path"], st["runs"], st["keys"], meta=meta))

@@ -1,0 +1,63 @@
+
+  A. Things that would stop a fresh instance today
+
+  1. Artifacts a new machine can't make. lux build refuses to start if any artifact has never been made. Three of them only copy a file someone
+     made by hand into data_dir, so on a new machine they can never be made: ils_ycba_links, periods_by_name and llm_matches. Options for each:
+     - ship the file in the package, as we did for yul-wiki-recon.csv;
+     - let a missing copied member be a warning, so its store is built without it;
+     - publish the file somewhere and download it.
+  2. No sheet access. A new instance may have no Google credentials or LUX_GOOGLE_SHEET_ID, and the build's sheets phase would then fail. We need a
+     "no sheet" path, such as skipping with a warning or reading a published CSV export of the sheet.
+  3. Getting the data.
+     - lux download --type export is the first data step in install.md. Since the S3 record exports were dropped (pipeline-configs #9), it probably
+       only covers aat, ulan and tgn now. That needs checking, and the doc needs fixing.
+     - pmc, getty_museum and yuag have no dump, so they have to be harvested from the very start of their activity streams. Nobody has measured how
+       long that takes.
+     - The full ORCID download and split (57 GB) has never been run, and neither has the wikimedia rsync on a fresh machine.
+  4. Python version. The package needs Python 3.11+, but Ubuntu 22.04's python3-venv gives 3.10. install.md doesn't mention this; it should name
+     the fix (deadsnakes or uv), as the build server's ~/ENV3 did.
+
+  B. Make "zero to dataset" one path
+
+  5. Add the data-gathering steps to lux build. Its phases now start at sheets. Options:
+     - add phases (or a lux bootstrap) for download → load → harvest → load-index → artifact --stale → new-token → reconcile --baseline, each
+       skipping work that's already done;
+     - or just document that order as one numbered list.
+  6. A "ready to build" check. Have lux testinstall (or lux build --dry-run) report:
+     - every configured source's datacache is non-empty;
+     - every reconcile index is built;
+     - every artifact is made;
+     - a token exists and the baseline has run;
+     - the files data-files.md calls "pre-built outside" are present: yul_headings.lmdb and yuid_personname.lmdb are still missing silently.
+
+     data-files.md already proposes the last part as a cheap fix.
+
+  C. Prove it works
+
+  7. A fresh-install rehearsal on this Mac. Run lux initialize ~/lux-fresh with its own database and .env, follow install.md word for word, and use
+     --max-records to keep it small. Record every snag. I'd do this first: it will turn A and B from guesses into a concrete list.
+  8. An end-to-end test. Using the tests/webui_fixtures.py installation with tiny filesystem sources, run initialize → load → load-index →
+     artifacts → lux build → export, so a regression anywhere in the chain fails pytest.
+  9. A real rehearsal on a clean VM (Spinup, Ubuntu). That one is for you or the build server; I can write the checklist.
+
+  D. Docs
+
+  10. install.md §5 and rebuild.md §2.3 still say ./run-all2.sh --all, which you've said is no longer used. They should say lux build. install.md's
+      list of artifacts is also out of date: it names only three of the 17.
+  11. Rewrite install.md as one straight path, with expected time and disk per step, a disk-sizing table, and when to run lux pg-tune (before the
+      first big load, and again after the first build).
+
+  E. Loose ends that affect the built data
+
+  12. French Wikipedia links: canonicalize turns fr.wikipedia.org/wiki/X into en.wikipedia.org/wiki/X, which can be a different article.
+  13. YulIndexLoader.update stores only the last heading. Nothing in the pipeline builds yul_headings.lmdb; only an experiment script does.
+  14. Three sheet rows (99–101) have source lux, so they are never applied; it should be merged.
+  15. Item 33: delete the legacy root scripts, so the docs and the repo show only one way to do things.
+  16. Your decision on VIAF in bnf_links: 2.6M more pairs, and the store build's peak goes from 4.4 to 9.8 GB.
+  17. Smaller ones: the flaky test_a_builds_stream_passes_to_the_next_step, and the web UI config page writing local overrides.
+
+  Separately, your local ../pipeline-configs checkout is on a branch whose remote was deleted (git pull fails); it needs git checkout main && git
+  pull.
+
+  My suggestion is 7 first (the rehearsal on this Mac), with 10 alongside it, then A1, A2 and B5/B6 from whatever the rehearsal shows. Should I
+  start the rehearsal?
