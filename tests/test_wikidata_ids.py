@@ -232,6 +232,20 @@ def test_wanted_is_the_published_records_items(cfgs, idmap):
         "Q1": {A}, "Q2": {A}, "Q3": {B}, "Q4": {C}}
 
 
+def test_an_id_mistyped_in_a_record_is_put_right_or_left_out(cfgs, caplog):
+    live = make_map(cfgs, ROWS + [
+        ("wikidata:q7##quaLinguisticObject", f"yuid:{A}"),          # Q7, in lower case
+        ("wikidata:q107444961117.2##quaLinguisticObject", f"yuid:{A}"),
+        ("wikidata:QQ742308##quaPerson", f"yuid:{B}")])
+    snapshot.build(cfgs, live)
+    u = uploader(cfgs, live)
+    u.read_lux()
+    assert set(u.items) == {"Q1", "Q2", "Q3", "Q4", "Q7"} and u.items["Q7"].wanted == {A}
+    assert "2 Wikidata identifiers" in caplog.text
+    assert "QQ742308, q107444961117.2" in caplog.text
+    u.settle()
+
+
 def test_no_plan_from_a_stale_snapshot(cfgs, idmap):
     idmap.update_token = "__20270101__"
     with pytest.raises(RuntimeError, match="made under token"):
