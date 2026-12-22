@@ -113,6 +113,9 @@ EQUIVALENT_URIS = {
     "P3430": "https://snaccooperative.org/ark:/99166/{ident}",
     "P950": "https://datos.bne.es/resource/{ident}",
     "P1584": "https://pleiades.stoa.org/places/{ident}",
+    # NDL's names or its subject headings (ndlsh), the id not saying which:
+    # the ndl_subject_redirects artifact renames the subjects (artifacts/ndl.py)
+    "P349": "http://id.ndl.go.jp/auth/ndlna/{ident}",
 }
 
 

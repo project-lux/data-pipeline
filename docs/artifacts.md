@@ -632,6 +632,13 @@ The key is a canonical URI. The value is
 * **`id`, a replacement URI.** Every reference and equivalent naming the
   URI names the replacement instead. The record whose own URI it is is
   dropped, as `stupid_table` drops it today.
+  A member may rename a whole namespace this way: `ndl_subject_redirects`
+  (`artifacts/ndl.py`, 2026-12-22) replaces the `ndlna` (name authority)
+  URI of every NDL subject heading loaded in `japansh` with its `ndlsh`
+  one, because Wikidata's P349 does not say which of the two it is. The
+  URI replaced must be canonical, so its namespace is a source's or in
+  `other_external_matches`. `japansh` is loaded before it is made, and
+  loading it again makes it stale.
 * **`id: null`.** Links to the URI are removed: a reference keeps its
   label and class and loses its id. The unidentified ULAN people were
   meant to be never fetched (the Getty fetcher refused the ids in
