@@ -17,7 +17,7 @@ every record transformed as it is read, as `export_triples_slice` does;
 there is no cache of MarkLogic documents. `export_triples_slice` writes
 N-Triples, from one reading of the records: Linked Art records through
 `QleverMapper` (`NtFile`), and the merged records' reference graph
-(`RefsFile`, `lux_pipeline.process.refgraph_triples`): what each references,
+(`RefsFile`, `RecordGraph` in `process/reference_manager`): what each references,
 its members, whether it has an internal one; the data an incremental update
 asks which records are still reachable.
 `export_used` writes the datacache records a source's recordcache was
@@ -53,7 +53,7 @@ import ujson
 
 from lux_pipeline.log import event
 from lux_pipeline.process.merge_batch import in_batches
-from lux_pipeline.process.refgraph_triples import LUX_DATA, refgraph_triples
+from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
@@ -264,7 +264,7 @@ class TripleFile:
 
 
 class RefsFile(TripleFile):
-    """The merged records' reference graph (`refgraph_triples`): for each
+    """The merged records' reference graph (`RecordGraph`): for each
     record its type, the merged records it references, its members and
     whether one is internal; no labels, no text. The data an incremental
     update (``lux update``) loads into QLever to ask which merged records
@@ -276,13 +276,10 @@ class RefsFile(TripleFile):
 
     def __init__(self, cfgs, *args):
         super().__init__(cfgs, *args)
-        self.prefix = getattr(cfgs, "internal_uri", None) or LUX_DATA
-        self.namespaces = tuple(src["namespace"]
-                                for src in (getattr(cfgs, "internal", None) or {}).values()
-                                if src.get("namespace"))
+        self.graph = RecordGraph(cfgs)
 
     def lines(self, rec):
-        lines, skipped = refgraph_triples(rec["data"], self.namespaces, self.prefix)
+        lines, skipped = self.graph.triples(rec["data"])
         self.skipped_iris += skipped
         return lines
 

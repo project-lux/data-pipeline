@@ -19,7 +19,7 @@ The rest of the code is divided according to function:
   * identity_resolver: resolve the identity map from the assertions reconcile logs
   * merger, merge_batch: merge records that describe the same entity down to one record
   * reidentifier: rewrite external URIs in a record to internal identifiers
-  * reference_manager: manage the references between records
+  * reference_manager: manage the references between records (`ReferenceManager`), and what a merged record says in the reference graph (`RecordGraph`)
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)
   * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)

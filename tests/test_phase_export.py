@@ -553,13 +553,13 @@ def test_a_record_that_raises_is_an_exports_event_and_skipped(harness, tmp_path,
     h = harness
     refs_configs(h, [refs_row("Y1"), refs_row("Y2")])
 
-    real = phase.refgraph_triples
+    real = phase.RecordGraph.triples
 
-    def boom(data, *a):
+    def boom(self, data):
         if data["id"].endswith("Y1"):
             raise ValueError("bad record")
-        return real(data, *a)
-    monkeypatch.setattr(phase, "refgraph_triples", boom)
+        return real(self, data)
+    monkeypatch.setattr(phase.RecordGraph, "triples", boom)
     result = h.refs(-1, -1)
     assert result["written"] == 1 and result["records"]["skipped"] == 1
     (got,) = [ujson.loads(line) for line in

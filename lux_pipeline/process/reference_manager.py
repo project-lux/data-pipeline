@@ -4,6 +4,9 @@ import os
 import time
 import ujson as json
 
+from lux_pipeline.process.utils.ntriples import clean_iri, literal
+from lux_pipeline.storage.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
+
 logger = logging.getLogger("lux_pipeline")
 
 # properties whose contents are never followed for references; a frozenset
@@ -777,3 +780,94 @@ class ReferenceManager(object):
             else:
                 if self.debug:
                     logger.debug(f"Saw {eq} in existing, not setting")
+
+
+# The merged records' namespace when the configuration names none
+# (``internal_uri``)
+LUX_DATA = "https://lux.collections.yale.edu/data/"
+
+# the reference graph's predicates (`lux_pipeline.storage.refgraph`), as
+# N-Triples has them
+RECORD_TYPE, REFS, MEMBER, INTERNAL = (f"<{p}>" for p in (P_TYPE, P_REFS, P_MEMBER, P_INTERNAL))
+TRUE = '"true"^^<http://www.w3.org/2001/XMLSchema#boolean>'
+
+
+class RecordGraph:
+    """What a merged record says in the reference graph, as N-Triples.
+
+    ``lux export --type refs`` writes these for every merged record and
+    ``lux update`` for each it built. They are the working data for
+    incremental updates: a QLever index of them alone (no labels, no text;
+    `lux_pipeline.storage.refgraph`) answers which merged records are still
+    reachable from an internal record once a source record is deleted. For
+    a merged record ``<y>`` (its ``id``, the YUID URI), in this order:
+
+    * ``<y> <L recordType> "Person" .``: the record's ``type`` as a plain
+      literal;
+    * ``<y> <L refs> <y2> .``: each merged record it references, every
+      ``id`` below the top level under the internal URI (``internal_uri``),
+      not inside `SKIP_PROPS`, not itself, each once;
+    * ``<y> <L member> <uri> .``: each ``id`` of its top-level
+      ``equivalent`` list, the cluster's source URIs, each once;
+    * ``<y> <L internal> "true"^^xsd:boolean .`` when a member is in an
+      internal source's ``namespace``; nothing when none is.
+
+    ``L`` is ``https://lux.collections.yale.edu/ns/``. An IRI `clean_iri`
+    cannot make usable is left out and counted. Reads the configuration's
+    settings only: unlike `ReferenceManager` it opens no store, so any
+    worker can have one.
+    """
+
+    def __init__(self, configs):
+        self.prefix = getattr(configs, "internal_uri", None) or LUX_DATA
+        self.namespaces = tuple(src["namespace"]
+                                for src in (getattr(configs, "internal", None) or {}).values()
+                                if src.get("namespace"))
+
+    def _references(self, node, found):
+        """Add to `found` (a dict, for its order) every merged record's
+        ``id`` below `node`'s top level."""
+        for k, v in node.items():
+            if k in SKIP_PROPS:
+                continue
+            for vi in v if type(v) is list else (v,):
+                if type(vi) is dict:
+                    ident = vi.get("id")
+                    if type(ident) is str and ident.startswith(self.prefix):
+                        found[ident] = None
+                    self._references(vi, found)
+
+    def triples(self, data):
+        """``(lines, skipped)`` for merged record `data`: its triples, and
+        how many IRIs were left out as unusable. A record whose own ``id``
+        is not a usable IRI gives no lines."""
+        me = clean_iri(data.get("id"))
+        if me is None:
+            logger.debug(f"refs: {data.get('id')!r} is not a usable IRI; record left out")
+            return [], 1
+        skipped = 0
+        subj = f"<{me}>"
+        lines = []
+        rectype = data.get("type")
+        if type(rectype) is str and rectype:
+            lines.append(f"{subj} {RECORD_TYPE} {literal(rectype)} .")
+
+        found = {}
+        self._references(data, found)
+        found.pop(data.get("id"), None)
+        members = {eq["id"]: None for eq in data.get("equivalent") or ()
+                   if type(eq) is dict and type(eq.get("id")) is str}
+        for predicate, uris, written in ((REFS, found, {me}), (MEMBER, members, set())):
+            for uri in uris:
+                iri = clean_iri(uri)
+                if iri is None:
+                    skipped += 1
+                elif iri not in written:
+                    written.add(iri)
+                    lines.append(f"{subj} {predicate} <{iri}> .")
+        if self.namespaces and any(uri.startswith(self.namespaces) for uri in members):
+            lines.append(f"{subj} {INTERNAL} {TRUE} .")
+
+        if skipped:
+            logger.debug(f"refs: {me}: {skipped} IRI(s) not usable, left out")
+        return lines, skipped

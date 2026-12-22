@@ -389,7 +389,8 @@ def test_qlever_index_parses_every_line(mapper, tmp_path):
 
 # --- what the mapper does with bad values: repair or drop -------------------
 
-from lux_pipeline.sources.lux.qlever.mapper2 import clean_datetime, clean_iri, format_decimal
+from lux_pipeline.process.utils.ntriples import clean_datetime, clean_iri
+from lux_pipeline.sources.lux.qlever.mapper2 import format_decimal
 
 
 @pytest.mark.parametrize("value,expected", [

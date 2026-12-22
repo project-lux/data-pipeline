@@ -291,7 +291,7 @@ are written to the merged recordcache as a build writes them;
 
 No `refs-new.nt`: the cascade reads the built records back from the
 merged recordcache by YUID (a few thousand at most) and computes their
-reference-graph lines with `refgraph_triples` itself.
+reference-graph lines with `RecordGraph` itself.
 
 Tests: the list is built from the four sources above with no
 duplicates; a deleted member's cluster is rebuilt without its URI (the
