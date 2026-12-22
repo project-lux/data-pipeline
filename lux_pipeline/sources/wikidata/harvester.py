@@ -24,6 +24,7 @@ import os
 from lux_pipeline.artifacts.base import sparql_rows, tsv_iri, tsv_literal
 from lux_pipeline.process.base.harvester import ASHarvester, HarvestProtocol
 from lux_pipeline.process.phases.export import used_identifiers
+from lux_pipeline.process.utils.batches import in_batches
 
 from .base import SPARQL_ENDPOINT
 
@@ -97,8 +98,7 @@ class WikidataProtocol(HarvestProtocol):
         logger.info(f"{self.prefix}: asking which of the {len(used):,} items used have changed")
         self.progress(total=len(used), description=f"{self.prefix}/used")
         changed = 0
-        for at in range(0, len(used), self.BATCH):
-            batch = used[at:at + self.BATCH]
+        for batch in in_batches(used, self.BATCH):
             held, modified = self.held(batch), self.modified(batch)
             wanted = [q for q in batch
                       if q not in held or q not in modified or modified[q] > held[q]]

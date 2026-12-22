@@ -544,9 +544,7 @@ class IdentityResolver(object):
         In-memory reference for the streaming path (`_fetch_prior_stream`);
         not called by the pipeline."""
         prior = {}
-        members = list(members)
-        for i in range(0, len(members), self.batch_size):
-            chunk = members[i:i + self.batch_size]
+        for chunk in in_batches(members, self.batch_size):
             for m, val in self.idmap.get_multi(chunk).items():
                 # A member key resolves to a single YUID; anything else here
                 # would be a yuid key, which members never are
@@ -568,10 +566,9 @@ class IdentityResolver(object):
         touched_old = set()
         stats = {"set": 0, "moved": 0, "clusters": 0, "unchanged": 0}
 
-        items = list(clusters.items())
-        for i in range(0, len(items), self.batch_size):
+        for part in in_batches(clusters.items(), self.batch_size):
             batch = []
-            for key, members in items[i:i + self.batch_size]:
+            for key, members in part:
                 yuid = yuids[key]
                 for m in members:
                     old = prior.get(m)

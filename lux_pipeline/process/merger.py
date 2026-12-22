@@ -113,11 +113,11 @@ class ClusterClaims(object):
         # inside a chunk gives the same answer as walking them all.
         cands = sorted(m for m in cluster
                        if not m.startswith("__") and m.startswith(self.namespaces))
-        for i in range(0, len(cands), self.chunk_size):
+        for part in in_batches(cands, self.chunk_size):
             # parsed per chunk, not up front: on a huge cluster the candidates
             # past the first chunk are never looked at
             chunk = []
-            for cand in cands[i:i + self.chunk_size]:
+            for cand in part:
                 try:
                     (csrc, crecid) = self.config.split_uri(self.config.split_qua(cand)[0])
                 except Exception:

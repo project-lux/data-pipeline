@@ -54,6 +54,7 @@ import subprocess
 import time
 import uuid
 
+from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
@@ -122,17 +123,6 @@ def _jsonable(obj):
 
 def dumps(obj):
     return json.dumps(obj, default=_jsonable, ensure_ascii=False, separators=(",", ":"))
-
-
-def _chunks(it, n):
-    buf = []
-    for x in it:
-        buf.append(x)
-        if len(buf) >= n:
-            yield buf
-            buf = []
-    if buf:
-        yield buf
 
 
 def file_rows(path):
@@ -406,7 +396,7 @@ def write_jsonl(path, items, progress=null_progress):
     """``{"k", "v"}`` lines for `items` to gzipped `path`; the row count."""
     n = 0
     with gzip.open(path, "wt", compresslevel=GZIP_LEVEL, encoding="utf-8") as fh:
-        for chunk in _chunks(items, CHUNK):
+        for chunk in in_batches(items, CHUNK):
             for k, v in chunk:
                 fh.write(dumps({"k": k, "v": v}))
                 fh.write("\n")
@@ -439,7 +429,7 @@ def backup_idmap_portable(store, dest_dir, stem, progress=null_progress):
     m = 0
     with gzip.open(os.path.join(dest_dir, yuids), "wt", compresslevel=GZIP_LEVEL,
                    encoding="utf-8") as fh:
-        for chunk in _chunks(store.iter_yuid_registry(), CHUNK):
+        for chunk in in_batches(store.iter_yuid_registry(), CHUNK):
             for yuid, token, minted, *rest in chunk:
                 row = {"yuid": yuid, "token": token, "minted": minted}
                 if rest and rest[0] is not None:
@@ -499,7 +489,7 @@ def restore_portable(store, kind, src_dir, entry, progress=null_progress):
     if defer is not None:
         defer(every=CHUNK)
     accepted = _setter_kwargs(store) if kind == "cache" else set()
-    for chunk in _chunks(rows, CHUNK):
+    for chunk in in_batches(rows, CHUNK):
         if kind == "index":
             # an index value is one value, a list included: never per member
             if hasattr(store, "update"):
