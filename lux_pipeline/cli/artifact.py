@@ -648,19 +648,26 @@ class CommandHandler(BaseHandler):
             self.make_all(cache, stores, args.force)
 
     def make_all(self, cache, order, force, failed=(), params=None):
-        """Make each of `order` in turn, not one whose member or input failed;
-        raise naming those not made (and `failed`, made before and not).
+        """Make each of `order` in turn; raise naming those not made (and
+        `failed`, made before and not). What a failed one is a member or
+        input of is made from the files it has from before, when it has any
+        that can be used (`ArtifactCache.needed_problem`), else not made.
         `params` is ``{name: generator params}`` (``--read``)."""
         failed = list(failed)
         for name in order:
-            blocked = [f"its {kind} {m}" for kind, names in
+            without = [(kind, m) for kind, names in
                        (("member", cache.members(name)), ("input", cache.inputs(name)))
                        for m in names if m in failed]
+            blocked = [f"its {kind} {m}" for kind, m in without
+                       if cache.needed_problem(kind, m, name)]
             if blocked:
                 logger.error(f"artifact {name} not made: {', '.join(blocked)} was not made")
                 failed.append(name)
                 self.record_results([failed_result(name, f"{', '.join(blocked)} was not made")])
                 continue
+            for kind, m in without:
+                logger.warning(f"artifact {name}: its {kind} {m} was not made again; using the "
+                               f"one of {cache.entry(m)['generated_at'][:10]}")
             try:
                 cache.make(name, force=force, params=(params or {}).get(name))
             except Exception as e:

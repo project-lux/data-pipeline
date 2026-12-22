@@ -308,6 +308,28 @@ def test_lux_artifact_skips_a_store_whose_member_failed(tmp_path, monkeypatch, c
     assert "its member m was not made" in caplog.text
 
 
+def test_a_store_is_made_with_the_old_files_of_a_member_that_failed(tmp_path, monkeypatch, capsys,
+                                                                    caplog):
+    """BnF unreachable from production kept `pairs` at its old version,
+    without the new pairs of every other member."""
+    a, b, c = (AAT + f"30000000{n}" for n in (1, 2, 3))
+    down = judged("down", [], generatorClass="artifact_fixtures.JudgedDown")
+    root = install(tmp_path, down, judged("m", [[b, {"id": None}]]), store(["down", "m"]))
+    use_installation(monkeypatch, root, sources=SOURCES)
+    old = tmp_path / "down.json"
+    old.write_text(json.dumps([[a, {"id": None}]]))
+    assert run("--type", "down", "--from-file", str(old)) == run("--type", "m") == 0
+
+    install(tmp_path, down, judged("m", [[c, {"id": None}]]), store(["down", "m"]))
+    use_installation(monkeypatch, root, sources=SOURCES)
+    assert run("--stale") == 1                      # down's failure is still one
+    assert "not made: down" in capsys.readouterr().err
+    assert "artifact entity_judgments: its member down was not made again; using" in caplog.text
+    s = JudgmentStore(str(root / "data/indexes/artifacts/entity_judgments.lmdb"))
+    assert s.get(a) and s.get(c) and not s.get(b)
+    s.close()
+
+
 # --- stand-ins: published from files when the generator cannot make them -------------------------
 
 
