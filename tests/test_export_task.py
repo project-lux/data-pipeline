@@ -786,7 +786,7 @@ def test_several_caches_of_several_sources_slice_across_the_workers(harness):
 
 # --- --format lmdb -------------------------------------------------------------
 
-from lux_pipeline.storage.distribution import DistributionStore, uuid_key  # noqa: E402
+from lux_pipeline.storage.lmdb.distribution import DistributionStore, uuid_key  # noqa: E402
 
 
 class YuidCache(SliceCache):

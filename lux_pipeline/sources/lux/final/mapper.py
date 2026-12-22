@@ -8,7 +8,7 @@ from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.mapper_utils import test_birth_death
-from lux_pipeline.storage.idmap.lmdb import JsonLmdb
+from lux_pipeline.storage.lmdb.base import JsonLmdb
 
 logger = logging.getLogger("lux_pipeline")
 

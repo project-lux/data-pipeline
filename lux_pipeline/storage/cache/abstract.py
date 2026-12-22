@@ -19,7 +19,7 @@ would make every backend appear to have it:
 
 * ``backup(dest_dir, stem, progress)``, ``restore(src_dir, entry,
   progress)``, ``backup_size()``: native backup, which a store kept in
-  Postgres has from `storage/postgres.PostgresStorage` (`process/backup.py`
+  Postgres has from `storage/postgres/base.PostgresStorage` (`process/backup.py`
   falls back to a portable JSONL copy without them);
 * Postgres maintenance: ``optimize``, ``bloat``, ``bloat_line``,
   ``rewrite``, ``drop_time_index``, ``identifier_to_text``;

@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_tune import pipeline_settings
 from lux_pipeline.process.utils.io import size_text
-from lux_pipeline.storage import pg_tune
+from lux_pipeline.storage.postgres import pg_tune
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.security import from_this_server
 

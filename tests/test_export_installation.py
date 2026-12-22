@@ -72,7 +72,7 @@ def test_used_writes_each_identifier_the_recordcache_has(installation):
 
 
 def test_an_lmdb_store_of_two_sources(installation):
-    from lux_pipeline.storage.distribution import DistributionStore
+    from lux_pipeline.storage.lmdb.distribution import DistributionStore
     cfgs, seeded, _ = installation
     export(installation, "--cache", "datacache", "--format", "lmdb", source="ycba,aat")
     with DistributionStore(str(Path(cfgs.distribution_dir) / "export_datacache.lmdb")) as s:

@@ -1,5 +1,5 @@
 """`lux pg-tune`: its arithmetic, the parts of it that could do harm, and
-the command (lux_pipeline.storage.pg_tune, formerly pg-tune.py).
+the command (lux_pipeline.storage.postgres.pg_tune, formerly pg-tune.py).
 
 Two things are worth pinning. The sizing formulas are anchored on the box in
 docs/idmap-migration.md, whose figures were arrived at by measurement rather
@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli import pg_tune as cli
-from lux_pipeline.storage import pg_tune as pg
+from lux_pipeline.storage.postgres import pg_tune as pg
 
 GB, MB = pg.GB, pg.MB
 

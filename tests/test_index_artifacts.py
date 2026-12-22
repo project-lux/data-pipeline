@@ -23,7 +23,7 @@ from lux_pipeline.process.base.index_loader import IndexLoader, new_index
 from lux_pipeline.process.base.reconciler import (LmdbReconciler, skip_unusable_indexes,
                                                   unusable_indexes)
 from lux_pipeline.process.tasks.index_task import IndexManager
-from lux_pipeline.storage.index_build import open_index
+from lux_pipeline.storage.lmdb.index_build import open_index
 
 from webui_fixtures import make_configs, make_installation  # noqa: E402
 
@@ -276,7 +276,7 @@ def test_reconcile_refuses_missing_and_out_of_date_indexes(tmp_path):
 
 
 def test_a_stand_in_is_usable_and_counted(tmp_path):
-    from lux_pipeline.storage.idmap.lmdb import TabLmdb
+    from lux_pipeline.storage.lmdb.base import TabLmdb
     cfgs = seeded(tmp_path)
     old = tmp_path / "label_to_aat.lmdb"
     idx = TabLmdb.open(str(old), "c", map_size=2**20)     # an index made before: a directory
@@ -359,7 +359,7 @@ def test_old_index_files_are_listed_with_what_to_do_first(tmp_path):
     to do before deleting each; nothing else there is."""
     from lux_pipeline.artifacts.indexes import old_index_files
     from lux_pipeline.cli import testinstall
-    from lux_pipeline.storage.idmap.lmdb import TabLmdb
+    from lux_pipeline.storage.lmdb.base import TabLmdb
     cfgs = seeded(tmp_path)
     h = testinstall.CommandHandler(None)
     h.cfgs = cfgs

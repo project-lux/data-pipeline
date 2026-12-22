@@ -28,7 +28,7 @@ Then it makes sure the workers can read the idmap's snapshot
 normally made it; when it is missing or stale (the map written since, a new
 token) the driver makes it, about 9 minutes on the 52M-row map against the
 hours of Postgres reads it saves. While the workers run the driver holds the
-file in memory (`storage/pinned`: read in once, then locked), or the
+file in memory (`storage/lmdb/pinned`: read in once, then locked), or the
 lookups that land on pages the kernel evicted are random disk reads again:
 611 us against 1.7 us, measured. ``--live-idmap`` reads Postgres instead. Not for ``--recid`` or
 one ``--my-worker`` slice, which use a snapshot that is there and never make
@@ -57,7 +57,7 @@ import os
 from lux_pipeline.process.phases.merge import merge_slice, read_update_token, select_sources
 from lux_pipeline.process.reference_manager import references_path
 from lux_pipeline.storage.idmap import snapshot
-from lux_pipeline.storage.pinned import pinned
+from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager
 
 logger = logging.getLogger("lux_pipeline")

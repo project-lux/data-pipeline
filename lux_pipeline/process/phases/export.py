@@ -22,7 +22,7 @@ its members, whether it has an internal one; the data an incremental update
 asks which records are still reachable.
 `export_used` writes the datacache records a source's recordcache was
 built from (``--used``). `export_lmdb_runs` is the worker's half of
-``--format lmdb`` (see `lux_pipeline.storage.distribution`): the records of
+``--format lmdb`` (see `lux_pipeline.storage.lmdb.distribution`): the records of
 `cache_records` or `used_records`, compressed into sorted runs that the
 driver merges into a store.
 
@@ -488,9 +488,9 @@ def export_lmdb_runs(cfgs, records, runs_dir, worker, key_format, total=0,
                      progress=null_progress, description="lmdb"):
     """This worker's half of an LMDB store: `records` (``(source,
     identifier, JSON text)``) compressed into sorted runs in `runs_dir`
-    (`storage.distribution.RunWriter`), for the driver's `build_store`.
+    (`storage.lmdb.distribution.RunWriter`), for the driver's `build_store`.
     Returns the writer's statistics."""
-    from lux_pipeline.storage.distribution import RunWriter
+    from lux_pipeline.storage.lmdb.distribution import RunWriter
     progress(description=description, total=total, completed=0)
     with RunWriter(runs_dir, worker, key_format) as rw:
         for source, ident, text in records:

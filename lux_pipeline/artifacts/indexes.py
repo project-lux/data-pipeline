@@ -24,7 +24,7 @@ lists an index in its ``index_rows`` (wikidata's and VIAF's
 ``reconcile_id``) writes that index's rows while ``lux load`` reads the
 dump, each slice through a `LoadRows`, into ``<indexes_dir>/artifacts/
 .rows/<source>.<index>/<load run>/`` (`rows_root`). The index is merged
-from the newest complete set (`storage.index_build.latest_rows`), with no
+from the newest complete set (`storage.lmdb.index_build.latest_rows`), with no
 datacache read and no index loader; none is an error naming ``lux load``
 (`SourceIndex.blockers`), and a newer complete set than the one an index
 was merged from makes it stale (`SourceIndex.changed`, a warning: Rob,
@@ -45,10 +45,10 @@ import os
 import shutil
 
 from lux_pipeline.config import index_artifact_name, resolve_object
-from lux_pipeline.storage.idmap.lmdb import LMDB_COPY
-from lux_pipeline.storage.index_build import (IndexRunWriter, index_entries, latest_rows,
-                                              md5_file, merge_index, open_index, prune_rows,
-                                              rows_complete, rows_size, write_rows_record)
+from lux_pipeline.storage.lmdb.base import LMDB_COPY
+from lux_pipeline.storage.lmdb.index_build import (IndexRunWriter, index_entries, latest_rows,
+                                                   md5_file, merge_index, open_index, prune_rows,
+                                                   rows_complete, rows_size, write_rows_record)
 
 from .base import ArtifactError, ArtifactGenerator
 

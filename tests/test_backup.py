@@ -1,5 +1,5 @@
 """lux_pipeline.process.backup: the protocol, the portable formats
-(storage.portable) and the native copies (storage.postgres, LMDB).
+(storage.portable) and the native copies (storage.postgres.base, LMDB).
 
 Real files throughout for the portable format (memory idmap, filesystem
 cache and map, LMDB) and for LMDB's native copy. Postgres is a fake
@@ -26,10 +26,10 @@ from lux_pipeline.process.backup import Backup
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap import postgres as pgidmap
 from lux_pipeline.storage.idmap.filesystem import FsMap
-from lux_pipeline.storage.idmap.lmdb import JsonLmdb, TabLmdb
+from lux_pipeline.storage.lmdb.base import JsonLmdb, TabLmdb
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 from lux_pipeline.storage.portable import dumps, read_jsonl
-from lux_pipeline.storage.postgres import LineReader, PostgresStorage, copy_text
+from lux_pipeline.storage.postgres.base import LineReader, PostgresStorage, copy_text
 
 LUX = "https://lux.collections.yale.edu/data/"
 
@@ -383,7 +383,7 @@ def store_classes():
     import inspect
     out = []
     for mod in ("cache.postgres", "cache.filesystem", "idmap.postgres",
-                "idmap.memory", "idmap.filesystem", "idmap.lmdb",
+                "idmap.memory", "idmap.filesystem", "lmdb.base",
                 "idmap.subsidiary"):
         m = importlib.import_module(f"lux_pipeline.storage.{mod}")
         for name, cls in inspect.getmembers(m, inspect.isclass):
@@ -536,7 +536,7 @@ def test_lmdb_native_round_trip(tmp_path):
                       index="reconcile_label")
     assert (entry["format"], entry["rows"], entry["files"]) == \
         (bk.LMDB_COPY, 5, ["aat.reconcile_label.lmdb"])
-    assert entry["store_class"] == "storage.idmap.lmdb.TabLmdb"
+    assert entry["store_class"] == "storage.lmdb.base.TabLmdb"
     assert verify(None, str(tmp_path / "bk"), entry) == []
 
     idx.clear()

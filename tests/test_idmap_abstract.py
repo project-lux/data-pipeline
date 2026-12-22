@@ -14,7 +14,7 @@ import pytest
 from lux_pipeline.storage.cache.postgres import PooledCache
 from lux_pipeline.storage.idmap import filesystem, memory, postgres, subsidiary
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap, AbstractMap
-from lux_pipeline.storage.postgres import PostgresStorage
+from lux_pipeline.storage.postgres.base import PostgresStorage
 
 IDMAPS = [memory.IdMap, filesystem.IdMap, postgres.IdMap, subsidiary.IdMap]
 MAPS = [filesystem.FsMap, postgres.ReferenceMap, postgres.NetworkOperationMap, *IDMAPS]
@@ -134,7 +134,7 @@ def test_no_copies_of_the_shared_values():
 def store(monkeypatch):
     s = PostgresStorage()
     s.waits = []
-    monkeypatch.setattr("lux_pipeline.storage.postgres.time.sleep", s.waits.append)
+    monkeypatch.setattr("lux_pipeline.storage.postgres.base.time.sleep", s.waits.append)
     return s
 
 

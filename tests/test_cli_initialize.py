@@ -622,7 +622,7 @@ def test_the_real_pipeline_configs_checkout_installs_and_loads(tmp_path):
 def tuned_server(monkeypatch, pending=(), srv=True, seen=None):
     """`pg_tune.analyse` and `pending_changes` stubbed: a server (or none)
     whose settings differ from the recommendation by `pending`."""
-    from lux_pipeline.storage import pg_tune
+    from lux_pipeline.storage.postgres import pg_tune
 
     def analyse(db, no_db=False, idmap_table="idmap", unreadable=None):
         if seen is not None:
@@ -865,7 +865,7 @@ def test_testinstall_an_unreadable_server_is_a_warning(installed, monkeypatch, c
 def test_testinstall_skip_pg_tune(installed, monkeypatch, capsys):
     def boom(*a, **kw):
         raise AssertionError("pg-tune ran")
-    from lux_pipeline.storage import pg_tune
+    from lux_pipeline.storage.postgres import pg_tune
     monkeypatch.setattr(pg_tune, "analyse", boom)
     assert run_testinstall(["--skip-workers", "--skip-pg-tune"], cwd=installed,
                            monkeypatch=monkeypatch) is True

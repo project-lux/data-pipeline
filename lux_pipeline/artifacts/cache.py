@@ -900,7 +900,7 @@ class ArtifactCache:
         marks files its generator did not make (`stand_in`); `md5s`
         (``{relative path: md5}``) are the files' md5s when what wrote them
         took them, so a file of tens of gigabytes is not read again here (a
-        source's index: `storage.index_build.merge_index`). Returns the
+        source's index: `storage.lmdb.index_build.merge_index`). Returns the
         entry. Raises `ArtifactError`,
         leaving the previous files and entry, when a check fails."""
         rec = self.record(name)
@@ -1109,7 +1109,7 @@ class ArtifactCache:
         `file_rows`."""
         if not is_index(self.record(name)):
             return file_rows(path)
-        from lux_pipeline.storage.index_build import index_entries
+        from lux_pipeline.storage.lmdb.index_build import index_entries
         try:
             return index_entries(path)
         except Exception as e:

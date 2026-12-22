@@ -4,7 +4,7 @@ import os
 import ujson as json
 
 from lux_pipeline.process.base.index_loader import IndexLoader
-from lux_pipeline.storage.idmap.lmdb import JsonLmdb
+from lux_pipeline.storage.lmdb.base import JsonLmdb
 
 # The merged source's GlobalIndexLoader is gone (2026-12-03): the same-as and
 # different-from pairs are the pairs artifact (docs/artifacts.md, Pairs).

@@ -290,7 +290,7 @@ Identify's last step copies the map into a read-only snapshot,
 write-refs, merge and portal read it instead of Postgres, a few
 microseconds a lookup where Postgres takes milliseconds of random reads.
 Merge's and portal's drivers hold it in memory while their workers read it,
-as reconcile's driver holds the stores and indexes (`lux_pipeline/storage/pinned.py`:
+as reconcile's driver holds the stores and indexes (`lux_pipeline/storage/lmdb/pinned.py`:
 locked with `mlock`, up to `ulimit -l`; `LUX_PIN_FILES=0` only reads them in once):
 read in once and left, its pages were evicted part way through merge and
 each lookup became a disk read again.

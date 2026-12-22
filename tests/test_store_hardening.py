@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+from lux_pipeline.storage.lmdb.base import TabLmdb
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
 from lux_pipeline.process.reference_manager import ReferenceManager
 from memory_refs import MemoryRefs
