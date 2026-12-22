@@ -17,7 +17,7 @@ left in the work directory ``P/work`` and the live idmap:
 
 Each YUID once, with the member that will be its base record: an internal
 member when there is one, chosen as `merge_slice` chooses
-(`make_claim_member`: the smallest internal member still in its
+(`ClusterClaims`: the smallest internal member still in its
 recordcache), else the first external in the configured preference
 (``merge_order``) that is in its recordcache, as the references pass
 chooses. Every idmap read is strict (`strict_get_multi`). The list is
@@ -36,7 +36,7 @@ source a call), the externally based ones as lines of
 import logging
 import os
 
-from lux_pipeline.process.phases.merge import make_claim_member
+from lux_pipeline.process.merger import ClusterClaims
 from lux_pipeline.process.reference_manager import references_path
 from lux_pipeline.process.update.changes import (CHANGES_FILE, DELETED_FILE, member_keys,
                                                  read_json)
@@ -203,8 +203,7 @@ def plan_merge(cfgs, idmap, work_dir, graph=None):
         graph = ReferenceGraph(cfgs)
     wanted = affected(cfgs, idmap, identity, changes, deleted, graph=graph, previous=previous)
 
-    internal_namespaces = tuple(c["namespace"] for c in cfgs.internal.values())
-    claim_member = make_claim_member(cfgs, internal_namespaces)
+    claims = ClusterClaims(cfgs)
     prefs = pref_order(cfgs)
     members = members_of(idmap, wanted)
 
@@ -216,7 +215,7 @@ def plan_merge(cfgs, idmap, work_dir, graph=None):
             skipped.append(y)
             logger.info(f"merge: {y} has no members left: not built ({'; '.join(wanted[y])})")
             continue
-        base, src = claim_member(ms)
+        base, src = claims.claim_member(ms)
         if base is not None:
             recid = cfgs.split_uri(cfgs.split_qua(base)[0])[1]
             internal.setdefault(src["name"], []).append(recid)

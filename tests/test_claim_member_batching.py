@@ -7,8 +7,7 @@ survivor. What it does not have to do is spend a round trip per candidate:
 measured over a merge of 100.7M records, 1.2M calls at 28ms each -- the worst
 per-call cost in the phase by a factor of seven.
 
-The function under test is the phase's own (`make_claim_member` in
-lux_pipeline/process/phases/merge.py), closed over a stub configuration.
+`ClusterClaims` (lux_pipeline/process/merger.py) over a stub configuration.
 """
 
 import sys
@@ -18,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.process.phases import merge as phase
+from lux_pipeline.process.merger import ClusterClaims
 
 
 class Cache:
@@ -47,6 +46,7 @@ class Cfgs:
 
     def __init__(self, sources):
         self.sources = sources
+        self.internal = {n: {"name": n, "namespace": NS[n]} for n in sources}
 
     def split_qua(self, uri):
         return uri.split("##qua")
@@ -58,12 +58,14 @@ class Cfgs:
         raise ValueError(uri)
 
 
-def make_claim_member(sources, chunk_size=phase.CLAIM_CHUNK, cache_size=phase.CLAIM_CACHE_SIZE):
-    """The phase's claim_member over these sources: cached on `key` as in
-    the merge loop, uncached without one."""
-    internal_namespaces = tuple(NS[n] for n in sources)
-    return phase.make_claim_member(Cfgs(sources), internal_namespaces,
-                                   chunk_size=chunk_size, cache_size=cache_size)
+def make_claims(sources, **sizes):
+    return ClusterClaims(Cfgs(sources), **sizes)
+
+
+def make_claim_member(sources, **sizes):
+    """`claim_member` over these sources: kept by `key` as in the merge
+    loop, worked out each time without one."""
+    return make_claims(sources, **sizes).claim_member
 
 
 def sources(**present):
@@ -279,21 +281,23 @@ def test_different_clusters_are_not_confused():
 
 def test_without_a_key_nothing_is_cached():
     srcs = sources(ycba=["a"])
-    claim = make_claim_member(srcs)
+    claims = make_claims(srcs)
+    claim = claims.claim_member
     cluster = {uri("ycba", "a"), uri("ycba", "b")}
     claim(cluster)
     claim(cluster)
     assert len(srcs["ycba"]["recordcache"].calls) == 2
-    assert not claim.cache
+    assert not claims.cache
 
 
 def test_the_cache_is_bounded_and_evicts_the_least_recent():
     srcs = sources(ycba=["a"])
-    claim = make_claim_member(srcs, cache_size=3)
+    claims = make_claims(srcs, cache_size=3)
+    claim = claims.claim_member
     for i in range(10):
         claim({uri("ycba", "a")}, key=f"Y{i}")
-    assert len(claim.cache) == 3
-    assert list(claim.cache) == ["Y7", "Y8", "Y9"]
+    assert len(claims.cache) == 3
+    assert list(claims.cache) == ["Y7", "Y8", "Y9"]
 
 
 def test_a_none_answer_is_cached_too():

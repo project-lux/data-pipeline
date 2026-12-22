@@ -16,13 +16,12 @@ builds which cluster, and from which base record, is decided by exactly
 what these loops do.
 """
 
-import collections
 import datetime
 import logging
 import os
 
 from lux_pipeline.log import event
-from lux_pipeline.process.merger import MergeHandler
+from lux_pipeline.process.merger import ClusterClaims, MergeHandler
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
@@ -90,113 +89,6 @@ def fetch_records(rcache, ids, name):
             logger.warning(f"Couldn't find {name} / {r}")
             continue
         yield rec
-
-
-# Candidates per existence query in claim_member(). Small because the walk
-# almost always stops in the first few; large enough that an ordinary
-# cluster is one round trip.
-CLAIM_CHUNK = 100
-
-# Answers, by YUID. A cluster with N internal members produces N calls, and
-# every one of them sorts all N -- 101ms per call and 52% of the phase on
-# the 88,447-member cluster, once the query was chunked and the sort was
-# what was left. Bounded, and small: the clusters worth remembering are the
-# ones that repeat, and a cluster of three sorts in microseconds anyway.
-CLAIM_CACHE_SIZE = 20000
-
-
-def make_claim_member(cfgs, internal_namespaces, chunk_size=CLAIM_CHUNK,
-                      cache_size=CLAIM_CACHE_SIZE):
-    """run-merge.py's ``claim_member`` and ``_claim_member``, closed over
-    what they read from the script's module: the configuration, the tuple
-    of internal namespaces, the chunk size and a fresh answer cache of
-    `cache_size` entries. Returns ``claim_member``; one per `merge_slice`
-    call, so the cache is that call's own. The cache is exposed as
-    ``claim_member.cache`` for tests.
-    """
-    cache = collections.OrderedDict()
-
-    def claim_member(cluster, present=(), key=None):
-        """Memoised wrapper on _claim_member. `key` is the cluster's YUID.
-
-        Safe to memoise on that alone: the answer is a pure function of the
-        cluster's membership, which is what the YUID names. `present` does not
-        enter into it -- it only skips a lookup that would have returned True,
-        because the caller is holding the record it names. Both call sites pass
-        the same internal candidate set for a given YUID: the merge loop builds
-        it from the cluster it just read, and the reference loop from
-        idmap[uri], which is the same member set.
-        """
-        if key is None:
-            return _claim_member(cluster, present)
-        hit = cache.get(key)
-        if hit is not None:
-            cache.move_to_end(key)
-            return hit
-        ans = _claim_member(cluster, present)
-        cache[key] = ans
-        if len(cache) > cache_size:
-            cache.popitem(last=False)
-        return ans
-
-    def _claim_member(cluster, present=()):
-        """Which internal record builds this cluster's merged record, if any.
-        Uncached; call claim_member().
-
-        Every write a merged record makes -- the merged row and the rewritten
-        row in each contributing source's cache -- is keyed by the cluster's
-        YUID, so two workers may only build the same cluster if they are
-        prepared to deadlock over those rows. This is the single rule that
-        decides which one does it: the lexicographically smallest internal
-        member that still exists in its recordcache. Members in `present` are
-        known to exist and skip the lookup.
-
-        Returns (member_uri, source_config), or (None, None) when the cluster
-        has no internal member -- those clusters belong to the reference pass.
-        """
-        # The answer has to be the *smallest* surviving member, so the sorted
-        # walk is the rule and cannot be reordered. What can change is how many
-        # candidates are asked about at a time.
-        #
-        # `crecid in csrc["recordcache"]` inside the loop was a round trip per
-        # candidate -- 1.2M calls at 28ms, the worst per-call cost in the phase.
-        # Asking about *every* candidate at once is worse: the walk almost
-        # always stops in the first handful, so on the 88,447-member cluster
-        # that is one ANY() over 88,447 keys, per member, for an answer that was
-        # three candidates in. Measured at 2.12 SECONDS per call, 94.6% of the
-        # phase.
-        #
-        # So: a chunk at a time. One query per source per chunk, and the walk
-        # still stops at the first member that exists. Every candidate in an
-        # earlier chunk sorts before every candidate in a later one, so stopping
-        # inside a chunk gives the same answer as walking them all.
-        cands = sorted(m for m in cluster
-                       if not m.startswith("__") and m.startswith(internal_namespaces))
-        for i in range(0, len(cands), chunk_size):
-            # parsed per chunk, not up front: on a huge cluster the candidates
-            # past the first chunk are never looked at
-            chunk = []
-            for cand in cands[i:i + chunk_size]:
-                try:
-                    (csrc, crecid) = cfgs.split_uri(cfgs.split_qua(cand)[0])
-                except Exception:
-                    continue
-                chunk.append((cand, csrc, crecid))
-
-            asked = {}
-            for cand, csrc, crecid in chunk:
-                if cand in present:
-                    return (cand, csrc)
-                name = csrc["name"]
-                if name not in asked:
-                    mine = [c for (_u, s, c) in chunk if s["name"] == name]
-                    asked[name] = csrc["recordcache"].has_multi(mine)
-                if crecid in asked[name]:
-                    return (cand, csrc)
-        return (None, None)
-
-    claim_member.cache = cache
-    return claim_member
 
 
 def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
@@ -268,12 +160,13 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     # every record until the commit.
     merged_cache.defer_commits(every=500, batch=25)
 
-    # namespaces of internal sources, for the cross-slice claim check below
-    internal_namespaces = tuple(c["namespace"] for c in cfgs.internal.values())
+    # which worker builds which cluster, and the internal sources' namespaces
+    # for the cross-slice claim check below
+    claims = ClusterClaims(cfgs)
+    claim_member = claims.claim_member
+    internal_namespaces = claims.namespaces
     # the internal sources this run is actually merging
     todo_names = {s["name"] for (n, s) in to_do}
-
-    claim_member = make_claim_member(cfgs, internal_namespaces)
 
     logger.info(start_time)
 
