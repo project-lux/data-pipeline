@@ -46,7 +46,7 @@ to ``exports_dir``); ``--out-dir`` sends everything to one directory. See
 files, in ``distribution_dir`` (falling back to ``exports_dir``;
 ``--out-dir`` overrides). A store holds every record zlib-compressed under
 its key, and an index of the keys by class, in key order, so one class can
-be walked without reading the rest; see `lux_pipeline.storage.distribution`
+be walked without reading the rest; see `lux_pipeline.storage.lmdb.distribution`
 for the layout. Keys are the record's UUID as 16 bytes for the merged
 records and ``<source>:<identifier>`` text otherwise (what ``lux load
 --type lmdb`` reads); ``--lmdb-keys`` chooses. The workers write sorted runs

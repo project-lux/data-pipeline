@@ -19,7 +19,7 @@ SYSTEM), ``pg-tune-2-after-restart.sql`` (pg_stat_statements' settings,
 which exist only once the restart has loaded it) and
 ``pg-tune-3-database.sql`` (the pipeline's database: reference queue
 storage, REINDEX, prewarm) -- and ends with the commands that run them in
-order on this machine (psql, the restart, pgAdmin). See `lux_pipeline.storage.pg_tune` for why each
+order on this machine (psql, the restart, pgAdmin). See `lux_pipeline.storage.postgres.pg_tune` for why each
 setting is what it is.
 
 The configuration is read, not instantiated, and only for the database
@@ -30,7 +30,7 @@ machine alone is sized.
 import sys
 
 from lux_pipeline import runtime
-from lux_pipeline.storage import pg_tune
+from lux_pipeline.storage.postgres import pg_tune
 
 from ._handler import BaseHandler
 

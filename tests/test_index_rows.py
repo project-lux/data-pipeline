@@ -26,8 +26,8 @@ from lux_pipeline.config_store import index_problems
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.tasks.index_task import IndexManager
 from lux_pipeline.process.tasks.load_task import LoadManager
-from lux_pipeline.storage.index_build import (latest_rows, merge_index, open_index,
-                                              read_rows_record, rows_complete, rows_sets)
+from lux_pipeline.storage.lmdb.index_build import (latest_rows, merge_index, open_index,
+                                                   read_rows_record, rows_complete, rows_sets)
 from webui_fixtures import make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")

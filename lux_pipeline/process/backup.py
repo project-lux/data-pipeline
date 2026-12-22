@@ -16,7 +16,7 @@ A store is a cache, a map or an index, on whichever backend. How one is
 written to files and read back is the store's, in ``storage/``: its class
 has an exact copy of its own by defining ``backup(dest_dir, stem,
 progress)`` and ``restore(src_dir, entry, progress)`` (every Postgres store
-from `storage/postgres.PostgresStorage`, ``pg-copy``; LMDB, ``lmdb-copy``).
+from `storage/postgres/base.PostgresStorage`, ``pg-copy``; LMDB, ``lmdb-copy``).
 Any other, and every one when ``portable=True``, is written as gzipped JSON
 Lines by `storage/portable.PortableCopy` (``jsonl``, ``idmap-jsonl``). The
 class of a format also checks its files (``check_files``, for `verify`).
@@ -44,10 +44,10 @@ import time
 
 from lux_pipeline.artifacts.cache import code_version
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.idmap.lmdb import LMDB_COPY, Lmdb
+from lux_pipeline.storage.lmdb.base import LMDB_COPY, Lmdb
 from lux_pipeline.storage.portable import (BY_KIND, IDMAP_JSONL, JSONL, PortableCopy,
                                            PortableIdMap)
-from lux_pipeline.storage.postgres import PG_COPY, PostgresStorage
+from lux_pipeline.storage.postgres.base import PG_COPY, PostgresStorage
 
 MANIFEST = "manifest.json"
 MANIFEST_VERSION = 1

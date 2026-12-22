@@ -85,7 +85,7 @@ class Lmdb(object):
     """
 
     # Pairs per write transaction in update() and an index's merge
-    # (storage/index_build). Large enough that the per-commit cost is noise
+    # (storage/lmdb/index_build). Large enough that the per-commit cost is noise
     # against the sort, small enough that a 40M-entry bulk load never asks one
     # transaction to hold the lot as dirty pages.
     WRITE_CHUNK = 100_000

@@ -32,7 +32,7 @@ def count_lines(fh, limit=COUNT_LINES_BELOW):
     return lines
 
 
-# The gzip level of a backup's files (storage/postgres, storage/portable).
+# The gzip level of a backup's files (storage/postgres/base, storage/portable).
 # The build machine is bound by random reads, not CPU or sequential writes,
 # so the fast level: the backup of a data cache is dominated by the size of
 # the table either way.

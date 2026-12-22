@@ -8,7 +8,7 @@ every record's URI its YUID. As with the caches
 `NotImplementedError` are what a store has to provide, and the rest are
 defaults built on those, which a store overrides when it can do better.
 
-A map kept in Postgres is also a `storage/postgres.PostgresStorage`.
+A map kept in Postgres is also a `storage/postgres/base.PostgresStorage`.
 
 Not part of the interfaces, and so not defined here: what only some maps
 can do, which callers find with ``getattr``. A stub here would make every

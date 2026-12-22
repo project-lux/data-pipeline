@@ -3,7 +3,7 @@ share one index build (docs/artifacts.md, "Source indexes").
 
 An index (`TabLmdb`: key -> ``recid\\ttype``) has one writer, but reading
 and extracting its rows need not be in one process. A build is two steps,
-as a distribution store's is (`lux_pipeline.storage.distribution`):
+as a distribution store's is (`lux_pipeline.storage.lmdb.distribution`):
 
 1. Each worker reads its slice of the source and writes its rows with an
    `IndexRunWriter`: up to `RUN_ROWS` rows held in memory, sorted by key
@@ -52,9 +52,9 @@ import struct
 
 import lmdb
 
-from lux_pipeline.storage.distribution import (done_marker, missing_workers, read_buffer,
-                                               worker_runs)
-from lux_pipeline.storage.idmap.lmdb import Lmdb, TabLmdb
+from lux_pipeline.storage.lmdb.distribution import (done_marker, missing_workers, read_buffer,
+                                                    worker_runs)
+from lux_pipeline.storage.lmdb.base import Lmdb, TabLmdb
 
 logger = logging.getLogger("lux_pipeline")
 

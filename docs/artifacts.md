@@ -1804,7 +1804,7 @@ but the work before the write does not need to be in one process:
 * **Runs.** Each worker writes sorted runs per index, keys with
   `[recid, type]`, into the artifact's temporary directory
   (`.tmp-<name>-*` under `<indexes_dir>/artifacts`), then `w<n>.done`.
-  This is the pattern of `storage/distribution.py`'s `RunWriter`.
+  This is the pattern of `storage/lmdb/distribution.py`'s `RunWriter`.
 * **Merge.** The driver merges each index's runs into one LMDB
   (`putmulti(append=True)`), one process per index, in parallel. The
   runs are sorted by key, then recid, and the first is kept: the smallest

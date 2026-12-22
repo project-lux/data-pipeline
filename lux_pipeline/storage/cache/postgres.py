@@ -11,7 +11,7 @@ from psycopg2.extras import Json, RealDictCursor
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.cache.abstract import METADATA_FIELDS, AbstractCache
-from lux_pipeline.storage.postgres import PostgresStorage
+from lux_pipeline.storage.postgres.base import PostgresStorage
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -1217,7 +1217,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         # Normally a no-op: we commit after every write unless deferring
         self.flush()
 
-    # --- backup (storage.postgres.PostgresStorage) ---
+    # --- backup (storage.postgres.base.PostgresStorage) ---
 
     def backup_tables(self):
         return [self.name]

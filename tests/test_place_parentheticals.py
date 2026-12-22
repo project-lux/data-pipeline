@@ -20,7 +20,7 @@ from lux_pipeline.artifacts.copied import package_path
 from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.places import ParentheticalPlace, ParentheticalPlaceType, parenthetical
 from index_stubs import write_index
-from lux_pipeline.storage.idmap.lmdb import TabLmdb
+from lux_pipeline.storage.lmdb.base import TabLmdb
 from webui_fixtures import make_configs, make_installation
 
 SOURCES = ("ycba", "aat", "ils", "lcsh", "lcnaf")

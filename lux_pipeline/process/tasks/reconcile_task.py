@@ -28,7 +28,7 @@ The same three steps are the commands `lux identify`, `lux metatypes` and
 `lux write-refs`, for a run that skipped them.
 
 While the workers run, the driver holds the LMDB files every worker reads
-at random in memory (`reconcile_files`, `storage/pinned`): the stores
+at random in memory (`reconcile_files`, `storage/lmdb/pinned`): the stores
 applied as each record is mapped, the pairs store and the reconcilers'
 indexes. Read in once at the start, they were evicted part way through the
 phase and their lookups became random disk reads (about 600 major page
@@ -66,7 +66,7 @@ from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_s
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
 from lux_pipeline.progress import distance_log_path
-from lux_pipeline.storage.pinned import pinned
+from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager, remove_stale
 
 logger = logging.getLogger("lux_pipeline")
@@ -80,7 +80,7 @@ RECONCILE_STORES = ("entity_judgments", "rule_tables", "record_fixes", "pairs")
 
 def reconcile_files(cfgs):
     """The LMDB files a reconcile worker reads at random, in the order to
-    hold them in memory (`storage/pinned`): the `RECONCILE_STORES` that
+    hold them in memory (`storage/lmdb/pinned`): the `RECONCILE_STORES` that
     are configured, then every usable index the reconcilers open
     (`reconciler_indexes`; one missing or out of date is skipped, as the
     workers skip it). Only files that are there."""

@@ -187,7 +187,7 @@ def map_label(name, master, snapshot_note=None):
 
 def open_index_file(path):
     """An index file, read-only, as the reconcilers open it."""
-    from lux_pipeline.storage.index_build import open_index
+    from lux_pipeline.storage.lmdb.index_build import open_index
     return open_index(path)
 
 

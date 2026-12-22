@@ -24,7 +24,7 @@ The rest of the code is divided according to function:
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)
   * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)
-* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map and the other maps (Postgres, in-memory, a file; `idmap/abstract.py` has their interfaces). A store kept in Postgres is also a `PostgresStorage` (`postgres.py`: connections of its own, the retries after a deadlock, native backup); one with no native backup is copied as JSON Lines (`portable.py`)
+* storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map and the other maps (Postgres, in-memory, a file; `idmap/abstract.py` has their interfaces). A store kept in Postgres is also a `PostgresStorage` (`postgres/base.py`: connections of its own, the retries after a deadlock, native backup); one with no native backup is copied as JSON Lines (`portable.py`). `postgres/` also has the server's tuning (`pg_tune.py`), and `lmdb/` everything only LMDB files need: the store (`base.py`), building an index or a distribution store from sorted runs (`index_build.py`, `distribution.py`) and holding files in memory (`pinned.py`)
 * `old/`, beside the package and not part of it: code the pipeline no longer needs but another user might, the Redis stores and the MarkLogic client (`old/README.md`)
 
 The sources each contain:
@@ -55,7 +55,7 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | keeps records | a cache | `storage/cache/abstract.py` `AbstractCache` |
 | keeps values by key | a map | `storage/idmap/abstract.py` `AbstractMap` |
 | says which YUID a URI has | an identity map | `storage/idmap/abstract.py` `AbstractIdmap` |
-| keeps anything in Postgres | that, and a Postgres storage: a second base class | `storage/postgres.py` `PostgresStorage` |
+| keeps anything in Postgres | that, and a Postgres storage: a second base class | `storage/postgres/base.py` `PostgresStorage` |
 | spreads work over the workers | a manager, with its command | `process/tasks/_task_manager.py` `TaskManager`, `cli/_handler.py` `CommandHandler` |
 | is one step in one process | a command | `cli/_handler.py` `BaseHandler` |
 | is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |

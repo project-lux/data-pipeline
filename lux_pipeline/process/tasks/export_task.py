@@ -40,7 +40,7 @@ Files go to ``exports_dir``, N-Triples (``nt``, ``refs``) to ``nt_dir``
 writes to one place.
 
 ``format = "lmdb"`` builds one LMDB distribution store per cache
-(`lux_pipeline.storage.distribution`) instead of files,
+(`lux_pipeline.storage.lmdb.distribution`) instead of files,
 ``export_<source>_<cache>[_used].lmdb`` for one source or
 ``export_<cache>[_used].lmdb`` for several. Keys are 16-byte UUIDs for a
 store of one results source (the merged records), ``<source>:<id>`` text
@@ -63,7 +63,7 @@ from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, ca
                                                 export_cache_slice, export_lmdb_runs,
                                                 export_slice, export_stem,
                                                 export_triples_slice, export_used, stale_patterns, used_records)
-from lux_pipeline.storage.distribution import KEY_FORMATS, build_store, missing_workers
+from lux_pipeline.storage.lmdb.distribution import KEY_FORMATS, build_store, missing_workers
 from ._task_manager import TaskManager, remove_stale
 
 # a run's label at the end of its prefix: <log_dir>/<command>-<label>

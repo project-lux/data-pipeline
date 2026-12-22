@@ -22,7 +22,7 @@ from lux_pipeline.cli import restore as restore_cmd
 from lux_pipeline.process import backup as bk
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap
-from lux_pipeline.storage.index_build import open_index
+from lux_pipeline.storage.lmdb.index_build import open_index
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 
 from index_stubs import IndexConfigs, write_index  # noqa: E402
@@ -251,7 +251,7 @@ def test_a_native_entry_into_another_class_is_refused(cfgs, tmp_path):
     run_backup(cfgs, ["--index", "aat", "--label", "n"])
     path = tmp_path / "backups" / "n" / bk.MANIFEST
     m = json.loads(path.read_text())
-    m["entries"][0]["store_class"] = "lux_pipeline.storage.idmap.lmdb.JsonLmdb"
+    m["entries"][0]["store_class"] = "lux_pipeline.storage.lmdb.base.JsonLmdb"
     path.write_text(json.dumps(m))
     with pytest.raises(ValueError, match="restore it from a portable backup"):
         run_restore(cfgs, [str(tmp_path / "backups" / "n"), "--force"])

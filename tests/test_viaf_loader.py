@@ -14,7 +14,7 @@ import os
 from types import SimpleNamespace
 
 from lux_pipeline.artifacts.indexes import latest_load_rows, merge_rows
-from lux_pipeline.storage.index_build import open_index, read_run
+from lux_pipeline.storage.lmdb.index_build import open_index, read_run
 from lux_pipeline.sources.oclc.loader import ViafLoader, index_key
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler

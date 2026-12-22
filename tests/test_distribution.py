@@ -1,4 +1,4 @@
-"""LMDB distribution stores (lux_pipeline.storage.distribution): sorted runs,
+"""LMDB distribution stores (lux_pipeline.storage.lmdb.distribution): sorted runs,
 the in-order merge, both key forms and their index blocks, the description
 in ``meta``, a failed build leaving the old store, and the loader reading a
 text-keyed store back."""
@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.storage import distribution as D
+from lux_pipeline.storage.lmdb import distribution as D
 
 
 def uuids(n, seed=1):

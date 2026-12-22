@@ -332,7 +332,7 @@ class CommandHandler(BaseHandler):
         this machine and `workers` (default max_workers). Settings that
         differ are an `Advice`; a server that cannot be read is an error,
         which the step reports as a warning."""
-        from lux_pipeline.storage import pg_tune
+        from lux_pipeline.storage.postgres import pg_tune
         from .pg_tune import pipeline_settings
         db, max_workers, table = pipeline_settings(self.cfgs)
         workers = workers or max_workers

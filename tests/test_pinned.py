@@ -1,4 +1,4 @@
-"""Files held in memory while a phase reads them (storage/pinned).
+"""Files held in memory while a phase reads them (storage/lmdb/pinned).
 
 The idmap snapshot in merge and portal, and the stores and indexes in
 reconcile, are memory-mapped LMDB files read at random by every worker.
@@ -22,8 +22,8 @@ import pytest
 from lux_pipeline.process.phases import portal
 from lux_pipeline.process.tasks import _task_manager, merge_task, reconcile_task
 from lux_pipeline.process.tasks.merge_task import MergeManager
-from lux_pipeline.storage import pinned as pinned_mod
-from lux_pipeline.storage.pinned import Pinned, pinned
+from lux_pipeline.storage.lmdb import pinned as pinned_mod
+from lux_pipeline.storage.lmdb.pinned import Pinned, pinned
 
 from index_stubs import write_index
 
