@@ -189,7 +189,7 @@ page. pipeline-configs has eighteen, and the sources' eight indexes:
 
 | Kind | Artifacts | Needs |
 |---|---|---|
-| Asked of a public service (SPARQL) | `getty_replacement_uris`, `getty_differents`, `unidentified_people_ulan`, `type_overrides`, `wikidata_differents`, `wikidata_source_differents` | the network |
+| Asked of a public service (SPARQL) | `getty_replacement_uris`, `getty_differents`, `unidentified_people_ulan`, `type_overrides`, `wikidata_differents`, `wikidata_source_differents`, `wikidata_merged` | the network |
 | Downloaded | `bnf_links`, `dnb_mappings`, `ils_ycba_links` | the network |
 | Made from the datacaches | `periods_by_name` (ils, lcsh), `place_parentheticals` (ils, lcnaf, lcsh, wikidata) | those sources loaded (section 4) |
 | The curators' spreadsheet | `google_sheets` | `LUX_GOOGLE_SHEET_ID` and Google credentials (a service account's key file in `LUX_GOOGLE_SERVICE_ACCOUNT`, or a person's sign-in), or an `.xlsx` or CSV export of the sheet read with `lux artifact --type google_sheets --read PATH` |
