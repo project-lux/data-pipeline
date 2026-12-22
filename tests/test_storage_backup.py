@@ -305,13 +305,12 @@ def store_classes():
     import importlib
     import inspect
     out = []
-    for mod in ("cache.postgres", "cache.redis", "cache.filesystem", "idmap.postgres",
-                "idmap.redis", "idmap.memory", "idmap.filesystem", "idmap.lmdb",
+    for mod in ("cache.postgres", "cache.filesystem", "idmap.postgres",
+                "idmap.memory", "idmap.filesystem", "idmap.lmdb",
                 "idmap.subsidiary"):
         m = importlib.import_module(f"lux_pipeline.storage.{mod}")
         for name, cls in inspect.getmembers(m, inspect.isclass):
-            if cls.__module__ != m.__name__ or name in ("PoolManager", "RedisDictValue",
-                                                       "ReadOnlyMaster", "RedisCache"):
+            if cls.__module__ != m.__name__ or name in ("PoolManager", "ReadOnlyMaster"):
                 continue
             if issubclass(cls, Exception):
                 continue
@@ -340,13 +339,6 @@ def test_the_subsidiary_idmap_is_refused_naming_its_master(tmp_path):
         bk.backup(s, "map", "sub", str(tmp_path))
     with pytest.raises(bk.BackupRefused, match="master"):
         bk.check_restorable(s, {"format": bk.PG_COPY, "name": "sub"})
-
-
-def test_the_redis_idmap_is_refused(tmp_path):
-    from lux_pipeline.storage.idmap.redis import IdMap as RedisIdMap
-    r = object.__new__(RedisIdMap)
-    with pytest.raises(bk.BackupRefused, match="migrate-idmap.py"):
-        bk.backup(r, "map", "idmap", str(tmp_path), portable=True)
 
 
 def test_unknown_kind():

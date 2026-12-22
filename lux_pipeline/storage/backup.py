@@ -22,12 +22,11 @@ goes through the portable format here:
   ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``.
 
 A store that cannot be backed up says why through ``backup_refused()``
-(the subsidiary idmap, a partial view of its master; the Redis idmap,
-legacy and unused). `BackupRefused` carries the reason.
+(the subsidiary idmap, a partial view of its master). `BackupRefused` carries the reason.
 
 Native entries restore only into the class that wrote them; the manifest
 records it. A backup is a snapshot only per Postgres store (each one is a
-single transaction; the idmap's two tables are copied in one); Redis,
+single transaction; the idmap's two tables are copied in one);
 filesystem and LMDB-portable iteration are not snapshots, so take a backup
 when no phase is running. Everything streams: nothing collects a store in
 memory.

@@ -1,11 +1,8 @@
 # Installing the LUX pipeline
 
 From a fresh machine to `lux counts`. The pipeline needs Python 3.11 or
-later and PostgreSQL. Redis is not needed: pipeline-configs keeps every map in
-Postgres (since 2026-12-03). The samples still keep `networkmap` (and
-`redirects`, `record_refs`, which nothing reads) in it, and `lux
-initialize` asks whether to keep them there or move them to Postgres
-(`--redis` / `--no-redis`).
+later and PostgreSQL. Redis is no longer used; the stores that used it, and how
+to move a configuration off it or bring it back, are in `old/README.md`.
 
 
 ## 1. System packages
@@ -17,7 +14,6 @@ root:
 
 ```
 apt install postgresql          # or the latest from https://www.postgresql.org/download/linux/ubuntu/
-apt install redis               # only to keep the maps in Redis
 apt install python3-pip python3-venv git
 apt install qlever              # the build machine: the reference graph (docs/refgraph.md)
 su - postgres
@@ -30,8 +26,7 @@ createdb <user>
 * Install Postgres: https://postgresapp.com/ works well
 * Optionally pgAdmin: https://www.pgadmin.org/download/pgadmin-4-macos/
 * Install Homebrew (https://brew.sh/), then `brew update`
-* Only to keep the maps in Redis: `brew install redis`
-* Set Postgres (and Redis) to start at login
+* Set Postgres to start at login
 
 
 ## 2. The code
@@ -119,8 +114,8 @@ The `.env`'s machine settings still win over a patch of the system record.
 Without `--local`, `lux config set` edits the record's file: in a checkout,
 a change to commit and share.
 
-`"disabled": true` switches a record off (a source, map, MarkLogic store,
-sub-config store, artifact or rule; `config.DISABLEABLE`): it is read but
+`"disabled": true` switches a record off (a source, map, sub-config
+store, artifact or rule; `config.DISABLEABLE`): it is read but
 treated as not there, so a source is not loaded, downloaded, reconciled or
 built, and its index artifacts are not derived. Unlike removing the
 record, `lux config` still shows it (`list` marks it `(disabled)`), so
@@ -143,13 +138,6 @@ installation again: it points `LUX_BASEPATH` at the new place and keeps
 the rest of the `.env`, wherever it is: the installation's own, or the
 `~/.lux` file `lux initialize` wrote for it.
 
-When map records keep maps in Redis you are asked whether to keep using
-it; no (or `--no-redis`) switches `networkmap` to
-`storage.idmap.postgres.NetworkOperationMap` (any Redis idmap or reference
-map to its Postgres store) and removes the `redirects` / `record_refs`
-records, so Postgres is the only server needed. In a checkout these are
-local overrides, not edits to its files.
-
 Every step checks its own state, so if one fails (Postgres not running,
 no network) fix the cause and run the same command again; nothing already
 in place is overwritten. Then edit the installation's `.env` for this
@@ -162,7 +150,7 @@ lux testinstall                 # lux --env <name> testinstall for a later insta
 ```
 
 It prints one line per check and stops at the first failure: the `.env`,
-the configuration, Postgres (and Redis where configured), the idmap, the
+the configuration, Postgres, the idmap, the
 sources' components, the data directories, the schemas, and that worker
 processes can be started.
 

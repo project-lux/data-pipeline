@@ -9,7 +9,6 @@ description = "The LUX data pipeline: harvest, reconcile, merge and export Linke
 requires-python = ">=3.11"
 # Keep in step with requirements.txt (tests/test_cli_entry.py checks they agree)
 dependencies = [
-    "redis",
     "psycopg2-binary",
     "cromulent>=1.0.1",
     "requests",
@@ -33,7 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ray = ["ray"]
-dev = ["pytest", "coverage", "fakeredis"]
+dev = ["pytest", "coverage"]
 ui-extras = ["gnureadline", "netext", "networkx"]
 google = ["google-api-python-client", "google-auth-oauthlib"]
 xlsx = ["openpyxl"]

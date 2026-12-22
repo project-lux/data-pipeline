@@ -1,6 +1,6 @@
 """Identity map on postgres: the live identity map.
 
-It began as a drop-in for storage.idmap.redis.IdMap (legacy, unused) with
+It began as a drop-in for the Redis IdMap (now old/redis) with
 the same interface, and has grown get_cluster, dump_members,
 dump_registry / record_presence, expire_yuids and backup.
 
@@ -1850,7 +1850,7 @@ REF_CLAIMED = "claimed"
 class ReferenceMap(object):
     """The reference queue and distance map, on postgres.
 
-    Same interface as storage.idmap.redis.ReferenceMap: a URI maps to a small
+    Same interface as the Redis ReferenceMap: a URI maps to a small
     record of fields -- `dist` (how far this reference is from a record being
     processed) and `type` -- and workers claim references off it to process.
     Two instances are configured, all_refs and done_refs.
@@ -2450,7 +2450,7 @@ class ReferenceMap(object):
         return self.has_item(key)
 
 
-# What storage.idmap.redis.NetworkOperationMap expires errors after: a week, so
+# What the Redis NetworkOperationMap expires errors after: a week, so
 # a transient failure is retried by a later build; successes and redirects
 # are kept.
 NETWORK_ERROR_TTL = 7 * 24 * 3600
@@ -2467,7 +2467,7 @@ CREATE TABLE IF NOT EXISTS {table} (
 class NetworkOperationMap(object):
     """The fetchers' record of what a URL answered, on postgres.
 
-    Same interface as storage.idmap.redis.NetworkOperationMap, so an
+    Same interface as the Redis NetworkOperationMap, so an
     installation without Redis names this in map_networkmap.json: a URL maps
     to the status a fetch got (``"000"`` for no response at all, an HTTP
     error code) or, after a redirect, the identifier it went to. Values come

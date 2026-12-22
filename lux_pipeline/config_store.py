@@ -265,8 +265,8 @@ class ConfigCache(FsCache):
         its type needs, filled in, and the type of every key the catalogue
         knows. Then:
         ``name`` equal to the key for a source (the caches are named after
-        it) and unique among its type's records for a map or a MarkLogic
-        store (they are looked up by name); every ``*Class`` value
+        it) and unique among its type's records for a map
+        (looked up by name); every ``*Class`` value
         importable, with a warning for a pre-rename path; ``indexes``
         resolving; a source's ``matches`` ending where its namespace
         does (`matches_problems`) and its ``wikidata_property`` agreeing
@@ -303,7 +303,7 @@ class ConfigCache(FsCache):
             if typ == "map" and "tableName" in data:
                 found.append(_config.store_name_problem(data["tableName"], "tableName"))
             problems.extend(p for p in found if p)
-        if typ in ("map", "marklogic", "config") and data.get("name") and self.configs is not None:
+        if typ in ("map", "config") and data.get("name") and self.configs is not None:
             clash = [row["key"] for row in records(self.configs)
                      if row["key"] != key and row["type"] == typ and row["name"] == data["name"]]
             if clash:

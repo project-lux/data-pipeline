@@ -1,17 +1,14 @@
-"""Probes for Postgres, which an installation needs, and Redis, which the
-pipeline no longer needs but some map records still name, using the
-same settings the stores use: the cache defaults record for
-Postgres (``host`` empty means the local socket; ``user`` / ``dbname``
-empty mean the operating-system user, as libpq does) and each map
-record merged with the map defaults for Redis. `lux initialize` reports
-them after installing; `lux testinstall` checks them before the idmap.
+"""Probes for Postgres, which an installation needs, using the same
+settings the stores use: the cache defaults record (``host`` empty means the
+local socket; ``user`` / ``dbname`` empty mean the operating-system user, as
+libpq does). `lux initialize` reports it after installing; `lux testinstall`
+checks it before the idmap.
 """
 
 import getpass
 import os
 
 import psycopg2
-import redis
 
 PLACEHOLDERS = ("USERNAME", "PASSWORD", "DBNAME")
 
@@ -53,43 +50,6 @@ def probe_postgres(settings, timeout=5):
     finally:
         conn.close()
     return f"{version} at {describe_postgres(settings)}"
-
-
-def redis_settings(map_record, map_defaults=None):
-    """``{host, port, db}`` for a map record over the map defaults."""
-    merged = dict(map_defaults or {})
-    merged.update({k: v for k, v in (map_record or {}).items() if v is not None})
-    return {"host": merged.get("host") or "localhost", "port": int(merged.get("port") or 6379),
-            "db": int(merged.get("db") or 0)}
-
-
-def redis_targets(map_records, map_defaults=None):
-    """Distinct ``(host, port)`` of every map record whose storeClass is a
-    redis store; empty when the configuration uses none."""
-    seen = []
-    for rec in map_records:
-        cls = (rec or {}).get("storeClass") or (map_defaults or {}).get("storeClass") or ""
-        if "redis" not in str(cls).lower():
-            continue
-        s = redis_settings(rec, map_defaults)
-        key = (s["host"], s["port"])
-        if key not in seen:
-            seen.append(key)
-    return seen
-
-
-def probe_redis(host, port, timeout=5):
-    """PING and the server version; raises on failure."""
-    r = redis.Redis(host=host, port=port, socket_connect_timeout=timeout, socket_timeout=timeout)
-    try:
-        r.ping()
-        version = r.info("server").get("redis_version", "?")
-    finally:
-        try:
-            r.close()
-        except Exception:
-            pass
-    return f"redis {version} at {host}:{port}"
 
 
 def _pg_connect(settings, dbname=None, timeout=5):

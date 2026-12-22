@@ -1,8 +1,5 @@
 {
-	"name": "networkmap",
-	"type": "map",
-	"storeClass": "storage.idmap.redis.NetworkOperationMap",
-	"host": "localhost",
-	"port": 6379,
-	"db": 2
+    "name": "networkmap",
+    "type": "map",
+    "storeClass": "storage.idmap.postgres.NetworkOperationMap"
 }

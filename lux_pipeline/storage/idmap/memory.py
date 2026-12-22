@@ -2,7 +2,6 @@
 
 # Mostly useful for testing callers to an IdMap without having a real service
 # e.g. for testing reidentify and collector
-# Could be deduplicated with code in redis.py, but value doesn't seem high
 
 
 

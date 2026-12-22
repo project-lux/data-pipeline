@@ -92,7 +92,7 @@ def test_checks_that_need_what_failed_say_so_instead_of_running(tmp_path, monkey
     assert (by["idmap reachable"]["state"], by["idmap reachable"]["detail"]) == \
         ("FAIL", "the configuration did not build")
     # not required: a warning, still saying why
-    assert (by["redis reachable"]["state"], by["redis reachable"]["detail"]) == \
+    assert (by["reference graph"]["state"], by["reference graph"]["detail"]) == \
         ("WARN", "the configuration did not build")
 
 
