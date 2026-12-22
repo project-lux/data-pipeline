@@ -32,7 +32,6 @@ import os
 import random
 import time
 import uuid
-from contextlib import contextmanager
 
 import psycopg2
 import psycopg2.errors
@@ -41,7 +40,7 @@ import psycopg2.extras
 from lux_pipeline.log import LoopProgress
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.backup import LineReader, copy_text, pg_copy_in, pg_copy_out, pg_load, pg_size
+from lux_pipeline.storage.postgres import LineReader, PostgresStorage, copy_text
 from lux_pipeline.storage.uricache import URICache
 
 logger = logging.getLogger("lux_pipeline")
@@ -247,7 +246,7 @@ def _changes_members(method):
     return wrapper
 
 
-class IdMap(object):
+class IdMap(PostgresStorage):
     # True when the table is the map's name for want of a tableName
     _table_from_name = False
 
@@ -418,26 +417,6 @@ class IdMap(object):
         placeholders = ", ".join(["%s"] * len(params))
         self._hot.execute(f"EXECUTE {self._stmt[name]} ({placeholders})", params)
         return self._hot
-
-    @contextmanager
-    def _streaming(self, name):
-        """A server-side cursor on a connection of its own.
-
-        Named cursors need a transaction to live in, and the shared connection
-        is in autocommit -- flipping it would pull the other map stores'
-        statements into this transaction. Iteration here is rare and
-        long-lived, so a dedicated connection is the right shape anyway."""
-        conn = psycopg2.connect(**self._conn_kw)
-        try:
-            cur = conn.cursor(name=name)
-            cur.itersize = 10000
-            try:
-                yield cur
-            finally:
-                cur.close()
-            conn.commit()
-        finally:
-            conn.close()
 
     def shutdown(self):
         """Release this store's own resources.
@@ -1659,19 +1638,13 @@ class IdMap(object):
         self.memory_cache.clear()
 
     # --------------------------------------------------- backup and restore
-    # (lux_pipeline.storage.backup). Natively both tables are COPYed in one
-    # snapshot; the portable form is members plus the YUID registry, so the
-    # tokens and the minted YUIDs without members come through.
+    # Natively (storage.postgres.PostgresStorage) both tables are COPYed in
+    # one snapshot; the portable form (storage.portable.PortableIdMap) is
+    # members plus the YUID registry, so the tokens and the minted YUIDs
+    # without members come through.
 
-    def _own_connection(self):
-        return psycopg2.connect(**self._conn_kw)
-
-    def backup(self, dest_dir, stem, progress=null_progress):
-        conn = self._own_connection()
-        try:
-            return pg_copy_out(conn, [self.table, self.yuid_table], dest_dir, stem, progress)
-        finally:
-            conn.close()
+    def backup_tables(self):
+        return [self.table, self.yuid_table]
 
     def change_marker(self):
         """What the two tables have been through, as Postgres counts it:
@@ -1706,22 +1679,10 @@ class IdMap(object):
 
     @_changes_members
     def restore(self, src_dir, entry, progress=null_progress):
-        """Both tables replaced in one transaction, indexes rebuilt as they
-        were. The update token file is not touched."""
-        conn = self._own_connection()
-        try:
-            n = pg_copy_in(conn, [self.table, self.yuid_table], src_dir, entry, progress)
-        finally:
-            conn.close()
+        """As any Postgres store; the update token file is not touched."""
+        n = super().restore(src_dir, entry, progress)
         self.memory_cache.clear()
         return n
-
-    def backup_size(self):
-        conn = self._own_connection()
-        try:
-            return pg_size(conn, [self.table, self.yuid_table])
-        finally:
-            conn.close()
 
     def iter_members(self):
         """``(uri, yuid)`` for every member, full forms."""
@@ -1760,13 +1721,9 @@ class IdMap(object):
                     progress(advance=10000)
                 yield f"{copy_text(self._manage_key_in(uri))}\t{copy_text(self._manage_value_in(yuid))}\n"
 
-        conn = self._own_connection()
-        try:
-            pg_load(conn, [(self.yuid_table, ["yuid", "token", "minted", PRESENCE_COLUMN],
-                            LineReader(registry_lines())),
-                           (self.table, ["uri", "yuid"], LineReader(member_lines()))])
-        finally:
-            conn.close()
+        self._replace_rows([(self.yuid_table, ["yuid", "token", "minted", PRESENCE_COLUMN],
+                             LineReader(registry_lines())),
+                            (self.table, ["uri", "yuid"], LineReader(member_lines()))])
         progress(advance=counts["members"] % 10000)
         self.memory_cache.clear()
         return counts["members"]
@@ -1847,7 +1804,7 @@ REF_CLAIM_INDEX = "{table}_dist_uri_idx"
 REF_CLAIMED = "claimed"
 
 
-class ReferenceMap(object):
+class ReferenceMap(PostgresStorage):
     """The reference queue and distance map, on postgres.
 
     Same interface as the Redis ReferenceMap: a URI maps to a small
@@ -2345,17 +2302,10 @@ class ReferenceMap(object):
     def iter_items(self, chunk=1000):
         """Stream (key, {field: value}) without holding the table in memory."""
         stamp = f"{time.time()}".replace(".", "_")
-        conn = psycopg2.connect(**self._conn_kw)
-        try:
-            cur = conn.cursor(name=f"refs_iter_{self.table}_{stamp}")
-            cur.itersize = chunk
+        with self._streaming(f"refs_iter_{self.table}_{stamp}", itersize=chunk) as cur:
             cur.execute(f"SELECT uri, dist, ctype FROM {self.table}")
             for (uri, dist, ctype) in cur:
                 yield (uri, self._fields(dist, ctype))
-            cur.close()
-            conn.commit()
-        finally:
-            conn.close()
 
     def iter_keys(self, **kw):
         for (uri, _fields) in self.iter_items():
@@ -2383,31 +2333,8 @@ class ReferenceMap(object):
         with self.conn.cursor() as cur:
             cur.execute(f"TRUNCATE {self.table}")
 
-    # --- backup and restore (lux_pipeline.storage.backup) ---
-
-    def _own_connection(self):
-        return psycopg2.connect(**self._conn_kw)
-
-    def backup(self, dest_dir, stem, progress=null_progress):
-        conn = self._own_connection()
-        try:
-            return pg_copy_out(conn, [self.table], dest_dir, stem, progress)
-        finally:
-            conn.close()
-
-    def restore(self, src_dir, entry, progress=null_progress):
-        conn = self._own_connection()
-        try:
-            return pg_copy_in(conn, [self.table], src_dir, entry, progress)
-        finally:
-            conn.close()
-
-    def backup_size(self):
-        conn = self._own_connection()
-        try:
-            return pg_size(conn, [self.table])
-        finally:
-            conn.close()
+    def backup_tables(self):
+        return [self.table]
 
     def commit(self):
         # autocommit: every write has already landed
@@ -2464,7 +2391,7 @@ CREATE TABLE IF NOT EXISTS {table} (
 """
 
 
-class NetworkOperationMap(object):
+class NetworkOperationMap(PostgresStorage):
     """The fetchers' record of what a URL answered, on postgres.
 
     Same interface as the Redis NetworkOperationMap, so an
@@ -2530,16 +2457,9 @@ class NetworkOperationMap(object):
     def iter_items(self, chunk=1000):
         """Stream the live (key, value) pairs on a connection of its own."""
         stamp = f"{time.time()}".replace(".", "_")
-        conn = psycopg2.connect(**self._conn_kw)
-        try:
-            cur = conn.cursor(name=f"net_iter_{self.table}_{stamp}")
-            cur.itersize = chunk
+        with self._streaming(f"net_iter_{self.table}_{stamp}", itersize=chunk) as cur:
             cur.execute(f"SELECT key, value FROM {self.table} WHERE {self.LIVE}")
             yield from cur
-            cur.close()
-            conn.commit()
-        finally:
-            conn.close()
 
     def iter_keys(self, **kw):
         for (key, _value) in self.iter_items():
@@ -2559,31 +2479,8 @@ class NetworkOperationMap(object):
         # autocommit: every write has already landed
         pass
 
-    # --- backup and restore (lux_pipeline.storage.backup) ---
-
-    def _own_connection(self):
-        return psycopg2.connect(**self._conn_kw)
-
-    def backup(self, dest_dir, stem, progress=null_progress):
-        conn = self._own_connection()
-        try:
-            return pg_copy_out(conn, [self.table], dest_dir, stem, progress)
-        finally:
-            conn.close()
-
-    def restore(self, src_dir, entry, progress=null_progress):
-        conn = self._own_connection()
-        try:
-            return pg_copy_in(conn, [self.table], src_dir, entry, progress)
-        finally:
-            conn.close()
-
-    def backup_size(self):
-        conn = self._own_connection()
-        try:
-            return pg_size(conn, [self.table])
-        finally:
-            conn.close()
+    def backup_tables(self):
+        return [self.table]
 
     def __len__(self):
         with self.conn.cursor() as cur:

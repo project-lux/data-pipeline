@@ -1,5 +1,5 @@
-"""lux_pipeline.storage.backup: the protocol, the portable formats and the
-native copies.
+"""lux_pipeline.storage.backup: the protocol, the portable formats
+(storage.portable) and the native copies (storage.postgres, LMDB).
 
 Real files throughout for the portable format (memory idmap, filesystem
 cache and map, LMDB) and for LMDB's native copy. Postgres is a fake
@@ -27,6 +27,8 @@ from lux_pipeline.storage.idmap import postgres as pgidmap
 from lux_pipeline.storage.idmap.filesystem import FsMap
 from lux_pipeline.storage.idmap.lmdb import JsonLmdb, TabLmdb
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
+from lux_pipeline.storage.portable import dumps, read_jsonl
+from lux_pipeline.storage.postgres import LineReader, PostgresStorage, copy_text
 
 LUX = "https://lux.collections.yale.edu/data/"
 
@@ -244,6 +246,39 @@ def test_restore_into_a_table_that_gained_a_column(tmp_path, pg):
     assert pg.loaded == IDMAP_TABLES
 
 
+# A manifest as `lux backup` and the idmap's upload have written it since
+# 2026-10-28. The backups kept in S3 for disaster recovery say this: the
+# format, the class path and the file names must go on being read as they are.
+KEPT = {"version": 1, "created": "2026-12-18T14:02:11", "host": "h", "git": "26aec6e0",
+        "label": "idmap-20261218T190211Z", "entries": [
+            {"name": "idmap", "kind": "map", "store_class": "storage.idmap.postgres.IdMap",
+             "format": "pg-copy", "files": ["idmap.idmap.copy.gz", "idmap.idmap_yuid.copy.gz"],
+             "rows": 4, "bytes": 180, "seconds": 0.1, "extra": {"tables": [
+                 {"table": "idmap", "file": "idmap.idmap.copy.gz", "columns": ["uri", "yuid"],
+                  "rows": 2},
+                 {"table": "idmap_yuid", "file": "idmap.idmap_yuid.copy.gz",
+                  "columns": ["yuid", "token", "minted"], "rows": 2}]}}]}
+
+
+def test_a_backup_kept_from_before_still_restores(tmp_path, pg):
+    for spec in KEPT["entries"][0]["extra"]["tables"]:
+        with gzip.open(tmp_path / spec["file"], "wt") as fh:
+            fh.write(IDMAP_TABLES[spec["table"]])
+    (tmp_path / "manifest.json").write_text(json.dumps(KEPT))
+    entry = bk.read_manifest(str(tmp_path))["entries"][0]
+    assert bk.verify(None, str(tmp_path), entry) == []
+    assert bk.restore(fake_idmap(pg), str(tmp_path), entry) == 4
+    assert pg.loaded == IDMAP_TABLES
+
+
+def test_every_postgres_store_is_a_postgres_storage():
+    from lux_pipeline.storage.cache.postgres import PooledCache
+    for cls in (PooledCache, pgidmap.IdMap, pgidmap.ReferenceMap, pgidmap.NetworkOperationMap):
+        assert issubclass(cls, PostgresStorage)
+        assert cls.backup_tables is not PostgresStorage.backup_tables
+        assert cls.backup_size is PostgresStorage.backup_size
+
+
 def test_native_entries_restore_only_into_their_class(tmp_path, pg):
     entry = bk.backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     with pytest.raises(bk.BackupRefused, match="restore it from a portable backup"):
@@ -276,6 +311,7 @@ def test_idmap_load_portable_into_postgres_is_one_load_in_short_form(tmp_path, p
     # a row with missing_since, one from before the column had one
     registry = [(f"{LUX}aaa", "__20261027__", "2026-10-27T10:00:00", "__20261101__"),
                 (f"{LUX}bbb", None, None)]
+    pg.columns["idmap_yuid"] = ["yuid", "token", "minted", "missing_since"]
     m = fake_idmap(pg)
     assert m.load_portable(iter(members), iter(registry)) == 2
     assert pg.loaded["idmap_yuid"] == ("yuid:aaa\t__20261027__\t2026-10-27T10:00:00\t__20261101__\n"
@@ -387,7 +423,7 @@ def test_cache_portable_round_trip_on_the_filesystem(tmp_path):
         src.set({"id": f"aat:{i}", "type": "Type"}, identifier=f"30000{i}/x")
     entry = bk.backup(src, "cache", "aat", str(tmp_path / "bk"), cache="datacache")
     assert (entry["format"], entry["rows"], entry["cache"]) == (bk.JSONL, 3, "datacache")
-    first = next(bk.read_jsonl(str(tmp_path / "bk" / entry["files"][0])))
+    first = next(read_jsonl(str(tmp_path / "bk" / entry["files"][0])))
     # the file's time is the record's insert_time and record_time
     t = src.metadata("300000/x", "record_time")["record_time"].isoformat()
     assert first == {"k": "300000/x", "v": {"data": {"id": "aat:0", "type": "Type"},
@@ -450,7 +486,7 @@ class MultiSource:
 
 def test_a_set_valued_map_is_written_sorted_and_restored_member_by_member(tmp_path):
     entry = bk.backup(MultiSource(), "map", "record_refs", str(tmp_path))
-    assert next(bk.read_jsonl(str(tmp_path / entry["files"][0]))) == \
+    assert next(read_jsonl(str(tmp_path / entry["files"][0]))) == \
         {"k": "http://x", "v": ["http://y", "http://z"]}
     dst = Recorder()
     bk.restore(dst, str(tmp_path), entry)
@@ -545,13 +581,13 @@ def test_verify_finds_missing_and_short_files_and_changed_values(tmp_path, pg):
 
 def test_values_are_written_as_json(tmp_path):
     t = datetime.datetime(2026, 10, 28, 9, 30)
-    assert bk.dumps({"t": t, "s": {"b", "a"}}) == '{"t":"2026-10-28T09:30:00","s":["a","b"]}'
-    assert bk.copy_text(None) == "\\N"
-    assert bk.copy_text("a\\b\tc\nd") == "a\\\\b\\tc\\nd"
+    assert dumps({"t": t, "s": {"b", "a"}}) == '{"t":"2026-10-28T09:30:00","s":["a","b"]}'
+    assert copy_text(None) == "\\N"
+    assert copy_text("a\\b\tc\nd") == "a\\\\b\\tc\\nd"
 
 
 def test_line_reader_reads_across_lines():
-    r = bk.LineReader(iter(["ab\n", "cde\n", "f\n"]))
+    r = LineReader(iter(["ab\n", "cde\n", "f\n"]))
     assert r.read(3) == b"ab\n"
     assert r.readline() == b"cde\n"
     assert r.read() == b"f\n"

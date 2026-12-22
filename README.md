@@ -153,6 +153,8 @@ maintenance and the installation checks. See [docs/web.md](docs/web.md).
 * sources/\*/IndexLoader: Create an inverted index to reconcile records against this dataset.
 * storage/cache: Data caches (Postgresql, file system); `abstract.AbstractCache` is the API they share.
 * storage/idmap: Identifier maps and key/value stores (Postgresql, LMDB, file system, in-memory, and the subsidiary idmap).
+* storage/postgres: `PostgresStorage`, what every cache and map kept in Postgres shares: its own connections and its native backup.
+* storage/portable: a store's contents as gzipped JSON Lines, for the ones with no native backup and for `--portable`.
 * storage/backup: `lux backup` / `lux restore`: native copies (Postgres COPY, LMDB hot copy) or portable gzipped JSON Lines.
 
 
