@@ -6,6 +6,7 @@ from cromulent import model, vocab
 from shapely.geometry import Polygon
 import datetime
 import math
+import re
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -47,6 +48,11 @@ class WdMapper(Mapper, WdConfigManager):
             "Q174193": "http://vocab.getty.edu/aat/300111159",
             "Q668": "http://vocab.getty.edu/aat/300018863",
         }  # covers ~3 mil out of 5.3 total across WD records in use
+
+    def fix_identifier(self, identifier):
+        """``q123``, as some records write it, is item Q123: no fetch,
+        index or other record's link finds it in lower case."""
+        return identifier.upper() if re.fullmatch("q[0-9]+", identifier) else identifier
 
     def clean_date(self, date):
         if type(date) == list:
