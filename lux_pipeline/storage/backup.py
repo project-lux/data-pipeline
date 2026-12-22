@@ -317,7 +317,10 @@ def pg_load(conn, loads):
 
     `loads` is ``[(table, columns, binary stream)]``. Returns rows loaded.
     """
-    conn.autocommit = False
+    if conn.autocommit:
+        # only when it is on: psycopg2 refuses to set it, even to what it
+        # is, inside a transaction, and pg_copy_in has begun one
+        conn.autocommit = False
     total = 0
     try:
         with conn.cursor() as cur:
