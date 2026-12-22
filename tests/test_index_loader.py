@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.process.base import index_loader as il
 from lux_pipeline.process.base.index_loader import MAX_KEY_BYTES, IndexLoader
 from lux_pipeline.progress import null_progress
-from lux_pipeline.storage.lmdb.index_build import merge_index, open_index
+from lux_pipeline.storage.lmdb.index import merge_index, open_index
 
 
 # --- stubs -------------------------------------------------------------------

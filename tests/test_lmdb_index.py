@@ -1,5 +1,5 @@
 """Index builds from sorted runs (docs/artifacts.md, "Source indexes"):
-`storage/lmdb/index_build.py`, the runs and the merge into one single-file
+`storage/lmdb/index.py`, the runs and the merge into one single-file
 LMDB with its md5."""
 
 import hashlib
@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.storage.lmdb.index_build import (IndexRunWriter, index_entries, merge_index,
+from lux_pipeline.storage.lmdb.index import (IndexRunWriter, index_entries, merge_index,
                                                    open_index, recid_rank)
 
 

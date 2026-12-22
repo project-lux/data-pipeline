@@ -488,11 +488,11 @@ def export_lmdb_runs(cfgs, records, runs_dir, worker, key_format, total=0,
                      progress=null_progress, description="lmdb"):
     """This worker's half of an LMDB store: `records` (``(source,
     identifier, JSON text)``) compressed into sorted runs in `runs_dir`
-    (`storage.lmdb.distribution.RunWriter`), for the driver's `build_store`.
+    (`storage.lmdb.distribution.StoreRunWriter`), for the driver's `build_store`.
     Returns the writer's statistics."""
-    from lux_pipeline.storage.lmdb.distribution import RunWriter
+    from lux_pipeline.storage.lmdb.distribution import StoreRunWriter
     progress(description=description, total=total, completed=0)
-    with RunWriter(runs_dir, worker, key_format) as rw:
+    with StoreRunWriter(runs_dir, worker, key_format) as rw:
         for source, ident, text in records:
             rw.add(source, ident, text)
             progress(advance=1)

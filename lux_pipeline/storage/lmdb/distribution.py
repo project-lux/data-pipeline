@@ -40,32 +40,19 @@ Keys come in two forms (`KEY_FORMATS`):
     limits keys, and dupsort values, to 511 bytes) and is skipped and
     counted.
 
-LMDB loads quickly only in key order: an insert anywhere else splits and
-rewrites B-tree pages, and a store built that way is both slow to build and
-larger. The records do not come out of the database in key order (export
-slices are hash partitions), so a store is built in two steps:
+A store is built from sorted runs (`lux_pipeline.storage.lmdb.runs`):
 
-1. Each worker reads its slice, compresses every record, and writes sorted
-   *runs* (`RunWriter`): up to `RUN_BYTES` of records held in memory,
-   sorted by key and written to ``<runs_dir>/w<worker>-<n>.run``. When it
-   has written them all it leaves ``w<worker>.done`` (its statistics), so
-   a merge can tell a finished slice from one that failed or never ran
-   (`missing_workers`).
-2. `build_store` merges every run in key order and appends to the store,
-   one write transaction per `COMMIT_EVERY` records, building the index
-   blocks as it goes. Every run is open at once and the merge takes a few
-   records from each in turn, so each is read through a large buffer
-   (`read_buffer`): with Python's default buffer (8 kB before 3.14,
-   128 kB from it), a merge of a few hundred runs is a stream of small
-   scattered reads, and a disk limited in operations per second, not
-   bytes, caps it at half the speed it manages from memory (measured
-   with 8 kB). It is written to ``<path>.tmp`` and moved into place
-   when complete, so a failed build never replaces a good store.
+1. Each worker compresses the records of its slice and writes them with a
+   `StoreRunWriter` (`StoreRuns`; a row is the key, the class and the
+   compressed record), up to `RUN_BYTES` of them to a run.
+2. `build_store` appends every run's rows to the store in key order, one
+   write transaction per `COMMIT_EVERY` records, building the index blocks
+   as it goes. It is written to ``<path>.tmp`` and moved into place when
+   complete, so a failed build never replaces a good store.
 
 `DistributionStore` reads one.
 """
 
-import heapq
 import json
 import logging
 import os
@@ -77,6 +64,8 @@ import zlib
 
 import lmdb
 import ujson
+
+from lux_pipeline.storage.lmdb.runs import RunWriter, SortedRuns
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -94,14 +83,7 @@ TEXT_BLOCK_BYTES = 500
 TEXT_SEPARATOR = b"\x00"
 # records held in memory per run before it is sorted and written
 RUN_BYTES = int(os.getenv("LUX_LMDB_RUN_MB", "256")) * 1024 * 1024
-# the merge's read buffers, all runs together (LUX_LMDB_READ_MB), shared out
-# between the runs, each between these two
-READ_MB = 1024
-MIN_READ_BUFFER = 1024 * 1024
-MAX_READ_BUFFER = 16 * 1024 * 1024
 COMMIT_EVERY = 10000
-
-_FRAME = struct.Struct(">HHI")      # key length, class length, value length
 
 
 # --- keys --------------------------------------------------------------------
@@ -156,49 +138,24 @@ def record_class(text):
 # --- step 1: sorted runs -------------------------------------------------------
 
 
-def worker_runs(runs_dir, worker):
-    return sorted(f for f in _list(runs_dir) if f.startswith(f"w{worker:04d}-"))
+class StoreRuns(SortedRuns):
+    """A store's runs: ``(key, class or b"", compressed record)``."""
+
+    frame = struct.Struct(">HHI")
 
 
-def done_marker(runs_dir, worker):
-    return os.path.join(runs_dir, f"w{worker:04d}.done")
+class StoreRunWriter(RunWriter):
+    """One worker's records, compressed, as sorted runs in `directory`."""
 
-
-def missing_workers(runs_dir, workers):
-    """The workers of ``range(workers)`` that have not finished their runs."""
-    return [n for n in range(workers) if not os.path.exists(done_marker(runs_dir, n))]
-
-
-def _list(d):
-    try:
-        return os.listdir(d)
-    except FileNotFoundError:
-        return []
-
-
-class RunWriter:
-    """Compress records and write them out as sorted runs. Removes this
-    worker's runs from an earlier attempt when it starts, so rerunning a
-    slice never merges it twice. Use as a context manager, or call
-    `close`."""
-
-    def __init__(self, runs_dir, worker, key_format, run_bytes=None, level=ZLIB_LEVEL):
+    def __init__(self, directory, worker, key_format, run_bytes=None, level=ZLIB_LEVEL):
         if key_format not in KEY_FORMATS:
             raise ValueError(f"unknown key format {key_format!r}")
-        self.runs_dir = runs_dir
-        self.worker = worker
+        super().__init__(StoreRuns(directory), worker)
         self.key_format = key_format
         self.run_bytes = run_bytes or RUN_BYTES
         self.level = level
-        os.makedirs(runs_dir, exist_ok=True)
-        for f in worker_runs(runs_dir, worker):
-            os.remove(os.path.join(runs_dir, f))
-        if os.path.exists(done_marker(runs_dir, worker)):
-            os.remove(done_marker(runs_dir, worker))
-        self.pending = []
         self.pending_bytes = 0
-        self.runs = []
-        self.stats = {"records": 0, "too_long": 0, "bytes": 0}
+        self.stats.update(records=0, too_long=0, bytes=0)
 
     def add(self, source, identifier, text):
         """One record: its source name, identifier and JSON text. Returns
@@ -214,70 +171,16 @@ class RunWriter:
         value = zlib.compress(raw, self.level)
         cls_b = cls.encode("utf-8") if cls else b""
         self.pending.append((key, cls_b, value))
-        self.pending_bytes += len(key) + len(cls_b) + len(value) + _FRAME.size
+        self.pending_bytes += len(key) + len(cls_b) + len(value) + StoreRuns.frame.size
         self.stats["records"] += 1
         if self.pending_bytes >= self.run_bytes:
             self.spill()
         return True
 
     def spill(self):
-        if not self.pending:
-            return
-        self.pending.sort(key=lambda r: r[0])
-        fn = os.path.join(self.runs_dir, f"w{self.worker:04d}-{len(self.runs):05d}.run")
-        tmp = fn + ".tmp"
-        with open(tmp, "wb") as fh:
-            for key, cls, value in self.pending:
-                fh.write(_FRAME.pack(len(key), len(cls), len(value)))
-                fh.write(key)
-                fh.write(cls)
-                fh.write(value)
-        os.replace(tmp, fn)
-        self.runs.append(fn)
+        super().spill()
         self.stats["bytes"] += self.pending_bytes
-        self.pending = []
         self.pending_bytes = 0
-
-    def close(self):
-        self.spill()
-        self.stats["runs"] = len(self.runs)
-        with open(done_marker(self.runs_dir, self.worker), "w") as fh:
-            json.dump(self.stats, fh)
-        return self.stats
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        if exc[0] is None:
-            self.close()
-
-
-def read_buffer(runs):
-    """The read buffer for each of `runs` run files merged at once: the
-    budget (``LUX_LMDB_READ_MB``, else `READ_MB`) shared between them,
-    no less than `MIN_READ_BUFFER` and no more than `MAX_READ_BUFFER`."""
-    total = int(float(os.getenv("LUX_LMDB_READ_MB") or READ_MB) * 1024 * 1024)
-    return max(MIN_READ_BUFFER, min(MAX_READ_BUFFER, total // max(runs, 1)))
-
-
-def read_run(path, buffering=-1):
-    """``(key, class, value)`` from a run file, in its (sorted) order.
-    `buffering` is the read buffer in bytes (-1: Python's default)."""
-    with open(path, "rb", buffering=buffering) as fh:
-        if hasattr(os, "posix_fadvise"):
-            # Linux: a larger read-ahead window for a file read start to end
-            try:
-                os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
-            except OSError:
-                pass
-        while True:
-            head = fh.read(_FRAME.size)
-            if not head:
-                return
-            kl, cl, vl = _FRAME.unpack(head)
-            body = fh.read(kl + cl + vl)
-            yield body[:kl], body[kl:kl + cl], body[kl + cl:]
 
 
 # --- step 2: the store ---------------------------------------------------------
@@ -332,10 +235,10 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
     the store's description. Returns its statistics."""
     if key_format not in KEY_FORMATS:
         raise ValueError(f"unknown key format {key_format!r}")
-    runs = sorted(os.path.join(runs_dir, f) for f in _list(runs_dir) if f.endswith(".run"))
-    run_bytes = sum(os.path.getsize(r) for r in runs)
-    buffering = read_buffer(len(runs))
-    logger.info(f"Merging {len(runs):,} runs ({run_bytes / 1024 ** 3:.1f} GB), reading "
+    runs = StoreRuns(runs_dir)
+    files, run_bytes = runs.files(), runs.size()
+    buffering = runs.read_buffer(len(files))
+    logger.info(f"Merging {len(files):,} runs ({run_bytes / 1024 ** 3:.1f} GB), reading "
                 f"{buffering / 1024 ** 2:.0f} MB at a time from each")
     tmp = f"{path}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -350,8 +253,7 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
         txn = [env.begin(write=True)]
         index = _Index(txn, index_db, key_format)
         in_batch = 0
-        for key, cls, value in heapq.merge(*(read_run(r, buffering) for r in runs),
-                                           key=lambda r: r[0]):
+        for key, cls, value in runs.merged():
             # in key order, so append is always true unless the key repeats
             if not txn[0].put(key, value, db=data, append=True):
                 stats["duplicates"] += 1
@@ -406,8 +308,8 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
     shutil.rmtree(path, ignore_errors=True)
     os.replace(tmp, path)
     if remove_runs:
-        shutil.rmtree(runs_dir, ignore_errors=True)
-    stats.update(path=path, runs=len(runs), seconds=round(time.time() - start, 1))
+        runs.remove()
+    stats.update(path=path, runs=len(files), seconds=round(time.time() - start, 1))
     if stats["duplicates"]:
         logger.warning(f"{path}: {stats['duplicates']:,} duplicate keys, the first kept")
     logger.info(f"{path}: {stats['records']:,} records, {len(stats['classes'])} classes, "

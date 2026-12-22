@@ -17,6 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.storage.lmdb import distribution as D
+from lux_pipeline.storage.lmdb import runs as R
 
 
 def uuids(n, seed=1):
@@ -28,7 +29,7 @@ def write_runs(runs, records, workers=3, key_format="uuid", source="merged", run
     """`records`: ``[(identifier, class or None)]``, shared out round robin
     as workers would get hash slices: in no particular order."""
     for w in range(workers):
-        with D.RunWriter(str(runs), w, key_format, run_bytes=run_bytes) as rw:
+        with D.StoreRunWriter(str(runs), w, key_format, run_bytes=run_bytes) as rw:
             for ident, cls in records[w::workers]:
                 rec = {"id": ident, **({"type": cls} if cls else {})}
                 rw.add(source, ident, json.dumps(rec))
@@ -75,7 +76,7 @@ def test_record_class():
 
 def test_runs_are_sorted_and_spill_by_size(tmp_path):
     ids = uuids(200)
-    with D.RunWriter(str(tmp_path), 0, "uuid", run_bytes=3000) as rw:
+    with D.StoreRunWriter(str(tmp_path), 0, "uuid", run_bytes=3000) as rw:
         for u in ids:
             rw.add("merged", u, {"id": u, "type": "Person"})      # a dict is serialised
     assert rw.stats["records"] == 200 and rw.stats["runs"] > 1
@@ -83,7 +84,7 @@ def test_runs_are_sorted_and_spill_by_size(tmp_path):
     assert json.loads((tmp_path / "w0000.done").read_text())["records"] == 200
     for fn in sorted(f for f in os.listdir(tmp_path) if f.endswith(".run")):
         assert fn.startswith("w0000-")
-        rows = list(D.read_run(tmp_path / fn))
+        rows = list(D.StoreRuns(tmp_path).read(tmp_path / fn))
         keys = [r[0] for r in rows]
         assert keys == sorted(keys)
         assert all(r[1] == b"Person" for r in rows)
@@ -95,56 +96,56 @@ def test_runs_are_sorted_and_spill_by_size(tmp_path):
 def test_read_buffer_shares_the_budget_between_the_runs(monkeypatch):
     MB = 1024 * 1024
     monkeypatch.delenv("LUX_LMDB_READ_MB", raising=False)
-    assert D.read_buffer(256) == 4 * MB                  # 1 GB over 256 runs
-    assert D.read_buffer(0) == D.MAX_READ_BUFFER         # few runs: the ceiling
-    assert D.read_buffer(10) == D.MAX_READ_BUFFER
-    assert D.read_buffer(100000) == D.MIN_READ_BUFFER    # many runs: the floor
+    assert D.SortedRuns.read_buffer(256) == 4 * MB                  # 1 GB over 256 runs
+    assert D.SortedRuns.read_buffer(0) == R.MAX_READ_BUFFER         # few runs: the ceiling
+    assert D.SortedRuns.read_buffer(10) == R.MAX_READ_BUFFER
+    assert D.SortedRuns.read_buffer(100000) == R.MIN_READ_BUFFER    # many runs: the floor
     monkeypatch.setenv("LUX_LMDB_READ_MB", "512")
-    assert D.read_buffer(256) == 2 * MB
+    assert D.SortedRuns.read_buffer(256) == 2 * MB
 
 
 def test_a_run_reads_the_same_through_any_buffer(tmp_path):
-    with D.RunWriter(str(tmp_path), 0, "text", run_bytes=10 ** 9) as rw:
+    with D.StoreRunWriter(str(tmp_path), 0, "text", run_bytes=10 ** 9) as rw:
         for i, u in enumerate(uuids(500)):
             rw.add("src", u, {"id": u, **({"type": "Place"} if i % 3 else {})})
     (fn,) = [f for f in os.listdir(tmp_path) if f.endswith(".run")]
-    default = list(D.read_run(tmp_path / fn))
+    default = list(D.StoreRuns(tmp_path).read(tmp_path / fn))
     assert len(default) == 500 and any(r[1] == b"" for r in default)
     # a buffer smaller than one record, and one larger than the file
-    assert list(D.read_run(tmp_path / fn, buffering=7)) == default
-    assert list(D.read_run(tmp_path / fn, buffering=16 * 1024 * 1024)) == default
+    assert list(D.StoreRuns(tmp_path).read(tmp_path / fn, buffering=7)) == default
+    assert list(D.StoreRuns(tmp_path).read(tmp_path / fn, buffering=16 * 1024 * 1024)) == default
 
 
 def test_the_merge_reads_every_run_through_the_shared_buffer(tmp_path, monkeypatch, caplog):
     write_runs(tmp_path / "runs", [(u, "Person") for u in uuids(300)], workers=4)
     runs = [f for f in os.listdir(tmp_path / "runs") if f.endswith(".run")]
     seen = []
-    real = D.read_run
+    real = D.StoreRuns.read
 
-    def spy(path, buffering=-1):
+    def spy(self, path, buffering=-1):
         seen.append(buffering)
-        return real(path, buffering)
-    monkeypatch.setattr(D, "read_run", spy)
+        return real(self, path, buffering)
+    monkeypatch.setattr(D.StoreRuns, "read", spy)
     monkeypatch.setenv("LUX_LMDB_READ_MB", "64")
     with caplog.at_level("INFO", logger="lux_pipeline"):
         stats = D.build_store(str(tmp_path / "s.lmdb"), str(tmp_path / "runs"), "uuid")
     assert stats["records"] == 300
-    assert seen == [D.read_buffer(len(runs))] * len(runs)
+    assert seen == [D.SortedRuns.read_buffer(len(runs))] * len(runs)
     assert f"Merging {len(runs)} runs" in caplog.text
 
 
 def test_a_rerun_slice_replaces_only_its_own_runs(tmp_path):
     write_runs(tmp_path, [(u, None) for u in uuids(60)], workers=2, run_bytes=500)
-    others = D.worker_runs(str(tmp_path), 1)
-    with D.RunWriter(str(tmp_path), 0, "uuid") as rw:
+    others = D.StoreRuns(tmp_path).of_worker(1)
+    with D.StoreRunWriter(str(tmp_path), 0, "uuid") as rw:
         rw.add("merged", uuids(1, seed=9)[0], "{}")
-    assert D.worker_runs(str(tmp_path), 0) == ["w0000-00000.run"]
-    assert D.missing_workers(str(tmp_path), 3) == [2]
-    assert D.worker_runs(str(tmp_path), 1) == others
+    assert D.StoreRuns(tmp_path).of_worker(0) == ["w0000-00000.run"]
+    assert D.StoreRuns(tmp_path).missing(3) == [2]
+    assert D.StoreRuns(tmp_path).of_worker(1) == others
 
 
 def test_text_keys_too_long_are_skipped(tmp_path):
-    with D.RunWriter(str(tmp_path), 0, "text") as rw:
+    with D.StoreRunWriter(str(tmp_path), 0, "text") as rw:
         assert rw.add("src", "x" * 600, "{}") is False
         assert rw.add("src", "ok", "{}") is True
     assert rw.stats["too_long"] == 1 and rw.stats["records"] == 1
@@ -224,10 +225,10 @@ def test_a_failed_build_leaves_the_old_store(tmp_path, monkeypatch):
     D.build_store(str(tmp_path / "s.lmdb"), str(tmp_path / "runs"), "uuid")
     write_runs(tmp_path / "runs", [(u, "Place") for u in uuids(50, seed=2)])
 
-    def broken(path, buffering=-1):
+    def broken(self, path, buffering=-1):
         yield from []
         raise OSError("disk full")
-    monkeypatch.setattr(D, "read_run", broken)
+    monkeypatch.setattr(D.StoreRuns, "read", broken)
     with pytest.raises(OSError, match="disk full"):
         D.build_store(str(tmp_path / "s.lmdb"), str(tmp_path / "runs"), "uuid")
     assert not (tmp_path / "s.lmdb.tmp").exists()
@@ -250,7 +251,7 @@ def test_a_full_map_says_how_to_retry(tmp_path, monkeypatch):
 def test_the_loader_reads_a_text_store(tmp_path):
     from lux_pipeline.process.base.loader import Loader
     ids = ["000025p04", "05dxps055", "013fj3d42"]
-    with D.RunWriter(str(tmp_path / "runs"), 0, "text") as rw:
+    with D.StoreRunWriter(str(tmp_path / "runs"), 0, "text") as rw:
         for i in ids:
             rw.add("ror", i, {"id": f"https://ror.org/{i}"})
         rw.add("other", "x", {"id": "not ror"})

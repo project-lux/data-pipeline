@@ -63,7 +63,7 @@ from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, ca
                                                 export_cache_slice, export_lmdb_runs,
                                                 export_slice, export_stem,
                                                 export_triples_slice, export_used, stale_patterns, used_records)
-from lux_pipeline.storage.lmdb.distribution import KEY_FORMATS, build_store, missing_workers
+from lux_pipeline.storage.lmdb.distribution import KEY_FORMATS, StoreRuns, build_store
 from ._task_manager import TaskManager, remove_stale
 
 # a run's label at the end of its prefix: <log_dir>/<command>-<label>
@@ -357,7 +357,7 @@ class ExportManager(TaskManager):
             if not os.path.isdir(st["runs"]):
                 raise RuntimeError(f"no runs to merge in {st['runs']}: run the export's "
                                    f"workers first")
-            missing = missing_workers(st["runs"], self.max_workers)
+            missing = StoreRuns(st["runs"]).missing(self.max_workers)
             if missing:
                 shown = ", ".join(map(str, missing[:10])) + (" ..." if len(missing) > 10 else "")
                 raise RuntimeError(f"{st['name']}: worker(s) {shown} of {self.max_workers} have "

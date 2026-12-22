@@ -2,19 +2,17 @@
 share one index build (docs/artifacts.md, "Source indexes").
 
 An index (`TabLmdb`: key -> ``recid\\ttype``) has one writer, but reading
-and extracting its rows need not be in one process. A build is two steps,
-as a distribution store's is (`lux_pipeline.storage.lmdb.distribution`):
+and extracting its rows need not be in one process, so it is built from
+sorted runs (`lux_pipeline.storage.lmdb.runs`):
 
 1. Each worker reads its slice of the source and writes its rows with an
-   `IndexRunWriter`: up to `RUN_ROWS` rows held in memory, sorted by key
-   then recid (`recid_rank`), and written to ``<runs dir>/w<worker>-<n>.run``; when the
-   slice is done, ``w<worker>.done``, so a merge can tell a finished slice
-   from one that failed or never ran.
-2. `merge_index` reads every run at once in key order and writes the index
-   in that order (LMDB's append, the fast way to fill one) as one file, a
-   single-file LMDB (`subdir=False`), and returns its md5, read straight
-   after it is written, in the merging process, so the artifact cache does
-   not read it again (`ArtifactCache.set`).
+   `IndexRunWriter` (`IndexRuns`; a row is the key, the recid and the
+   class), up to `RUN_ROWS` rows to a run.
+2. `merge_index` writes the index in key order (LMDB's append, the fast way
+   to fill one) as one file, a single-file LMDB (`subdir=False`), and
+   returns its md5, read straight after it is written, in the merging
+   process, so the artifact cache does not read it again
+   (`ArtifactCache.set`).
 
 Where several records give the same key, the smallest recid wins: the
 runs are sorted by key and then recid, so the first row of a key is that
@@ -41,27 +39,22 @@ An index is read with `open_index`: read only, without a lock file (the
 file is never written again once made; a new one replaces it).
 """
 
-import heapq
 import json
 import logging
 import os
 import re
 import shutil
-import struct
 
 import lmdb
 
 from lux_pipeline.process.utils.io import md5_file
-from lux_pipeline.storage.lmdb.distribution import (done_marker, missing_workers, read_buffer,
-                                                    worker_runs)
 from lux_pipeline.storage.lmdb.base import Lmdb, TabLmdb
+from lux_pipeline.storage.lmdb.runs import RunWriter, SortedRuns
 
 logger = logging.getLogger("lux_pipeline")
 
 # rows a worker holds per index before writing them out as a run
 RUN_ROWS = 2_000_000
-# key length, recid length, type length
-_FRAME = struct.Struct(">HII")
 # what a load's rows directory says of the load that wrote it
 ROWS_FILE = "rows.json"
 # a recid's letters, its number and what follows: n79021164, Q42, 300033618
@@ -79,25 +72,24 @@ def recid_rank(recid):
     return (m.group(1), 0, int(m.group(2)), m.group(3), recid)
 
 
-class IndexRunWriter:
-    """One worker's rows for one index, written as sorted runs. Removes this
-    worker's runs from an earlier attempt when it starts, so running a slice
-    again never merges it twice. `close` writes the done marker; a writer
-    that is never closed (the slice failed) leaves none."""
+class IndexRuns(SortedRuns):
+    """An index's runs: ``(key, recid, class or b"")``, the rows of one key
+    by recid (`recid_rank`), so the first is the one the index keeps."""
+
+    unique = True
+
+    @staticmethod
+    def sort_key(row):
+        return row[0], recid_rank(row[1]), row[2]
+
+
+class IndexRunWriter(RunWriter):
+    """One worker's rows for one index, as sorted runs in `directory`."""
 
     def __init__(self, directory, worker, run_rows=None):
-        self.directory = directory
-        self.worker = worker
+        super().__init__(IndexRuns(directory), worker)
         self.run_rows = run_rows or RUN_ROWS
-        os.makedirs(directory, exist_ok=True)
-        for f in worker_runs(directory, worker):
-            os.remove(os.path.join(directory, f))
-        marker = done_marker(directory, worker)
-        if os.path.exists(marker):
-            os.remove(marker)
-        self.pending = []
-        self.runs = 0
-        self.rows = 0
+        self.stats["rows"] = 0
 
     def add(self, key, recid, typ):
         """One row: the index key, and the record and class it points to.
@@ -105,50 +97,9 @@ class IndexRunWriter:
         if "\t" in recid or "\t" in typ:
             raise ValueError(f"TabLmdb member contains a tab: {recid!r}, {typ!r}")
         self.pending.append((key.encode("utf-8"), recid.encode("utf-8"), typ.encode("utf-8")))
-        self.rows += 1
+        self.stats["rows"] += 1
         if len(self.pending) >= self.run_rows:
             self.spill()
-
-    def spill(self):
-        if not self.pending:
-            return
-        self.pending.sort(key=lambda row: (row[0], recid_rank(row[1])))
-        fn = os.path.join(self.directory, f"w{self.worker:04d}-{self.runs:05d}.run")
-        tmp = fn + ".tmp"
-        last = None
-        with open(tmp, "wb") as fh:
-            for key, recid, typ in self.pending:
-                if key == last:
-                    # a later row of the same key: a larger recid, never kept
-                    continue
-                last = key
-                fh.write(_FRAME.pack(len(key), len(recid), len(typ)))
-                fh.write(key)
-                fh.write(recid)
-                fh.write(typ)
-        os.replace(tmp, fn)
-        self.runs += 1
-        self.pending = []
-
-    def close(self):
-        self.spill()
-        with open(done_marker(self.directory, self.worker), "w") as fh:
-            fh.write(f"{self.rows}\n")
-        return {"rows": self.rows, "runs": self.runs}
-
-
-def read_run(path, buffering=-1):
-    """``(key, rank, recid, type)`` from a run file, in its sorted order
-    (`recid_rank`)."""
-    with open(path, "rb", buffering=buffering) as fh:
-        while True:
-            head = fh.read(_FRAME.size)
-            if not head:
-                return
-            kl, rl, tl = _FRAME.unpack(head)
-            body = fh.read(kl + rl + tl)
-            recid = body[kl:kl + rl]
-            yield body[:kl], recid_rank(recid), recid, body[kl + rl:]
 
 
 def _put(env, chunk):
@@ -187,16 +138,14 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
     renamed, so a failed merge leaves no file there). Returns
     ``{"entries", "runs", "md5"}``; raises when a worker has not finished
     its runs."""
-    missing = missing_workers(directory, workers)
+    runs = IndexRuns(directory)
+    missing = runs.missing(workers)
     if missing:
         shown = ", ".join(map(str, missing[:10])) + (" ..." if len(missing) > 10 else "")
         raise RuntimeError(f"{path}: worker(s) {shown} of {workers} have not finished their "
                            f"index runs in {directory}")
-    runs = sorted(os.path.join(directory, f) for f in os.listdir(directory) if f.endswith(".run"))
-    buffering = read_buffer(len(runs))
-    streams = [read_run(r, buffering) for r in runs]
-    run_bytes = sum(os.path.getsize(r) for r in runs)
-    size = max(map_size, 2 * run_bytes)
+    count = len(runs.files())
+    size = max(map_size, 2 * runs.size())
 
     parent = os.path.dirname(path)
     if parent:
@@ -210,7 +159,7 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
     try:
         chunk = []
         last = None
-        for key, _rank, recid, typ in heapq.merge(*streams):
+        for key, recid, typ in runs.merged():
             if key == last:
                 continue
             last = key
@@ -233,8 +182,8 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
         raise
     os.replace(tmp, path)
     if remove_runs:
-        shutil.rmtree(directory, ignore_errors=True)
-    return {"entries": entries, "runs": len(runs), "md5": digest}
+        runs.remove()
+    return {"entries": entries, "runs": count, "md5": digest}
 
 
 # --- rows written by a load ----------------------------------------------------------
@@ -269,7 +218,7 @@ def rows_complete(directory, record=None):
     rows."""
     record = record or read_rows_record(directory)
     slices = (record or {}).get("slices")
-    return isinstance(slices, int) and slices > 0 and not missing_workers(directory, slices)
+    return isinstance(slices, int) and slices > 0 and not IndexRuns(directory).missing(slices)
 
 
 def rows_sets(root):
@@ -299,11 +248,7 @@ def latest_rows(root):
 
 def rows_size(directory):
     """The bytes of the rows in `directory`."""
-    total = 0
-    for name in os.listdir(directory):
-        if name.endswith(".run"):
-            total += os.path.getsize(os.path.join(directory, name))
-    return total
+    return IndexRuns(directory).size()
 
 
 def prune_rows(root, keep):
