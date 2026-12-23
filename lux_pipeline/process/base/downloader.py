@@ -113,6 +113,9 @@ class BaseDownloader(Sliced):
         self.dumps_dir = getattr(self.configs, "dumps_dir", "") or ""
         if config.get("dumps_dir"):
             self.dumps_dir = os.path.join(self.dumps_dir, config["dumps_dir"])
+        # {an entry's source: what it was copied from}, for an entry naming
+        # the newest of a pattern (`S3Transfer.choose`)
+        self.chosen = {}
 
     # --- discovering URLs -------------------------------------------------
 
@@ -280,8 +283,10 @@ class BaseDownloader(Sliced):
             spec = download.get(transfer.key)
             if spec:
                 label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"
-                files, _ = transfer.for_configs(self.configs).download(
-                    spec, dest, self.progress, label, overwrite=overwrite)
+                moving = transfer.for_configs(self.configs)
+                files, _ = moving.download(spec, dest, self.progress, label, overwrite=overwrite)
+                if getattr(moving, "chosen", None):
+                    self.chosen[spec["source"]] = moving.chosen
                 return 1 if files else 0
         filename = os.path.basename(dest)
         label = f"{self.name}/{filename}" if self.name else filename

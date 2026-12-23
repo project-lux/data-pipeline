@@ -175,7 +175,7 @@ def test_lux_download_reports_the_transfer_in_the_status_file(tmp_path, stub_run
     dl = downloader(tmp_path, source=f"{src}/", path="commonswiki")
     cfgs = stub_runtime(StubConfigs(wikimedia=dl))
     m = run_command(cfgs, [], tmp_path, source="wikimedia", workers=1)
-    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0}
+    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0, "chosen": {}}
     status = read_status(str(tmp_path / "download" / "w0.status"))
     assert (status["completed"], status["total"]) == (351_000, 351_000)
 

@@ -46,8 +46,14 @@ class FakeS3:
         assert name == "list_objects_v2"
         return self
 
-    def paginate(self, Bucket, Prefix):
+    def paginate(self, Bucket, Prefix, Delimiter=None):
         keys = sorted(k for k in self.buckets[Bucket] if k.startswith(Prefix))
+        if Delimiter:
+            below = sorted({Prefix + k[len(Prefix):].split(Delimiter)[0] + Delimiter
+                            for k in keys if Delimiter in k[len(Prefix):]})
+            for i in range(0, max(len(below), 1), 2):
+                yield {"CommonPrefixes": [{"Prefix": p} for p in below[i:i + 2]]}
+            return
         for i in range(0, max(len(keys), 1), 2):
             page = [{"Key": k, "Size": len(self.buckets[Bucket][k][0]),
                      "LastModified": self.buckets[Bucket][k][1]} for k in keys[i:i + 2]]
@@ -238,16 +244,165 @@ def test_lux_download_reports_the_transfer_in_the_status_file(tmp_path, stub_run
     dl = downloader(tmp_path, {"source": "s3://lux/sources/aat/", "include": ["export_*"]})
     cfgs = stub_runtime(StubConfigs(aat=dl))
     m = run_command(cfgs, [], tmp_path, source="aat", workers=1)
-    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0}
+    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0, "chosen": {}}
     status = read_status(str(tmp_path / "download" / "w0.status"))
     assert (status["completed"], status["total"]) == (5500, 5500)
     assert files(tmp_path / "dumps" / "aat") == ["export_aat_datacache_0.jsonl.gz",
                                                  "export_aat_datacache_1.jsonl.gz"]
     # a second run: nothing new
     m = run_command(cfgs, [], tmp_path, source="aat", workers=1)
-    assert m.summary() == {"downloaded": 0, "kept": 1, "failed": 0}
+    assert m.summary() == {"downloaded": 0, "kept": 1, "failed": 0, "chosen": {}}
 
 
 def test_an_artifact_refuses_s3():
     problems = download_problems({"s3": "s3://lux/x/", "files": ["x"]})
     assert any(p.startswith("s3 is not supported for an artifact yet") for p in problems)
+
+
+# --- the newest of a set of prefixes -------------------------------------------
+
+NOW = datetime(2026, 12, 23, 12, 0, 0, tzinfo=timezone.utc)
+EARLIER = datetime(2026, 12, 23, 9, 0, 0, tzinfo=timezone.utc)
+
+
+def exports(*months, ils=3, aspace=2, when=EARLIER):
+    """The YUL bucket: a prefix of each export a month, files named by date."""
+    out = {}
+    for month in months:
+        for what, n in (("ils", ils), ("aspace", aspace)):
+            for i in range(n):
+                key = f"yul-{what}-{month}/lux-data-yul-{what}-{month}-{i}.jsonl.gz"
+                out[key] = (f"{what}{month}{i}".encode(), when)
+    out["yul-ils-notes.txt"] = (b"x", EARLIER)
+    out["other/yul-ils-2027-01-01/x.jsonl.gz"] = (b"x", EARLIER)
+    return {"lux-prod": out}
+
+
+ILS = {"source": "s3://lux-prod/yul-ils-*/", "path": "yul",
+       "include": ["lux-data-yul-ils-*.jsonl.gz"], "delete": True}
+ASPACE = {**ILS, "source": "s3://lux-prod/yul-aspace-*/",
+          "include": ["lux-data-yul-aspace-*.jsonl.gz"]}
+
+
+def chosen(buckets, spec=ILS, now=NOW):
+    return S3Transfer(FakeS3(buckets)).choose(FakeS3(buckets), spec, "ils", now=now.timestamp())
+
+
+def test_a_pattern_is_the_newest_prefix_that_matches():
+    assert chosen(exports("2026-09-29", "2026-11-30", "2026-10-30")) == \
+        "s3://lux-prod/yul-ils-2026-11-30/"
+    # as the bucket has: another form of an export beside it, sorting after
+    b = exports("2026-10-30", "2026-11-30")
+    b["lux-prod"]["yul-ils-2026-11-30-nt/lux-data-yul-ils-2026-11-30-0.jsonl.gz"] = (b"t", EARLIER)
+    with pytest.raises(RuntimeError, match="yul-ils-2026-11-30-nt/ has 1 files"):
+        chosen(b)                               # * takes it, and the shrink check stops it
+    assert chosen(b, {**ILS, "source": "s3://lux-prod/yul-ils-????-??-??/"}) == \
+        "s3://lux-prod/yul-ils-2026-11-30/"
+    assert chosen(exports("2026-09-29", "2026-11-30"), ASPACE) == \
+        "s3://lux-prod/yul-aspace-2026-11-30/"
+
+
+def test_an_export_still_arriving_is_not_taken():
+    b = exports("2026-10-30")
+    b["lux-prod"].update(exports("2026-11-30", when=NOW)["lux-prod"])
+    assert chosen(b) == "s3://lux-prod/yul-ils-2026-10-30/"
+    assert chosen(b, {**ILS, "settleMinutes": 0}) == "s3://lux-prod/yul-ils-2026-11-30/"
+    with pytest.raises(RuntimeError, match="no prefix matching .* has settled files"):
+        chosen(exports("2026-11-30", when=NOW))
+
+
+def test_an_export_cut_short_is_refused():
+    b = exports("2026-10-30", ils=10)
+    b["lux-prod"].update(exports("2026-11-30", ils=4)["lux-prod"])
+    with pytest.raises(RuntimeError, match="4 files, and s3://lux-prod/yul-ils-2026-10-30/ 10"):
+        chosen(b)
+    assert chosen(b, {**ILS, "maxShrink": 0.7}) == "s3://lux-prod/yul-ils-2026-11-30/"
+
+
+def test_a_prefix_with_nothing_the_entry_takes_is_passed_over():
+    b = exports("2026-10-30")
+    b["lux-prod"]["yul-ils-2026-12-01/README"] = (b"r", EARLIER)
+    assert chosen(b) == "s3://lux-prod/yul-ils-2026-10-30/"
+    with pytest.raises(RuntimeError, match="no prefix in s3://lux-prod/ matches yul-x-\\*"):
+        chosen(b, {**ILS, "source": "s3://lux-prod/yul-x-*/"})
+
+
+def test_a_pattern_only_in_the_last_directory():
+    def problem(source, **kw):
+        with pytest.raises(ValueError) as e:
+            S3Transfer.check_spec({"source": source, **kw}, "ils")
+        return str(e.value)
+    assert "only in the prefix's last directory" in problem("s3://lux-prod/*/x/")
+    assert "only in the prefix's last directory" in problem("s3://lux-*/x/")
+    assert "ends /" in problem("s3://lux-prod/yul-ils-*")
+    assert "ends /" in problem("s3://lux-prod/yul-ils-????-??-??")
+    assert "settleMinutes" in problem("s3://lux-prod/y-*/", settleMinutes=-1)
+    assert "maxShrink" in problem("s3://lux-prod/y-*/", maxShrink=2)
+    S3Transfer.check_spec({"source": "s3://lux-prod/y-*/", "maxShrink": 0.2}, "ils")
+
+
+def test_next_months_export_replaces_this_months_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(time_module(), "time", lambda: NOW.timestamp())
+    b = exports("2026-10-30")
+    dl = downloader(tmp_path, [ILS, ASPACE])
+    for d in dl.get_urls():
+        S3Transfer(FakeS3(b)).download(d["s3"], d["path"], Recorder(), "ils")
+    dest = tmp_path / "dumps" / "aat" / "yul"
+    assert len(files(dest)) == 5
+    b["lux-prod"].update(exports("2026-11-30")["lux-prod"])
+    t = S3Transfer(FakeS3(b))
+    for d in dl.get_urls():
+        t.download(d["s3"], d["path"], Recorder(), "ils")
+    assert files(dest) == [f"lux-data-yul-{w}-2026-11-30-{i}.jsonl.gz"
+                           for w, n in (("aspace", 2), ("ils", 3)) for i in range(n)]
+    assert t.chosen == "s3://lux-prod/yul-aspace-2026-11-30/"
+
+
+def time_module():
+    from lux_pipeline.process.network import s3
+    return s3.time
+
+
+def test_the_download_record_says_which_prefix(tmp_path, stub_runtime, monkeypatch):  # noqa: F811 (fixture)
+    import json
+    monkeypatch.setattr(time_module(), "time", lambda: NOW.timestamp())
+    c = FakeS3(exports("2026-10-30", "2026-11-30"))
+    monkeypatch.setattr(S3Transfer, "make_client",
+                        staticmethod(lambda spec, writing=False, profile=None: c))
+    cfgs = stub_runtime(StubConfigs(aat=downloader(tmp_path, [ILS, ASPACE])))
+    m = run_command(cfgs, [], tmp_path, source="aat", workers=1)
+    want = {"aat": {"s3://lux-prod/yul-ils-*/": "s3://lux-prod/yul-ils-2026-11-30/",
+                    "s3://lux-prod/yul-aspace-*/": "s3://lux-prod/yul-aspace-2026-11-30/"}}
+    assert m.summary()["chosen"] == want
+    assert json.loads((tmp_path / "download" / "run.json").read_text())["chosen"] == want
+
+
+def test_an_entry_may_name_the_aws_profile_that_reads_it(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(time_module(), "time", lambda: NOW.timestamp())
+    monkeypatch.setattr(S3Transfer, "make_client", staticmethod(
+        lambda spec, writing=False, profile=None: asked.append(profile) or FakeS3(
+            exports("2026-10-30"))))
+    S3Transfer(profile="machine").download({**ILS, "profile": "ils"}, str(tmp_path), Recorder(), "ils")
+    S3Transfer(profile="machine").download(ILS, str(tmp_path), Recorder(), "ils")
+    assert asked == ["ils", "machine"]
+    with pytest.raises(ValueError, match="profile should be the name"):
+        S3Transfer.check_spec({**ILS, "profile": ""}, "ils")
+
+
+def test_a_prefix_skipped_is_never_taken(caplog):
+    b = exports("2026-09-29", "2026-10-05")
+    skip = {**ILS, "skipPrefixes": ["yul-ils-2026-10-05"]}
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        assert chosen(b, skip) == "s3://lux-prod/yul-ils-2026-09-29/"
+    assert "passed over (skipPrefixes): yul-ils-2026-10-05" in caplog.text
+    # next month's is taken as ever
+    b["lux-prod"].update(exports("2026-11-30")["lux-prod"])
+    assert chosen(b, skip) == "s3://lux-prod/yul-ils-2026-11-30/"
+    assert chosen(b, {**ILS, "skipPrefixes": ["yul-ils-2026-1*"]}) == \
+        "s3://lux-prod/yul-ils-2026-09-29/"
+    with pytest.raises(RuntimeError, match="but those skipPrefixes names"):
+        chosen(b, {**ILS, "skipPrefixes": ["yul-ils-*"]})
+    with pytest.raises(ValueError, match="skipPrefixes should be a list of strings"):
+        S3Transfer.specs({"name": "ils", "s3": [{**ILS, "skipPrefixes": "yul-ils-2026-10-05"}]})
+

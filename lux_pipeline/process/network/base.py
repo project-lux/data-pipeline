@@ -34,6 +34,8 @@ Each protocol is a module of this package, with its entry keys described
 there.
 """
 
+from fnmatch import fnmatchcase
+
 # a file still arriving (HTTP, S3)
 PART = ".part"
 
@@ -78,8 +80,17 @@ class Transfer:
         used; nothing more to check by default."""
 
     def download(self, *args, **kw):
-        """Bring the destination up to date; ``(files, bytes)`` fetched."""
+        """Bring the destination up to date; ``(files, bytes)`` fetched.
+        A transfer that chose where to copy from (the newest of a pattern)
+        says so in ``chosen`` after."""
         raise NotImplementedError
+
+    @staticmethod
+    def newest_first(names, pattern):
+        """The `names` the glob `pattern` matches (`fnmatchcase`), the one
+        that sorts last first: a set of dated directories, ISO dates
+        sorting as text, newest first."""
+        return sorted((n for n in names if fnmatchcase(n, pattern)), reverse=True)
 
     def upload(self, *args, **kw):
         """Copy local files to the destination; ``(files, bytes)`` sent.

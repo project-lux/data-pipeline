@@ -38,6 +38,9 @@ class CommandHandler(CH):
         if manager is None:
             return None
         s = manager.summary()
+        if s["chosen"] and self.run_record is not None:
+            # which export a build is made from: the prefix each pattern took
+            self.run_record.update(chosen=s["chosen"])
         logger.info(f"downloaded {s['downloaded']}, kept {s['kept']}, failed {s['failed']}")
         if s["failed"]:
             raise RuntimeError(f"{s['failed']} download(s) failed; see the worker logs")

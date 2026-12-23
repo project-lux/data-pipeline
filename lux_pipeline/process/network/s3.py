@@ -15,9 +15,31 @@ the same files over public HTTPS are not::
         "type": "export"
     }
 
+With ``"source": "s3://lux-prod/yul-ils-????-??-??/"`` and ``"delete":
+true`` a monthly export, a new prefix each time, replaces the last one's
+files (``????-??-??``, not ``*``: the bucket has ``yul-ils-2026-04-06-nt/``
+beside ``yul-ils-2026-04-06/``).
+
 ``source``
     ``s3://bucket/prefix/``: every object under the prefix, keeping the
-    key's path below it; or ``s3://bucket/key``, one object.
+    key's path below it; or ``s3://bucket/key``, one object. A glob
+    (``*``, ``?``, ``[...]``) in the prefix's last directory
+    (``s3://lux-prod/yul-ils-????-??-??/``) is the newest of a set of dated
+    prefixes: the bucket's prefixes there that
+    match, the one that sorts last (ISO dates sort as text) whose files
+    have settled (below). Which was taken is logged, and kept in the
+    download's ``run.json`` (``chosen``).
+``skipPrefixes``
+    With a pattern: names (or globs) of prefixes never taken, though they
+    match (``["yul-ils-2026-10-05"]``, an export with records LUX does not
+    want): the newest of the rest is.
+``settleMinutes``
+    With a pattern: a prefix whose newest file is younger than this is
+    still arriving, and the one before it is taken (default 60).
+``maxShrink``
+    With a pattern: the prefix taken is refused when it has fewer files the
+    globs take than this share below the one before it (default 0.5): an
+    export cut short, which ``delete`` would put in place of a whole one.
 ``path``
     Where the files go, relative to the source's ``dumps_dir`` (default:
     the ``dumps_dir`` itself), as an ``input_files`` path is.
@@ -33,6 +55,10 @@ the same files over public HTTPS are not::
     credentials are used (an instance role, ``~/.aws``, the environment;
     the machine setting ``LUX_AWS_PROFILE`` names a profile of ``~/.aws``
     instead), and a machine with none asks unsigned.
+``profile``
+    The profile of ``~/.aws`` whose credentials read this bucket (the YUL
+    exports: ``ils``), in place of the machine's own (``LUX_AWS_PROFILE``
+    or boto3's chain); every machine that downloads the source needs it.
 ``region``
     The bucket's region, when the default one cannot reach it.
 ``type``
@@ -72,10 +98,11 @@ entry is fetched or an upload made.
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 from lux_pipeline.process.network.base import PART, Transfer
-from lux_pipeline.process.utils.io import Replacing, wanted
+from lux_pipeline.process.utils.io import Replacing, matches_any, wanted
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -86,8 +113,10 @@ class S3Transfer(Transfer):
 
     key = "s3"
     spec_keys = frozenset({"source", "path", "include", "exclude", "delete", "unsigned", "region",
-                           "type"})
-    list_keys = ("include", "exclude")
+                           "type", "settleMinutes", "maxShrink", "profile", "skipPrefixes"})
+    list_keys = ("include", "exclude", "skipPrefixes")
+    SETTLE_MINUTES = 60
+    MAX_SHRINK = 0.5
 
     def __init__(self, client=None, profile=None):
         self.client = client
@@ -95,6 +124,8 @@ class S3Transfer(Transfer):
         # boto3's own chain (AWS_* variables, AWS_PROFILE or [default] in
         # ~/.aws, the instance role)
         self.profile = profile or None
+        # the source the last download copied, when its entry named a pattern
+        self.chosen = None
 
     @classmethod
     def for_configs(cls, cfgs):
@@ -102,9 +133,95 @@ class S3Transfer(Transfer):
 
     @classmethod
     def check_spec(cls, item, name):
-        bucket, _ = cls.split_source(item["source"], name)
+        bucket, prefix = cls.split_source(item["source"], name)
         if not bucket:
             raise ValueError(f"{name}: s3 source {item['source']!r} names no bucket")
+        if is_glob(bucket) or is_glob(prefix.rstrip("/").rpartition("/")[0]):
+            raise ValueError(f"{name}: s3 source {item['source']!r}: a pattern goes only in "
+                             f"the prefix's last directory")
+        if is_glob(prefix) and not prefix.endswith("/"):
+            raise ValueError(f"{name}: s3 source {item['source']!r}: a pattern names "
+                             f"directories, so ends /")
+        profile = item.get("profile")
+        if profile is not None and not (isinstance(profile, str) and profile):
+            raise ValueError(f"{name}: s3 profile should be the name of a profile in ~/.aws, "
+                             f"not {profile!r}")
+        settle, shrink = item.get("settleMinutes"), item.get("maxShrink")
+        if settle is not None and (isinstance(settle, bool) or not isinstance(settle, int)
+                                   or settle < 0):
+            raise ValueError(f"{name}: s3 settleMinutes should be a whole number of minutes, "
+                             f"not {settle!r}")
+        if shrink is not None and (isinstance(shrink, bool) or not isinstance(shrink, (int, float))
+                                   or not 0 <= shrink <= 1):
+            raise ValueError(f"{name}: s3 maxShrink should be a share, 0 to 1, not {shrink!r}")
+
+    @classmethod
+    def pattern(cls, source):
+        """``(bucket, parent prefix, glob)`` when `source` names the newest
+        of a set of prefixes (a glob in its last directory), else None."""
+        bucket, prefix = cls.split_source(source)
+        if not is_glob(prefix):
+            return None
+        parent, _, glob = prefix.rstrip("/").rpartition("/")
+        return bucket, (parent + "/") if parent else "", glob
+
+    @staticmethod
+    def directories(client, bucket, parent):
+        """The names of the prefixes directly below `parent`."""
+        out = []
+        for page in client.get_paginator("list_objects_v2").paginate(
+                Bucket=bucket, Prefix=parent, Delimiter="/"):
+            for p in page.get("CommonPrefixes") or []:
+                out.append(p["Prefix"][len(parent):].rstrip("/"))
+        return out
+
+    def choose(self, client, spec, label, now=None):
+        """The ``s3://`` source of the newest prefix `spec`'s pattern
+        matches that has files the globs take, all older than
+        ``settleMinutes``; RuntimeError when there is none, or when it has
+        fewer than ``maxShrink`` allows below the one before it."""
+        bucket, parent, glob = self.pattern(spec["source"])
+        names = self.newest_first(self.directories(client, bucket, parent), glob)
+        if not names:
+            raise RuntimeError(f"{label}: no prefix in s3://{bucket}/{parent} matches {glob}")
+        skip = spec.get("skipPrefixes") or []
+        skipped = [n for n in names if matches_any(n, skip)]
+        if skipped:
+            logger.info(f"{label}: passed over (skipPrefixes): {', '.join(skipped)}")
+            names = [n for n in names if n not in skipped]
+        settle = spec.get("settleMinutes")
+        settle = (self.SETTLE_MINUTES if settle is None else settle) * 60
+        now = time.time() if now is None else now
+        counted = []                # (source, files the globs take) of each with any
+        for name in names:
+            source = f"s3://{bucket}/{parent}{name}/"
+            objects = [o for o in self.listing(client, source) if self.wanted(o[0], spec)]
+            if not objects:
+                # an older one looked at only for the shrink check: not news
+                logger.log(logging.DEBUG if counted else logging.INFO,
+                           f"{label}: {source} has no file the entry takes, passed over")
+                continue
+            if not counted and now - max(o[3] for o in objects) < settle:
+                logger.warning(f"{label}: {source} has files from the last {settle // 60} "
+                               f"minutes, still arriving: the one before it is taken")
+                continue
+            counted.append((source, len(objects)))
+            if len(counted) == 2:
+                break
+        if not counted:
+            raise RuntimeError(f"{label}: no prefix matching {spec['source']} has settled files "
+                               f"the entry takes" + (" but those skipPrefixes names" if skipped
+                                                      else ""))
+        (source, n), before = counted[0], counted[1:]
+        shrink = spec.get("maxShrink")
+        shrink = self.MAX_SHRINK if shrink is None else shrink
+        if before and n < (1 - shrink) * before[0][1]:
+            raise RuntimeError(f"{label}: {source} has {n:,} files, and {before[0][0]} "
+                               f"{before[0][1]:,}: more than maxShrink ({shrink:.0%}) fewer, "
+                               f"so an export cut short; nothing copied")
+        logger.info(f"{label}: copying {source}, the newest of {len(names)} matching "
+                    f"{spec['source']}")
+        return source
 
     @staticmethod
     def split_source(source, name=""):
@@ -236,7 +353,11 @@ class S3Transfer(Transfer):
         reporting to `progress`; returns ``(files, bytes)`` fetched. A file
         is written to ``<name>.part`` and renamed into place when complete;
         a failure removes the part."""
-        client = self.client or self.make_client(spec, profile=self.profile)
+        client = self.client or self.make_client(spec, profile=spec.get("profile") or self.profile)
+        self.chosen = None
+        if self.pattern(spec["source"]):
+            self.chosen = self.choose(client, spec, label)
+            spec = {**spec, "source": self.chosen}
         bucket, _ = self.split_source(spec["source"])
         Path(dest).mkdir(parents=True, exist_ok=True)
         fetch, objects = self.plan(client, spec, dest, overwrite)
@@ -375,6 +496,11 @@ class S3Transfer(Transfer):
             # a botocore ClientError says its code itself (AccessDenied, ...)
             return f"cannot write to {dest}: {type(e).__name__}: {e}"
         return None
+
+
+def is_glob(text):
+    """Whether `text` has a glob's special characters (`fnmatch`)."""
+    return any(c in text for c in "*?[")
 
 
 # the object `S3Transfer.check_writable` puts below a prefix

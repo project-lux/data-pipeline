@@ -17,7 +17,6 @@ from lux_pipeline.process.tasks.download_task import DownloadManager
 from lux_pipeline.sources.oclc.downloader import ViafDownloader
 from lux_pipeline.sources.pleiades.downloader import PleiadesDownloader
 from lux_pipeline.sources.ror.downloader import RorDownloader, sibling_path, zenodo_filename
-from lux_pipeline.sources.yale.library.downloader import S3Downloader
 
 ROOT = Path(__file__).parent.parent
 ZENODO = "https://zenodo.org/api/records/23500708/files/v2.15-2026-10-20-ror-data.zip/content"
@@ -153,10 +152,6 @@ def test_pleiades_downloads_every_input_file_into_dumps_dir():
     ]
     assert dl.get_urls("records") == dl.get_urls("all")
     assert dl.get_urls("export") == []
-
-
-def test_s3_stub_has_nothing_to_download():
-    assert S3Downloader(cfg("ils", dumpFilePath="/dumps/yul", remoteDumpFile="s3://bucket/yul")).get_urls() == []
 
 
 # --- wiring ------------------------------------------------------------------
