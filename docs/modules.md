@@ -839,7 +839,12 @@ uncertain dates the site leaves out, and `Loader.record_time` stores NDL's own t
 row's `record_time`. `JapanMapper`: people, families, bodies and places; works and subdivided
 headings (`--` in the label) are not mapped. The records of a person's other names (real name, pen
 name, ...) are equivalents, a body's earlier and later names are not (`attributed_by`), nor is an
-unlabelled link (`related`). `process/utils/marc.py` reads any ISO 2709 file (`records`, `MarcRecord`)
+unlabelled link (`related`). `process/utils/marc.py` reads any ISO 2709 file (`records`, `MarcRecord`).
+
+`lux harvest --source japan` (`harvester.py`, `JapanProtocol`): NDL's weekly files of new, changed
+and deleted records, linked from a page of its site for a year. Read newest first, a record's newest
+change counting, until one has nothing the datacache lacks (by `record_time`); then applied oldest
+first
 
 ## `artifacts/rules/`, `artifacts/stores/rule_tables.py`
 
@@ -1003,7 +1008,7 @@ build's YUIDs must never reach Wikidata)
 ## `sources/wikidata/harvester.py`, `api.py`
 
 `lux harvest --source wikidata` (docs/rebuild.md 1.4): `WikidataHarvester` (`harvesterClass`,
-`own_feed`) over `WikidataProtocol`: the items the last build used (the recordcache's keys,
+an `OwnFeedHarvester`) over `WikidataProtocol`: the items the last build used (the recordcache's keys,
 `export.used_identifiers`; none: a warning), `BATCH` at a time, asked of query-next.wikidata.org for
 `schema:dateModified` and compared with the datacache row's `record_time`, which is Wikidata's own
 time (`WdLoader` stores the dump's `modified`, the harvest the API's; naive UTC, whole seconds; a

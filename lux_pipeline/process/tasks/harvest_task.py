@@ -95,7 +95,7 @@ class HarvestManager(TaskManager):
         """A source with a harvester and a feed: ``activitystreams`` or
         ``pmhEndpoint``, ``--endpoint`` giving one, or a harvester with
         one of its own (``own_feed``: `process/base/file_feed`,
-        `sources/wikidata/harvester`)."""
+        `OwnFeedHarvester`)."""
         if cfg.get("harvester") is None:
             return
         if not (self.endpoint or cfg.get("activitystreams") or cfg.get("pmhEndpoint")

@@ -707,6 +707,22 @@ class ASHarvester(Sliced):
         return deleted + stored
 
 
+class OwnFeedHarvester(ASHarvester):
+    """A source whose protocol finds its changes itself, with no feed of
+    pages to list first (sources/wikidata, sources/japan): it is one
+    worker's. In a two-phase harvest the first worker of phase 2 does it
+    all."""
+
+    own_feed = True
+
+    def get_record_list(self, until=None):
+        logger.info(f"{self.name}: nothing to list; harvested whole in phase 2")
+        return {}, {}
+
+    def harvest_from_list(self, my_slice=None, max_slice=None):
+        return 0 if my_slice else self.process()
+
+
 class PmhHarvester(ASHarvester):
     """Driver whose default protocol is OAI-PMH."""
 
