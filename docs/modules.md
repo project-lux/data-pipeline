@@ -619,13 +619,36 @@ problems. `stores.base.store_path` remembers a store's path per configuration fo
 on a configuration not instantiated use the mapper class's `fix_identifier`
 (`Config.class_fix_identifier`)
 
+## `process/network/`
+
+How the pipeline talks to other machines, a module per protocol. Nothing in
+it knows of sources, and no source instantiates its classes: a downloader
+(`process/base/downloader.py`) decides which files a source needs and an
+uploader which go where; a transfer is how one moves.
+
+- `base.py`: `Transfer`, the base of the three (a source key naming its
+  entries, `specs` to read and check them, `download`, `upload`,
+  `for_configs` for the machine's settings); `transfer_for(dest, cfgs)`, the
+  transfer that can write to a URL (only `s3://`); `entry_transfers()`, the
+  transfers a source names entries for, in the downloader's order. The last
+  two import their classes when called, since `rsync.py` and `s3.py` import
+  this module.
+- `http.py`: `HttpTransfer` (one URL streamed to `<path>.part`, checksum,
+  decompression as it arrives with `Decompressor`, a big file over several
+  connections by byte range) and `DECOMPRESS`.
+- `rsync.py`: `RsyncTransfer`, with `RsyncProgress` reading rsync's output.
+- `s3.py`: `S3Transfer`, down and up; boto3 is imported only when used.
+
+Each module's docstring describes its entry keys. `.part` (`base.PART`) marks
+a file still arriving over HTTP or S3.
+
 ## `process/base/uploader.py`, `process/tasks/upload_task.py`, `cli/upload.py`
 
 files sent off this machine: a `"type": "upload"` record (`cfgs.uploads`; pipeline-configs
 `subs/uploads_cache/`, disableable) is one reason, its uploader (`uploaderClass`, default
 `FileUploader`: `from` a directory setting (`DIRECTORIES`), `path`, `include` / `exclude` globs)
 decides which files go (`get_uploads`, in the driver; may make them first), as a downloader decides
-what a source needs, and the transfer for `dest` (`transfers.transfer_for`: `S3Transfer.upload`, the
+what a source needs, and the transfer for `dest` (`network.base.transfer_for`: `S3Transfer.upload`, the
 machine's own credentials) moves them; `dest` is `s3://bucket/prefix/` with `{name}` / `{machine}`
 (the machine alias) / `{host}` / `{date}` / `{token}` filled in once (`destination`); `finish` runs
 in the driver once all of an uploader's uploads arrived; `check_writable`; `stale`;

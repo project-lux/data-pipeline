@@ -13,7 +13,8 @@ The rest of the code is divided according to function:
 * runtime.py, log.py, progress.py: the per-process configuration, logging, and the progress protocol (below)
 * cli/: the `lux` command, one module per command
 * process/: the work itself
-  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances); `transfers.py` (how files move: HTTP, rsync, S3) and `uploader.py` (which files an upload record sends where)
+  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances) and `uploader.py` (which files an upload record sends where)
+  * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`). Nothing here knows of sources; the classes sources instantiate are in base/
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
   * identity_resolver: resolve the identity map from the assertions reconcile logs
@@ -53,7 +54,7 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | compiles several artifacts into one lookup | a store | `artifacts/stores/base.py` `CompiledStore` |
 | changes records as they are mapped, from a table | a rule | `artifacts/rules/base.py` `Rule` |
 | decides what leaves the machine after a build | an uploader | `process/base/uploader.py` `BaseUploader` |
-| moves files or data to or from a kind of place | a transfer | `process/base/transfers.py` `Transfer` |
+| moves files or data to or from a kind of place | a transfer | `process/network/` `Transfer` (`base.py`; a module per protocol) |
 | keeps records | a cache | `storage/cache/abstract.py` `AbstractCache` |
 | keeps values by key | a map | `storage/idmap/abstract.py` `AbstractMap` |
 | says which YUID a URI has | an identity map | `storage/idmap/abstract.py` `AbstractIdmap` |

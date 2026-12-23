@@ -136,7 +136,7 @@ def test_check_writable(tmp_path, monkeypatch):
     monkeypatch.setattr(uploader_mod, "transfer_for",
                         lambda dest, cfgs=None: (FakeTransfer([], writable=False) if dest.startswith("s3:")
                                       else uploader_mod.__dict__["_real_transfer_for"](dest)))
-    from lux_pipeline.process.base.transfers import transfer_for
+    from lux_pipeline.process.network.base import transfer_for
     monkeypatch.setitem(uploader_mod.__dict__, "_real_transfer_for", transfer_for)
     assert make_uploader(cfgs, "a").check_writable() == \
         "upload a: cannot write to s3://b/a/: AccessDenied"

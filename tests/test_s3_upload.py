@@ -1,4 +1,4 @@
-"""Uploads to S3 (`process/base/transfers.S3Transfer.upload`): a file or a
+"""Uploads to S3 (`process/network/s3.S3Transfer.upload`): a file or a
 directory copied below a prefix, each object with a SHA-256 checksum and
 its size read back, the files named ``last`` after the rest; one small
 object written and read back; the write check; and credentials required
@@ -12,8 +12,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.base import transfers
-from lux_pipeline.process.base.transfers import S3Transfer, transfer_for
+from lux_pipeline.process.network.rsync import RsyncTransfer
+from lux_pipeline.process.network.s3 import S3Transfer
+from lux_pipeline.process.network.base import transfer_for
 
 
 class ClientError(Exception):
@@ -181,7 +182,7 @@ def test_transfer_for():
     with pytest.raises(ValueError, match="only s3:// destinations"):
         transfer_for("rsync://host/module/")
     with pytest.raises(NotImplementedError, match="RsyncTransfer cannot upload"):
-        transfers.RsyncTransfer().upload()
+        RsyncTransfer().upload()
 
 
 # --- LUX_AWS_PROFILE -----------------------------------------------------------------
@@ -207,7 +208,6 @@ def aws_files(tmp_path, monkeypatch):
 
 
 def test_the_profile_wins_over_aws_variables_in_the_environment(aws_files, caplog):
-    from lux_pipeline.process.base.transfers import S3Transfer
     caplog.set_level("INFO", logger="lux_pipeline")
     client = S3Transfer.make_client({"source": "s3://b/x/"}, writing=True, profile="lux")
     creds = client._request_signer._credentials
@@ -220,16 +220,12 @@ def test_the_profile_wins_over_aws_variables_in_the_environment(aws_files, caplo
 
 
 def test_a_profile_that_is_not_there(aws_files):
-    from lux_pipeline.process.base.transfers import S3Transfer
     with pytest.raises(RuntimeError, match="LUX_AWS_PROFILE is 'nope'.*no such profile"):
         S3Transfer.make_client({"source": "s3://b/x/"}, writing=True, profile="nope")
 
 
 def test_the_transfers_take_the_profile_from_the_machine_settings(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    from lux_pipeline.process.base import transfers
-    from lux_pipeline.process.base.transfers import (HttpTransfer, RsyncTransfer, S3Transfer,
-                                                     transfer_for)
     cfgs = SimpleNamespace(aws_profile="lux")
     assert transfer_for("s3://b/x/", cfgs).profile == "lux"
     assert transfer_for("s3://b/x/").profile is None
@@ -246,7 +242,6 @@ def test_the_transfers_take_the_profile_from_the_machine_settings(monkeypatch, t
 def test_a_downloader_s3_entry_uses_the_profile(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from lux_pipeline.process.base.downloader import BaseDownloader
-    from lux_pipeline.process.base.transfers import S3Transfer
     used = []
 
     def download(self, spec, dest, progress, label, overwrite=True):

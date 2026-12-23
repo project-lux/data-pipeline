@@ -6,7 +6,7 @@ backup to a bucket kept for disaster recovery, the MarkLogic export to the
 bucket it is loaded from, the distribution LMDBs to the published datasets.
 Its uploader decides *which* files go and to *where*, as a downloader
 (`lux_pipeline.process.base.downloader`) decides which files a source
-needs; the transfer for the destination (`transfers.transfer_for`:
+needs; the transfer for the destination (`network.base.transfer_for`:
 `S3Transfer` so far) moves them::
 
     {
@@ -74,7 +74,7 @@ import os
 import shutil
 import socket
 
-from lux_pipeline.process.base.transfers import transfer_for
+from lux_pipeline.process.network.base import transfer_for
 from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
