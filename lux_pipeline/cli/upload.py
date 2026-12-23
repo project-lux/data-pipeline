@@ -7,6 +7,8 @@
     lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
     lux upload --type idmap_backup --file <backup_dir>/offsite/idmap_backup/idmap-<time>
                                                 # send a backup whose upload failed, as it is
+    lux upload --type wikidata_ids --file <data_dir>/wikidata_ids/plan-<time> --limit 30
+                                                # make a checked plan's first 30 edits
 
 An upload record (``"type": "upload"``) names an uploader, which decides
 which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
@@ -186,6 +188,12 @@ class CommandHandler(CH):
         ap.add_argument("--force", action="store_true",
                         help="Make what is checked before it is sent (the Wikidata LUX ids) "
                              "even though a build looks to be running")
+        ap.add_argument("--remove", action="store_true",
+                        help="With --type wikidata_ids --file: also make the plan's removals "
+                             "(otherwise left out, and counted)")
+        ap.add_argument("--limit", type=int, metavar="N",
+                        help="With --type wikidata_ids --file: send only the first N edits of "
+                             "the plan, whole items")
         ap.add_argument("--remove-unlinked", dest="remove_unlinked", action="store_true",
                         help="With --type wikidata_ids: also remove the ids whose record LUX "
                              "still has but no longer links to any Wikidata item (otherwise "
@@ -213,6 +221,11 @@ class CommandHandler(CH):
                                                         or args.file):
             raise ValueError("--remove-unlinked is for making a plan; it does not go with "
                              "--list, --check, --build-check or --file")
+        if (getattr(args, "remove", False) or getattr(args, "limit", None) is not None) \
+                and not args.file:
+            raise ValueError("--remove and --limit are for sending a plan: they go with --file")
+        if getattr(args, "limit", None) is not None and args.limit < 1:
+            raise ValueError("--limit is a number of edits, at least 1")
         if args.build_check:
             phases = [p.strip() for p in args.phases.split(",") if p.strip()]
             unknown = [p for p in phases if p not in UPLOAD_AFTER]

@@ -9,7 +9,7 @@ import pytest
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_checks import ArtifactCheck
-from lux_pipeline.sources.wikidata import api as wikidata_api
+from lux_pipeline.process.network import wikidata as wikidata_api
 from webui_fixtures import make_configs
 
 NAME = "wikidata_lux_id_edits"
@@ -153,6 +153,18 @@ def test_giving_up_leaves_the_published_file(cfgs, api):
     with pytest.raises(ArtifactError, match="answered 429"):
         cfgs.artifacts_cache.make(NAME)
     assert [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))] == before
+
+
+def test_a_summary_is_not_the_value_and_a_plans_edit_is_marked(cfgs, api):
+    api.edits[:] = [add(1, 1, "Q1", "person/a, the Yale LUX record of this item #luxplan"),
+                    edit(2, 2, "Q2", "/* wbremoveclaims-remove:1| */ [[Property:P13591]]: "
+                                     "person/b, not this item's record #luxplan"),
+                    add(3, 3, "Q3", "person/c, put in by hand")]
+    _, rows = make(cfgs)
+    assert [r[2:] for r in rows] == [("Q1", "wbcreateclaim-create#luxplan", "person/a"),
+                                     ("Q2", "wbremoveclaims-remove#luxplan", "person/b"),
+                                     ("Q3", "wbcreateclaim-create", "person/c")]
+    assert [BotEdits.planned(r[3]) for r in rows] == [True, True, False]
 
 
 def test_the_record():

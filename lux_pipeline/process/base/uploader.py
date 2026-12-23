@@ -7,7 +7,7 @@ bucket it is loaded from, the distribution LMDBs to the published datasets.
 Its uploader decides *which* files go and to *where*, as a downloader
 (`lux_pipeline.process.base.downloader`) decides which files a source
 needs; the transfer for the destination (`network.base.transfer_for`:
-`S3Transfer` so far) moves them::
+`S3Transfer`, `WikidataTransfer`) moves them::
 
     {
         "name": "marklogic_export",
@@ -187,6 +187,9 @@ class BaseUploader(Sliced):
         self.region = record.get("region")
         self._dest = None
         self.params = {}
+        # the run's directory in a worker (`UploadManager`), for an uploader
+        # that writes a file of its own there (the Wikidata edits)
+        self.run_prefix = None
 
     @classmethod
     def record_problems(cls, record):

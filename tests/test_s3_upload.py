@@ -179,7 +179,7 @@ def test_writing_needs_credentials(monkeypatch):
 
 def test_transfer_for():
     assert isinstance(transfer_for("s3://lux-backups/p"), S3Transfer)
-    with pytest.raises(ValueError, match="only s3:// destinations"):
+    with pytest.raises(ValueError, match="only s3:// and https://www.wikidata.org/ destinations"):
         transfer_for("rsync://host/module/")
     with pytest.raises(NotImplementedError, match="RsyncTransfer cannot upload"):
         RsyncTransfer().upload()

@@ -661,6 +661,8 @@ UPLOAD = {
                              "replace or remove before it is refused (default 0.25)."),
     "edits": _k("str", "LuxIdUploader: the artifact of the bot's edits (default "
                        "wikidata_lux_id_edits)."),
+    "perMinute": _k("int", "LuxIdUploader: requests to Wikidata a minute when a plan is sent, "
+                           "shared by every worker (default 60)."),
     "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
                       "nt_dir, distribution_dir, ...)."),
     "path": _k("str", "FileUploader: a directory below from (default: from itself)."),

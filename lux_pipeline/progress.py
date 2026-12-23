@@ -467,6 +467,11 @@ class Run:
         millions)."""
         return self._path(f"w{worker}.distance")
 
+    def edits_path(self, worker):
+        """Upload worker `worker`'s edits to Wikidata (`WikidataTransfer`):
+        ``w<n>.edits``, a line each, the row then what was done."""
+        return self._path(f"w{worker}.edits")
+
     def out_path(self, worker):
         """The output of one ``--my-worker`` slice started with ``lux
         --background``: ``w<n>.out``."""

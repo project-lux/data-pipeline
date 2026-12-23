@@ -140,7 +140,7 @@ def test_check_writable(tmp_path, monkeypatch):
     monkeypatch.setitem(uploader_mod.__dict__, "_real_transfer_for", transfer_for)
     assert make_uploader(cfgs, "a").check_writable() == \
         "upload a: cannot write to s3://b/a/: AccessDenied"
-    assert "only s3:// destinations" in make_uploader(cfgs, "c").check_writable()
+    assert "only s3:// and https://www.wikidata.org/ destinations" in make_uploader(cfgs, "c").check_writable()
 
 
 # --- the manager ---------------------------------------------------------------------

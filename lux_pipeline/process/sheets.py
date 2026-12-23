@@ -54,7 +54,7 @@ import os
 import shutil
 
 from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import md5_file, write_private
+from lux_pipeline.process.utils.io import lux_home_file, md5_file, write_private
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -460,13 +460,6 @@ class GoogleSheetImport(SheetImport):
 # and their old names in data_dir
 TOKEN, CREDENTIALS = "google-token.json", "google-credentials.json"
 OLD_NAMES = {TOKEN: "token.json", CREDENTIALS: "credentials.json"}
-
-
-def lux_home_file(name):
-    """``~/.lux/<name>``: where a person's Google credentials live, beside
-    the ``.env`` (runtime.dotenv_paths), never in a data directory that is
-    copied and backed up."""
-    return os.path.join(os.path.expanduser("~"), ".lux", name)
 
 
 def oauth_paths(data_dir):

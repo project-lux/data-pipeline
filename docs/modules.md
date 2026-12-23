@@ -694,7 +694,7 @@ uploader which go where; a transfer is how one moves.
 - `base.py`: `Transfer`, the base of the three (a source key naming its
   entries, `specs` to read and check them, `download`, `upload`,
   `for_configs` for the machine's settings); `transfer_for(dest, cfgs)`, the
-  transfer that can write to a URL (only `s3://`); `entry_transfers()`, the
+  transfer that can write to a URL (`s3://`, `https://www.wikidata.org/`); `entry_transfers()`, the
   transfers a source names entries for, in the downloader's order. The last
   two import their classes when called, since `rsync.py` and `s3.py` import
   this module.
@@ -703,6 +703,15 @@ uploader which go where; a transfer is how one moves.
   connections by byte range) and `DECOMPRESS`.
 - `rsync.py`: `RsyncTransfer`, with `RsyncProgress` reading rsync's output.
 - `s3.py`: `S3Transfer`, down and up; boto3 is imported only when used.
+- `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
+  by its threads, `Retry-After`, `entities`; `login` with a bot password,
+  `post` asking again only when nothing was done, `edit` with `assert=bot`),
+  used by the wikidata fetcher, harvester and `BotEdits`; `WikidataTransfer`,
+  upload only: rows `(item, action, old, new)` for one property, each item
+  read again `BATCH` at a time and only what is still to be made made
+  (`decide`: done, skipped or edit, against the revision read), a line a row
+  to `log_path`; credentials `~/.lux/wikidata-bot.json`, 0600; `STOP` codes
+  end the run.
 
 Each module's docstring describes its entry keys. `.part` (`base.PART`) marks
 a file still arriving over HTTP or S3.
@@ -1068,7 +1077,8 @@ says): the loader's `file_opener`, the sniffer (a `z` peek is inflated only as f
 artifacts; `count_lines(fh)` counts an open file for a progress total (-1 for a stream, a gzip or
 bz2 wrapper, or `COUNT_LINES_BELOW` bytes and more); `count_file_lines(path, comp)` reads one whole
 (a backup's check, an artifact's `line_rows`). A download's `Decompressor` (`network/http.py`)
-streams chunk by chunk and stays apart. Every file the
+streams chunk by chunk and stays apart. `lux_home_file(name)`: `~/.lux/<name>`, a person's own settings and secrets (the `.env`, Google's
+token, the Wikidata bot's password). Every file the
 pipeline writes whole goes through `Replacing`: written as `<path>.<pid>.tmp` (two processes never
 share one; still ends `.tmp`, which the uploader skips), renamed onto `path` by `commit`, removed by
 `discard`; as a context manager it is the open file (text UTF-8, `"wb"`, `gz=True` at
@@ -1164,9 +1174,15 @@ source): left alone and counted, removed with `--remove-unlinked` (`BaseUploader
 `params`). Never re-adds a value gone since the bot uploaded it, never touches a live record's value
 the bot did not upload; over `maxChange` fails. `check_canonical`: only where the machine's own
 environment sets `LUX_CANONICAL_IDMAP` to the idmap in use (the production machine; a development
-build's YUIDs must never reach Wikidata)
+build's YUIDs must never reach Wikidata). `uploads_from(plan)` (`--file`): `check_plan` (this
+machine, this idmap, not over `maxChange`, the idmap's update token unchanged), the rows by item
+(`read_plan`), removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
+`ITEMS_PER_UPLOAD` items; `process` gives them to the transfer with `SUMMARIES` (each ends
+`artifacts.wikidata.PLAN_MARK`), the worker's share of `perMinute` and `Run.edits_path`
+(`BaseUploader.run_prefix`). `read_uploads`: a removal a plan made (`BotEdits.planned`) takes the
+value out of what the bot gave, so it can be put back; one by hand stays.
 
-## `sources/wikidata/harvester.py`, `api.py`
+## `sources/wikidata/harvester.py`
 
 `lux harvest --source wikidata` (docs/rebuild.md 1.4): `WikidataHarvester` (`harvesterClass`,
 an `OwnFeedHarvester`) over `WikidataProtocol`: the items the last build used (the recordcache's keys,
@@ -1178,8 +1194,7 @@ no last-harvest time is kept and a stopped harvest resumes. Changed ones are fet
 `WdFetcher.fetch_many`; a deleted one, and a merged one's old id, is a `delete` (every `##qua` class
 in the recordcache: `HarvestChanges.apply` for raw data with no Linked Art type), the
 merge's target stored. One worker's work: in two-phase, all of it in phase 2's worker 0.
-`WikidataApi` is the one client of Wikidata's API (pace shared by its threads, `Retry-After`,
-`USER_AGENT` with the repository's address; `entities`), `BotEdits`' too.
+Wikidata's API is asked through `process/network/wikidata.WikidataApi`.
 `AbstractCache.metadata_multi`: one metadata field of many rows in one query
 
 ## `process/tasks/validate_task.py`, `cli/validate.py`
