@@ -518,7 +518,7 @@ One PR each:
    * `lux artifact --type NAME --full`;
    * `AiProcessor`, the base of processors, and `AiResults` handing a
      processor's judgments, fix rows, table rows and pairs to the stores;
-   * `lux show` listing a record's AI values (`records.journey`'s `ai`).
+   * `lux show` listing a record's AI values (`records.Journey`'s `ai`).
 
    Tested against a Postgres-free stub of the view's rows
    (`tests/test_artifact_ai.py`), and by hand against a local chai

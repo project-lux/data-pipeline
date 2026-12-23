@@ -406,7 +406,7 @@ def test_journey_and_lux_show_list_the_rows_a_record_got(tmp_path):
     cache.make("record_fixes")
     cfgs = make_configs(root, instantiate=True)
     ref = records.resolve(cfgs, seeded["ycba"]["uri"])
-    j = records.journey(cfgs, ref)
+    j = records.Journey(cfgs, ref).look()
     assert {k: [r["n"] for r in v] for k, v in j["fixes"].items()} == {"ycba": [0], "merged": [1]}
     lines = summary_lines(j)
     assert "  fixes        1 row(s) for merged" in lines

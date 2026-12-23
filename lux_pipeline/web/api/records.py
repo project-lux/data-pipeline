@@ -69,7 +69,7 @@ def journey_data(state, q, source=None, mapped=False):
     except Exception as e:
         idmap = None
         pre.append(f"no identity map: {type(e).__name__}: {e}")
-    j = records.journey(cfgs, ref, mapped=mapped, idmap=idmap)
+    j = records.Journey(cfgs, ref, mapped=mapped, idmap=idmap).look()
     j["notes"] = pre + j["notes"]
     stages = {}
     for stage in records.STAGES:

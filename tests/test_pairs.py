@@ -345,7 +345,7 @@ def test_journey_and_lux_show_list_a_records_pairs(tmp_path):
     for name in ("recon", "pairs"):
         cfgs.artifacts_cache.make(name)
     cfgs = make_configs(root, instantiate=True)
-    j = records.journey(cfgs, records.resolve(cfgs, aat_uri))
+    j = records.Journey(cfgs, records.resolve(cfgs, aat_uri)).look()
     assert j["pairs"] == [{"relation": "sameAs", "uri": aat_uri, "partner": AAT + "2",
                            "origin": [{"artifact": "recon", "line": 1}]}]
     lines = summary_lines(j)
@@ -357,7 +357,7 @@ def test_journey_without_the_record_has_no_pairs(tmp_path):
     root = tmp_path / "inst"
     seeded = seed_records(make_configs(root, instantiate=True))
     cfgs = make_configs(root, instantiate=True)
-    j = records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]))
+    j = records.Journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"])).look()
     assert j["pairs"] is None
     assert not any(line.strip().startswith("pairs") for line in summary_lines(j))
 
