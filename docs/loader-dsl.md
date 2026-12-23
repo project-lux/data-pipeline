@@ -527,12 +527,9 @@ A source's side files go under an `input_files` key of their own, which
 beside the records file (`allCountries.zip`, `zip/lines/tabtext`) before
 the load, so each line's place gets its parent.
 
-`reads_own_files` with the DSL: a loader class may give its dump's type
-as `dump_type`, used when the config has no `dumpFileType`, so its
-`dumpFilePath` is read by the DSL, and sliced, while its `input_files`
-stay downloads. LC's `LcLoader` is one (`"lines.gz/json"`): it reads
-LC's external links zip (`externalLinksPath`) in `process()` before the
-dump, and slices the dump by a hash of each record's identifier
+LC's `LcLoader` is another: its links zip is under lcsh's `links` key, and
+it reads it (`externalLinksPath`) in `process()` before the dump
+(`dumpFileType` `"lines.gz/json"`), and slices the dump by a hash of each record's identifier
 (`should_make_record`) instead of by position, so each worker keeps only
 its own records' links.
 

@@ -99,10 +99,11 @@ The legacy entry points are kept at the bottom for the sources that still
 override them: ``load()`` with its ``get_identifier_*`` hooks, and
 ``load_export2()`` for ``lux load --type export``; ``load_export()`` is
 unused, and only wikidata's own ``load()`` calls ``filter_line``.
-``uses_dsl`` tells the load manager which path a source takes. A legacy
-loader whose ``load()`` finds its own files sets ``reads_own_files``: its
-``input_files`` are then only downloads. Such a loader may still be read by the DSL: a class
-``dump_type`` stands in for ``dumpFileType`` (sources/lc/loader.py).
+``uses_dsl`` tells the load manager which path a source takes.
+
+Only the ``input_files`` entries of the load type are read here. A source's
+side files go under a key of their own, which ``lux download`` fetches and
+the loader class reads itself (LC's ``links``, GeoNames' ``hierarchy``).
 
 A loader whose class lists indexes in ``index_rows`` writes those indexes'
 rows as it loads (docs/artifacts.md, "Read the big files once"), so the
@@ -248,14 +249,6 @@ class Loader(Sliced):
     # and register their iterate_* functions in step_functions (see
     # sources/dnb/loader.py for one)
     extra_containers = ()
-    # a legacy loader whose load() finds and reads its own files: its
-    # input_files are only what lux download fetches, never DSL entries
-    # (sources/geonames/loader.py)
-    reads_own_files = False
-    # the dump's type when the config gives no ``dumpFileType``: a source
-    # whose dump has one known shape is read by the DSL, and sliced,
-    # without configuring it (sources/lc/loader.py)
-    dump_type = None
     # the indexes whose rows the loader writes as it loads, not an index
     # loader from the datacache (sources/wikidata/loader.py: reconcile_id)
     index_rows = ()
@@ -1164,28 +1157,20 @@ class Loader(Sliced):
                 if self.max_records > 0 and self.handled >= self.max_records:
                     raise _StopLoad()
 
-    def dump_file_type(self):
-        """The config's ``dumpFileType``, else the class's `dump_type`."""
-        return self.config.get("dumpFileType") or self.dump_type
-
     def configured_entries(self, load_type):
-        """The config's ``input_files`` entries for `load_type`; none for
-        a loader whose ``input_files`` are only downloads
-        (``reads_own_files``)."""
-        if self.reads_own_files:
-            return []
+        """The config's ``input_files`` entries for `load_type`."""
         return (self.config.get("input_files") or {}).get(load_type) or []
 
     def configured_type(self, load_type):
         """The spec the config gives its file for `load_type`, when it
         configures exactly one: an ``input_files`` entry's ``type``, or
-        ``dumpFileType`` (else `dump_type`) for records. ``None``
+        ``dumpFileType`` for records. ``None``
         otherwise."""
         entries = self.configured_entries(load_type)
         if len(entries) == 1:
             return entries[0].get("type")
         if not entries and load_type == "records":
-            return self.dump_file_type()
+            return self.config.get("dumpFileType")
         return None
 
     def entry_include(self, entry):
@@ -1292,9 +1277,8 @@ class Loader(Sliced):
         ``dumpFilePath``) but an ``export`` entry reads the export: aat,
         tgn and ulan start from a LUX export and are harvested after, so
         ``lux load --source aat`` (or ``--source all``) loads it without
-        ``--type export``. Not with a `path` (``--file``) or a loader that
-        reads its own files."""
-        if load_type != "records" or path is not None or self.reads_own_files:
+        ``--type export``. Not with a `path` (``--file``)."""
+        if load_type != "records" or path is not None:
             return load_type
         ifs = self.config.get("input_files") or {}
         if ifs.get("records") or self.config.get("dumpFilePath") or not ifs.get("export"):
@@ -1321,8 +1305,8 @@ class Loader(Sliced):
 
         self.files_seen = 0
         files = []
-        ifs = {} if self.reads_own_files else (self.config.get("input_files") or {})
-        self.uses_dsl = bool(ifs) or bool(self.dump_file_type())
+        ifs = self.config.get("input_files") or {}
+        self.uses_dsl = bool(ifs) or bool(self.config.get("dumpFileType"))
         self.export_path = None
         if path is not None:
             self.override_file(path, path_type, load_type)
@@ -1357,7 +1341,7 @@ class Loader(Sliced):
                     info["identifier"] = rule
                 files.append(info)
         if not files and load_type == "records" and (dfp := self.config.get("dumpFilePath")):
-            fmt = self.dump_file_type()
+            fmt = self.config.get("dumpFileType")
             if fmt:
                 files.append({"path": dfp, "fmt": self.process_fmt(fmt)})
             elif self.uses_dsl:
