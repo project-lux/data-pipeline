@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("fastapi")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.utils import timing_report as tr
+from lux_pipeline.process.utils.timing_report import read_phases
 from lux_pipeline.process.utils.timing import PhaseTimer
 from lux_pipeline.storage.postgres import pg_tune
 from web_client import make_client
@@ -60,11 +60,11 @@ def test_the_timing_page_is_the_report(web):
     logs = Path(state.configs().log_dir)
     build(logs, slow=7200)
     d = client.get("/api/timing").json()
-    phases, _ = tr.directory_data(str(logs))
-    assert [p["phase"] for p in d["phases"]] == [ph for ph, _, _ in phases] == ["reconcile", "merge"]
+    phases = read_phases(str(logs))
+    assert [p["phase"] for p in d["phases"]] == [p.phase for p in phases] == ["reconcile", "merge"]
     merge = d["phases"][1]
-    s = phases[1][1]
-    assert merge["records"] == s["records"] == 108000 and merge["wall"] == s["wall"] == 7200
+    s = phases[1]
+    assert merge["records"] == s.records == 108000 and merge["wall"] == s.wall == 7200
     assert [st["name"] for st in merge["stages"]][:2] == ["merge", "write"]
     assert merge["stages"][-1]["name"] == "(unattributed)"
     assert merge["nested"][0]["parent"] == "merge" and merge["nested"][0]["rows"][0]["name"] == "merge.fetch"

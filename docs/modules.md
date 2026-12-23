@@ -246,9 +246,9 @@ worker `n`'s share, all of it when a manager says it is `unsliced` (a record lis
 
 `PhaseTimer` (takes `progress=`; each stage keeps its wall and its cpu time, `[calls, seconds,
 cpu_seconds]` (cpu None for one `add`ed without it), the report's `cpu` column
-(`timing_report.cpu_share`); `timed(name, iterable)` times a loop's fetches, the `read` stage of
+(`timing_report.Stage.cpu_share`); `timed(name, iterable)` times a loop's fetches, the `read` stage of
 reconcile, merge and export; the JSON's `rusage` is the worker's page faults and context switches
-(`read_rusage`, `timing_report.rusage_line`); merge's `reidentify` is split into
+(`read_rusage`, `PhaseSummary.rusage_line`); merge's `reidentify` is split into
 `reidentify.collect` / `.lookup` / `.walk` / `.miss` in the reidentifier; its reports, the
 minute-by-minute rates, cpu and stage shares and the finishing table, go to the
 `lux_pipeline.timing` logger (`log.timing_logger`), which a worker with a prefix sends only to
@@ -261,10 +261,11 @@ from `/proc` on Linux, psutil on macOS). Item 41: `profile=` / `LUX_PROFILE=1` (
 on reconcile, merge, export) runs cProfile and writes `profile-<phase>-<slice>.prof` beside the
 timing JSON. The JSON and profiles go to the run's directory (`timing_out_dir`: the directory of the
 timing file `send_timing_to` set, `log.timing_run_dir`; `log_dir` with no prefix);
-`timing_report.load` reads a directory and the runs below it (`timing_files`, to `RUN_DEPTH`), each
-phase from the run directory with its newest file. `lux timing-report --profile` aggregates them:
-the numbers in `lux_pipeline/process/utils/timing_report.py` (`*_data` helpers plus the plain text
-`--no-ui` prints), the Rich view in `cli/_timing_view.py`
+`process/utils/timing_report.py` adds them up: a `TimingReport` reads a directory and the runs below
+it (`timing_files`, to `RUN_DEPTH`) into a `PhaseSummary` a phase (from the run directory with its
+newest file; its `Stage`s, `SliceRates` and, with `--profile`, `Profile`) and a `BuildSummary` of them
+all; a `Comparison` sets two directories side by side. Each one's `lines()` is the plain text `--no-ui`
+prints; the Rich view is `cli/_timing_view.py`, the page `web/api/timing.py`
 
 ## `process/phases/reconcile.py`
 
