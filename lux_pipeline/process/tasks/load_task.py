@@ -6,7 +6,7 @@ What a worker calls (decided per source in `_distributed`):
 
 * a records load of a source with no records files but an ``export``
   entry (aat, tgn, ulan) reads the export (`Loader.effective_load_type`);
-* ``--type export``: ``load_export2()`` on worker 0 (the export loader
+* ``--type export``: ``load_export()`` on worker 0 (the export loader
   is not sliced) unless the config's ``input_files`` describes the export
   file, in which case the DSL loads it like anything else;
 * otherwise the loader's ``process()``, every worker taking its slice of
@@ -121,8 +121,8 @@ class LoadManager(TaskManager):
         if self.load_type == "export" and not ldr.my_files:
             if n != 0:
                 return None
-            ldr.load_export2()
-            return "load_export2"
+            ldr.load_export()
+            return "load_export"
         ldr.process(overwrite=self.overwrite)
         return "process"
 
