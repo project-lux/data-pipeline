@@ -54,6 +54,10 @@ import subprocess
 import sys
 import time
 
+import psycopg2
+
+from lux_pipeline.storage.postgres.base import PostgresStorage
+
 KB = 1024
 MB = KB * 1024
 GB = MB * 1024
@@ -305,19 +309,7 @@ def connect(db):
     settings compared against are the ones that will actually apply.
     ``(connection, None)`` or ``(None, why not)``."""
     try:
-        import psycopg2
-    except ImportError:
-        return None, "psycopg2 not installed"
-    db = db or {}
-    kw = {"user": db.get("user") or os.getenv("USER"),
-          "dbname": db.get("dbname") or os.getenv("USER")}
-    if db.get("host"):
-        kw["host"] = db["host"]
-        kw["port"] = db.get("port", 5432)
-        if db.get("password"):
-            kw["password"] = db["password"]
-    try:
-        return psycopg2.connect(**kw), None
+        return psycopg2.connect(**PostgresStorage.connection_settings(db or {})), None
     except Exception as e:
         return None, f"could not connect ({str(e).strip().splitlines()[0]})"
 
@@ -1025,12 +1017,12 @@ def _wrap(text, width):
 def assumed_idmap_indexes(table):
     """The indexes a postgres idmap whose table is `table` is created with,
     for when pg_index could not be read (``--no-db``): the two primary keys
-    and the names in `storage.idmap.postgres.INDEXES`, read from it so the
+    and the names in `storage.idmap.postgres.IdMap.INDEXES`, read from it so the
     two cannot drift apart (``{table}_yuid_uri_idx``, not the yuid-only
     ``{table}_yuid_idx`` the schema stopped creating)."""
-    from lux_pipeline.storage.idmap.postgres import INDEXES
+    from lux_pipeline.storage.idmap.postgres import IdMap
     made = re.findall(r"INDEX IF NOT EXISTS (\S+)",
-                      INDEXES.format(idmap=table, yuids=f"{table}_yuid"))
+                      IdMap.INDEXES.format(idmap=table, yuids=f"{table}_yuid"))
     return [f"{table}_pkey", f"{table}_yuid_pkey", *made]
 
 

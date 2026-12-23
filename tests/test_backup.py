@@ -355,7 +355,7 @@ def test_a_postgres_cache_copies_its_own_table(tmp_path, monkeypatch):
     monkeypatch.setattr(pgcache.psycopg2, "connect", lambda **kw: conn)
     c = object.__new__(pgcache.DataCache)
     c.name = "aat_data_cache"
-    c.config = {"host": "", "user": "u", "dbname": "d"}
+    c._conn_kw = {"user": "u", "dbname": "d"}
     entry = backup(c, "cache", "aat", str(tmp_path), cache="datacache")
     assert (entry["format"], entry["rows"], entry["cache"]) == (bk.PG_COPY, 1, "datacache")
     assert entry["store_class"] == "storage.cache.postgres.DataCache"

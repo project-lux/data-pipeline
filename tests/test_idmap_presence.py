@@ -390,27 +390,28 @@ def test_an_old_map_gets_the_column_once():
     table, only when the catalog says the table lacks it: ALTER TABLE takes
     the exclusive lock even when IF NOT EXISTS turns it into a no-op, and
     24 workers open the map at once."""
-    # one result per statement: exists; CREATE IF NOT EXISTS; registry
-    # lacks it; ALTER; members lack it; ALTER; an index row
-    m = idmap(results=[[("idmap",)], [], [], [], [], [], [(1,)]])
+    # one result per statement: both tables exist; registry lacks it; ALTER;
+    # members lack it; ALTER; an index row
+    there = [[("idmap",)], [("idmap_yuid",)]]
+    m = idmap(results=[*there, [(False,)], [], [(False,)], [], [(1,)]])
     m._ensure_schema()
     alters = [s for s in sql_of(m.conn) if s.startswith("ALTER TABLE")]
     assert alters == ["ALTER TABLE idmap_yuid ADD COLUMN IF NOT EXISTS missing_since TEXT",
                       "ALTER TABLE idmap ADD COLUMN IF NOT EXISTS missing_since TEXT"]
 
     # a map from after the registry's column, before the members'
-    m = idmap(results=[[("idmap",)], [], [(1,)], [], [], [(1,)]])
+    m = idmap(results=[*there, [(True,)], [(False,)], [], [(1,)]])
     m._ensure_schema()
     alters = [s for s in sql_of(m.conn) if s.startswith("ALTER TABLE")]
     assert alters == ["ALTER TABLE idmap ADD COLUMN IF NOT EXISTS missing_since TEXT"]
 
-    m = idmap(results=[[("idmap",)], [], [(1,)], [(1,)], [(1,)]])   # both there
+    m = idmap(results=[*there, [(True,)], [(True,)], [(1,)]])   # both there
     m._ensure_schema()
     assert not any(s.startswith("ALTER TABLE") for s in sql_of(m.conn))
 
 
 def test_new_tables_carry_the_column():
-    members, registry = pgmap.TABLES.split("CREATE TABLE IF NOT EXISTS {yuids}")
+    members, registry = IdMap.TABLES.split("CREATE TABLE IF NOT EXISTS {yuids}")
     assert "missing_since TEXT" in members
     assert "missing_since TEXT" in registry
 

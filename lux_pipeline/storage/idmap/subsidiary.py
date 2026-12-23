@@ -272,10 +272,13 @@ class IdMap(postgres.IdMap):
     # ------------------------------------------------------------------ setup
 
     def _ensure_schema(self):
-        super()._ensure_schema()
-        with self.conn.cursor() as cur:
-            cur.execute(SUB_SCHEMA.format(origin=self.origin_table,
-                                          changes=self.change_table))
+        made = super()._ensure_schema()
+        self._ensure_tables((self.origin_table, self.change_table), SUB_SCHEMA)
+        return made
+
+    def _schema_names(self):
+        return {**super()._schema_names(), "origin": self.origin_table,
+                "changes": self.change_table}
 
     # One statement, but it runs on the miss path of every lookup in the map,
     # so it gets the same treatment as the parent's: prepared once per

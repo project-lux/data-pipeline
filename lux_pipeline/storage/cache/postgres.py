@@ -11,7 +11,7 @@ from psycopg2.extras import Json, RealDictCursor
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.cache.abstract import METADATA_FIELDS, AbstractCache
-from lux_pipeline.storage.postgres.base import PostgresStorage
+from lux_pipeline.storage.postgres.base import ConnectionPool, PostgresStorage, usable
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -27,7 +27,7 @@ def _dumps(obj):
 
 # Reading is the same swap in the other direction. Global because psycopg2
 # resolves the jsonb typecaster per connection at connect time and the caches
-# open theirs in PoolManager; the gain here is smaller than on the write side
+# open theirs in ConnectionPool; the gain here is smaller than on the write side
 # (~1.1x at our document sizes) so this is the half to drop if it ever gets in
 # the way.
 psycopg2.extras.register_default_jsonb(globally=True, loads=ujson.loads)
@@ -43,24 +43,17 @@ psycopg2.extras.register_default_jsonb(globally=True, loads=ujson.loads)
 # pg_dump -U USER -F c --clean --no-owner -t aat_data_cache record_cache > aat_data_cache.pgdump
 # pg_restore -a -U pipeline -W --host HOST -d DATABASE wof_data_cache.pgdump
 
-# We actually only need two connections per process -- one to stay open for iteration, and one to read/write.
-# This means we can't iterate two different tables at the same time, but that's fine.
 
+class PoolManager(ConnectionPool):
+    """The caches' connections, and the writes held back on them: while
+    deferring (`PooledCache.defer_commits`), several records' writes are one
+    commit."""
 
-def usable(conn):
-    """Whether `conn` is a connection that is open (psycopg2 marks one it
-    closed with ``closed``; a fake without the attribute counts as open)."""
-    return conn is not None and not getattr(conn, "closed", False)
-
-
-class PoolManager(object):
     _instance = None
     _lock = threading.Lock()
 
     def __init__(self):
-        self.conn = None
-        self.iterating_conn = None
-        self.pool = None
+        super().__init__()
         # When True, PooledCache.set() leaves the transaction open and
         # commits are driven by checkpoint()/flush() instead. Every cache in
         # the process shares self.conn, so the deferral state and the write
@@ -73,10 +66,6 @@ class PoolManager(object):
         # Rows per multi-row upsert while deferring; 0 means one statement
         # per record, as before. Set by defer_commits(batch=N).
         self.batch_rows = 0
-        # The write connection commits per statement unless a caller has
-        # taken control with defer_commits(). Held here as well as on the
-        # connection so it survives a connection being made later.
-        self.write_autocommit = True
         # Caches holding buffered rows. Every write in the process shares one
         # connection and one commit, so the buffers have to be landed
         # together -- a commit that took some caches' rows and left others
@@ -92,86 +81,6 @@ class PoolManager(object):
         # statements: reported by resume_commits()
         self.singly_batches = 0
         self.singly_stmts = 0
-
-    @classmethod
-    def get_instance(cls):
-        if cls._instance is None:
-            with cls._lock:
-                # Double-check locking pattern
-                if cls._instance is None:
-                    cls._instance = PoolManager()
-        return cls._instance
-
-    def make_pool(self, name, host=None, port=None, user=None, password=None, dbname=None):
-        if self.conn is None:
-            # kept so a connection put_all closed can be made again
-            self.params = {"host": host, "port": port, "user": user, "password": password,
-                           "dbname": dbname}
-            self.conn = self._connect()
-            self.iterating_conn = self._connect()
-            # Write connection only. The iterating connection carries
-            # server-side cursors, which need a transaction to live in.
-            self.conn.autocommit = self.write_autocommit
-            self.pool = name
-
-    def _connect(self):
-        p = self.params
-        if p.get("host"):
-            # TCP/IP
-            return psycopg2.connect(host=p["host"], port=p["port"], user=p["user"],
-                                    password=p["password"], dbname=p["dbname"])
-        # local socket
-        return psycopg2.connect(user=p["user"], dbname=p["dbname"])
-
-    def get_conn(self, name, itr=False):
-        """The pool's write or iterating connection, made again when
-        `put_all` closed it (the end of `merge_slice` closes every
-        connection on the pool, and an update's worker calls it once a
-        source): every cache on the pool asks here before each cursor."""
-        if itr:
-            if not usable(self.iterating_conn) and getattr(self, "params", None):
-                self.iterating_conn = self._connect()
-            return self.iterating_conn
-        if not usable(self.conn) and getattr(self, "params", None):
-            self.conn = self._connect()
-            self.conn.autocommit = self.write_autocommit
-        return self.conn
-
-    def put_conn(self, name, close=False, itr=False):
-        if close:
-            if itr and self.iterating_conn is not None:
-                self.iterating_conn.close()
-                self.iteration_conn = None
-            elif not itr and self.conn is not None:
-                self.conn.close()
-                self.conn = None
-
-    def set_autocommit(self, on):
-        """One transaction per statement, or one the caller controls.
-
-        psycopg2 with autocommit off issues BEGIN as its own command when the
-        connection is idle, and commit() sends COMMIT -- so a phase that
-        commits per write pays two round trips per record that do no work. In
-        reconcile a single-row indexed SELECT costs 227us, which puts those
-        two at ~450us of a ~1100us acquire, over 43.8M records.
-
-        It does not weaken the reasoning in process/phases/reconcile.py
-        (reconcile_slice) about keeping row locks brief -- the opposite. In autocommit a lock lives from the
-        statement to its implicit commit, which is shorter than holding it
-        until an explicitly-issued COMMIT arrives a round trip later.
-
-        Only ever the write connection; see make_pool().
-        """
-        self.write_autocommit = on
-        if self.conn is None or self.conn.closed:
-            return
-        if self.conn.autocommit == on:
-            return
-        if on:
-            # psycopg2 refuses to switch inside a transaction, and a read
-            # leaves one open -- see PooledCache.end_read()
-            self.conn.commit()
-        self.conn.autocommit = on
 
     def register_pending(self, cache):
         """Note that `cache` is holding rows that must land before a commit."""
@@ -255,8 +164,7 @@ class PoolManager(object):
         # Closing a connection with an open transaction rolls it back, so
         # anything deferred has to land first
         self.commit_all()
-        self.put_conn(self.pool, close=True)
-        self.put_conn(self.pool, close=True, itr=True)
+        super().put_all(name)
 
 
 class PooledCache(AbstractCache, PostgresStorage):
@@ -298,33 +206,12 @@ class PooledCache(AbstractCache, PostgresStorage):
         self.pools = PoolManager.get_instance()
         self._read_settings(config)
 
-        if config["host"]:
-            # TCP/IP
-            pname = f"{config['host']}:{config['port']}/{config['dbname']}"
-            self.pool_name = pname
-            self.pools.make_pool(
-                pname,
-                host=self.config["host"],
-                port=self.config["port"],
-                user=self.config["user"],
-                password=self.config["password"],
-                dbname=self.config["dbname"],
-            )
-        else:
-            # local socket
-            pname = "localsocket"
-            self.pool_name = pname
-            self.pools.make_pool(pname, user=self.config["user"], dbname=self.config["dbname"])
-
-        # Test that our table exists
-        qry = "SELECT 1 FROM pg_tables WHERE tablename = %s"
-        with self._cursor(internal=False) as cursor:
-            cursor.execute(qry, (self.name,))
-            res = cursor.fetchone()
-            if res is None:
-                # No such table, build it.
-                logger.info(f"Making cache table {self.name}")
-                self._make_table()
+        kw = self._conn_kw = self.connection_settings(config)
+        self.pool_name = (f"{kw['host']}:{kw['port']}/{kw['dbname']}" if "host" in kw
+                          else "localsocket")
+        self.pools.make_pool(self.pool_name, **kw)
+        self.conn = self.pools.get_conn(self.pool_name)
+        self._ensure_schema()
 
     def shutdown(self):
         # Close our connections
@@ -446,28 +333,24 @@ class PooledCache(AbstractCache, PostgresStorage):
 
     # --- pgcache ---
 
-    def _make_table(self):
-        qry = f"""CREATE TABLE public.{self.name} (
-            {self.pk_defn}
+    TABLES = """CREATE TABLE IF NOT EXISTS public.{table} (
+            {pk_defn}
             insert_time timestamp without time zone,
             record_time timestamp without time zone,
             refresh_time timestamp without time zone,
             valid boolean,
             change VARCHAR,
-            data jsonb NOT NULL);"""
+            data jsonb NOT NULL);
+        """
 
+    @property
+    def INDEXES(self):
         # Enable iteration based on insert_time
-        idxQry = f"""CREATE INDEX {self.name}_time_idx ON {self.name} ( insert_time  DESC NULLS LAST )"""
+        return ("CREATE INDEX IF NOT EXISTS {table}_time_idx ON {table} "
+                "( insert_time  DESC NULLS LAST );" if self.TIME_INDEX else "")
 
-        with self._cursor(internal=False) as cursor:
-            try:
-                cursor.execute(qry)
-                if self.TIME_INDEX:
-                    cursor.execute(idxQry)
-                self.conn.commit()
-            except Exception as e:
-                logger.error(f"Make table failed: {e}")
-                self.conn.rollback()
+    def _schema_names(self):
+        return {"table": self.name, "pk_defn": self.pk_defn}
 
     def len(self):
         self._read_barrier()
@@ -1221,14 +1104,6 @@ class PooledCache(AbstractCache, PostgresStorage):
 
     def backup_tables(self):
         return [self.name]
-
-    def _own_connection(self):
-        """Outside the pool, to the same place."""
-        c = self.config
-        if c["host"]:
-            return psycopg2.connect(host=c["host"], port=c["port"], user=c["user"],
-                                    password=c["password"], dbname=c["dbname"])
-        return psycopg2.connect(user=c["user"], dbname=c["dbname"])
 
     def backup(self, dest_dir, stem, progress=null_progress):
         self._read_barrier()

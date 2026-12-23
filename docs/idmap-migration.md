@@ -187,7 +187,7 @@ read/write, one for server-side cursors), one shared by the idmap, and a
 fourth for the reference queues *only when they need `synchronous_commit =
 off` as a session setting*. When the server already defaults to off, that
 setting is a no-op and the queues share the idmap's connection (see
-`_refs_connection()`), so 48 workers need 144 rather than 192. With
+`ReferenceMap._queue_connection()`), so 48 workers need 144 rather than 192. With
 Redis it was 96, just under the old limit of 100, which is why this never bit
 before. The map stores deliberately share connections rather than taking one
 each; a connection per map would be six a worker, or 288.

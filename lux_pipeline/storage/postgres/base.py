@@ -2,14 +2,19 @@
 
 `PostgresStorage` is a second base class: a store is a cache
 (`storage/cache/abstract.AbstractCache`) or a map by its first, and is kept
-in Postgres by this one. It has the store's connections of its own, outside
-the one it reads and writes with, and the native backup (``pg-copy``): each
-table the store names in `backup_tables` as a gzipped COPY file.
+in Postgres by this one. It has:
 
-How a store connects for its everyday reads and writes is not here, and
-differs on purpose: the caches share a pool whose writes may be deferred
-(`storage/cache/postgres.PoolManager`), the maps a connection in autocommit
-(`storage/idmap/postgres._connect`).
+* connections: what to connect with (`connection_settings`), and the two
+  kinds a store reads and writes on, which differ on purpose. The maps
+  share one connection in autocommit (`shared_connection`); the caches
+  share a `ConnectionPool`, one connection to write on, whose transactions
+  a caller can control, and one for server-side cursors. What the caches do
+  with that control, holding writes back and replaying them, is theirs
+  (`storage/cache/postgres.PoolManager`). `_own_connection` is outside both;
+* the tables: a subclass gives the SQL (`TABLES`, `INDEXES`), `_ensure_schema`
+  runs it when a table is missing;
+* the native backup (``pg-copy``): each table the store names in
+  `backup_tables` as a gzipped COPY file.
 """
 
 import datetime
@@ -18,10 +23,12 @@ import io
 import logging
 import os
 import random
+import threading
 import time
 from contextlib import closing, contextmanager
 
 import psycopg2
+import psycopg2.errors
 import psycopg2.extensions
 
 from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
@@ -131,10 +138,124 @@ class LineReader(io.RawIOBase):
         return out
 
 
+def usable(conn):
+    """Whether `conn` is a connection that is open (psycopg2 marks one it
+    closed with ``closed``; a fake without the attribute counts as open)."""
+    return conn is not None and not getattr(conn, "closed", False)
+
+
+class ConnectionPool:
+    """One process's two connections, shared by every store on the pool: one
+    to read and write on, and one for server-side cursors (so two tables
+    cannot be iterated at once). `make_pool` opens them for the first store
+    that asks, and `get_conn` again after `put_all` closed them."""
+
+    _instance = None
+    _lock = threading.Lock()
+
+    def __init__(self):
+        self.conn = None
+        self.iterating_conn = None
+        self.pool = None
+        # what ``psycopg2.connect`` is given
+        self.params = None
+        # The write connection commits per statement unless a caller has
+        # taken control with set_autocommit(). Held here as well as on the
+        # connection so it survives a connection being made later.
+        self.write_autocommit = True
+
+    @classmethod
+    def get_instance(cls):
+        if cls._instance is None:
+            with cls._lock:
+                # Double-check locking pattern
+                if cls._instance is None:
+                    cls._instance = cls()
+        return cls._instance
+
+    def make_pool(self, name, **params):
+        """Open the connections with `params` (`connection_settings`),
+        unless they are open."""
+        if self.conn is None:
+            self.params = params
+            self.conn = self._connect()
+            self.iterating_conn = self._connect()
+            # Write connection only. The iterating connection carries
+            # server-side cursors, which need a transaction to live in.
+            self.conn.autocommit = self.write_autocommit
+            self.pool = name
+
+    def _connect(self):
+        return psycopg2.connect(**self.params)
+
+    def get_conn(self, name, itr=False):
+        """The pool's write or iterating connection, made again when
+        `put_all` closed it (the end of `merge_slice` closes every
+        connection on the pool, and an update's worker calls it once a
+        source): every cache on the pool asks here before each cursor."""
+        if itr:
+            if not usable(self.iterating_conn) and self.params:
+                self.iterating_conn = self._connect()
+            return self.iterating_conn
+        if not usable(self.conn) and self.params:
+            self.conn = self._connect()
+            self.conn.autocommit = self.write_autocommit
+        return self.conn
+
+    def put_conn(self, name, close=False, itr=False):
+        if close:
+            if itr and self.iterating_conn is not None:
+                self.iterating_conn.close()
+                self.iterating_conn = None
+            elif not itr and self.conn is not None:
+                self.conn.close()
+                self.conn = None
+
+    def put_all(self, name):
+        self.put_conn(self.pool, close=True)
+        self.put_conn(self.pool, close=True, itr=True)
+
+    def set_autocommit(self, on):
+        """One transaction per statement, or one the caller controls.
+
+        psycopg2 with autocommit off issues BEGIN as its own command when the
+        connection is idle, and commit() sends COMMIT -- so a phase that
+        commits per write pays two round trips per record that do no work. In
+        reconcile a single-row indexed SELECT costs 227us, which puts those
+        two at ~450us of a ~1100us acquire, over 43.8M records.
+
+        It does not weaken the reasoning in process/phases/reconcile.py
+        (reconcile_slice) about keeping row locks brief -- the opposite. In autocommit a lock lives from the
+        statement to its implicit commit, which is shorter than holding it
+        until an explicitly-issued COMMIT arrives a round trip later.
+
+        Only ever the write connection; see make_pool().
+        """
+        self.write_autocommit = on
+        if self.conn is None or self.conn.closed:
+            return
+        if self.conn.autocommit == on:
+            return
+        if on:
+            # psycopg2 refuses to switch inside a transaction, and a read
+            # leaves one open -- see PooledCache.end_read()
+            self.conn.commit()
+        self.conn.autocommit = on
+
 class PostgresStorage:
     """A store whose rows are in Postgres tables: see the module. A
-    subclass names its tables (`backup_tables`) and has ``_conn_kw``, what
-    ``psycopg2.connect`` is given, or its own `_own_connection`."""
+    subclass names its tables (`backup_tables`), gives the SQL that makes
+    them, and has ``_conn_kw``, what ``psycopg2.connect`` is given
+    (`_read_connection`), and ``conn``."""
+
+    # The SQL that makes the store's tables, each CREATE ... IF NOT EXISTS,
+    # and that makes the indexes a table is given only when it is new;
+    # formatted with `_schema_names`.
+    TABLES = ""
+    INDEXES = ""
+
+    # One connection per process per target and tag (`shared_connection`)
+    _shared_connections = {}
 
     # Two workers writing the same rows can be picked as a deadlock's victim.
     # It passes, so the statement is run again rather than the build killed:
@@ -183,7 +304,82 @@ class PostgresStorage:
         backup lists them (a restore pairs them by position)."""
         raise NotImplementedError()
 
-    # --- connections of its own ---
+    # --- connections ---
+
+    @staticmethod
+    def cache_defaults(configs):
+        """The caches' settings, which the maps in Postgres share."""
+        defaults = getattr(configs, "defaults", None) or {}
+        return dict(defaults.get("cache") or getattr(configs, "caches", {}) or {})
+
+    @staticmethod
+    def connection_settings(settings, record=None):
+        """What ``psycopg2.connect`` is given for `settings`: ``host``,
+        ``port``, ``user``, ``password`` and ``dbname``, as a cache's record
+        or the cache defaults have them. No host is the local socket; no
+        user or database, $USER.
+
+        `record` is a map's: its pgHost/pgPort/pgUser/pgDbname win.
+        Deliberately not its ``host``/``port``: those were for maps kept in
+        Redis (legacy), and an old record that still has them would point
+        here at Redis' port."""
+        record = record or {}
+        kw = {"user": record.get("pgUser") or settings.get("user") or os.getenv("USER"),
+              "dbname": record.get("pgDbname") or settings.get("dbname") or os.getenv("USER"),
+              "keepalives": 1, "keepalives_idle": 30}
+        host = record.get("pgHost", settings.get("host", ""))
+        if host:
+            kw["host"] = host
+            kw["port"] = int(record.get("pgPort") or settings.get("port") or 5432)
+            if settings.get("password"):
+                kw["password"] = settings["password"]
+        return kw
+
+    @classmethod
+    def shared_connection(cls, kw, tag="", async_commit=False):
+        """A connection in autocommit, one per (target, tag) per process,
+        shared by every map. Each worker already opens two for the record
+        caches (`ConnectionPool`); a connection per map on top of that would
+        be five a worker, or 240 at 48 workers against a max_connections of
+        200. Sharing is safe here because every statement the maps issue
+        runs in autocommit -- there is no transaction to interleave -- and
+        streaming iteration opens a connection of its own.
+
+        Not thread-safe, which matches the pipeline: one thread per process.
+
+        `tag` separates connections that need different session settings --
+        the reference queues want synchronous_commit off, which must not
+        apply to the identity map sharing the same database. A tag is
+        therefore only worth a connection when the setting would actually
+        differ from the server's own; see `ReferenceMap._queue_connection`."""
+        key = (tuple(sorted(kw.items())), tag)
+        conn = cls._shared_connections.get(key)
+        if not usable(conn):
+            conn = psycopg2.connect(**kw)
+            # Every statement its own transaction: writes have to be visible to
+            # the other workers immediately, and a read must not leave a
+            # transaction or a lock behind.
+            conn.autocommit = True
+            if async_commit:
+                # In autocommit every merge is its own transaction, and its row
+                # locks are held until the commit's WAL sync completes -- so on a
+                # server where fsync costs milliseconds, 24 workers merging a
+                # converging reference graph queue behind each other's syncs
+                # rather than behind the work. These tables are rebuilt from
+                # nothing every build, so their durability is worth nothing: a
+                # crash loses a queue that gets refilled anyway.
+                with conn.cursor() as cur:
+                    cur.execute("SET synchronous_commit = off")
+            cls._shared_connections[key] = conn
+        return conn
+
+    def _read_connection(self, config):
+        """A map's settings and what it connects with, from its record
+        `config` and the cache defaults: the postgres the pipeline already
+        talks to."""
+        defaults = self.cache_defaults(self.configs)
+        self._read_settings(config, defaults)
+        self._conn_kw = self.connection_settings(defaults, config)
 
     def _own_connection(self):
         """A new connection, the caller's to close: for a transaction as
@@ -206,6 +402,60 @@ class PostgresStorage:
             finally:
                 cur.close()
             conn.commit()
+
+    # --- the tables ---
+
+    def _schema_names(self):
+        """What `TABLES` and `INDEXES` are formatted with."""
+        return {"table": self.backup_tables()[0]}
+
+    def _has_table(self, table):
+        """Whether there is a table (or an index) `table`."""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT to_regclass(%s)", (table,))
+            return cur.fetchone()[0] is not None
+
+    def _has_column(self, table, column):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = "
+                        "to_regclass(%s) AND attname = %s AND NOT attisdropped)",
+                        (table, column))
+            return bool(cur.fetchone()[0])
+
+    def _ensure_schema(self):
+        """The store's tables made, when they are not there. Returns whether
+        this made the first of them."""
+        return self._ensure_tables(self.backup_tables(), self.TABLES, self.INDEXES)
+
+    def _ensure_tables(self, tables, sql, indexes=""):
+        """Run `sql` when one of `tables` is missing, with `indexes` only
+        when the first is: it is empty then, so the builds are instant and
+        nothing can be waiting on them. Returns whether the first was made
+        here.
+
+        Every worker opens every store within a few seconds, so several can
+        find a table missing. IF NOT EXISTS does not settle that (the loser
+        is refused by the catalogue's own unique index), so one that loses
+        looks again: the statements are one transaction, and the winner's
+        tables are all there."""
+        for attempt in range(3):
+            missing = [t for t in tables if not self._has_table(t)]
+            if not missing:
+                return False
+            new = tables[0] in missing
+            logger.info(f"Making table{'s' if len(missing) > 1 else ''} {', '.join(missing)}")
+            try:
+                with self.conn.cursor() as cur:
+                    cur.execute((sql + (indexes if new else "")).format(**self._schema_names()))
+                if not self.conn.autocommit:
+                    self.conn.commit()
+                return new
+            except (psycopg2.errors.UniqueViolation, psycopg2.errors.DuplicateTable,
+                    psycopg2.errors.DuplicateObject):
+                if not self.conn.autocommit:
+                    self.conn.rollback()
+                if attempt == 2:
+                    raise
 
     # --- native backup and restore ---
 

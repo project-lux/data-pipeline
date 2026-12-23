@@ -17,7 +17,15 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import psycopg2
 import pytest
 
-from lux_pipeline.storage.idmap.postgres import IdMap, _connect_kwargs
+from lux_pipeline.storage.idmap.postgres import IdMap
+
+
+def _connect_kwargs(record, cfgs):
+    """What a map with `record` connects with."""
+    m = object.__new__(IdMap)
+    m.configs = cfgs
+    m._read_connection(record)
+    return m._conn_kw
 
 
 class Cfgs:

@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 from lux_pipeline.cli import pg_tune
-from lux_pipeline.storage.idmap import postgres as pgmap
 from lux_pipeline.storage.idmap.postgres import IdMap
 
 from test_idmap_indexes import Conn
@@ -25,8 +24,7 @@ from test_idmap_indexes import Conn
 @pytest.fixture
 def no_db(monkeypatch):
     """IdMap.__init__ without a server: no connection, schema or statements."""
-    monkeypatch.setattr(pgmap, "_connect_kwargs", lambda config, cfgs: {})
-    monkeypatch.setattr(pgmap, "_connect", lambda kw: Conn())
+    monkeypatch.setattr(IdMap, "shared_connection", lambda self, kw: Conn())
     monkeypatch.setattr(IdMap, "_ensure_schema", lambda self: None)
     monkeypatch.setattr(IdMap, "_prepare", lambda self: None)
 
@@ -60,8 +58,8 @@ def test_a_new_table_named_for_the_map_warns_when_idmap_exists(caplog):
     was using 'idmap'; it now starts empty, and says why."""
     m = object.__new__(IdMap)
     m.table, m.yuid_table, m._table_from_name = "lux_ids", "lux_ids_yuid", True
-    # to_regclass(lux_ids): missing; to_regclass('idmap'): there
-    m.conn = Conn(answers=[(None,), ("idmap",)])
+    # to_regclass of its two tables: missing; of idmap: there
+    m.conn = Conn(answers=[(None,), (None,), ("idmap",)])
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         m._ensure_schema()
     assert "'lux_ids'" in caplog.text
@@ -71,12 +69,12 @@ def test_a_new_table_named_for_the_map_warns_when_idmap_exists(caplog):
 def test_no_warning_when_the_table_name_was_given(caplog):
     m = object.__new__(IdMap)
     m.table, m.yuid_table, m._table_from_name = "idmap_sam", "idmap_sam_yuid", False
-    m.conn = Conn(answers=[(None,), ("idmap",)])
+    m.conn = Conn(answers=[(None,), (None,), ("idmap",)])
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         m._ensure_schema()
     assert "tableName" not in caplog.text
     # and did not look for 'idmap'
-    assert not any("to_regclass('idmap')" in q for q in m.conn.executed)
+    assert ("idmap",) not in m.conn.params
 
 
 def test_pg_tune_sizes_from_the_maps_name():
