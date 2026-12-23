@@ -5,7 +5,6 @@ import time
 from datetime import datetime, timedelta
 
 import numpy as np
-import requests
 from dateparser.date import DateDataParser
 from dateutil import parser
 from edtf import parse_edtf, struct_time_to_datetime, text_to_edtf
@@ -13,6 +12,7 @@ from edtf.parser.parser_classes import PartialUncertainOrApproximate as PUOA
 from edtf.parser.parser_classes import UncertainOrApproximate as UOA
 
 from lux_pipeline.log import event, logger
+from lux_pipeline.process.network.http import HttpClient
 
 # Note -- MaskedPrecision was removed from edtf, so removing as fuzzy parser
 
@@ -75,7 +75,7 @@ def get_wikidata_qid(wikipedia_url):
         endpoint = "https://www.wikidata.org/w/api.php"
         params = {"action": "wbgetentities", "sites": "enwiki", "titles": title, "format": "json"}
 
-        response = requests.get(endpoint, params=params)
+        response = HttpClient().get(endpoint, params=params)
         data = response.json()
 
         entities = data.get("entities", {})

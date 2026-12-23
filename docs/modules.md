@@ -646,8 +646,8 @@ a file still arriving over HTTP or S3.
 
 The clients ask; they move no files:
 
-- `http.py` `HttpClient`: every request to a web server that is not a
-  source's own fetcher or feed walk. It owns `USER_AGENT`, a default timeout
+- `http.py` `HttpClient`: every request to a web server (a test checks that
+  nothing else calls `requests` itself). It owns `USER_AGENT`, a default timeout
   (`(10, 60)`), `verify`, and `retrying(ask, what, errors, wait_for)`:
   `attempts` in all, `pause` seconds doubling, or longer when `wait_for`
   says (a `Retry-After`). `get`/`post` are one request; one request's
@@ -664,9 +664,19 @@ The clients ask; they move no files:
   `refused` and `malformed`, which `QleverClient` overrides. `tsv_iri` and
   `tsv_literal` read a TSV cell.
 
-Still to move onto `HttpClient`: `Fetcher` and `HarvestProtocol` (their own
-sessions), and a few bare `requests.get` calls in sources
-(`docs/duplication-2026-12-23.md`, 3.2).
+A `Fetcher` and a `HarvestProtocol` each hold a client with a session
+(`client`; `session` is the client's, and may be given: a harvester gives
+its default fetcher its own, and tests give a stand-in). A fetcher's client
+carries the source's `fetch_headers` and `Fetcher.user_agent` (None: ours;
+`WmFetcher`'s is a browser's). `Fetcher.fetch` keeps its 5 second timeout; a
+request with none of its own (a feed's page, the fallbacks in the BnF, DNB,
+Getty and VIAF fetchers) has the client's `(10, 60)`. Before the client,
+a fetcher sent the `requests` library's own `User-Agent`, which Wikimedia's
+sites, ORCID and VIAF refuse (403).
+
+Not yet done: the fetchers of BnF, DNB, Getty and VIAF each rewrite
+`Fetcher.fetch`'s request and status handling; splitting the base into
+hooks they override is `docs/duplication-2026-12-23.md`, 3.2.
 
 ## `process/base/uploader.py`, `process/tasks/upload_task.py`, `cli/upload.py`
 

@@ -1,6 +1,5 @@
 
 import logging
-import requests
 from lux_pipeline.process.base.fetcher import Fetcher
 
 logger = logging.getLogger("lux_pipeline")
@@ -26,7 +25,7 @@ class DnbFetcher(Fetcher):
             # FIXME: This should also be more robust
             try:
                 logger.debug(f"Fetching {newurl}")
-                resp = requests.get(newurl)
+                resp = self.client.get(newurl)
             except:
                 # FIXME: Log network failure
                 self.networkmap[newurl] = 0
