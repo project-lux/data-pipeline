@@ -549,7 +549,8 @@ Facts about a command are in parallel tables keyed by its name.
   id/content" loops throughout. Owner: a `UnitMapper(Mapper)` with
   `mark_collection_item(data, accession_types)` and `drop_without(items,
   key)`. About 70 lines.
-- `parse_xml` in `bnf/mapper.py:36` and `oclc/mapper.py:119` is the same 12
+- **[done]** (`Mapper.parse_xml`, with the root XPath in the mapper's
+  `XML_ROOT`.) `parse_xml` in `bnf/mapper.py:36` and `oclc/mapper.py:119` is the same 12
   lines apart from the root XPath.
 - Check: map a sample of every touched source before and after and compare
   the records; then a build.
