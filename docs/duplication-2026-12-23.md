@@ -315,18 +315,16 @@ Facts about a command are in parallel tables keyed by its name.
 
 ### 3.9 Building a source's components; settings and record kinds
 
-- Components: `config.py:1313-1459` (`instantiate`) is ten blocks of
-  `importObject(cfg.get("xClass", default))` then `cfg["x"] = cls(cfg)`.
-  Default class paths are restated in `records.py:80-91`
-  (`instantiate_source`), `artifacts/cache.py:241-252` (the datacache),
-  `config.py:988-1016` (`class_fix_identifier`), `artifacts/download.py:47`,
-  `artifacts/indexes.py:65, 151`, `config_schema.py:177, 325-348`,
-  `cli/initialize.py:113`. Owner: one component table on `Config`
-  (`{component: (class key, default by source type, needs cache defaults)}`)
-  that `instantiate` loops over, with `Config.component_class(cfg, name)` and
-  a lazy `Config.component(source, name)`; the schema reads its defaults from
-  the table. Risk: construction order and the fetcher's networkmap must be
-  kept. About 100 lines.
+- **[done #643]** Components: `Config.instantiate` was eleven blocks of
+  `importObject(cfg.get("xClass", default))` then `cfg["x"] = cls(cfg)`, with
+  default class paths restated in `artifacts/cache.py` (the datacache),
+  `class_fix_identifier`, `artifacts/download.py` and `config_schema.py`. Now
+  one table, `config_schema.COMPONENTS`, that `instantiate` loops over, with
+  `Config.component_path`, `component_class` and `build_component`; the
+  schema reads its defaults from it. Three places first listed here were not
+  copies: `records.instantiate_source` (a build-once guard),
+  `artifacts/indexes.py` (no default, on purpose) and `cli/initialize.py`
+  (the idmap's store class: a map, not a source component).
 - Machine directories: `ENV_SETTINGS` (`config.py:242`), eleven "unset:
   default; relative: under base_dir" blocks (`config.py:632-693`),
   `SystemCheck.DEFAULTED_DIRS` (`config_checks.py:122`), `config_schema.BASE`
