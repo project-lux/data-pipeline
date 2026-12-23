@@ -40,7 +40,6 @@ def make(tmp_path, path, fmt):
 def test_zip_json_member_is_loaded_and_the_csv_skipped(ror_zip, tmp_path):
     ldr = make(tmp_path, ror_zip, "zip/array/raw")
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     assert ldr.process() == 3
     assert set(ldr.out_cache) == {"01abc", "02def", "03ghi"}
     assert ldr.out_cache["02def"]["name"] == "Beta"
@@ -67,7 +66,7 @@ def test_extracted_json_with_array_raw(tmp_path):
 
 
 def test_the_legacy_load_is_gone():
-    assert RorLoader.load is Loader.load
+    assert not hasattr(RorLoader, "load")
 
 
 def test_should_process_item_only_filters_archive_members():

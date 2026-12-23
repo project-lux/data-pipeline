@@ -33,7 +33,6 @@ def make(cls, tmp_path, name, records, **extra):
     cfg.update(extra)
     ldr = cls(cfg)
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     return ldr
 
 
@@ -193,7 +192,7 @@ def test_graph_is_a_base_container():
 
 @pytest.mark.parametrize("cls", [BneLoader, BnfLoader, PleiadesLoader])
 def test_no_legacy_load(cls):
-    assert cls.load is Loader.load
+    assert not hasattr(cls, "load")
 
 
 @pytest.mark.parametrize("sample", ["bne.json", "bnf.json", "pleiades.json"])

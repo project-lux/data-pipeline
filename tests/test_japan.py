@@ -106,7 +106,6 @@ def loader(tmp_path, *files, my_slice=0, max_slice=1):
                          "input_files": {"records": [{"path": "ndlsh-rdf.zip",
                                                       "type": "zip/ndlrdf/raw"}]}})
     ldr.prepare(my_slice, max_slice)
-    assert ldr.uses_dsl is True
     return ldr
 
 
