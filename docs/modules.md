@@ -934,11 +934,13 @@ type alone, `iter_keys_with_type`); references walked to distance 5; the tags (s
 
 ## `storage/postgres/pg_tune.py`, `cli/pg_tune.py`
 
-`lux pg-tune` (formerly pg-tune.py): `analyse` (machine + the server the cache defaults point at),
-`report` (the SQL as lines), `pending_changes` (what `lux testinstall`'s last step warns about;
-`--skip-pg-tune`); `--sql DIR` writes the statements as three scripts (`sql_scripts`: settings,
-after the restart, the pipeline's database) and prints how to run them on this machine
-(`sql_instructions`); the database is the cache defaults'; `--workers` defaults to `max_workers`,
+`lux pg-tune` (formerly pg-tune.py): `Tuning.measure` makes a `Tuning` from a `Machine` (detected)
+and a `Server` (the one the cache defaults point at, read; None when it cannot be); its
+recommendations (`Rec`) are a method per group; `report` (the SQL as lines, a `Report`), `pending`
+(what `lux testinstall`'s last step warns about; `--skip-pg-tune`); `--sql DIR` writes the
+statements as three scripts (`scripts()`, a `SqlScripts`: settings, after the restart, the
+pipeline's database; `write`) and prints how to run them on this machine (`instructions`); the
+database is the cache defaults'; `--workers` defaults to `max_workers`,
 `--idmap-table` to the `idmap_name` map's `tableName`, else its name; needs no configuration
 
 ## `storage/lmdb/distribution.py`

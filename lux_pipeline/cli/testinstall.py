@@ -332,14 +332,14 @@ class CommandHandler(BaseHandler):
         this machine and `workers` (default max_workers). Settings that
         differ are an `Advice`; a server that cannot be read is an error,
         which the step reports as a warning."""
-        from lux_pipeline.storage.postgres import pg_tune
+        from lux_pipeline.storage.postgres.pg_tune import Tuning
         from .pg_tune import pipeline_settings
         db, max_workers, table = pipeline_settings(self.cfgs)
         workers = workers or max_workers
-        m, srv, why = pg_tune.analyse(db, idmap_table=table)
-        if srv is None:
-            raise RuntimeError(f"server not inspected: {why}")
-        pending = pg_tune.pending_changes(m, srv, workers)
+        tuning = Tuning.measure(db, workers, table)
+        if tuning.server is None:
+            raise RuntimeError(f"server not inspected: {tuning.why}")
+        pending = tuning.pending()
         if pending is None:
             raise RuntimeError("could not size anything without a memory figure")
         if pending:
@@ -349,7 +349,7 @@ class CommandHandler(BaseHandler):
             raise Advice(f"{len(pending)} setting{'s' if len(pending) != 1 else ''} differ "
                          f"from the recommendation for {workers} workers: {shown}{more}. "
                          f"lux pg-tune prints the SQL")
-        return f"{srv['version']}: every setting as recommended for {workers} workers"
+        return f"{tuning.server.version}: every setting as recommended for {workers} workers"
 
     # --- the command -------------------------------------------------------------
 
