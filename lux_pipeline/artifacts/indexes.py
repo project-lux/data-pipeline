@@ -42,7 +42,7 @@ import shutil
 
 from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_schema import Index
-from lux_pipeline.storage.lmdb.base import LMDB_COPY
+from lux_pipeline.storage.lmdb.base import LMDB_COPY, MAX_KEY_BYTES
 from lux_pipeline.storage.lmdb.index import IndexRunWriter, LoadedRows, LoadedRowSets, \
     index_entries, merge_index
 
@@ -53,8 +53,6 @@ logger = logging.getLogger("lux_pipeline")
 RUNS = "runs"
 # the directory of <indexes_dir>/artifacts the loads' index rows are in
 ROWS_DIR = ".rows"
-# LMDB keys are limited to 511 bytes; a load's rows at or above this are dropped
-MAX_KEY_BYTES = 499
 
 
 def load_rows(cfgs, source, index):
@@ -118,7 +116,7 @@ class LoadRows:
         writer = self.writers.get(index)
         if writer is None or not key:
             return
-        if len(key.encode("utf-8")) >= MAX_KEY_BYTES:
+        if len(key.encode("utf-8")) > MAX_KEY_BYTES:
             self.dropped += 1
             return
         writer[2].add(key, recid, typ)

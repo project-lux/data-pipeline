@@ -97,7 +97,7 @@ build has compared the output, whoever writes it.
 | 1.7 | **[checked]** The table-rewrite rule (`free > 30 or dead > live * 0.3`) is in the cache and again in the web maintenance page. The same today. | `storage/cache/postgres.py:1290-1300`; `web/api/maintenance.py:77-84` | `bloat()` returns `rewrite` and its notes; the page reads them. |
 | 1.8 | Timing view constants: CPU thresholds 80/50 and `LOWER_IS_BETTER` in both views, with different "significant" cut-offs (2% in the CLI, 1% on the web); the overrun sentence three times. | `cli/_timing_view.py:35, 151, 341`; `web/api/timing.py:26, 43, 78`; `process/utils/timing_report.py:433` | The constants and the sentence live in `timing_report.py`. Pick one cut-off. |
 | 1.9 | The four named caches exist in both back ends and disagree: merged is `record2_cache` on files and `merged_record_cache` on Postgres. pipeline-configs names only `filesystem.FsCache` and `postgres.MergedRecordCache`. | `storage/cache/filesystem.py:453-476`; `storage/cache/postgres.py:1392-1439` | Drop the four filesystem subclasses (tests only); the Postgres ones keep their class paths, set by class attributes read in one base `__init__`. |
-| 1.10 | `MAX_KEY_BYTES` is 499 in two modules and 500 in a third (which explains why not 511). | `artifacts/indexes.py:56`; `process/base/index_loader.py:32`; `storage/lmdb/base.py:61` | One constant in `storage/lmdb/base.py`. |
+| 1.10 | **[done]** (`storage/lmdb/base.py`'s 500, read by both loaders: a key of 499 or 500 bytes is kept now.) `MAX_KEY_BYTES` is 499 in two modules and 500 in a third (which explains why not 511). | `artifacts/indexes.py:56`; `process/base/index_loader.py:32`; `storage/lmdb/base.py:61` | One constant in `storage/lmdb/base.py`. |
 
 ## 2. Code nothing uses
 
