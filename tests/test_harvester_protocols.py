@@ -433,48 +433,40 @@ def test_driver_honours_harvest_protocol_class(monkeypatch):
     assert type(ASHarvester(make_config(harvestProtocolClass="x.MyProtocol")).protocol) is MyProtocol
 
 
-def test_driver_pass_throughs_reach_the_protocol():
+def test_driver_crawl_passes_through_to_the_protocol():
     h = ASHarvester(make_config())
-    h.last_harvest = T2
-    h.harvest_from = T4
-    h.fetcher = "f"
-    h.page_cache = "pc"
-    assert (h.protocol.last_harvest, h.protocol.harvest_from, h.protocol.fetcher, h.protocol.page_cache) == (T2, T4, "f", "pc")
-    assert (h.last_harvest, h.harvest_from, h.fetcher, h.page_cache) == (T2, T4, "f", "pc")
     h.protocol.session = FakeSession(as_pages())
-    h.fetcher = None
-    h.page_cache = None
     assert [g[1] for g in h.crawl(last_harvest=T3, refsonly=True)] == ["c", "b"]
 
 
 def test_driver_harvest_pages_pass_through():
     h = ASHarvester(make_config())
     h.protocol.session = FakeSession(as_pages())
-    h.page_cache = DictCache()
+    h.protocol.page_cache = DictCache()
     h.harvest_pages(0, 1)
-    assert set(h.page_cache) == {P1, P2}
+    assert set(h.protocol.page_cache) == {P1, P2}
 
 
 def test_prepare_resolves_last_harvest_and_hands_progress_down():
     cache = DictCache(latest="2025-06-01T00:00:00")
     rec = Recorder()
     h = ASHarvester(make_config(datacache=cache)).prepare(0, 1, progress=rec)
-    assert h.last_harvest == "2025-06-01T00:00:00"
+    assert h.protocol.last_harvest == "2025-06-01T00:00:00"
     assert h.protocol.progress is rec
     assert h.my_slice == 0 and h.max_slice == 1
 
     h = ASHarvester(make_config(datacache=cache, last_harvest=T2)).prepare()
-    assert h.last_harvest == T2
+    assert h.protocol.last_harvest == T2
 
     h = ASHarvester(make_config(datacache=cache)).prepare(until=T3)
-    assert h.last_harvest == T3
+    assert h.protocol.last_harvest == T3
 
     h = ASHarvester(make_config(datacache=cache))
     h.until = T4
-    assert h.prepare().last_harvest == T4
+    assert h.prepare().protocol.last_harvest == T4
 
     # no datacache: the default stands
-    assert ASHarvester(make_config()).prepare().last_harvest == harvester_mod.DEFAULT_LAST_HARVEST
+    assert ASHarvester(make_config()).prepare().protocol.last_harvest == harvester_mod.DEFAULT_LAST_HARVEST
 
 
 class RecordFetcher:
@@ -486,7 +478,7 @@ class RecordFetcher:
         return {"identifier": ident, "data": record(ident)}
 
 
-def test_process_applies_changes_through_update_manager(tmp_path):
+def test_process_applies_changes_through_harvest_changes(tmp_path):
     datacache = DictCache()
     datacache["b"] = {"id": f"{NS}b", "type": "Person"}
     recordcache = DictCache()
@@ -513,9 +505,10 @@ def test_process_applies_changes_through_update_manager(tmp_path):
         {"change": "create", "identifier": "d", "uri": f"{NS}d", "type": "Person", "time": T1},
     ]
     assert h.change_counts == {"create": 2, "update": 1, "delete": 1}
-    assert [c[1] for c in h.changed] == ["c", "a", "d"]
-    assert isinstance(h.update_manager, harvester_mod.UpdateManager)
-    assert not hasattr(h, "idmap") and not hasattr(h.update_manager, "idmap")
+    assert isinstance(h.changes, harvester_mod.HarvestChanges)
+    assert not hasattr(h, "idmap") and not hasattr(h.changes, "idmap")
+    # nothing kept of the records stored: a long harvest holds none in memory
+    assert not hasattr(h.changes, "changed")
 
 
 def test_an_external_delete_removes_the_recordcache_row_by_qua_key(tmp_path):
@@ -592,7 +585,7 @@ def test_harvest_from_list_takes_this_workers_share(tmp_path):
 
         def fetch(self, ident):
             self.asked.append(ident)
-            return None if ident == "gone" else {"id": ident}
+            return None if ident == "gone" else {"data": {"id": ident}}
 
     lines = [("a", T1), ("b", T2), ("c", T3), ("d", T4), ("gone", T4), ("fresh", T1)]
     (tmp_path / "all_src_uris.txt").write_text("".join(f"{i}\t{t}\n" for i, t in lines) + "\n")
@@ -662,6 +655,49 @@ def test_harvest_from_list_applies_the_deletes_like_process(tmp_path):
     assert rec.descriptions() == ["src/deletes", "src/list"]
 
 
+def test_phase_2_stores_the_listed_time_as_the_record_time(tmp_path):
+    cfg, datacache, _ = phase2_source(tmp_path, RecordFetcher())
+    ASHarvester(cfg).prepare(0, 1).harvest_from_list()
+    # as process() stores a change: the feed's time, not none
+    assert datacache.sets == [("a", T2), ("c", T4)]
+
+
+def test_phase_2_keeps_a_record_when_harvest_overwrite_is_false(tmp_path):
+    cfg, datacache, _ = phase2_source(tmp_path, RecordFetcher(), harvest_overwrite=False)
+    datacache["c"] = {"old": True}
+    h = ASHarvester(cfg).prepare(0, 1)
+    assert h.harvest_from_list() == 3       # two deletes, a stored; c kept
+    assert datacache["c"]["data"] == {"old": True}
+    assert [s[0] for s in datacache.sets] == ["a"]
+    assert h.change_counts == {"create": 1, "update": 0, "delete": 2}
+
+
+def test_phase_2_does_not_store_what_is_not_a_record(tmp_path, caplog):
+    class BareFetcher:
+        enabled = False
+
+        def fetch(self, ident):
+            return record(ident)    # the JSON alone, no {"data": ...}
+
+    cfg, datacache, _ = phase2_source(tmp_path, BareFetcher())
+    assert ASHarvester(cfg).prepare(0, 1).harvest_from_list() == 2   # the deletes
+    assert sorted(datacache) == []
+    assert "something other than a record" in caplog.text
+
+
+def test_a_failed_store_in_phase_2_is_logged_and_not_counted(tmp_path, caplog):
+    class Broken(DictCache):
+        def set(self, data, identifier=None, record_time=None):
+            raise OSError("disk full")
+
+    cfg, _, _ = phase2_source(tmp_path, RecordFetcher())
+    cfg["datacache"] = Broken()
+    h = ASHarvester(cfg).prepare(0, 1)
+    assert h.harvest_from_list() == 2       # the deletes (of records it never had)
+    assert "Failed to process a" in caplog.text and "Failed to process c" in caplog.text
+    assert h.change_counts["create"] == 0 and h.change_counts["update"] == 0
+
+
 def test_each_worker_applies_its_share_of_the_deletes(tmp_path):
     cfg, datacache, recordcache = phase2_source(tmp_path, RecordFetcher())
     # worker 1 of 2 takes the second line: x, which was never harvested
@@ -686,12 +722,13 @@ def test_without_a_fetch_template_phase_2_fetches_namespace_urls(tmp_path, caplo
     with caplog.at_level("INFO", logger="lux_pipeline"):
         assert h.harvest_from_list() == 4
     assert h.protocol.session.requested == [f"{NS}a", f"{NS}c"]
-    assert datacache["c"]["data"] == fetched(record("c"), "c")
+    # the record's data is stored, as process() stores a change
+    assert datacache["c"]["data"] == record("c")
     assert f"fetching records from {NS}{{identifier}}" in caplog.text
 
 
 def test_without_a_fetch_template_process_stores_records(tmp_path):
-    # the old fallback yielded the bare JSON, which UpdateManager could not store
+    # the old fallback yielded the bare JSON, which could not be stored
     datacache, recordcache = DictCache(), DictCache()
     cfg = make_config(make_configs(tmp_path), datacache=datacache, recordcache=recordcache)
     h = ASHarvester(cfg).prepare()
@@ -726,39 +763,6 @@ def test_count_lines(tmp_path):
             raise OSError("no")
 
     assert count_lines(NoSeek()) == -1
-
-
-# --- run-harvest.py entry points on UpdateManager still work ---------------------
-
-
-def test_update_manager_entry_points_drive_the_new_harvester(tmp_path):
-    from lux_pipeline.process.update_manager import UpdateManager
-
-    datacache = DictCache(latest="2025-01-02T12:00:00")
-    cfgs = make_configs(tmp_path, external={"activitystreams": {"datacache": DictCache()}})
-    cfg = make_config(cfgs, datacache=datacache, recordcache=DictCache(), fetcher=RecordFetcher())
-    cfgs.internal["src"] = cfg
-    cfg["harvester"] = ASHarvester(cfg)
-    cfg["harvester"].protocol.session = FakeSession(as_pages())
-    mgr = UpdateManager(cfgs)
-
-    # run-harvest.py: assign the page cache, then harvest_single -> harvest()
-    cfg["harvester"].page_cache = cfgs.external["activitystreams"]["datacache"]
-    mgr.harvest_single("src")
-    assert cfg["harvester"].last_harvest == "2025-01-02T12:00:00"   # from datacache.latest()
-    assert [s[0] for s in datacache.sets] == ["c"]
-    assert set(cfgs.external["activitystreams"]["datacache"]) == {P2}
-
-    # --pages mode
-    mgr.harvest_pages(cfg, 0, 1)
-    assert set(cfgs.external["activitystreams"]["datacache"]) == {P1, P2}
-
-    # two-phase through the manager
-    records, deleted = mgr.get_record_list(cfg)
-    assert sorted(records) == ["a", "c", "d"] and sorted(deleted) == ["b"]
-    datacache.sets.clear()
-    mgr.harvest_from_list(cfg, 0, 1)
-    assert sorted(datacache) == ["a", "c", "d"]
 
 
 # --- set_endpoint (lux harvest --endpoint) ------------------------------------

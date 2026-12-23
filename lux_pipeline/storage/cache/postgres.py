@@ -190,7 +190,7 @@ class PooledCache(AbstractCache, PostgresStorage):
     _batch = {}
 
     # latest() is the only query that reads insert_time in an order, and it is
-    # only ever asked of the data caches (update_manager.harvest,
+    # only ever asked of the data caches (ASHarvester.prepare,
     # checkDataUpdates, populate-timestamps). Everywhere else the index cost
     # 11-21% of a load's WAL and about as much disk as the primary key, to
     # serve nothing -- see drop_time_index().

@@ -421,7 +421,7 @@ still run, and the command exits non-zero at the end.
 
 | Option | Meaning |
 |---|---|
-| `--two-phase` | First list the records from the feed (one worker per source), then fetch them with every worker. Much faster for a big feed. |
+| `--two-phase` | First list the records from the feed (one worker per source), then fetch them with every worker. Much faster for a big feed. The records are stored as a one-phase harvest stores them: the feed's change time as their record time, `harvest_overwrite` respected. |
 | `--phase 1\|2` | Run only the list (1) or fetch (2) half of a two-phase harvest, for a shell loop on the null engine. |
 | `--pages` | Only fetch feed pages into the page cache, each worker taking its share. |
 | `--until TIME` | Walk the feed back to this ISO 8601 time instead of to the last harvest. |
