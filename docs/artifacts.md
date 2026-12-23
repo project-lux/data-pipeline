@@ -1804,7 +1804,7 @@ but the work before the write does not need to be in one process:
 * **Runs.** Each worker writes sorted runs per index, keys with
   `[recid, type]`, into the artifact's temporary directory
   (`.tmp-<name>-*` under `<indexes_dir>/artifacts`), then `w<n>.done`.
-  This is the pattern of `storage/lmdb/distribution.py`'s `RunWriter`.
+  This is the pattern of `storage/lmdb/runs.py`'s `RunWriter`.
 * **Merge.** The driver merges each index's runs into one LMDB
   (`putmulti(append=True)`), one process per index, in parallel. The
   runs are sorted by key, then recid, and the first is kept: the smallest
@@ -1991,7 +1991,7 @@ key changes:
   beside `rows.json` (run, prefix, started, slices, source, index, and
   `max_records` for a partial load). A set is complete when every slice
   has its `w<n>.done`; the slice that completes it removes the sets before
-  it (`index_build.prune_rows`). A load that fails leaves its set
+  it (`index.prune_rows`). A load that fails leaves its set
   incomplete, and the index keeps being made from the set before.
 * **The index.** `SourceIndex` merges the newest complete set
   (`merge_rows`, the rows kept); the manifest entry's `from` names the run
@@ -2008,7 +2008,7 @@ key changes:
   (`merge_index`).
 * **Collision rule.** The smallest recid wins, as for every index, compared
   by its number, not as text (Rob, 2026-12-11): `Q9` before `Q10`,
-  `n79021164` before `n2001012345` (`index_build.recid_rank`: the letters,
+  `n79021164` before `n2001012345` (`index.recid_rank`: the letters,
   the number, what follows). Wikidata kept the largest; VIAF already
   compared numbers. The indexes made from the datacache compared text
   before this, so an LC key with ids of different lengths can go to

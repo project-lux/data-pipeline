@@ -22,7 +22,7 @@ from lux_pipeline.cli import restore as restore_cmd
 from lux_pipeline.process import backup as bk
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap
-from lux_pipeline.storage.lmdb.index_build import open_index
+from lux_pipeline.storage.lmdb.index import open_index
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 
 from index_stubs import IndexConfigs, write_index  # noqa: E402

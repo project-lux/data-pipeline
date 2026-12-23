@@ -37,7 +37,7 @@ from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.cache import source_group
 from lux_pipeline.artifacts.indexes import (latest_load_rows, load_fed, loader_class,
                                             rows_made_from, runs_dir, source_loader, write_slice)
-from lux_pipeline.storage.lmdb.index_build import merge_index
+from lux_pipeline.storage.lmdb.index import merge_index
 from ._task_manager import TaskManager, WorkerFailed
 
 logger = logging.getLogger("lux_pipeline")

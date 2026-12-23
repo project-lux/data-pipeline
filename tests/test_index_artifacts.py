@@ -23,7 +23,7 @@ from lux_pipeline.process.base.index_loader import IndexLoader
 from lux_pipeline.process.base.reconciler import (LmdbReconciler, skip_unusable_indexes,
                                                   unusable_indexes)
 from lux_pipeline.process.tasks.index_task import IndexManager
-from lux_pipeline.storage.lmdb.index_build import open_index
+from lux_pipeline.storage.lmdb.index import open_index
 
 from webui_fixtures import make_configs, make_installation  # noqa: E402
 

@@ -14,7 +14,7 @@ import os
 from types import SimpleNamespace
 
 from lux_pipeline.artifacts.indexes import latest_load_rows, merge_rows
-from lux_pipeline.storage.lmdb.index_build import open_index, read_run
+from lux_pipeline.storage.lmdb.index import IndexRuns, open_index
 from lux_pipeline.sources.oclc.loader import ViafLoader, index_key
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler
@@ -65,7 +65,7 @@ def load(tmp_path):
     loader.load(0, 1)
     found = latest_load_rows(cfgs, "viaf", "reconcile_id")
     rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found[0]))
-            if name.endswith(".run") for k, _, r, _t in read_run(os.path.join(found[0], name))]
+            if name.endswith(".run") for k, r, _t in IndexRuns(found[0]).read(os.path.join(found[0], name))]
     return loader, found, rows
 
 

@@ -223,7 +223,7 @@ class PlaceParentheticals(ArtifactGenerator):
         """The `source`'s label index (the index artifact
         ``<source>.reconcile_label``, one of the record's `inputs`), opened
         to read; an `ArtifactError` when it is not an input or not made."""
-        from lux_pipeline.storage.lmdb.index_build import open_index
+        from lux_pipeline.storage.lmdb.index import open_index
         name = label_index(source)
         files = self.inputs.get(name)
         if not files:

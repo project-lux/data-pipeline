@@ -12,10 +12,10 @@ index loader, an `IndexLoader` (``indexLoaderClass``).
 applied, nothing stored) and gives ``(which, key, recid, type)`` for each
 name and equivalent URI (`rows`): the per-record hooks `acquire_record`,
 `extract_names` and `extract_uris` are what a source overrides. `write_runs`
-writes them as sorted runs (`lux_pipeline.storage.lmdb.index_build`), so every
+writes them as sorted runs (`lux_pipeline.storage.lmdb.index`), so every
 worker writes its slice and the index is merged from them; where several
 records give the same key, the smallest recid wins, whatever the order
-(compared by its number: `storage.lmdb.index_build.recid_rank`).
+(compared by its number: `storage.lmdb.index.recid_rank`).
 Names longer than `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited
 to 511 bytes).
 """
@@ -24,7 +24,7 @@ import logging
 import time
 
 from lux_pipeline.progress import Sliced
-from lux_pipeline.storage.lmdb.index_build import IndexRunWriter
+from lux_pipeline.storage.lmdb.index import IndexRunWriter
 
 logger = logging.getLogger("lux_pipeline")
 
