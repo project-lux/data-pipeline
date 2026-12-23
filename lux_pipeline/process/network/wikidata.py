@@ -54,9 +54,10 @@ class WikidataApi:
     # API errors after which nothing was changed, worth asking again
     AGAIN = ("maxlag", "ratelimited", "readonly")
     # an edit waits this long, in all, while Wikidata's servers lag behind
-    # (``maxlag``: often the query service, for minutes at a time) before
-    # it gives up; and says it is still waiting this often
-    LAG_WAIT = 3600
+    # (``maxlag``: often the query service, for an hour or more) before it
+    # gives up; and says it is still waiting this often. Waiting costs
+    # nothing, and a run that sits it out needs nobody to start it again
+    LAG_WAIT = 6 * 3600
     LAG_NOTE = 600
 
     def __init__(self, url=API, user_agent=USER_AGENT, per_minute=PER_MINUTE):
@@ -201,7 +202,7 @@ class WikidataApi:
             if self._lag_said is None or now - self._lag_said >= self.LAG_NOTE:
                 self._lag_said = now
                 logger.info(f"{self.url}: lagged ({error.get('info')}): each edit waits until "
-                            f"it is not, up to {self.LAG_WAIT // 60} minutes")
+                            f"it is not, up to {self.LAG_WAIT / 3600:g} hour(s)")
         elif lagged // self.LAG_NOTE != (lagged + wait) // self.LAG_NOTE:
             logger.info(f"{self.url}: still lagged after {(lagged + wait) // 60} minutes "
                         f"({error.get('info')})")
@@ -218,7 +219,7 @@ class WikidataApi:
 
 
 # an edit's answer that means the login or the account will not do, or
-# Wikidata has lagged for an hour (`WikidataApi.LAG_WAIT`): every other edit
+# Wikidata has lagged for six hours (`WikidataApi.LAG_WAIT`): every other edit
 # would fail the same way. The rows already made are done when it is sent
 # again
 STOP = ("assertbotfailed", "assertuserfailed", "assertnameduserfailed", "badtoken",

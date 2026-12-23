@@ -191,10 +191,12 @@ and `edit` rights.
 * The plan's removals are left out, and counted, unless `--remove`.
 * `perMinute` (60) is every request the workers make, reads and edits,
   shared between them: run it with `--max-workers 1`.
-* While Wikidata's servers lag (`maxlag`, often the query service for
-  minutes at a time) each edit waits, as long as Wikidata says, and the log
-  says so once in ten minutes, not at every wait. After an hour of lag the
-  run stops; the next run carries on.
+* While Wikidata's servers lag (`maxlag`, often the query service for an
+  hour or more) each edit waits, as long as Wikidata says, and the log says
+  so once in ten minutes, not at every wait. The lag is only seen by edits
+  (POSTs): the items are still read, so a run can go a long time with no
+  edit made. An edit is sent with `maxlag=5`, as Wikidata asks of bots.
+  After six hours of lag the run stops; the next run carries on.
 
 Each item is read again before it is edited, and an edit is made only if
 the item is still as the plan found it: a row already made is `done`, so a

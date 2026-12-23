@@ -715,14 +715,14 @@ uploader which go where; a transfer is how one moves.
 - `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
   by its threads, `Retry-After`, `entities`; `login` with a bot password,
   `post` asking again only when nothing was done, a `maxlag` answer waited out
-  as `Retry-After` says for up to `LAG_WAIT` (an hour) without counting as an
+  as `Retry-After` says for up to `LAG_WAIT` (six hours) without counting as an
   attempt, said once in `LAG_NOTE`; `edit` with `assert=bot`),
   used by the wikidata fetcher, harvester and `BotEdits`; `WikidataTransfer`,
   upload only: rows `(item, action, old, new)` for one property, each item
   read again `BATCH` at a time and only what is still to be made made
   (`decide`: done, skipped or edit, against the revision read), a line a row
   to `log_path`; credentials `~/.lux/wikidata-bot.json`, 0600; `STOP` codes
-  (a refused login, a block, an hour of lag) end the run.
+  (a refused login, a block, six hours of lag) end the run.
 
 Each module's docstring describes its entry keys. `.part` (`base.PART`) marks
 a file still arriving over HTTP or S3.
