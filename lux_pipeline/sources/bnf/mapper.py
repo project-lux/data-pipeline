@@ -5,8 +5,11 @@ from lux_pipeline.process.utils import safe_xml
 
 # BnfXmlMapper (the configured mapper): names from skos:prefLabel and
 # skos:altLabel (foaf:name, or rdfs:label for a place, only when there is no
-# prefLabel); equivalents from skos:exactMatch and skos:closeMatch.
-# Not used: owl:sameAs (redirects back to BnF), skos:relatedMatch (not
+# prefLabel); equivalents from skos:exactMatch only.
+# Not used: skos:closeMatch (not the same thing, and not transitive: taken
+# as equivalents it chains distinct concepts into one cluster, as
+# lc/equivalents.py says; BnF's go to other BnF headings, LCSH, GND, BNE
+# and Dewey numbers), owl:sameAs (redirects back to BnF), skos:relatedMatch (not
 # exact enough: apples -> apple trees), skos:related, rdfs:seeAlso (BnF's
 # catalogue), foaf:page (BnF URIs).
 
@@ -220,15 +223,13 @@ class BnfXmlMapper(Mapper):
         except:
             pref = None
 
-        close = common.xpath('./skos:closeMatch/@rdf:resource', namespaces=nss)
         alts = common.xpath('./skos:altLabel/text()', namespaces=nss)
         broaders = common.xpath('./skos:broader/@rdf:resource', namespaces=nss)
         #editorialNote = common.xpath('./skos:editorialNote/text()', namespaces=nss)
         scope = common.xpath('./skos:scopeNote/text()',namespaces=nss)
         note = common.xpath('./skos:note/text()',namespaces=nss)
         notes = note + scope
-        exact = common.xpath('./skos:exactMatch/@rdf:resource',namespaces=nss)
-        equivs = exact + close
+        equivs = common.xpath('./skos:exactMatch/@rdf:resource',namespaces=nss)
 
         if pref:
             pn = vocab.PrimaryName(content=pref)
@@ -422,17 +423,6 @@ class BnfMapper(Mapper):
                 top.equivalent = topcls(ident=uri)
                 eq_dupes[uri] = 1
         
-        equivs = new.get('skos:closeMatch', [])
-        if type(equivs) != list:
-            equivs = [equivs]
-        for eq in equivs:
-            uri = eq['@id']
-            if uri in eq_dupes:
-                pass
-            else:
-                top.equivalent = topcls(ident=uri)
-                eq_dupes[uri] = 1
-
         scnote = new.get('skos:scopeNote',[])
         if type(scnote) != list:
             scnote = [scnote]
