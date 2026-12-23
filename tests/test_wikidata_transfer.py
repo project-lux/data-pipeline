@@ -338,6 +338,8 @@ def test_a_lag_is_waited_out_and_not_an_attempt(no_sleep, caplog):
     lines = [r.getMessage() for r in caplog.records]
     assert sum("lagged (Waiting for wdqs1018" in m for m in lines) == 1
     assert any("no longer lagged, after 1m 30s" in m for m in lines)
+    # hours of query service lag are common: a run sits them out
+    assert WikidataApi.LAG_WAIT == 6 * 3600 and any("up to 6 hour(s)" in m for m in lines)
 
 
 def test_a_lag_that_comes_and_goes_is_said_once(no_sleep, caplog):
