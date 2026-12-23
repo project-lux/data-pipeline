@@ -1,12 +1,19 @@
 """Small file helpers: the tables of file names that the loader and the
-sniffer both read (a name either places it the same way), files written
-whole or not at all (`Replacing`, `write_json`) or for their owner alone
-(`write_private`), and counts and checksums of files that are there."""
+sniffer both read (a name either places it the same way), which names a
+set of include and exclude globs wants (`wanted`), files opened through
+their compression (`open_compressed`, `open_maybe_compressed`), files
+written whole or not at all (`Replacing`, `write_json`) or for their owner
+alone (`write_private`), and counts and checksums of files that are
+there."""
 
+import bz2
+import fnmatch
 import gzip
 import hashlib
+import io
 import json
 import os
+import zlib
 
 COUNT_LINES_BELOW = 100_000_000
 
@@ -55,6 +62,72 @@ def is_ignored_name(name):
             or parts[-1] in OS_METADATA_DIRS or parts[-1] in OS_METADATA_FILES)
 
 
+def compression_of(name):
+    """The compression a file's name says (`strip_compression`): ``"gz"``,
+    ``"bz2"``, ``"z"`` or None."""
+    return strip_compression(os.fspath(name))[1]
+
+
+def matches_any(rel, globs):
+    """Whether a glob matches `rel` (a path with ``/``) or its last part,
+    case and all on every platform (`fnmatch.fnmatchcase`)."""
+    name = rel.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(rel, g) for g in globs)
+
+
+def wanted(rel, include=None, exclude=None):
+    """Whether `rel` is wanted by `include` globs (every name when there are
+    none) and not `exclude`d (`matches_any`): which files an upload sends
+    and an S3 download copies."""
+    if include and not matches_any(rel, include):
+        return False
+    return not matches_any(rel, exclude or [])
+
+
+# --- opening and counting -------------------------------------------------------
+
+
+def open_compressed(path, comp, mode="rb", **text):
+    """`path` (a file name or a binary file object) opened to read through
+    its compression `comp` (``"gz"``, ``"bz2"``, ``"z"``, None for none).
+    `mode` is ``"rb"`` or ``"rt"``; `text` is what ``open`` takes for text
+    (``encoding``, ``errors``, ``newline``). A ``z`` file is one zlib
+    stream, inflated whole."""
+    if comp == "gz":
+        return gzip.open(path, mode, **text)
+    if comp == "bz2":
+        return bz2.open(path, mode, **text)
+    if comp == "z":
+        if hasattr(path, "read"):
+            raw = path.read()
+        else:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        out = io.BytesIO(zlib.decompress(raw))
+        return io.TextIOWrapper(out, **text) if "t" in mode else out
+    if comp is not None:
+        raise ValueError(f"cannot read {comp!r} compression; one of gz, bz2, z")
+    if hasattr(path, "read"):
+        return path
+    return open(path, mode, **text)
+
+
+def open_maybe_compressed(path, mode="rb", **text):
+    """`path` opened through the compression its name says
+    (`compression_of`, `open_compressed`)."""
+    return open_compressed(path, compression_of(path), mode, **text)
+
+
+def count_file_lines(path, comp):
+    """The lines in the file at `path`, read whole through `comp`
+    (`open_compressed`)."""
+    n = 0
+    with open_compressed(path, comp) as fh:
+        for _ in fh:
+            n += 1
+    return n
+
+
 def size_text(n):
     """`n` bytes as GB from 1e9, else MB."""
     n = float(n or 0)
@@ -64,11 +137,13 @@ def size_text(n):
 def count_lines(fh, limit=COUNT_LINES_BELOW):
     """Count the lines in an open file and seek back to the start.
 
-    Returns -1 when the file cannot be seeked (a stream or a compressed
-    wrapper) or is at least ``limit`` bytes, in which case counting would
-    cost as much as reading it. A caller then reports progress without a
-    total.
+    Returns -1 when the file cannot be seeked (a stream), is a compressed
+    wrapper (whose seek to the end would read it all) or is at least
+    ``limit`` bytes, in which case counting would cost as much as reading
+    it. A caller then reports progress without a total.
     """
+    if isinstance(fh, (gzip.GzipFile, bz2.BZ2File)):
+        return -1
     try:
         length = fh.seek(0, os.SEEK_END)
         fh.seek(0)
@@ -86,15 +161,6 @@ def count_lines(fh, limit=COUNT_LINES_BELOW):
 # so the fast level: the backup of a data cache is dominated by the size of
 # the table either way.
 BACKUP_GZIP_LEVEL = 1
-
-
-def count_gzip_lines(path):
-    """Lines in a gzipped file, all of it read."""
-    n = 0
-    with gzip.open(path, "rb") as fh:
-        for _ in fh:
-            n += 1
-    return n
 
 
 def md5_file(path):

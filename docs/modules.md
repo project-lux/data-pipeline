@@ -711,7 +711,8 @@ a file still arriving over HTTP or S3.
 
 files sent off this machine: a `"type": "upload"` record (`cfgs.uploads`; pipeline-configs
 `subs/uploads_cache/`, disableable) is one reason, its uploader (`uploaderClass`, default
-`FileUploader`: `from` a directory setting (`DIRECTORIES`), `path`, `include` / `exclude` globs)
+`FileUploader`: `from` a directory setting (`DIRECTORIES`), `path`, `include` / `exclude` globs,
+`io.wanted`)
 decides which files go (`get_uploads`, in the driver; may make them first), as a downloader decides
 what a source needs, and the transfer for `dest` (`network.base.transfer_for`: `S3Transfer.upload`, the
 machine's own credentials) moves them; `dest` is `s3://bucket/prefix/` with `{name}` / `{machine}`
@@ -1058,7 +1059,16 @@ type alone, `iter_keys_with_type`); references walked to distance 5; the tags (s
 
 small file helpers. The tables of file names the loader and the sniffer both read
 (`COMPRESSION_SUFFIXES`, `JSON_EXTENSIONS`, `LINES_EXTENSIONS`, the OS metadata names;
-`strip_compression`, `is_ignored_name`: a name starting with "." is never a record). Every file the
+`strip_compression`, `compression_of`, `is_ignored_name`: a name starting with "." is never a
+record); `wanted(rel, include, exclude)` and `matches_any` (a glob matches the name or the path,
+`fnmatchcase`: the uploader's and the S3 download's globs, the loader's `include`). Files are read
+through `open_compressed(path, comp, mode="rb", **text)` (a name or an open binary file; gz, bz2, or
+z inflated whole; `"rt"` with `encoding`) or `open_maybe_compressed` (the compression the name
+says): the loader's `file_opener`, the sniffer (a `z` peek is inflated only as far as it reads), the
+artifacts; `count_lines(fh)` counts an open file for a progress total (-1 for a stream, a gzip or
+bz2 wrapper, or `COUNT_LINES_BELOW` bytes and more); `count_file_lines(path, comp)` reads one whole
+(a backup's check, an artifact's `line_rows`). A download's `Decompressor` (`network/http.py`)
+streams chunk by chunk and stays apart. Every file the
 pipeline writes whole goes through `Replacing`: written as `<path>.<pid>.tmp` (two processes never
 share one; still ends `.tmp`, which the uploader skips), renamed onto `path` by `commit`, removed by
 `discard`; as a context manager it is the open file (text UTF-8, `"wb"`, `gz=True` at
@@ -1069,8 +1079,7 @@ the text before it opens the file, so data that cannot be written leaves the fil
 caller keeps its own `dumps` and arguments (ujson with `escape_forward_slashes` for an update's work
 files, `process/update/changes.write_json`). `write_private` writes a file its owner's alone (0600,
 an existing file made so before anything is written) in place, not renamed: the machine's `.env`
-may be a link to `~/.lux/default.env`. Also `count_lines`, `count_gzip_lines`, `md5_file`,
-`size_text`, `BACKUP_GZIP_LEVEL`.
+may be a link to `~/.lux/default.env`. Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
 
 ## `process/utils/host.py`
 

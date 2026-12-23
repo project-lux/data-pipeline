@@ -69,14 +69,13 @@ Needs boto3 (``pip install -e '.[s3]'``), imported only when an ``s3``
 entry is fetched or an upload made.
 """
 
-import fnmatch
 import logging
 import os
 import threading
 from pathlib import Path
 
 from lux_pipeline.process.network.base import PART, Transfer
-from lux_pipeline.process.utils.io import Replacing
+from lux_pipeline.process.utils.io import Replacing, wanted
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -119,15 +118,7 @@ class S3Transfer(Transfer):
     def wanted(rel, spec):
         """Whether the file at `rel` (its path below the prefix) is copied:
         `include` and `exclude` globs match its name or that path."""
-        name = rel.rsplit("/", 1)[-1]
-
-        def matches(globs):
-            return any(fnmatch.fnmatchcase(name, g) or fnmatch.fnmatchcase(rel, g) for g in globs)
-
-        includes = spec.get("include") or []
-        if includes and not matches(includes):
-            return False
-        return not matches(spec.get("exclude") or [])
+        return wanted(rel, spec.get("include"), spec.get("exclude"))
 
     @staticmethod
     def make_client(spec, writing=False, profile=None):

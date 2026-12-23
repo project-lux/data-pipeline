@@ -213,6 +213,8 @@ in `_handler` and `prepare_all`; all three groups in `_targets` and `list`).
 
 ### 3.5 Opening and counting files by compression
 
+**[done]** (`process/utils/io.py`: `open_compressed`, `open_maybe_compressed`, one `count_lines`, `count_file_lines`, `wanted` / `matches_any`; the download `Decompressor` and the sniffer's streamed `z` peek stay apart, as does `artifacts/pairs.py`'s per-glob `include` count.)
+
 - Copies: three gz/bz2/z switches (`process/base/loader.py:536-560`
   `file_opener`; `process/utils/sniff.py:137-169`;
   `process/base/transfers.py:255-286` `Decompressor`, streaming and
