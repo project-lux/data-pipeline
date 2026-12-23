@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.sources.japan.harvester import JapanHarvester, JapanProtocol
 from lux_pipeline.storage.cache.filesystem import FsCache
-from test_japan import NA, marc_record
+from marc_fixture import marc_record
+from test_japan import NA
 from test_wikidata_harvest import Configs
 
 SITE = "https://www.ndl.go.jp/file/data/data_service/jnb_product/"
