@@ -313,7 +313,8 @@ def test_an_edit_asserts_the_bot_and_needs_a_login(no_sleep):
 
 
 def test_post_asks_again_only_when_nothing_was_done(no_sleep):
-    api = api_with(Answer({"error": {"code": "maxlag", "info": "lagged"}}, headers={"Retry-After": "7"}),
+    api = api_with(Answer({"error": {"code": "ratelimited", "info": "slow down"}},
+                          headers={"Retry-After": "7"}),
                    Answer({}, status=503),
                    Answer({"success": 1}))
     assert api.post({"action": "x"}) == {"success": 1}
@@ -322,3 +323,41 @@ def test_post_asks_again_only_when_nothing_was_done(no_sleep):
     with pytest.raises(WikidataApiError, match="modification-failed") as e:
         api.post({"action": "x"})
     assert e.value.error["code"] == "modification-failed" and len(api.session.asked) == 1
+
+
+def lag(info="Waiting for wdqs1018: 12.4 seconds lagged."):
+    return Answer({"error": {"code": "maxlag", "info": info}}, headers={"Retry-After": "5"})
+
+
+def test_a_lag_is_waited_out_and_not_an_attempt(no_sleep, caplog):
+    api = api_with(*[lag()] * (WikidataApi.ATTEMPTS * 3), Answer({"success": 1}))
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        assert api.post({"action": "x"}) == {"success": 1}
+    assert no_sleep.count(5) >= WikidataApi.ATTEMPTS * 3
+    assert "WARNING" not in [r.levelname for r in caplog.records]
+    lines = [r.getMessage() for r in caplog.records]
+    assert sum("lagged (Waiting for wdqs1018" in m for m in lines) == 1
+    assert any("no longer lagged, after 1m 30s" in m for m in lines)
+
+
+def test_a_lag_that_comes_and_goes_is_said_once(no_sleep, caplog):
+    api = api_with(*[lag(), Answer({"success": 1})] * 5)
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        for _ in range(5):
+            api.post({"action": "x"})
+    assert sum("lagged (" in r.getMessage() for r in caplog.records) == 1
+    assert not any("no longer lagged" in r.getMessage() for r in caplog.records)
+
+
+def test_an_hour_of_lag_stops_the_run(no_sleep, monkeypatch, tmp_path):
+    monkeypatch.setattr(WikidataApi, "LAG_WAIT", 20)
+    api = api_with(*[lag()] * 10)
+    with pytest.raises(WikidataApiError, match="maxlag.*lagged for 0 minutes") as e:
+        api.post({"action": "x"})
+    assert e.value.error["code"] == "maxlag" and len(api.session.asked) == 5
+    stub = Api()
+    stub.errors[1] = "maxlag"
+    with pytest.raises(RuntimeError, match="nothing more is edited"):
+        send(transfer(stub, tmp_path), [("Q1", "add", "", A, "new"), ("Q2", "add", "", B, "new")],
+             tmp_path)
+    assert len(stub.edits) == 1
