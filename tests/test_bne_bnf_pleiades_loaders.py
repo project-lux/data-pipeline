@@ -20,6 +20,7 @@ from lux_pipeline.config import importObject
 from lux_pipeline.process.base.loader import CONTAINERS, Loader
 from lux_pipeline.sources.bne.loader import BneLoader
 from lux_pipeline.sources.bnf.loader import BnfLoader
+from lux_pipeline.sources.bnf.mapper import BnfXmlMapper
 from lux_pipeline.sources.pleiades.loader import PleiadesLoader
 
 ROOT = Path(__file__).parent.parent
@@ -100,6 +101,21 @@ def test_bnf_groups_descriptions_per_entity_as_the_mapper_expects(tmp_path):
     assert dom.xpath("./rdf:Description[@rdf:about='https://data.bnf.fr/ark:/12148/cb111#about']", namespaces=nss)
     assert dom.xpath("./rdf:Description[@rdf:about='https://data.bnf.fr/ark:/12148/cb111']", namespaces=nss)
     assert "cb222" not in xml and "not-an-ark" not in xml
+
+
+def test_bnf_maps_exact_matches_as_equivalents_and_not_close_ones():
+    ident = "https://data.bnf.fr/ark:/12148/cb1"
+    xml = f"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+      xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+      <rdf:Description rdf:about="{ident}"><skos:prefLabel>Pommes</skos:prefLabel>
+        <skos:exactMatch rdf:resource="http://www.wikidata.org/entity/Q89"/>
+        <skos:closeMatch rdf:resource="https://data.bnf.fr/ark:/12148/cb2"/>
+        <skos:closeMatch rdf:resource="http://id.loc.gov/authorities/subjects/sh1"/>
+        <skos:closeMatch rdf:resource="http://dewey.info/class/641"/></rdf:Description></rdf:RDF>"""
+    mapper = BnfXmlMapper({"name": "bnf", "namespace": "https://data.bnf.fr/ark:/12148/",
+                           "all_configs": SimpleNamespace(globals={}, results={"merged": {}})})
+    rec = mapper.transform({"identifier": "cb1", "data": {"xml": xml}})
+    assert [e["id"] for e in rec["data"]["equivalent"]] == ["http://www.wikidata.org/entity/Q89"]
 
 
 def test_bnf_extract_identifier_and_bad_xml(tmp_path, caplog):
