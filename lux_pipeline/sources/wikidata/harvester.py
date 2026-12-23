@@ -22,7 +22,7 @@ import logging
 import os
 
 from lux_pipeline.artifacts.base import sparql_rows, tsv_iri, tsv_literal
-from lux_pipeline.process.base.harvester import ASHarvester, HarvestProtocol
+from lux_pipeline.process.base.harvester import HarvestProtocol, OwnFeedHarvester
 from lux_pipeline.process.phases.export import used_identifiers
 from lux_pipeline.process.utils.batches import in_batches
 
@@ -131,24 +131,13 @@ class WikidataProtocol(HarvestProtocol):
         return "update", record["identifier"], record, utc(when).isoformat()
 
 
-class WikidataHarvester(ASHarvester):
-    """`ASHarvester` over `WikidataProtocol`.
-
-    The protocol fetches as fast as Wikidata allows one client, so a source
-    is one worker's: in a two-phase harvest there is nothing to list first,
-    and the first worker of phase 2 does it all."""
+class WikidataHarvester(OwnFeedHarvester):
+    """`WikidataProtocol`, which fetches as fast as Wikidata allows one
+    client."""
 
     protocol_class = WikidataProtocol
-    own_feed = True
 
     def prepare(self, *args, **kw):
         super().prepare(*args, **kw)
         self.protocol.as_of = utc(self.until) if self.until else None
         return self
-
-    def get_record_list(self, until=None):
-        logger.info(f"{self.name}: nothing to list; harvested whole in phase 2")
-        return {}, {}
-
-    def harvest_from_list(self, my_slice=None, max_slice=None):
-        return 0 if my_slice else self.process()

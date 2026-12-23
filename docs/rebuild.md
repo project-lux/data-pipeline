@@ -93,6 +93,10 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   changed in a day, 95,000 in a week, 450,000 in a month, December 2026).
   A harvest that is stopped goes on where it was. A new dump is still needed now and then: items no build has used
   and the `wikidata.reconcile_id` index only come from one.
+* `lux harvest --source japan` applies NDL's weekly files of names since
+  the last one applied, or since the whole file was loaded: a minute or
+  so. NDL lists a year of them; a warning says when what is loaded is
+  older than that, and a new whole file is needed.
 * These can take a long time too. For big change sets, loading a dump file
   is faster.
 * As above, use `lux counts` to verify.

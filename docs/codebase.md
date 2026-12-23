@@ -78,7 +78,7 @@ fetch_collection() merely gets the collection JSON and records the reference to 
 Then while there are pages, fetch_page() fetches the page JSON and extracts the list of items. It returns them to be fed to process_items() which does most of the work.
 process_items() steps through the list of items and determines whether to stop or process the item, mostly consisting of workarounds for poorly constructed feeds. The actual work is at the end of the function where it fetches the record, gets its identifier, and adds it to the data cache in self.storage
 
-A source whose changes do not come as a feed has a protocol of its own and a harvester with `own_feed = True`, which `lux harvest` then takes without an `activitystreams` key: `sources/wikidata/harvester.py` (the items the last build used, each compared with when Wikidata last changed it) and `process/base/file_feed.py` (a feed in files).
+A source whose changes do not come as a feed has a protocol of its own and a harvester with `own_feed = True` (`OwnFeedHarvester`), which `lux harvest` then takes without an `activitystreams` key: `sources/wikidata/harvester.py` (the items the last build used, each compared with when Wikidata last changed it), `sources/japan/harvester.py` (NDL's weekly files) and `process/base/file_feed.py` (a feed in files).
 
 
 ### Reconciler
