@@ -160,27 +160,28 @@ def test_bad_options_run_nothing(tmp_path, argv, msg):
 def test_global_options_go_to_the_phases(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
+    prefix = str(tmp_path / "logs" / "b1")
     run(hdlr, ["--clear", "--source", "ycba,aat", "--max-workers", "8", "--engine", "ray",
-               "--no-ui", "--prefix", "/logs/b1", "--log", "DEBUG", "--profile",
+               "--no-ui", "--prefix", prefix, "--log", "DEBUG", "--profile",
                "--skip", "artifacts"])
     by = {}
     for a in hdlr.ran:
         by.setdefault(name_of(a), a)
     rec = by["reconcile"]
     assert rec[5:7] == ["--source", "ycba,aat"]
-    for opt in (["--max-workers", "8"], ["--engine", "ray"], ["--prefix", "/logs/b1/reconcile"],
+    for opt in (["--max-workers", "8"], ["--engine", "ray"], ["--prefix", f"{prefix}/reconcile"],
                 ["--log", "DEBUG"]):
         i = rec.index(opt[0])
         assert rec[i:i + 2] == opt
     assert "--no-ui" in rec and "--profile" in rec
-    assert by["merge"][by["merge"].index("--prefix") + 1] == "/logs/b1/merge"
-    assert by["export"][by["export"].index("--prefix") + 1] == "/logs/b1/export"
+    assert by["merge"][by["merge"].index("--prefix") + 1] == f"{prefix}/merge"
+    assert by["export"][by["export"].index("--prefix") + 1] == f"{prefix}/export"
     # the one-shot steps take no worker options, but a prefix of their own
     assert "--max-workers" not in by["clear"] and "--engine" not in by["new-token"]
-    assert by["new-token"][by["new-token"].index("--prefix") + 1] == "/logs/b1/new-token"
+    assert by["new-token"][by["new-token"].index("--prefix") + 1] == f"{prefix}/new-token"
     assert by["clear"][by["clear"].index("--log") + 1] == "DEBUG"
     # portal runs its own pool: the worker count and its prefix, nothing else
-    assert by["portal"][5:] == ["--log", "DEBUG", "--max-workers", "8", "--prefix", "/logs/b1/portal"]
+    assert by["portal"][5:] == ["--log", "DEBUG", "--max-workers", "8", "--prefix", f"{prefix}/portal"]
 
 
 
@@ -189,12 +190,13 @@ def test_the_artifacts_phase_gets_the_worker_count(tmp_path, monkeypatch):
     without the build's --max-workers it used the configured count."""
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
+    prefix = str(tmp_path / "logs" / "b1")
     run(hdlr, ["--to", "artifacts", "--max-workers", "28", "--engine", "ray", "--no-ui",
-               "--prefix", "/logs/b1"])
+               "--prefix", prefix])
     (art,) = [a for a in hdlr.ran if name_of(a) == "artifact"]
     i = art.index("--max-workers")
     assert art[i:i + 2] == ["--max-workers", "28"]
-    assert art[art.index("--prefix") + 1] == "/logs/b1/artifacts"
+    assert art[art.index("--prefix") + 1] == f"{prefix}/artifacts"
     assert "--engine" not in art and "--no-ui" not in art
 
 # --- housekeeping, failure, status -------------------------------------------
@@ -385,12 +387,13 @@ def test_the_identify_phase_steps_are_one_shot(tmp_path, monkeypatch):
     level and a prefix, no worker options."""
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
+    prefix = str(tmp_path / "logs" / "b1")
     run(hdlr, ["--from", "identify", "--to", "identify", "--max-workers", "8", "--engine", "mp",
-               "--no-ui", "--prefix", "/logs/b2", "--log", "DEBUG"])
+               "--no-ui", "--prefix", prefix, "--log", "DEBUG"])
     assert [a[4:] for a in hdlr.ran] == [
-        ["identify", "--log", "DEBUG", "--prefix", "/logs/b2/identify"],
-        ["metatypes", "--log", "DEBUG", "--prefix", "/logs/b2/metatypes"],
-        ["write-refs", "--log", "DEBUG", "--prefix", "/logs/b2/write-refs"]]
+        ["identify", "--log", "DEBUG", "--prefix", f"{prefix}/identify"],
+        ["metatypes", "--log", "DEBUG", "--prefix", f"{prefix}/metatypes"],
+        ["write-refs", "--log", "DEBUG", "--prefix", f"{prefix}/write-refs"]]
 
 
 def test_a_failed_identify_stops_before_metatypes(tmp_path, monkeypatch):
