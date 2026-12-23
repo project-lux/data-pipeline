@@ -187,10 +187,11 @@ def test_null_switches_a_component_off_and_unknown_keys_are_fine(cfgs):
     assert with_(cfgs, "aat", acquirerClass=None, loaderClass=None, myMapperSetting=[1, "x"]) == []
 
 
-def test_an_old_class_path_is_only_a_warning(cfgs):
-    problems = with_(cfgs, "aat", mapperClass="pipeline.sources.authorities.getty.mapper.AatMapper")
-    assert problems == ["warning: mapperClass uses the old path pipeline.sources.authorities.getty."
-                        "mapper.AatMapper; write lux_pipeline.sources.getty.mapper.AatMapper"]
+@pytest.mark.parametrize("old", ["pipeline.sources.getty.mapper.AatMapper",
+                                 "sources.authorities.getty.mapper.AatMapper"])
+def test_a_path_from_before_the_package_was_renamed_is_an_error(cfgs, old):
+    problems = with_(cfgs, "aat", mapperClass=old)
+    assert len(problems) == 1 and problems[0].startswith("mapperClass: no module ")
 
 
 def test_globals_values_are_terms_even_one_called_class(cfgs):
@@ -216,18 +217,17 @@ def test_a_key_written_twice_is_a_warning_from_the_file(root, cfgs):
         "warning: Subgenus appears twice in the file; only the last value counts"]
 
 
-@pytest.mark.parametrize("path,ok,modern", [
-    ("sources.getty.mapper.AatMapper", True, None),
-    ("lux_pipeline.sources.getty.mapper.AatMapper", True, None),
-    ("pipeline.sources.authorities.getty.mapper.AatMapper", True,
-     "lux_pipeline.sources.getty.mapper.AatMapper"),
-    ("sources.getty.mapper.Nope", False, None),
-    ("nosuch.module.Thing", False, None),
-    ("NoDots", False, None),
+@pytest.mark.parametrize("path,ok", [
+    ("sources.getty.mapper.AatMapper", True),
+    ("lux_pipeline.sources.getty.mapper.AatMapper", True),
+    ("pipeline.sources.authorities.getty.mapper.AatMapper", False),
+    ("sources.getty.mapper.Nope", False),
+    ("nosuch.module.Thing", False),
+    ("NoDots", False),
 ])
-def test_resolve_class(path, ok, modern):
-    cls, error, new = resolve_object(path)
-    assert (cls is not None, error is None, new) == (ok, ok, modern)
+def test_resolve_class(path, ok):
+    cls, error = resolve_object(path)
+    assert (cls is not None, error is None) == (ok, ok)
 
 
 # --- writing: normalized JSON, through the record's own cache ---------------------------------
@@ -286,9 +286,9 @@ def test_an_invalid_record_is_not_written(cfgs):
 
 def test_warnings_are_returned_and_do_not_block(cfgs):
     data = ConfigRecords(cfgs).find("aat").read("aat")
-    data["mapperClass"] = "pipeline.sources.authorities.getty.mapper.AatMapper"
+    data["wikidata_property"] = ["P0"]          # a property the wikidata source does not index
     path, warnings = ConfigRecords(cfgs).find("aat").write("aat", data)
-    assert warnings and warnings[0].startswith("warning: mapperClass uses the old path")
+    assert warnings and all(w.startswith("warning: ") for w in warnings)
 
 
 def test_diff_is_against_what_would_be_written(cfgs):

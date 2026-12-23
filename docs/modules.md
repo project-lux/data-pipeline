@@ -87,9 +87,10 @@ artifacts, rules) is read but not filed, treated as not there (`Config.disabled`
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
 only these (`initialize.change_record`), and `lux config set|unset --local`, `revert`, `show
---effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` with
-legacy-path shim (`modern_object_path`; `resolve_object` is the same resolution as data, `(object,
-error, modern path)`, no logging or raising, for checks: `config.resolve_object`);
+--effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (a class by
+its dotted path, with or without the leading `lux_pipeline.`; a path from before the package was
+renamed names no module: nothing rewrites it); `resolve_object` is the same resolution as data,
+`(object, error)`, no logging or raising, for checks;
 `Config` reading `system`/`base` and `default` records; `max_workers`, `temp_dir`, `indexes_dir`;
 optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup_dir`;
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
@@ -147,7 +148,7 @@ Schema, `config_schema.validator`) by default, `ConfigError`, catalogue wording,
 own checks and what the other records say: a map or store name another record has, a new key free
 in every store, a record shadowing one in an earlier store (warning). The checks a schema cannot
 make are `config_checks.py`: `check_for(key, data, cfgs).problems()` is a `RecordCheck` (every
-`*Class` importable, a pre-rename path a warning) or its subclass for the type: `SourceCheck` (name
+`*Class` importable) or its subclass for the type: `SourceCheck` (name
 = key, indexes resolve, `wikidata_property` agreeing with the wikidata source's lists
 (`wikidata_problems`, warnings: `sources/wikidata/base.py` `PREF_MAP`, its inverse
 `NAMESPACE_PREFIXES` the reconciler looks equivalents up by, `EQUIVALENT_URIS` / `property_uri` the

@@ -130,7 +130,7 @@ def uploader_class(record):
     not)``."""
     from lux_pipeline.config import resolve_object
     path = record.get("uploaderClass") or DEFAULT_UPLOADER
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if cls is None:
         return None, error or f"cannot import {path}"
     if not (isinstance(cls, type) and issubclass(cls, BaseUploader)):

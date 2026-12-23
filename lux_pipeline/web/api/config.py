@@ -141,17 +141,14 @@ def resolve_path(cfgs, record_type, key, value):
 
 
 def class_state(value):
-    """``"ok"``, ``"off"`` (null), the current path for a pre-rename one,
-    or the import error."""
+    """``"ok"``, ``"off"`` (null), or the import error."""
     if value is None:
         return {"state": "off", "detail": "switched off (null)"}
     if not isinstance(value, str) or not value:
         return {"state": "error", "detail": "empty"}
-    _, error, modern = resolve_object(value)
+    _, error = resolve_object(value)
     if error:
         return {"state": "error", "detail": error}
-    if modern:
-        return {"state": "legacy", "detail": f"old path: write {modern}"}
     return {"state": "ok", "detail": ""}
 
 

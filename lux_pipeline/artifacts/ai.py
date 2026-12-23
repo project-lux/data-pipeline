@@ -709,7 +709,7 @@ class AiResults(ArtifactGenerator):
         if not path:
             return None
         from lux_pipeline.config import resolve_object
-        obj, error, _ = resolve_object(path)
+        obj, error = resolve_object(path)
         return obj if not error and isinstance(obj, type) else None
 
     @classmethod
