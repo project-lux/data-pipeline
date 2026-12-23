@@ -61,8 +61,9 @@ def setup(tmp_path, links=None, idents=("sh1", "sh2")):
             zf.writestr("external_links.nt", LINKS)
     configs = SimpleNamespace(data_dir=str(tmp_path / "data"), dumps_dir=str(dumps))
     cfg = {"name": "lcsh", "namespace": LCSH, "datacache": Cache(), "dumpFilePath": str(dump), "all_configs": configs,
+           "dumpFileType": "lines.gz/json",
            "dumps_dir": "lcsh", "externalLinksPath": "lcsh/external_links.nt",
-           "input_files": {"records": [{"url": LINKS_URL, "path": "external_links.nt.zip"}]}}
+           "input_files": {"links": [{"url": LINKS_URL, "path": "external_links.nt.zip"}]}}
     return LcLoader(cfg)
 
 
@@ -74,7 +75,7 @@ def authorities(rec, kind="Close"):
 def test_the_links_are_merged_from_the_nt_or_the_zip(tmp_path, links):
     ldr = setup(tmp_path, links)
     ldr.prepare(0, 1)
-    # the DSL reads the dump; input_files are only the download
+    # the DSL reads the dump; the links are a download under their own key
     assert ldr.uses_dsl and [f["path"] for f in ldr.my_files] == [ldr.config["dumpFilePath"]]
     assert ldr.process() == 2
     cache = ldr.out_cache
@@ -186,7 +187,7 @@ def test_the_download_lands_where_the_loader_looks(tmp_path):
     dumps = tmp_path / "dumps"
     dl = BaseDownloader({"name": "lcsh", "all_configs": SimpleNamespace(dumps_dir=str(dumps)),
                          "dumps_dir": "lcsh",
-                         "input_files": {"records": [{"url": LINKS_URL, "path": "external_links.nt.zip"}]}})
+                         "input_files": {"links": [{"url": LINKS_URL, "path": "external_links.nt.zip"}]}})
     [url] = dl.get_urls()
     assert url == {"url": LINKS_URL, "path": str(dumps / "lcsh" / "external_links.nt.zip")}
     configs = SimpleNamespace(data_dir=str(tmp_path / "data"), dumps_dir=str(dumps))
