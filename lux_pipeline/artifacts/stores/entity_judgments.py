@@ -208,7 +208,7 @@ _class_properties = {}
 
 
 def describe(entry):
-    """A judgment `journey` found (``{"uri", "applies", "judgment"}``) as
+    """A judgment `Journey` found (``{"uri", "applies", "judgment"}``) as
     one line: what it does to the record and where it came from."""
     j = entry["judgment"]
     said = []

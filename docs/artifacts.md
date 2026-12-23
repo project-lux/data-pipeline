@@ -749,7 +749,7 @@ entry's `left_out`, a warning until it is corrected.
 Two members changing the same path of the same record is a warning.
 
 `Mapper.process_xpath_fixes` becomes `apply_record_fixes` and reads the
-store, opened on first use, never in `__init__`. `records.journey` and
+store, opened on first use, never in `__init__`. `records.Journey` and
 `lux show` list the rows a record got. `xpath_fixes.json` is still made
 (it is the sheet artifact's file) but no mapper reads it.
 
@@ -1226,7 +1226,7 @@ As built (item 9, 2026-12-03):
   and then its stores (`record_fixes`, `pairs`). `lux build-differents`
   (and `copying_artifacts`) was removed on 2026-12-03, once
   `wikidata_differents` asked Wikidata's SPARQL endpoint instead.
-* `records.journey` has `pairs` (the record's URI's and its
+* `records.Journey` has `pairs` (the record's URI's and its
   equivalents', with origins); `lux show` and the web record page list
   them.
 * pipeline-configs: `pairs` (members `google_sheets`, `yul_wiki_recon`,
@@ -1237,7 +1237,7 @@ As built (item 9, 2026-12-03):
 
 ### Seeing what a record got
 
-`records.journey`, and so `lux show` and the web record page, lists all
+`records.Journey`, and so `lux show` and the web record page, lists all
 four for a record: `fixes` (the record fixes rows), `pairs`, `judgments`
 (each entity judgment of an id in the record, saying whether it applies
 to the `record` itself, an `equivalent` or a `reference`, and what it
@@ -1247,7 +1247,7 @@ rules are applied as the record is mapped, so the stored record has
 already lost what they found: a reference renamed, an equivalent
 removed, a period placeholder filled. With `--map` (the web page's "Map
 it now") they are looked up as the mapper does, on the record just
-before each step (`records._stages`); without it, on the stored record,
+before each step (`Journey.map_steps`); without it, on the stored record,
 with a note saying so. A YUID gets neither: they apply to its members'
 records.
 
@@ -1501,7 +1501,7 @@ companion PR.
      `SheetArtifact.fix_rows` gives it as the origin (a file made before:
      `entry n`). `lux artifact --type google_sheets` (and so `lux build`'s
      artifacts phase) makes the store again after the sheet (`make_order`).
-   * `records.journey` has `fixes`, `{source or "merged": rows}`, for
+   * `records.Journey` has `fixes`, `{source or "merged": rows}`, for
      the record as stored (a fix that removed an equivalent no longer finds
      the rows filed under it). `lux show` prints the rows, and so does the
      web UI's record page.

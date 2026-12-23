@@ -73,7 +73,7 @@ def test_mapped_the_judgments_are_those_the_mapper_applies(tmp_path):
     records.instantiate_source(cfgs, "ycba")
     # this installation has no merged reconciler: no different-from pairs
     cfgs.internal["ycba"]["mapper"].global_reconciler = NoDiffs()
-    j = records.journey(cfgs, ref, mapped=True)
+    j = records.Journey(cfgs, ref, mapped=True).look()
     assert [(e["uri"], e["applies"], e["judgment"].get("id")) for e in j["judgments"]] == [
         (GONE, "equivalent", None), (ARTIST, "reference", RENAMED)]
     assert j["rules"] == [{"rule": PLACES, "table": PLACES, "rows": {"France": FRANCE}}]
@@ -89,7 +89,7 @@ def test_mapped_the_judgments_are_those_the_mapper_applies(tmp_path):
 
 def test_unmapped_they_are_looked_up_on_the_stored_record_and_it_says_so(tmp_path):
     cfgs, ref = installed(tmp_path)
-    j = records.journey(cfgs, ref)
+    j = records.Journey(cfgs, ref).look()
     # the stored record has the replacement, and no longer the equivalent
     assert j["judgments"] == []
     # the rule's key is in the label, which the rule does not change
@@ -112,7 +112,7 @@ def test_a_dropped_record_says_why(tmp_path):
 
 def test_without_the_stores_there_is_nothing_to_list(tmp_path):
     cfgs, ref = installed(tmp_path, [])
-    j = records.journey(cfgs, ref)
+    j = records.Journey(cfgs, ref).look()
     assert j["judgments"] is None and j["rules"] is None
     assert not [n for n in j["notes"] if n.startswith("judgments, rules")]
     lines = summary_lines(j)
@@ -121,7 +121,7 @@ def test_without_the_stores_there_is_nothing_to_list(tmp_path):
 
 def test_a_yuid_has_neither(tmp_path):
     cfgs, ref = installed(tmp_path)
-    j = records.journey(cfgs, records.resolve(cfgs, ref.uri))
+    j = records.Journey(cfgs, records.resolve(cfgs, ref.uri)).look()
     yuid = j["identity"]["yuid"]
-    j = records.journey(cfgs, records.resolve(cfgs, yuid))
+    j = records.Journey(cfgs, records.resolve(cfgs, yuid)).look()
     assert j["judgments"] is None and j["rules"] is None

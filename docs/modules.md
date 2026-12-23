@@ -165,9 +165,10 @@ says so instead of running), `list.source_rows` / `map_rows` / `index_rows`
 ## `records.py`, `cli/show.py`
 
 web UI item W05: `resolve` any reference (URI, `##qua` key, curie, YUID, or identifier + source;
-works on an unbuilt configuration) and `journey` it through datacache, recordcache, identity
+works on an unbuilt configuration) and `Journey(cfgs, ref).look()` follows it through datacache, recordcache, identity
 (`get_cluster` where the map has it), merged and marklogic, trying every key form the pipeline
-writes; `mapped=True` maps the stored raw record without fetching or storing; `instantiate_source`
+writes; `mapped=True` maps the stored raw record without fetching or storing; a stage that fails is a
+note (`noting`), never an error; a new stage is a method, called in `look`; `instantiate_source`
 builds a source once (`Config.instantiate` rebuilds every call); `sample` (closes its iteration and
 rolls back the cache's `iterating_conn`, which `end_read` does not touch: otherwise a Postgres
 connection stays idle in transaction holding the read lock), `metadata`, `validate`. `lux show REF
@@ -184,7 +185,7 @@ Areas so far: dashboard, counts / timing / maintenance (W11: shaped from `cli/co
 `process/utils/timing_report`, `storage/postgres/pg_tune` and each cache's `bloat()`; counts and
 bloat stream rows over SSE on request via `static/streamtable.js`; other directories only inside the
 installation, `security.under`), records (W08: `/records/show?q=<any reference>[&source=]` from
-`records.journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
+`records.Journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
 `web/api/runs.py` run_data / log_data / run_events from `progress.describe_run`, `LogTailer`; a URL
 names a run by its prefix relative to `log_dir`; `/log` returns file offsets the `/events?offsets=`
 stream continues from (the driver's log is worker `driver`); a `lux build`'s page shows the step it
@@ -437,7 +438,7 @@ every file named by `export_path`:
 `stale_patterns`); `export_slice` (`run-export.py`'s body less the marklogic cache: every merged
 record through the MarkLogic mapper as it is read, nothing stored; the `marklogic` results record is
 the mapper's configuration, `"recordcacheClass": null` (a results record only:
-`Config.instantiate`), and `records.journey`'s `marklogic` stage maps the merged record when asked),
+`Config.instantiate`), and `records.Journey`'s `marklogic` stage maps the merged record when asked),
 `export_triples_slice` (N-Triples, `mappers` naming the `TripleFile`s one reading of the records is
 written to: `NtFile`, `manage-data.py --nt`, any Linked Art `targets`; `RefsFile`, always before it
 as the QLever mapper changes a Set, the merged records' reference graph,
@@ -559,9 +560,9 @@ record), `UPDATE`, `APPEND`, `UNLINK` (`xpath_ops.unlink`: references to a URI, 
 through the idmap's YUID, `Cleaner.resolve_yuid`). Applied last in `post_mapping` by
 `Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `FixesStore.rows_for` the record's identifier
 and its own and its equivalents' URIs, this source or `*`, its class), and at the end of the merged
-mapper's `transform` by YUID; `records.journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
+mapper's `transform` by YUID; `records.Journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
 `rules` the entity judgments and rule-table rows (looked up before each step with `--map`:
-`records._stages`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,
+`Journey.map_steps`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,
 docs/artifacts.md "Pairs"): `pairs.lmdb` with `equivs` / `diffs` (canonical URI -> partners, both
 ways) and `origins` (`pair_key` -> `[{artifact, row|line|file}]`), from members' `pairs(files)`
 (`(which, a, b[, origin])`); a pair not two http(s) URIs, with a LUX URI, or not canonical is left
@@ -598,7 +599,7 @@ Wikidata property}, one `query` with `{property}`, each answer's literal values 
 authority make those identifiers different). Read by `GlobalReconciler.reconcile` (`uri`, `diffs`;
 `trash_different_from` through it) and identify's `load_diff_pairs` via
 `artifacts/stores/pairs.PairsStore`; with no `pairs` record there are none (a warning).
-`records.journey` `pairs`. A generator's `record_problems(record)` adds its own `lux config check`
+`records.Journey` `pairs`. A generator's `record_problems(record)` adds its own `lux config check`
 problems. `stores.base.store_path` remembers a store's path per configuration for a minute
 (`artifact_path` reads the manifest). The manifest keeps the first 100 `left_out` and
 `left_out_count`. `lux build`'s record has `artifacts` (`build.artifact_versions`). Canonical URIs
@@ -824,7 +825,7 @@ or changed. `AiProcessor` (`combine`, `items`, `origin`, the member methods; `re
 task): `{class, was, confidence?}` values, both in `RECORD_CLASSES` (checked by its `value_schema`
 as pulled), as `entity_judgments` judgments `{type, replaces: was}`, the newest at or above
 `minConfidence` (`ai.at_confidence`, `min_confidence_problems`, shared with `Links`).
-`ai_artifacts`, `ai_store`, `values_for`: `records.journey`'s `ai`, shown by `lux show`
+`ai_artifacts`, `ai_store`, `values_for`: `records.Journey`'s `ai`, shown by `lux show`
 
 ## `sources/japan/`, `artifacts/ndl.py`
 
@@ -981,7 +982,7 @@ outer join, so not in `lux counts`, which only labels a map `(subsidiary of <mas
 `counts.map_master` / `map_label`), `--diff` (`iter_divergence`), `--changes` (`iter_changes`);
 refuses a map that is not a subsidiary. One key's standing is the subsidiary's `standing(key)`
 (master's YUID, this map's, `minted_here`, `state`, its `changes(uri=)`; reads the tables, never the
-master), in `records.journey`'s `subsidiary`, `lux show` and the web record page
+master), in `records.Journey`'s `subsidiary`, `lux show` and the web record page
 
 ## `sources/wikidata/uploader.py`
 

@@ -199,7 +199,7 @@ class CommandHandler(BaseHandler):
             raise ValueError("give a reference to look up, or --sample SOURCE")
         ref = records.resolve(cfgs, args.ref, source=getattr(args, "source", None))
         self.prepare(cfgs, ref, args.mapped)
-        j = records.journey(cfgs, ref, mapped=args.mapped)
+        j = records.Journey(cfgs, ref, mapped=args.mapped).look()
         if args.raw:
             print(json.dumps(j, indent=2, default=str, ensure_ascii=False))
         else:
