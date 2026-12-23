@@ -24,7 +24,7 @@ import pstats
 import time
 from collections import defaultdict
 
-from lux_pipeline.process.utils import host_cpu
+from lux_pipeline.process.utils.host import HostCpu
 # One definition of "a dotted name is nested inside its prefix", shared with
 # the timer that writes the JSON -- see split_stages' docstring for what
 # counting them twice did to the unattributed figure.
@@ -278,15 +278,13 @@ class PhaseSummary:
         self.ended_at = max((r["updated_at"] for r in runs if r.get("updated_at") is not None),
                             default=None)
         self.times_estimated = any(r.get("times_estimated") for r in runs)
-        # the earliest start and latest snapshot `host_cpu` readings, or None
+        # the earliest start and latest snapshot readings (`HostCpu`), or None
         # for files without them
         readings = [r["host_cpu"] for r in runs if r.get("host_cpu")]
-        starts = [h["start"] for h in readings if h.get("start")]
-        nows = [h["now"] for h in readings if h.get("now")]
-        self.host_window = (None, None)
-        if starts and nows:
-            self.host_window = (min(starts, key=lambda h: h["at"]), max(nows, key=lambda h: h["at"]))
-        self.host = host_cpu.delta(*self.host_window)
+        starts = [HostCpu.from_dict(h["start"]) for h in readings if h.get("start")]
+        nows = [HostCpu.from_dict(h["now"]) for h in readings if h.get("now")]
+        first, last = self.host_window = HostCpu.window(starts, nows)
+        self.host = last.since(first) if last else None
 
     @staticmethod
     def _largest_first(stages):
@@ -567,7 +565,7 @@ class BuildSummary:
       `GAP_WARNING` apart, which are likely from different builds
     * `wall`: the phases' wall clocks added up; `worker_seconds`,
       `cpu_seconds`, `cpu_percent` across them all (the workers' own)
-    * `host`: `host_cpu.delta` from the first phase's start to the last
+    * `host`: `HostCpu.since` from the first phase's start to the last
       phase's end -- postgres's cpu and the machine's -- or None
     * `bottlenecks`: the `TOP_BOTTLENECKS` largest ``(phase, stage, seconds,
       share)``, where seconds is the phase's wall clock apportioned by the
@@ -617,11 +615,9 @@ class BuildSummary:
         """The whole span at once: phases overlap (merge-refs runs while the
         last merge slices finish), so their own windows would count it
         twice."""
-        firsts = [p.host_window[0] for p in self.phases if p.host_window[0]]
-        lasts = [p.host_window[1] for p in self.phases if p.host_window[1]]
-        if not firsts or not lasts:
-            return None
-        return host_cpu.delta(min(firsts, key=lambda h: h["at"]), max(lasts, key=lambda h: h["at"]))
+        first, last = HostCpu.window([p.host_window[0] for p in self.phases if p.host_window[0]],
+                                     [p.host_window[1] for p in self.phases if p.host_window[1]])
+        return last.since(first) if last else None
 
     def _gaps(self):
         gaps = []
