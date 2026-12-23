@@ -455,7 +455,7 @@ pass over the data.
 | `--no-overwrite` | Keep records already in the datacache. |
 | `--clear` | Empty each source's datacache first (once, before the workers start). |
 | `--file PATH` | Load this file or directory instead of the configured one. One `--source` only. |
-| `--file-type T` | The `--file`'s loader-DSL type, e.g. `lines.gz/json` (default: guessed from the content, else the configured file's). A loader with its own `load()` method ignores it. |
+| `--file-type T` | The `--file`'s loader-DSL type, e.g. `lines.gz/json` (default: guessed from the content, else the configured file's). |
 
 ### lux reconcile
 

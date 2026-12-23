@@ -42,11 +42,3 @@ class YulLoader(Loader):
         if isinstance(data, dict) and isinstance(data.get("id"), str):
             return data["id"].replace(NAMESPACE, "") or None
         return None
-
-    def load(self, slicen=None, maxSlice=None):
-        """``manage-data.py --load --ils <slice> <max>``, until item 33
-        retires it: the DSL load of this slice."""
-        if slicen is None:
-            slicen, maxSlice = 0, 1
-        self.prepare(slicen, maxSlice)
-        return self.process()

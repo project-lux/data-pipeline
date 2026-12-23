@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.sources.wikimedia import wikitext as wt
 from lux_pipeline.sources.wikimedia.loader import WmLoader, file_key
 from lux_pipeline.sources.wikimedia.mapper import WmMapper

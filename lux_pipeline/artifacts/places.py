@@ -79,8 +79,8 @@ ROLES = (("parents.json", "parents"), ("types.json", "types"), (".tsv", "report"
 
 def label_index(source):
     """The name of source `source`'s label index artifact."""
-    from lux_pipeline.config import index_artifact_name
-    return index_artifact_name(source, "reconcile_label")
+    from lux_pipeline.config_schema import INDEX
+    return INDEX["reconcile_label"].artifact_name(source)
 
 
 def lc_links(data, uri):

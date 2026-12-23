@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.dnb.loader import DnbLoader
 
@@ -50,7 +50,6 @@ def make(tmp_path, records, workers=(0, 1)):
                      "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                      "input_files": {"records": records}})
     ldr.prepare(*workers)
-    assert ldr.uses_dsl is True
     return ldr
 
 
@@ -116,7 +115,7 @@ def test_extract_identifier_handles_both_shapes():
 
 def test_the_container_is_only_known_to_dnb():
     assert DnbLoader.extra_containers == ("sachbegriff",)
-    assert DnbLoader.load is Loader.load
+    assert not hasattr(DnbLoader, "load")
     with pytest.raises(ValueError, match="container type 'sachbegriff'"):
         Loader({"name": "x", "datacache": {}}).process_fmt("sachbegriff.gz/json")
     assert DnbLoader({"name": "dnb", "datacache": {}}).process_fmt("sachbegriff.gz/json") == [["sachbegriff", "gz"], ["json"]]

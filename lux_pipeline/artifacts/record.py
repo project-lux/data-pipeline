@@ -9,7 +9,7 @@ import functools
 import hashlib
 import json
 
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 
 from .download import GENERATOR, is_download
 

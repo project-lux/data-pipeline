@@ -115,7 +115,7 @@ Without `--local`, `lux config set` edits the record's file: in a checkout,
 a change to commit and share.
 
 `"disabled": true` switches a record off (a source, map, sub-config
-store, artifact or rule; `config.DISABLEABLE`): it is read but
+store, artifact or rule; `config_schema.DISABLEABLE`): it is read but
 treated as not there, so a source is not loaded, downloaded, reconciled or
 built, and its index artifacts are not derived. Unlike removing the
 record, `lux config` still shows it (`list` marks it `(disabled)`), so

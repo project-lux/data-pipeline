@@ -68,7 +68,7 @@ import shutil
 import tempfile
 import time
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.log import warn_once
 from lux_pipeline.process.utils.checkout import Checkout, code_version
 from lux_pipeline.process.utils.io import md5_file

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.storage.idmap.postgres import NETWORK_ERROR_TTL, NetworkOperationMap
 
 from test_idmap_indexes import Conn

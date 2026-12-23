@@ -1,8 +1,9 @@
-"""GeoNames: the loader reads ``allCountries`` and ``hierarchy`` as ``.txt``
-or straight from the ``.zip`` files ``lux download`` fetches, and its
-``input_files`` are downloads only (``reads_own_files``): it keeps its own
-``load()``. No network."""
+"""GeoNames: the loader DSL reads ``allCountries`` as ``.txt`` or straight
+from the ``.zip`` ``lux download`` fetches (``zip/lines/tabtext``), and the
+loader reads ``hierarchy`` from beside it; the hierarchy is a download
+under its own ``input_files`` key. No network."""
 
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -13,12 +14,15 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.base.downloader import BaseDownloader
+from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.geonames.loader import GnLoader, open_dump
+from lux_pipeline.sources.geonames.mapper import GnMapper
 
 NS = "https://sws.geonames.org/"
 DUMP = "https://download.geonames.org/export/dump/"
-INPUT_FILES = {"records": [{"url": DUMP + "allCountries.zip", "path": "allCountries.zip"},
-                           {"url": DUMP + "hierarchy.zip", "path": "hierarchy.zip"}]}
+INPUT_FILES = {"records": [{"url": DUMP + "allCountries.zip", "path": "allCountries.zip",
+                            "type": "zip/lines/tabtext"}],
+               "hierarchy": [{"url": DUMP + "hierarchy.zip", "path": "hierarchy.zip"}]}
 
 
 class Progress:
@@ -50,16 +54,17 @@ def write(directory, zipped):
 
 
 def loader(path, **extra):
-    cfg = {"name": "geonames", "namespace": NS, "datacache": {}, "dumpFilePath": str(path),
+    cfg = {"name": "geonames", "namespace": NS, "datacache": {},
            "all_configs": SimpleNamespace(dumps_dir=str(path.parent)), "dumps_dir": "geonames",
            "input_files": INPUT_FILES, **extra}
+    my_slice, max_slice = cfg.pop("slice", (0, 1))
     ldr = GnLoader(cfg)
-    ldr.prepare(0, 1, progress=Progress())
+    ldr.prepare(my_slice, max_slice, progress=Progress())
     return ldr
 
 
 def loaded(ldr):
-    ldr.load()
+    ldr.process()
     return ldr.out_cache
 
 
@@ -67,7 +72,8 @@ def loaded(ldr):
 def test_reads_the_zips_or_the_text_files(tmp_path, zipped):
     write(tmp_path / "geonames", zipped)
     ldr = loader(tmp_path / "geonames")
-    assert not ldr.uses_dsl and ldr.my_files == []
+    assert [os.path.basename(f["path"]) for f in ldr.my_files] == \
+        ["allCountries.zip" if zipped else "allCountries.txt"]
     cache = loaded(ldr)
     assert sorted(cache) == ["4831725", "4839366"]
     nh = cache["4839366"]
@@ -98,7 +104,7 @@ def test_without_a_hierarchy_places_have_no_parent(tmp_path, caplog):
 def test_no_dump_says_how_to_get_one(tmp_path):
     (tmp_path / "geonames").mkdir()
     with pytest.raises(FileNotFoundError, match="lux download --source geonames"):
-        loader(tmp_path / "geonames").load()
+        loader(tmp_path / "geonames").process()
 
 
 def test_lux_load_file_names_the_allcountries_file(tmp_path):
@@ -108,11 +114,13 @@ def test_lux_load_file_names_the_allcountries_file(tmp_path):
     other.mkdir()
     with zipfile.ZipFile(other / "allCountries.zip", "w") as zf:
         zf.writestr("allCountries.txt", row(7, "Elsewhere"))
-    ldr = GnLoader({"name": "geonames", "namespace": NS, "datacache": {}, "dumpFilePath": str(d),
+    ldr = GnLoader({"name": "geonames", "namespace": NS, "datacache": {},
+                    "all_configs": SimpleNamespace(dumps_dir=str(tmp_path)), "dumps_dir": "geonames",
                     "input_files": INPUT_FILES})
     ldr.prepare(0, 1, progress=Progress(), path=str(other / "allCountries.zip"))
-    assert not ldr.uses_dsl
-    assert sorted(loaded(ldr)) == ["7"]
+    cache = loaded(ldr)
+    # ... and no hierarchy beside it: no parents, not the configured one's
+    assert sorted(cache) == ["7"] and "part_of" not in cache["7"]
 
 
 def test_a_zip_without_the_member(tmp_path):
@@ -142,7 +150,8 @@ def test_constructing_the_loader_opens_no_file(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr("builtins.open", lambda *a, **k: opened.append(a) or (_ for _ in ()).throw(AssertionError))
     GnLoader({"name": "geonames", "namespace": NS, "datacache": {},
-              "dumpFilePath": str(tmp_path / "geonames")})
+              "all_configs": SimpleNamespace(dumps_dir=str(tmp_path)), "dumps_dir": "geonames",
+              "input_files": INPUT_FILES})
     assert opened == []
 
 
@@ -179,23 +188,24 @@ def test_the_slices_take_every_line_once(tmp_path):
     many(d, 10)
     seen = []
     for my_slice in range(3):
-        ldr = loader(d, datacache=DeferringCache())
+        ldr = loader(d, datacache=DeferringCache(), slice=(my_slice, 3))
         progress = ldr.progress
-        ldr.load(my_slice, 3)
+        ldr.process()
         seen.append(sorted(ldr.out_cache, key=int))
         # each slice's share of the bar, and a step per line it took
         assert [c["total"] for c in progress.calls if "total" in c] == [12363290 // 3]
         assert sum(c.get("advance", 0) for c in progress.calls) == len(ldr.out_cache)
         # every record has its parent, whichever slice took the parent's line
         assert all(ldr.out_cache[k]["part_of"][0]["id"] == NS + "1" for k in ldr.out_cache if k != "1")
-    assert seen == [["1", "4", "7", "10"], ["2", "5", "8"], ["3", "6", "9"]]
+    # the DSL counts lines from one: the third line is slice 0's
+    assert seen == [["3", "6", "9"], ["1", "4", "7", "10"], ["2", "5", "8"]]
 
 
 def test_commits_are_batched_and_landed(tmp_path):
     d = tmp_path / "geonames"
     many(d, 4)
     ldr = loader(d, datacache=DeferringCache())
-    ldr.load(0, 1)
+    ldr.process()
     calls = ldr.out_cache.calls
     assert calls[0] == ("defer", 1000) and calls[-1] == "resume" and calls.count("checkpoint") == 4
 
@@ -210,17 +220,38 @@ def test_a_failed_load_still_lands_what_it_stored(tmp_path):
     d = tmp_path / "geonames"
     many(d, 4)
     ldr = loader(d, datacache=Failing())
-    with pytest.raises(OSError, match="disk full"):
-        ldr.load(0, 1)
+    # a record that cannot be stored is logged and the rest go on, as for
+    # every DSL load; what was stored is landed
+    ldr.process()
     assert ldr.out_cache.calls[-1] == "resume" and sorted(ldr.out_cache) == ["1", "2"]
 
 
 def test_lux_load_runs_one_slice_per_worker(tmp_path):
-    from lux_pipeline.process.tasks.load_task import accepts_slices
     d = tmp_path / "geonames"
     many(d, 4)
     ldr = loader(d)
-    assert accepts_slices(ldr.load)
-    # no slice: the whole file, as before
-    ldr.load()
+    # the load manager takes the DSL path, a slice to a worker
+    assert not hasattr(ldr, "load")
+    ldr.process()
     assert sorted(ldr.out_cache, key=int) == ["1", "2", "3", "4"]
+
+
+def test_a_place_in_the_datacache_is_not_loaded_over_nor_built(tmp_path, monkeypatch):
+    d = tmp_path / "geonames"
+    many(d, 3)
+    built = []
+    real = GnMapper.place_from_columns
+    monkeypatch.setattr(GnMapper, "place_from_columns",
+                        classmethod(lambda cls, ns, cols, parent=None:
+                                    built.append(cols[0]) or real(ns, cols, parent)))
+    ldr = loader(d, datacache={"2": {"fetched": True}})
+    assert ldr.process(overwrite=True) == 2
+    assert ldr.out_cache["2"] == {"fetched": True} and built == ["1", "3"]
+
+
+def test_the_mapper_passes_a_loaded_place_through():
+    data = GnMapper.place_from_columns(NS, row(4839366, "New Haven", "NH").rstrip("\n").split("\t"),
+                                       "4831725")
+    mapper = object.__new__(GnMapper)
+    out = mapper.transform({"identifier": "4839366", "data": data}, "Place")
+    assert out == {"identifier": "4839366", "data": data, "source": "geonames"}

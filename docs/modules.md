@@ -59,18 +59,20 @@ edited)
 another source's URI (double wrapping) names nothing, and `fix_identifier` refuses control
 characters (`CONTROL_CHARS`; `IdentityResolver.write_record` refuses them too): data from outside
 cannot name another source's records or split the assertion files. A machine's settings are `LUX_*`
-variables (`ENV_SETTINGS`: the `*_dir`s, `LUX_MAX_WORKERS`, `LUX_IDMAP_NAME`, `LUX_MACHINE_ALIAS`
-(`machine_alias`, `machine_alias_problem`: an upload's `{machine}`, backups under
+variables (the table `config_schema.SETTINGS`, a `Setting` each: its key, variable, default and
+whether it is a directory, a number or required; `Config.settle_settings` gives each its default
+and puts a relative directory under `base_dir`, in the table's order: the `*_dir`s, `LUX_MAX_WORKERS`, `LUX_IDMAP_NAME`, `LUX_MACHINE_ALIAS`
+(`machine_alias`, checked by its `Setting.problem`: an upload's `{machine}`, backups under
 `s3://yale-lux-data/backup/<alias>/`; `lux initialize` asks for it, the host name suggested
 (`initialize.suggest_machine_alias`), `--machine-alias`; testinstall's *machine alias* check fails
 when an upload needs it and it is unset), `LUX_REFGRAPH_DIR` / `LUX_REFGRAPH_URL` (`refgraph_dir`,
-default `<indexes_dir>/refgraph`; `refgraph_url`, default `DEFAULT_REFGRAPH_URL`), `LUX_AWS_PROFILE`
+default `<indexes_dir>/refgraph`; `refgraph_url`, default `http://localhost:7019`), `LUX_AWS_PROFILE`
 (`aws_profile`: the `~/.aws` profile every S3 read and write uses, `Transfer.for_configs` /
 `transfer_for(dest, cfgs)` / `S3Transfer(profile=)`; named explicitly, it wins over `AWS_*`
 variables in the environment; unset, boto3's chain; writing logs the credentials' source);
-`ENV_POSTGRES`: `LUX_PG_*` over a copy of `defaults["cache"]`), from the `.env` (`env.template`),
+`POSTGRES_SETTINGS`: `LUX_PG_*` over a copy of `defaults["cache"]`), from the `.env` (`env.template`),
 winning over the system record, which wins over the code's defaults; `base_dir`, `data_dir`,
-`exports_dir` must be set by one (`REQUIRED_SETTINGS`); `Config.settings_from_env` says which came
+`exports_dir` must be set by one (`required` in the table); `Config.settings_from_env` says which came
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
 `.env` (`ENV_LAYOUT`), which is `~/.lux/default.env` with `~/.lux/.env` a symlink to it on a
 machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-home-dotenv`
@@ -79,15 +81,15 @@ machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-
 `LUX_GOOGLE_SHEET_ID=` to fill in; tests run with none set and no `.env` but their own
 (`conftest._no_machine_settings`). This machine's changes to records are local overrides
 (`LocalOverrides`, `LUX_LOCAL_CONFIG`, `lux initialize` makes `<dir>/local`): `<key>.json` a JSON
-merge patch (`merge_patch`, RFC 7386; `patch_between` makes one) over that record in whichever
+merge patch (`process/utils/merge_patch.py`: `merge_patch`, RFC 7386; `patch_between` makes one) over that record in whichever
 store, `@<type>.json` over every record of a type, `null` removes a key or (the whole file) the
-record (`local_removed`); a record with `"disabled": true` (`DISABLEABLE`: sources, maps, stores,
+record (`local_removed`); a record with `"disabled": true` (`config_schema.DISABLEABLE`: sources, maps, stores,
 artifacts, rules) is read but not filed, treated as not there (`Config.disabled`,
 `record_origins[key]["disabled"]`, `lux config list` marks it), applied as each record is read
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
 only these (`initialize.change_record`), and `lux config set|unset --local`, `revert`, `show
---effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (a class by
+--effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (`process/utils/objects.py`; a class by
 its dotted path, with or without the leading `lux_pipeline.`; a path from before the package was
 renamed names no module: nothing rewrites it); `resolve_object` is the same resolution as data,
 `(object, error)`, no logging or raising, for checks;
@@ -95,10 +97,37 @@ renamed names no module: nothing rewrites it); `resolve_object` is the same reso
 optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup_dir`;
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
 map's `name` (and a map's `tableName`) that Postgres cannot use unquoted stops loading
-(`store_name_problem`: `[a-z_][a-z0-9_]*`, at most 40), and so does one key used by records of two
-kinds in different stores (`check_key_clash`, `record_kind`: a source and an artifact `aat`; a later
+(`config_schema.StoreName.problem`: `[a-z_][a-z0-9_]*`, at most 40), and so does one key used by records of two
+kinds in different stores (`check_key_clash`, `RecordType.kind_of`: a source and an artifact `aat`; a later
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
+
+### A source's indexes
+
+`config_schema.INDEXES` is the table of the reconciliation indexes a source
+may name in its `indexes` block: an `Index` each (`reconcile_label`,
+`reconcile_id`), with the short word `lux list` and `lux counts` print for
+it (`label`: `name`, `id`; `LazyIndexes` knows its two indexes by the same
+words). `Index.entries(cfg)` is a source record's block, the table's names
+only; `index.artifact_name(source)` is `<source>.<index>`;
+`index.record(cfg, entry)` is the artifact record
+`Config.derive_index_artifacts` files (`Index.ENTRY_KEYS`: an entry's keys
+and defaults; `Index.BASIS_KEYS`: the source's keys that make the index
+stale). `Index.of(name)` is the index of a name from outside (a file's name,
+`--index`): one the table does not have is its own label.
+
+### Record types
+
+`config_schema.RECORDS` is the table of the `type`s a record may have, a
+`RecordType` each: `filed` (the `Config` dict its records are kept in:
+`internal`, `map_stores`, `artifacts`, ...; a map `by_name`), `source`,
+`disableable` and `tables` (its name starts Postgres tables, so
+`StoreName.problem` must pass). `Config.handle_config_record` and `forget`
+file and drop a record by its row; `RECORD_TYPES`, `SOURCE_TYPES` and
+`DISABLEABLE` are read off it. The records there is one of (base, caches, a
+default, globals) have no `filed`: `Config` places them itself. A new type
+is a row here, its catalogue in `KEYS` and, if it has checks of its own, a
+class in `config_checks.CHECKS`.
 
 ### A source's components
 
@@ -360,12 +389,12 @@ performance-backlog §4.4), the references pass still looks
 
 docs/artifacts.md "Source indexes": a source's reconciliation indexes are artifacts derived from its
 `indexes` block when the configuration is read (`Config.derive_index_artifacts`,
-`config.index_record`; `cfgs.derived_artifacts`): `<source>.<index>` (only `reconcile_label`,
-`reconcile_id`: `INDEX_NAMES`), file `<source>.<index>.lmdb`, a single-file LMDB (`subdir=False`)
+`config_schema.Index.record`; `cfgs.derived_artifacts`): `<source>.<index>` (only `reconcile_label`,
+`reconcile_id`: the table `config_schema.INDEXES`), file `<source>.<index>.lmdb`, a single-file LMDB (`subdir=False`)
 under `<indexes_dir>/artifacts`, `sources: [source]`, `derived_from`, `index`, `mapExponent`,
 `maxAgeDays` default 90, and `basis` (the entry plus `indexLoaderClass`, `reconcilerClass`,
 `mapperClass`, `namespace`: a change to one changes the record's SHA-256, a warning); an entry's
-keys are `INDEX_ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
+keys are `Index.ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
 `differentDbPath` / `reconcileDumpPath` are retired: `config_checks.SourceCheck.index_problems`; an
 artifacts_cache record with a derived name is replaced and an error). Newer datacache records do not
 make an index stale (`ArtifactCache.note`, shown by `lux artifact`); `Config.index_path(source,
@@ -882,7 +911,7 @@ an update that stops before then leaves them for the next
 
 docs/ai-artifacts.md: AI results from chai-engine, one artifact per task. `AiResults` (record:
 `task`, `versions`, optional `chai` (the `LUX_` variable holding the connection string, default
-`LUX_CHAI_DSN`, a machine setting in `ENV_SETTINGS`), `valueSchema`, `processorClass`; one `.lmdb`
+`LUX_CHAI_DSN`, a machine setting in `config_schema.SETTINGS`), `valueSchema`, `processorClass`; one `.lmdb`
 file) reads chai's `lux_results` view (`ChaiSource`: one read-only repeatable-read transaction,
 `clock`, `current`, `changes(since)`, `rejected(since)`, `newer`; tests stub it by patching
 `AiResults.open_chai`): the first make a full pull, later ones copy the published file and apply
@@ -990,7 +1019,7 @@ B the place URI, the `parenthetical_places` rule table through `SheetArtifact.ta
 listing only some `SHEET_FILES` keeps only those tabs), a tab missing keeping the previous file;
 `made_from()` says which spreadsheet; the files are the `google_sheets` artifact (`ARTIFACT`;
 `artifacts/sheets.py` `SheetArtifact`, the sheet is `LUX_GOOGLE_SHEET_ID` (`Config.google_sheet_id`,
-a machine setting in `ENV_SETTINGS`, never in the public configuration) else
+a machine setting in `config_schema.SETTINGS`, never in the public configuration) else
 `<data_dir>/google_sheet_id.txt` with a warning; read as the service account whose key file
 `LUX_GOOGLE_SERVICE_ACCOUNT` names (`sheets.service_account_path`: `~` expanded, relative under
 `data_dir`; the sheet shared with its email; a 403/404 says so), else as a person with

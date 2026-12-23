@@ -160,7 +160,7 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
                      b={"dest": "s3://b/b/", "from": "exports_dir", "uploaderClass": path,
                         "path": "nt"})
     monkeypatch.setattr(uploader_mod, "resolve_object", None, raising=False)
-    import lux_pipeline.config as config_mod
+    import lux_pipeline.process.utils.objects as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
                         lambda p: (Finishing, None) if p == path else real(p))
@@ -283,7 +283,8 @@ def test_upload_command_is_listed_and_confirmed():
 
 
 def test_machine_placeholder_is_the_machine_alias(tmp_path):
-    from lux_pipeline.config import machine_alias_problem
+    from lux_pipeline.config_schema import SETTING
+    machine_alias_problem = SETTING["machine_alias"].problem
     cfgs = cfgs_with(tmp_path, b={"dest": "s3://yale-lux-data/backup/{machine}/idmap/",
                                   "from": "backup_dir"})
     with pytest.raises(ValueError, match="has no alias: set LUX_MACHINE_ALIAS"):

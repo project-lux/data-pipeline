@@ -44,11 +44,14 @@ def _fresh(monkeypatch):
 
 
 class RowsLoader(Loader):
-    """A legacy sliced ``load``: its slice of `DUMP` into the datacache, and
-    the identifier index's rows as it goes (as the wikidata and VIAF
-    loaders do); the record's ``fail`` makes it raise half way."""
+    """A loader that writes its own rows: its slice of `DUMP` into the
+    datacache, and the identifier index's rows as it goes; the record's
+    ``fail`` makes it raise half way."""
 
     index_rows = ("reconcile_id",)
+
+    def process(self, overwrite=True):
+        return self.load(self.my_slice, self.max_slice)
 
     def load(self, slicen=None, maxSlice=None):
         slices = maxSlice or 1
