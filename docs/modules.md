@@ -8,11 +8,13 @@ a section wrong corrects it in the same PR.
 
 ## `progress.py`
 
-`null_progress`, `StatusWriter`, `read_status`, `unfinished_workers`, `status_path`/`log_path`,
-`Sliced`; the one reader of a run's files (web UI item W01): `read_build` (every worker's status and
-the totals; `BuildView` renders from it), `LogTailer`, `count_workers`, `latest_prefix`,
-`RUNNING_WINDOW`; `PARENT_RUN_ENV` and `estimated_records` (a progress total); the run record `<prefix>/run.json` (`RunRecord`, `read_run`, `run_state`,
-`list_runs`), written by the driver, never a worker
+`null_progress`, `StatusWriter`, `read_status`, `Sliced`, `PARENT_RUN_ENV` and `estimated_records` (a progress total).
+The one reader of a run's files (web UI item W01): a `Run` is a run's directory, each file's path
+(`status_path`, `log_path`, `timing_path`, ...; `log_path()` is the driver's), its `record()` and its
+workers' `progress()` (`RunProgress`: every worker's status and the totals, which `BuildView` renders);
+`describe()` reads all of it once (`RunDescription`: `state`, by `Run.state_of`, `current_step`);
+`Runs(log_dir)` finds them (`describe`, `records`, `unfinished_workers`, `drivers`); `LogTailer`. The
+run record `<prefix>/run.json` (`RunRecord`) is written by the driver, never a worker
 
 ## `runtime.py`
 
@@ -149,9 +151,9 @@ its `sys.path` never starts with the current directory (Python 3.11+)
 
 `BuildView` and `lux watch`. The view tails the driver's `driver.log` beside the workers' (lines
 prefixed `driver`), grows a row when a worker's status file appears (start it with 0 workers), and
-is over when the run's record says so (`run_state`), not when the workers are: reconcile's identify
+is over when the run's record says so (`Run.state_of`), not when the workers are: reconcile's identify
 / metatypes / write-refs tail stays on screen. `lux watch <build prefix>` follows a `lux build` step
-by step (`watch_build`: each step's prefix from the record's `steps`, `progress.current_step`);
+by step (`watch_build`: each step's prefix from the record's `steps`, `RunDescription.current_step`);
 `--latest` hands a phase of a running build over to the build. `uses_prefix = False`: `--prefix` is
 the run to watch
 
@@ -185,10 +187,10 @@ Areas so far: dashboard, counts / timing / maintenance (W11: shaped from `cli/co
 bloat stream rows over SSE on request via `static/streamtable.js`; other directories only inside the
 installation, `security.under`), records (W08: `/records/show?q=<any reference>[&source=]` from
 `records.journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
-`web/api/runs.py` run_data / log_data / run_events from `progress.describe_run`, `LogTailer`; a URL
+`web/api/runs.py` run_data / log_data / run_events from `progress.Run`, `LogTailer`; a URL
 names a run by its prefix relative to `log_dir`; `/log` returns file offsets the `/events?offsets=`
 stream continues from (the driver's log is worker `driver`); a `lux build`'s page shows the step it
-is on (`run_data["current"]`, `progress.current_step`) with that step's log tagged by phase, and its
+is on (`run_data["current"]`, `RunDescription.current_step`) with that step's log tagged by phase, and its
 stream sends `phase` when the step changes and the step's lines in `log` (`?child=&child_offsets=`
 continue the step the page rendered); test streams with `tests/web_client.LiveServer`, a real
 uvicorn server, since `TestClient` holds a stream until it ends), config (W07: Fields form saved
@@ -755,7 +757,7 @@ counts; renamed last, an earlier one removed first); `export.json`, read into th
 reference graph does not answer or `check` says error / stale (`check_ready`; `QLEVER_MISSING` only
 when it does not answer), with no update token; `_handler.refuse_while_building` also refuses while
 the driver of a `lux build` or `lux update` (`DRIVER_COMMANDS`) is alive with its record unfinished
-(`progress.running_drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
+(`progress.Runs.drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
 excluded), so build and update refuse each other. The uploads run as a build's (`uploads_after`):
 before the first step `lux upload --build-check --phases update` (`P/upload-check`, `run_check`,
 stubbed by conftest `_uploads_ready`; refuses unless `--force`), after identify the idmap backups
@@ -1101,11 +1103,11 @@ path in it is named in `progress`, never built by hand). Worker status, log and
 timing files are `w<n>.status|.log|.timing` in it, its event logs
 `errors/<kind>-w<n>.jsonl` (`lux_pipeline/log.py`) (a reconcile worker also writes
 `w<n>.distance`, `dist<TAB>uri##qua<Class>` per reference dropped for being beyond
-`max_distance`, opened on the first drop: `progress.distance_log_path`), and the
-driver's own log is `driver.log` (`progress.driver_log_path`;
+`max_distance`, opened on the first drop: `Run.distance_path`), and the
+driver's own log is `driver.log` (`Run.log_path()`;
 `LogTailer` reads it as the worker `progress.DRIVER`, the web UI as worker
 `driver`). The first writer makes the directory (`progress.ensure_run_dir`);
-`list_runs` / `unfinished_workers` look for runs to `RUN_DEPTH` levels below
+`Runs` looks for runs to `RUN_DEPTH` levels below
 `log_dir`, so a build's steps too. Runs written flat in `log_dir` before
 (`<prefix>.run`, `<prefix>-w<n>.status`) are not read. Beside them the driver writes `run.json`: the command line, host and
 pid, planned and final worker count, sources, `parent` (a `lux build`'s

@@ -15,8 +15,7 @@ from lux_pipeline.cli._handler import ensure_driver_log
 from lux_pipeline.log import send_timing_to, timing_logger, timing_run_dir
 from lux_pipeline.process.tasks._task_manager import TaskManager, _run_worker
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
-from lux_pipeline.progress import (LogTailer, driver_log_path, driver_timing_path, log_path,
-                                   timing_log_path)
+from lux_pipeline.progress import LogTailer, Run
 
 LOGGER = logging.getLogger("lux_pipeline")
 
@@ -77,8 +76,8 @@ def test_a_worker_writes_its_reports_beside_its_log(tmp_path):
     console = io.StringIO()
     runtime.configure_logging("INFO", stream=console)
     assert _run_worker(TimedManager(None, 1), 0, prefix) == 0
-    log = Path(log_path(prefix, 0)).read_text()
-    timing = Path(timing_log_path(prefix, 0)).read_text()
+    log = Path(Run(prefix).log_path(0)).read_text()
+    timing = Path(Run(prefix).timing_path(0)).read_text()
     # the log: what happened, and one line when the phase is done
     assert "*** source 0 ***" in log
     assert "reconcile[0/24] finished: 5 records in" in log
@@ -105,8 +104,8 @@ def test_a_worker_at_warning_still_writes_its_reports(tmp_path):
     prefix = str(tmp_path / "export-1")
     runtime.configure_logging("INFO", stream=io.StringIO())
     _run_worker(TimedManager(None, 1), 0, prefix, log_level="WARNING")
-    assert "TIMING reconcile" in Path(timing_log_path(prefix, 0)).read_text()
-    assert not Path(log_path(prefix, 0)).exists()            # nothing at WARNING
+    assert "TIMING reconcile" in Path(Run(prefix).timing_path(0)).read_text()
+    assert not Path(Run(prefix).log_path(0)).exists()            # nothing at WARNING
 
 
 def test_the_driver_writes_its_reports_beside_its_log(tmp_path):
@@ -119,8 +118,8 @@ def test_the_driver_writes_its_reports_beside_its_log(tmp_path):
     assert timing_logger.handlers == [timing_handler]       # once per prefix
     run_a_phase("identify", -1)
     flush_all()
-    log = Path(driver_log_path(prefix)).read_text()
-    timing = Path(driver_timing_path(prefix)).read_text()
+    log = Path(Run(prefix).log_path()).read_text()
+    timing = Path(Run(prefix).timing_path()).read_text()
     assert "identify finished: 5 records" in log and "TIMING" not in log
     assert "TIMING identify slice=-1" in timing
     assert "TIMING" not in console.getvalue()
@@ -133,8 +132,8 @@ def test_a_null_engine_worker_hands_the_reports_back_to_the_driver(tmp_path):
     _run_worker(TimedManager(None, 1), 0, prefix)
     run_a_phase("identify", -1)
     flush_all()
-    assert "TIMING reconcile slice=0" in Path(timing_log_path(prefix, 0)).read_text()
-    driver = Path(driver_timing_path(prefix)).read_text()
+    assert "TIMING reconcile slice=0" in Path(Run(prefix).timing_path(0)).read_text()
+    driver = Path(Run(prefix).timing_path()).read_text()
     assert "TIMING identify" in driver and "TIMING reconcile" not in driver
 
 

@@ -30,20 +30,21 @@ Design rules:
   alongside ``timing.py``.
 * Paths are chosen by the caller (the engine or a ``--my-worker`` slice). A run
   is a directory, ``<log_dir>/<command>-<timestamp>/`` (its "prefix"), and
-  the names inside it are defined here (`status_path`, `log_path`,
-  `run_path`, ...) so every reader finds the files: ``run.json``,
+  the names inside it are defined here (`Run`) so every reader finds
+  the files: ``run.json``,
   ``driver.log``, ``driver.timing``, ``stdout.log``, and per worker
   ``w<n>.status``, ``.log``, ``.timing``, ``.distance``, ``.out``. A
   ``lux build``'s steps are runs in its directory (``<build>/reconcile``).
 
 This module is also the one reader of everything a run leaves on disk, so
 the console view (``BuildView``, ``lux watch``) and any other view see a
-run the same way: `read_build` (every worker's status and the totals),
-`LogTailer` (new log lines), `count_workers` / `latest_prefix` /
-`list_runs` (which runs there are), and the run record, ``run.json``:
-what the driver knows and the workers' files do not -- the command, its
+run the same way: a `Run` is one directory, its files and what they say
+(`RunProgress`: every worker's status and the totals; `RunDescription`:
+the whole of it), `Runs` the ones there are under a ``log_dir``, and
+`LogTailer` reads new log lines. The run record, ``run.json``, is what the
+driver knows and the workers' files do not -- the command, its
 arguments, the driver's process, whether and how it finished
-(`RunRecord`, `read_run`, `run_state`). Workers never write the record.
+(`RunRecord`). Workers never write it.
 """
 
 import glob
@@ -59,39 +60,23 @@ from typing import Callable
 __all__ = [
     "Progress",
     "null_progress",
+    "estimated_records",
+    "Sliced",
     "StatusWriter",
     "read_status",
-    "status_path",
-    "log_path",
-    "timing_log_path",
-    "distance_log_path",
-    "worker_out_path",
-    "stdout_path",
-    "ensure_run_dir",
-    "status_file_run",
     "DRIVER",
-    "driver_log_path",
-    "driver_timing_path",
-    "current_step",
-    "unfinished_workers",
-    "Sliced",
     "RUNNING_WINDOW",
     "PARENT_RUN_ENV",
-    "estimated_records",
-    "WORKER_STATUS_RE",
+    "RUN_DEPTH",
+    "ensure_run_dir",
     "LogTailer",
-    "count_workers",
-    "latest_prefix",
-    "worker_label",
-    "read_build",
-    "run_path",
+    "RunProgress",
     "RunRecord",
-    "read_run",
+    "Run",
+    "RunDescription",
+    "Runs",
     "pid_alive",
-    "run_state",
-    "describe_run",
-    "run_exists",
-    "list_runs",
+    "exit_state",
 ]
 
 logger = logging.getLogger("lux_pipeline")
@@ -145,88 +130,12 @@ def ensure_run_dir(path):
     return path
 
 
-def status_path(prefix, worker):
-    """Where worker `worker` of the run at `prefix` writes status:
-    ``<prefix>/w<n>.status``."""
-    return os.path.join(prefix, f"w{worker}.status")
-
-
-def log_path(prefix, worker):
-    """Where worker `worker` of the run at `prefix` writes its log:
-    ``<prefix>/w<n>.log``."""
-    return os.path.join(prefix, f"w{worker}.log")
-
-
-def worker_out_path(prefix, worker):
-    """The output of one ``--my-worker`` slice started with ``lux
-    --background``: ``<prefix>/w<n>.out``."""
-    return os.path.join(prefix, f"w{worker}.out")
-
-
-def stdout_path(prefix):
-    """The output of a run started detached (``lux --background``, the web
-    UI): ``<prefix>/stdout.log``."""
-    return os.path.join(prefix, "stdout.log")
-
-
-def status_file_run(path):
-    """``(prefix, worker)`` for a worker's status file, or None for anything
-    else."""
-    m = WORKER_STATUS_RE.match(os.path.basename(path))
-    if m and os.path.dirname(path):
-        return os.path.dirname(path), int(m.group("n"))
-    return None
-
-
-def _below(log_dir, name):
-    """Files called `name` (a glob) in the runs below `log_dir`, down to
-    `RUN_DEPTH` directories."""
-    base = glob.escape(log_dir)
-    out = []
-    for depth in range(1, RUN_DEPTH + 1):
-        out.extend(glob.glob(os.path.join(base, *(["*"] * depth), name)))
-    return out
-
-
-def _status_files(log_dir):
-    """Every worker status file under `log_dir`."""
-    return _below(log_dir, "w*.status")
-
-
 # The driver's own log, beside the workers': ``<prefix>/driver.log``. What the
 # driver does before, between and after its workers -- reconcile's identify,
 # metatypes and write-refs tail, a one-shot command run under `lux build`
 # -- used to go only to its stdout, so a watcher saw every worker done and
 # then nothing for hours. `LogTailer` reads it as the worker named `DRIVER`.
 DRIVER = "driver"
-
-
-def driver_log_path(prefix):
-    """Where the driver of the run at `prefix` writes its log:
-    ``<prefix>/driver.log``."""
-    return os.path.join(prefix, "driver.log")
-
-
-# PhaseTimer's reports (lux_pipeline.log.timing_logger): beside the logs,
-# not in them, so a person following a run reads what happened, not the
-# share of each stage every minute
-def timing_log_path(prefix, worker):
-    """Worker `worker`'s timing reports: ``<prefix>/w<n>.timing``."""
-    return os.path.join(prefix, f"w{worker}.timing")
-
-
-def distance_log_path(prefix, worker):
-    """Reconcile worker `worker`'s references dropped for being beyond
-    ``max_distance``: ``<prefix>/w<n>.distance``, one ``dist<TAB>uri##qua<Class>``
-    line each, for grepping after the run (not the log: there can be
-    millions)."""
-    return os.path.join(prefix, f"w{worker}.distance")
-
-
-def driver_timing_path(prefix):
-    """The driver's timing reports (identify, run in the driver):
-    ``<prefix>/driver.timing``."""
-    return os.path.join(prefix, "driver.timing")
 
 
 class StatusWriter:
@@ -327,33 +236,12 @@ def read_status(path):
     return data if isinstance(data, dict) else None
 
 
-def unfinished_workers(log_dir):
-    """``[(path, status), ...]`` for every worker status file under
-    `log_dir` (`_status_files`) whose worker has not reported done, newest
-    first; ``[]`` when `log_dir` is unset or missing.
-
-    A worker that fails still reports done on the way out (`_run_worker`),
-    so these are workers still running -- or killed outright (SIGKILL, the
-    OOM killer), which no ``finally`` survives. ``status["updated"]`` tells
-    the two apart. A file that cannot be read is skipped.
-    """
-    if not log_dir or not os.path.isdir(log_dir):
-        return []
-    out = []
-    for fn in _status_files(log_dir):
-        st = read_status(fn)
-        if st is not None and not st.get("done"):
-            out.append((fn, st))
-    out.sort(key=lambda x: x[1].get("updated") or 0, reverse=True)
-    return out
-
-
 # --------------------------------------------------------------- reading a run
 
 
 class LogTailer:
     """Incrementally reads complete new lines from each worker's log file,
-    and from the driver's (`driver_log_path`), whose lines come back as
+    and from the driver's (`Run.log_path`), whose lines come back as
     worker `DRIVER`. ``offsets`` (worker number or `DRIVER` -> byte
     offset) is where each file has been read to; set it to continue from
     where another reader stopped."""
@@ -365,10 +253,11 @@ class LogTailer:
         self.offsets = {}
 
     def _files(self):
+        run = Run(self.prefix)
         for n in range(self.workers):
-            yield n, log_path(self.prefix, n)
+            yield n, run.log_path(n)
         if self.driver:
-            yield DRIVER, driver_log_path(self.prefix)
+            yield DRIVER, run.log_path()
 
     def read_new_lines(self):
         """``[(worker, line)]`` for every complete line written since the
@@ -393,101 +282,50 @@ class LogTailer:
         return lines
 
 
-def _worker_files(prefix, pattern="w*.status"):
-    """The run's worker files matching `pattern` (``w*.status``)."""
-    return glob.glob(os.path.join(glob.escape(prefix), pattern))
+class RunProgress:
+    """Every worker's status, and the all-workers numbers, of a run
+    (`Run.progress`):
 
-
-def count_workers(prefix):
-    """How many worker status files the run at `prefix` has: the highest
-    n + 1."""
-    highest = -1
-    for fn in _worker_files(prefix):
-        got = status_file_run(fn)
-        if got and os.path.normpath(got[0]) == os.path.normpath(prefix):
-            highest = max(highest, got[1])
-    return highest + 1
-
-
-def latest_prefix(log_dir):
-    """The prefix of the run whose worker status file was updated last under
-    `log_dir`, or None."""
-    newest, best = None, -1.0
-    for fn in _status_files(log_dir):
-        got = status_file_run(fn)
-        if not got:
-            continue
-        try:
-            mtime = os.path.getmtime(fn)
-        except OSError:
-            continue
-        if mtime > best:
-            newest, best = got[0], mtime
-    return newest
-
-
-def worker_label(status):
-    """What a worker is doing, as the console view labels it:
-    ``description``, else ``phase``, else ``running``; ``waiting`` before
-    its first status."""
-    if status is None:
-        return "waiting"
-    return status.get("description") or status.get("phase") or "running"
-
-
-def read_build(prefix, workers, visible=None):
-    """Every worker's status, and the all-workers numbers, for the run at
-    `prefix` with `workers` workers. `visible` is the set of worker numbers
-    the totals cover (default: all); hidden workers are idle ones
-    (`TaskManager.hide_idle_workers`)::
-
-        {"prefix": prefix,
-         "workers": {n: <status dict> | None},
-         "labels": {n: "ycba" | "references" | "running" | "waiting"},
-         "seen": <workers with a status file>,
-         "done": <seen > 0 and every worker's status says done>,
-         "completed": <sum over visible workers>,
-         "total": <sum over visible workers, or None while any has none>}
+    * `workers`: ``{n: <status dict> | None}``
+    * `labels`: ``{n: "ycba" | "references" | "running" | "waiting"}``
+    * `seen`: how many have a status file
+    * `done`: some do, and every worker's status says done
+    * `completed`: added up over the visible workers
+    * `total`: added up over the visible workers, or None while any has none
 
     The rules are the console view's (`cli._view.BuildView`, which renders
     from this): a worker with no status file yet is not done and has no
-    total, and ``done`` asks every worker, hidden or not, so pass the
-    number of workers that will write files (`count_workers` once any
-    have)."""
-    statuses = {}
-    seen = 0
-    all_done = True
-    for n in range(workers):
-        st = read_status(status_path(prefix, n))
-        statuses[n] = st
-        if st is None:
-            all_done = False
-            continue
-        seen += 1
-        if not st.get("done"):
-            all_done = False
-    shown = [n for n in range(workers) if visible is None or n in visible]
-    completed = sum((statuses[n] or {}).get("completed") or 0 for n in shown)
-    totals = [(statuses[n] or {}).get("total") for n in shown]
-    total = sum(totals) if shown and all(t is not None for t in totals) else None
-    return {
-        "prefix": prefix,
-        "workers": statuses,
-        "labels": {n: worker_label(statuses[n]) for n in range(workers)},
-        "seen": seen,
-        "done": seen > 0 and all_done,
-        "completed": completed,
-        "total": total,
-    }
+    total, and `done` asks every worker, hidden or not. `visible` is the set
+    of worker numbers the totals cover (default: all); hidden workers are
+    idle ones (`TaskManager.hide_idle_workers`)."""
+
+    def __init__(self, workers, visible=None):
+        self.workers = workers
+        self.labels = {n: self.label(st) for n, st in workers.items()}
+        there = [st for st in workers.values() if st is not None]
+        self.seen = len(there)
+        self.done = bool(there) and all(st is not None and st.get("done") for st in workers.values())
+        shown = [st or {} for n, st in workers.items() if visible is None or n in visible]
+        self.completed = sum(st.get("completed") or 0 for st in shown)
+        totals = [st.get("total") for st in shown]
+        self.total = sum(totals) if shown and all(t is not None for t in totals) else None
+
+    @staticmethod
+    def label(status):
+        """What a worker is doing, as the console view labels it:
+        ``description``, else ``phase``, else ``running``; ``waiting`` before
+        its first status."""
+        if status is None:
+            return "waiting"
+        return status.get("description") or status.get("phase") or "running"
+
+    @property
+    def updated(self):
+        """When a worker last wrote its status, or None."""
+        return max((st.get("updated") or 0 for st in self.workers.values() if st), default=None)
 
 
 # --------------------------------------------------------------- the run record
-
-
-def run_path(prefix):
-    """Where the driver of the run at `prefix` writes its record:
-    ``<prefix>/run.json``."""
-    return os.path.join(prefix, "run.json")
 
 
 def _write_json_atomic(path, data):
@@ -524,7 +362,7 @@ class RunRecord:
 
     def __init__(self, prefix, command, argv, *, engine=None, workers=0, visible_workers=None,
                  sources=(), parent=None, extra=None):
-        self.path = run_path(prefix)
+        self.path = Run(prefix).record_path
         self.data = {
             "prefix": prefix,
             "command": command,
@@ -566,12 +404,6 @@ class RunRecord:
         _write_json_atomic(self.path, self.data)
 
 
-def read_run(prefix):
-    """The run's record (`run_path`), or ``None``; as tolerant as
-    `read_status`."""
-    return read_status(run_path(prefix))
-
-
 def pid_alive(pid):
     """Whether process `pid` exists on this machine."""
     if not pid:
@@ -595,159 +427,258 @@ def exit_state(code):
     return "interrupted" if code == 130 or (isinstance(code, int) and code < 0) else "failed"
 
 
-def run_state(record, build, now=None, window=RUNNING_WINDOW):
-    """``running``, ``finished``, ``failed``, ``interrupted``, ``killed`` or
-    ``unknown`` for a run, from its record (`read_run`) and its files
-    (`read_build`).
+class Run:
+    """A run: the directory ``<log_dir>/<command>-<timestamp>/`` (its
+    `prefix`), the files in it and what they say. Each method reads the
+    files as they are then; `describe` reads them once, for a view.
+    A `worker` is its number, or `DRIVER`."""
 
-    With a record from this machine: its exit status once finished; while
-    not, ``running`` if the driver's process is alive and ``killed`` if not
-    (SIGKILL, the OOM killer, a closed terminal: no ``finally`` ran).
-    Without one -- one ``lux --my-worker`` slice per process -- or from
-    another machine: ``finished`` when every
-    worker says done, ``running`` when some status was updated within
-    `window` seconds, otherwise ``unknown``."""
-    now = time.time() if now is None else now
-    if record is not None:
-        if record.get("exit") is not None:
-            return exit_state(record["exit"])
-        if record.get("host") in (None, socket.gethostname()):
-            return "running" if pid_alive(record.get("pid")) else "killed"
-    if build["done"]:
-        return "finished"
-    updated = [st.get("updated") or 0 for st in build["workers"].values() if st]
-    if updated and now - max(updated) <= window:
-        return "running"
-    return "unknown"
+    def __init__(self, prefix):
+        self.prefix = prefix
+
+    # --- its files ---------------------------------------------------------
+
+    def _path(self, name):
+        return os.path.join(self.prefix, name)
+
+    @staticmethod
+    def _name(worker):
+        return DRIVER if worker == DRIVER else f"w{worker}"
+
+    @property
+    def record_path(self):
+        """The driver's record of the run, ``run.json`` (`RunRecord`)."""
+        return self._path("run.json")
+
+    @property
+    def stdout_path(self):
+        """The output of a run started detached (``lux --background``, the
+        web UI): ``stdout.log``."""
+        return self._path("stdout.log")
+
+    def status_path(self, worker):
+        """Where a worker writes its status (`StatusWriter`): ``w<n>.status``."""
+        return self._path(f"w{worker}.status")
+
+    def log_path(self, worker=DRIVER):
+        """A worker's log, ``w<n>.log``, or the driver's, ``driver.log``."""
+        return self._path(f"{self._name(worker)}.log")
+
+    def timing_path(self, worker=DRIVER):
+        """PhaseTimer's reports (lux_pipeline.log.timing_logger),
+        ``w<n>.timing`` or ``driver.timing`` (identify, run in the driver):
+        beside the logs, not in them, so a person following a run reads what
+        happened, not the share of each stage every minute."""
+        return self._path(f"{self._name(worker)}.timing")
+
+    def distance_path(self, worker):
+        """Reconcile worker `worker`'s references dropped for being beyond
+        ``max_distance``: ``w<n>.distance``, one ``dist<TAB>uri##qua<Class>``
+        line each, for grepping after the run (not the log: there can be
+        millions)."""
+        return self._path(f"w{worker}.distance")
+
+    def out_path(self, worker):
+        """The output of one ``--my-worker`` slice started with ``lux
+        --background``: ``w<n>.out``."""
+        return self._path(f"w{worker}.out")
+
+    @staticmethod
+    def of_status_file(path):
+        """``(prefix, worker)`` for a worker's status file, or None for
+        anything else."""
+        m = WORKER_STATUS_RE.match(os.path.basename(path))
+        if m and os.path.dirname(path):
+            return os.path.dirname(path), int(m.group("n"))
+        return None
+
+    def _worker_files(self, pattern="w*.status"):
+        return glob.glob(os.path.join(glob.escape(self.prefix), pattern))
+
+    # --- what they say -----------------------------------------------------
+
+    def record(self):
+        """The run's record, or ``None``; as tolerant as `read_status`."""
+        return read_status(self.record_path)
+
+    def count_workers(self):
+        """How many worker status files the run has: the highest n + 1."""
+        found = [self.of_status_file(fn) for fn in self._worker_files()]
+        return max((n for _prefix, n in filter(None, found)), default=-1) + 1
+
+    def exists(self):
+        """Whether anything of the run is on disk: its record or a status
+        file."""
+        return os.path.exists(self.record_path) or self.count_workers() > 0
+
+    def progress(self, workers=None, visible=None):
+        """The `RunProgress` of `workers` workers: the number that will
+        write files, when it is known; default, those that have
+        (`count_workers`)."""
+        workers = self.count_workers() if workers is None else workers
+        return RunProgress({n: read_status(self.status_path(n)) for n in range(workers)}, visible)
+
+    @staticmethod
+    def state_of(record, progress, now=None, window=RUNNING_WINDOW):
+        """``running``, ``finished``, ``failed``, ``interrupted``, ``killed``
+        or ``unknown`` for a run, from its `record` and its workers'
+        `progress` (`RunProgress`).
+
+        With a record from this machine: its exit status once finished;
+        while not, ``running`` if the driver's process is alive and
+        ``killed`` if not (SIGKILL, the OOM killer, a closed terminal: no
+        ``finally`` ran). Without one -- one ``lux --my-worker`` slice per
+        process -- or from another machine: ``finished`` when every worker
+        says done, ``running`` when some status was updated within `window`
+        seconds, otherwise ``unknown``."""
+        now = time.time() if now is None else now
+        if record is not None:
+            if record.get("exit") is not None:
+                return exit_state(record["exit"])
+            if record.get("host") in (None, socket.gethostname()):
+                return "running" if pid_alive(record.get("pid")) else "killed"
+        if progress.done:
+            return "finished"
+        if progress.updated is not None and now - progress.updated <= window:
+            return "running"
+        return "unknown"
+
+    def describe(self, now=None):
+        """The run as it is now, a `RunDescription`."""
+        return RunDescription(self, now)
+
+    def started(self, record):
+        """When the run started: its record's start, else the timestamp in
+        the prefix, else the oldest of its files' modification times."""
+        if record and record.get("started"):
+            return record["started"]
+        m = _STAMP_RE.match(self.name)
+        if m:
+            try:
+                return datetime.strptime(m.group("stamp"), "%Y-%m-%d-%H%M%S").timestamp()
+            except ValueError:
+                pass
+        times = []
+        for fn in self._worker_files("w*.*"):
+            try:
+                times.append(os.path.getmtime(fn))
+            except OSError:
+                pass
+        return min(times) if times else None
+
+    @property
+    def name(self):
+        return os.path.basename(os.path.normpath(self.prefix))
 
 
-def _started(prefix, record):
-    """When a run started: its record's start, else the timestamp in the
-    prefix, else the oldest of its files' modification times."""
-    if record and record.get("started"):
-        return record["started"]
-    m = _STAMP_RE.match(os.path.basename(os.path.normpath(prefix)))
-    if m:
-        try:
-            return datetime.strptime(m.group("stamp"), "%Y-%m-%d-%H%M%S").timestamp()
-        except ValueError:
-            pass
-    times = []
-    for fn in _worker_files(prefix, "w*.*"):
-        try:
-            times.append(os.path.getmtime(fn))
-        except OSError:
-            pass
-    return min(times) if times else None
+class RunDescription:
+    """One run read from its record and its files, once: `prefix`,
+    `command`, `state` (`Run.state_of`), `started`, `finished`, `exit`,
+    `error`, `argv`, `parent`, `workers`, `visible_workers`, `record` (or
+    None) and `progress` (`RunProgress`).
+
+    The worker count is the status files' (`Run.count_workers`) once there
+    are any, else the record's: a manager may run fewer workers than it was
+    given (download, export, index-load, harvest phase 1) and a null engine
+    runs one. A prefix with neither a record nor files describes a run with
+    no workers in state ``unknown``."""
+
+    def __init__(self, run, now=None):
+        self.prefix = run.prefix
+        self.record = run.record()
+        r = self.record or {}
+        self.workers = run.count_workers() or int(r.get("workers") or 0)
+        self.visible_workers = r.get("visible_workers")
+        visible = set(self.visible_workers) if self.visible_workers is not None else None
+        self.progress = run.progress(self.workers, visible)
+        m = _STAMP_RE.match(run.name)
+        self.command = r.get("command") or (m.group("command") if m else run.name)
+        self.state = run.state_of(self.record, self.progress, now)
+        self.started = run.started(self.record)
+        self.finished, self.exit, self.error = r.get("finished"), r.get("exit"), r.get("error")
+        self.argv, self.parent = r.get("argv"), r.get("parent")
+
+    @property
+    def running(self):
+        return self.state == "running"
+
+    @property
+    def current_step(self):
+        """The step a ``lux build`` is on: the first of its record's
+        ``steps`` not finished, or ``None`` (between steps, done, or not a
+        build). A step is ``{"phase", "command", "argv", "prefix",
+        "started", "finished", "exit"}``; its ``prefix`` is the run to
+        follow (every step has one since the build gave the one-shot steps
+        theirs)."""
+        for step in (self.record or {}).get("steps") or []:
+            if step.get("finished") is None:
+                return step
+        return None
 
 
-def describe_run(prefix, now=None):
-    """One run, from its record and its files, as `list_runs` lists it::
+class Runs:
+    """The runs under a `log_dir`, looked for to `RUN_DEPTH` directories
+    below it, so a build's steps too. None of any kind when `log_dir` is
+    unset or missing."""
 
-        {"prefix", "command", "state", "started", "finished", "exit",
-         "error", "argv", "parent", "workers", "visible_workers",
-         "record": <the record or None>, "progress": <read_build>}
+    def __init__(self, log_dir):
+        self.log_dir = log_dir
 
-    The worker count is the status files' (`count_workers`) once there are
-    any, else the record's: a manager may run fewer workers than it was
-    given (download, export, index-load, harvest phase 1) and a null
-    engine runs one. A prefix with neither a record nor files describes a
-    run with no workers in state ``unknown``."""
-    record = read_run(prefix)
-    workers = count_workers(prefix) or int((record or {}).get("workers") or 0)
-    visible = (record or {}).get("visible_workers")
-    build = read_build(prefix, workers, set(visible) if visible is not None else None)
-    name = os.path.basename(os.path.normpath(prefix))
-    m = _STAMP_RE.match(name)
-    r = record or {}
-    return {
-        "prefix": prefix,
-        "command": r.get("command") or (m.group("command") if m else name),
-        "state": run_state(record, build, now),
-        "started": _started(prefix, record),
-        "finished": r.get("finished"),
-        "exit": r.get("exit"),
-        "error": r.get("error"),
-        "argv": r.get("argv"),
-        "parent": r.get("parent"),
-        "workers": workers,
-        "visible_workers": visible,
-        "record": record,
-        "progress": build,
-    }
+    def _files(self, name):
+        """Files called `name` (a glob) in the runs."""
+        if not self.log_dir or not os.path.isdir(self.log_dir):
+            return []
+        base = glob.escape(self.log_dir)
+        out = []
+        for depth in range(1, RUN_DEPTH + 1):
+            out.extend(glob.glob(os.path.join(base, *(["*"] * depth), name)))
+        return out
 
+    def records(self):
+        """``(prefix, record)`` of every run that has a readable record."""
+        for fn in self._files("run.json"):
+            record = read_status(fn)
+            if record:
+                yield os.path.dirname(fn), record
 
-def running_drivers(log_dir, commands, exclude=()):
-    """``[(prefix, record)]`` for every run under `log_dir` (to `RUN_DEPTH`)
-    whose record names one of `commands` and is not finished, and whose
-    driver is alive on this machine (`run_state` ``running``): a ``lux
-    build`` or ``lux update`` between its steps has no worker of its own
-    to see. A run whose prefix is in `exclude`, or whose driver is this
-    process, is left out (a step of that run, a run asking about others).
-    ``[]`` when `log_dir` is unset or missing."""
-    if not log_dir or not os.path.isdir(log_dir):
-        return []
-    skip = {os.path.abspath(p) for p in exclude if p}
-    me = os.getpid()
-    out = []
-    for fn in _below(log_dir, "run.json"):
-        prefix = os.path.dirname(fn)
-        if os.path.abspath(prefix) in skip:
-            continue
-        rec = read_run(prefix)
-        if not rec or rec.get("command") not in commands or rec.get("exit") is not None:
-            continue
-        if rec.get("pid") == me or rec.get("host") not in (None, socket.gethostname()):
-            continue
-        if pid_alive(rec.get("pid")):
-            out.append((prefix, rec))
-    out.sort(key=lambda x: x[1].get("started") or 0, reverse=True)
-    return out
+    def describe(self, now=None):
+        """The `RunDescription` of every run, newest first: each run
+        directory with a ``run.json`` or any worker status file (a run
+        started from a shell slice by slice has only those)."""
+        prefixes = {os.path.dirname(fn) for fn in self._files("run.json")}
+        prefixes.update(got[0] for got in map(Run.of_status_file, self._files("w*.status")) if got)
+        out = [Run(prefix).describe(now) for prefix in prefixes]
+        out.sort(key=lambda x: (x.started or 0, x.prefix), reverse=True)
+        return out
 
+    def unfinished_workers(self):
+        """``[(path, status), ...]`` for every worker status file whose
+        worker has not reported done, newest first.
 
-def run_exists(prefix):
-    """Whether anything of a run is on disk: its record or a status file."""
-    return os.path.exists(run_path(prefix)) or count_workers(prefix) > 0
+        A worker that fails still reports done on the way out
+        (`_run_worker`), so these are workers still running -- or killed
+        outright (SIGKILL, the OOM killer), which no ``finally`` survives.
+        ``status["updated"]`` tells the two apart. A file that cannot be
+        read is skipped."""
+        found = [(fn, read_status(fn)) for fn in self._files("w*.status")]
+        out = [(fn, st) for fn, st in found if st is not None and not st.get("done")]
+        out.sort(key=lambda x: x[1].get("updated") or 0, reverse=True)
+        return out
 
-
-def current_step(record):
-    """The step a ``lux build`` is on, from its record (`read_run`): the
-    first of its ``steps`` not finished, or ``None`` (between steps, done,
-    or not a build). A step is ``{"phase", "command", "argv", "prefix",
-    "started", "finished", "exit"}``; its ``prefix`` is the run to follow
-    (every step has one since the build gave the one-shot steps theirs)."""
-    for step in (record or {}).get("steps") or []:
-        if step.get("finished") is None:
-            return step
-    return None
-
-
-def list_runs(log_dir, now=None):
-    """Every run under `log_dir`, newest first: each run directory (to
-    `RUN_DEPTH`, so a build's steps too) with a ``run.json`` or any worker
-    status file (a run started from a shell slice by slice has only
-    those)::
-
-        {"prefix", "command", "state", "started", "finished", "exit",
-         "error", "argv", "parent", "workers", "visible_workers",
-         "record": <the record or None>, "progress": <read_build>}
-
-    The worker count is the status files' (`count_workers`) once there are
-    any, else the record's: a manager may run fewer workers than it was
-    given (download, export, index-load, harvest phase 1) and a null
-    engine runs one. ``[]`` when `log_dir` is unset or missing."""
-    if not log_dir or not os.path.isdir(log_dir):
-        return []
-    prefixes = set()
-    for fn in _below(log_dir, "run.json"):
-        prefixes.add(os.path.dirname(fn))
-    for fn in _status_files(log_dir):
-        got = status_file_run(fn)
-        if got:
-            prefixes.add(got[0])
-    out = [describe_run(prefix, now) for prefix in prefixes]
-    out.sort(key=lambda x: (x["started"] or 0, x["prefix"]), reverse=True)
-    return out
+    def drivers(self, commands, exclude=()):
+        """``[(prefix, record)]``, newest first, for every run whose record
+        names one of `commands` and is not finished, and whose driver is
+        alive on this machine (`Run.state_of` ``running``): a ``lux build``
+        or ``lux update`` between its steps has no worker of its own to see.
+        A run whose prefix is in `exclude`, or whose driver is this process,
+        is left out (a step of that run, a run asking about others)."""
+        skip = {os.path.abspath(p) for p in exclude if p}
+        out = [(prefix, rec) for prefix, rec in self.records()
+               if os.path.abspath(prefix) not in skip and rec.get("command") in commands
+               and rec.get("exit") is None and rec.get("pid") != os.getpid()
+               and rec.get("host") in (None, socket.gethostname()) and pid_alive(rec.get("pid"))]
+        out.sort(key=lambda x: x[1].get("started") or 0, reverse=True)
+        return out
 
 
 class Sliced:

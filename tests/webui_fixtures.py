@@ -24,7 +24,7 @@ import socket
 import time
 from pathlib import Path
 
-from lux_pipeline.progress import StatusWriter, log_path, run_path, status_path
+from lux_pipeline.progress import Run, StatusWriter
 
 # --- the installation (W00) ------------------------------------------------------
 
@@ -242,14 +242,14 @@ def write_fake_run(log_dir, command, workers, *, done=False, record=True,
     dones = list(done) if isinstance(done, (list, tuple)) else [done] * workers
     tots = list(totals) if isinstance(totals, (list, tuple)) else [totals] * workers
     for n in range(workers):
-        w = StatusWriter(status_path(prefix, n), n, throttle=0)
+        w = StatusWriter(Run(prefix).status_path(n), n, throttle=0)
         w(phase=command, description=f"source{n}", completed=completed,
           **({"total": tots[n]} if tots[n] is not None else {}), done=dones[n])
         if updated is not None:
-            st = json.loads(Path(status_path(prefix, n)).read_text())
+            st = json.loads(Path(Run(prefix).status_path(n)).read_text())
             st["updated"] = updated
-            Path(status_path(prefix, n)).write_text(json.dumps(st))
-        Path(log_path(prefix, n)).write_text(f"14:15:0{n} INFO     worker {n} started\n")
+            Path(Run(prefix).status_path(n)).write_text(json.dumps(st))
+        Path(Run(prefix).log_path(n)).write_text(f"14:15:0{n} INFO     worker {n} started\n")
     if record:
         rec = {"prefix": prefix, "command": command, "argv": ["lux", command],
                "host": socket.gethostname(), "pid": os.getpid() if pid is None else pid,
@@ -260,7 +260,7 @@ def write_fake_run(log_dir, command, workers, *, done=False, record=True,
                "finished": None if exit is None else time.time(), "exit": exit,
                "error": None if exit in (None, 0) else "failed"}
         rec.update(extra or {})
-        Path(run_path(prefix)).write_text(json.dumps(rec))
+        Path(Run(prefix).record_path).write_text(json.dumps(rec))
     return prefix
 
 

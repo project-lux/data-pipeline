@@ -90,14 +90,13 @@ idmap changed since its latest backup: ``lux upload --type idmap_backup``
 first); another upload the build runs that cannot write is a warning.
 """
 
-import glob
 import logging
 import os
 from datetime import datetime
 
 from lux_pipeline import runtime
 from lux_pipeline.process.utils import timing_report
-from lux_pipeline.progress import RUN_DEPTH, read_run
+from lux_pipeline.progress import Runs
 
 from ._handler import default_prefix, refuse_while_building
 from ._steps import StepsHandler
@@ -209,23 +208,17 @@ def full_clear(args):
 
 
 def previous_build(log_dir, exclude=None):
-    """``(prefix, record)`` of the newest build under `log_dir` (to
-    `RUN_DEPTH`; not `exclude`) whose reconcile phase started, or None:
+    """``(prefix, record)`` of the newest build under `log_dir` (`Runs`; not
+    `exclude`) whose reconcile phase started, or None:
     the last build that mapped records."""
     found = []
-    for depth in range(1, RUN_DEPTH + 1):
-        pattern = os.path.join(glob.escape(log_dir), *(["*"] * depth), "run.json")
-        for fn in glob.glob(pattern):
-            prefix = os.path.dirname(fn)
-            if exclude and os.path.abspath(prefix) == os.path.abspath(exclude):
-                continue
-            rec = read_run(prefix)
-            if not rec or rec.get("command") != "build":
-                continue
-            started = [s.get("started") for s in rec.get("steps") or []
-                       if s.get("phase") == "reconcile" and s.get("started")]
-            if started:
-                found.append((max(started), prefix, rec))
+    for prefix, rec in Runs(log_dir).records():
+        if rec.get("command") != "build" or (exclude and os.path.abspath(prefix) == os.path.abspath(exclude)):
+            continue
+        started = [s.get("started") for s in rec.get("steps") or []
+                   if s.get("phase") == "reconcile" and s.get("started")]
+        if started:
+            found.append((max(started), prefix, rec))
     if not found:
         return None
     _, prefix, rec = max(found, key=lambda f: f[0])

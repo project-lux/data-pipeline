@@ -25,8 +25,8 @@ import sys
 import time
 
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file, free_prefix,
-                                       last_lines, lux_argv, out_path, run_extra, start_detached)
-from lux_pipeline.progress import RunRecord, read_run, worker_out_path
+                                       last_lines, lux_argv, run_extra, start_detached)
+from lux_pipeline.progress import Run, RunRecord
 
 FLAG = "--background"
 # set in the child: a started command never starts itself again (entry
@@ -77,7 +77,7 @@ def wait_for(proc, prefix, has_record, wait):
         if code is not None:
             return code
         if has_record and not seen:
-            rec = read_run(prefix)
+            rec = Run(prefix).record()
             if rec is not None and not rec.get("provisional"):
                 seen = True
                 deadline = min(deadline, time.monotonic() + GRACE)
@@ -93,7 +93,8 @@ def start(args, cfgs, out=None, err=None, python=None, wait=None):
     err = err or sys.stderr
     one_slice = args.my_worker > -1
     prefix = args.prefix or free_prefix(cfgs, args.command)
-    stdout = worker_out_path(prefix, args.my_worker) if one_slice else out_path(prefix)
+    run = Run(prefix)
+    stdout = run.out_path(args.my_worker) if one_slice else run.stdout_path
     tail = child_args(args.cli_argv, args, prefix)
     argv = [*lux_argv(python), *tail]
     shown = ["lux", *(a for a in args.cli_argv if not is_flag(a))]

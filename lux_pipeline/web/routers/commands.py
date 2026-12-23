@@ -28,7 +28,7 @@ def sources(state):
 
 def running(state):
     """The runs going now, each linked to its page."""
-    return [{"command": r["command"], "rel": rel_prefix(state, r["prefix"])}
+    return [{"command": r.command, "rel": rel_prefix(state, r.prefix)}
             for r in state.running()]
 
 

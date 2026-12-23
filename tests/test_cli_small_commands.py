@@ -27,7 +27,7 @@ from lux_pipeline.process.phases import reconcile as reconcile_phase
 from lux_pipeline.process.phases.identify import report_lines, vacuum_idmap
 from lux_pipeline.process.phases.reconcile import new_update_token, next_update_token
 from lux_pipeline.process.reference_manager import ReferenceManager
-from lux_pipeline.progress import unfinished_workers
+from lux_pipeline.progress import Runs
 
 TODAY = datetime.datetime(2026, 10, 27, 9, 30)
 
@@ -218,7 +218,7 @@ def test_no_log_dir_is_fine(tmp_path):
     cfgs.log_dir = None
     assert refuse_while_building(cfgs, "identify") == []
     cfgs.log_dir = str(tmp_path / "missing")
-    assert unfinished_workers(cfgs.log_dir) == []
+    assert Runs(cfgs.log_dir).unfinished_workers() == []
 
 
 def test_a_recent_unfinished_worker_refuses_and_names_the_build(tmp_path):
@@ -256,7 +256,7 @@ def test_unreadable_status_files_are_skipped(tmp_path):
     cfgs = StubConfigs(tmp_path)
     (Path(cfgs.log_dir) / "load-2026-10-27-090000").mkdir(parents=True)
     (Path(cfgs.log_dir) / "load-2026-10-27-090000/w0.status").write_text("{not json")
-    assert unfinished_workers(cfgs.log_dir) == []
+    assert Runs(cfgs.log_dir).unfinished_workers() == []
     assert refuse_while_building(cfgs, "identify") == []
 
 

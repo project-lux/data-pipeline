@@ -41,7 +41,7 @@ from rich.text import Text
 
 # LogTailer lives with the other readers of a run's files; imported here
 # too, where it used to be defined
-from lux_pipeline.progress import DRIVER, LogTailer, count_workers, read_build, read_run, run_state
+from lux_pipeline.progress import DRIVER, LogTailer, Run
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -204,6 +204,7 @@ class BuildView:
     def __init__(self, prefix, workers, log_level="INFO", max_log_lines=500,
                  console=None, interval=0.5, auto_refresh=True, title=None):
         self.prefix = prefix
+        self.run = Run(prefix)
         self.workers = workers
         self.console = console or Console()
         self.interval = interval
@@ -230,7 +231,7 @@ class BuildView:
         self.level = getattr(logging, clamp_level(log_level))
         self.handler.setLevel(self.level)
         self.done = False
-        # the run's state as of the last refresh (lux_pipeline.progress.run_state)
+        # the run's state as of the last refresh (lux_pipeline.progress.Run.state_of)
         self.state = "running"
         self.status = {}
         self.live = None
@@ -282,9 +283,9 @@ class BuildView:
             return self._refresh()
 
     def _refresh(self):
-        # the files are read by lux_pipeline.progress.read_build, which every
+        # the files are read by lux_pipeline.progress.Run, which every
         # view of a run shares; this only puts the numbers on the screen
-        found = count_workers(self.prefix)
+        found = self.run.count_workers()
         if found > self.workers:
             self._grow(found)
         visible = set()
@@ -292,26 +293,26 @@ class BuildView:
             task = self._task(tid)
             if task is not None and task.visible:
                 visible.add(n)
-        build = read_build(self.prefix, self.workers, visible)
+        build = self.run.progress(self.workers, visible)
         for n, tid in self.tasks.items():
-            st = build["workers"][n]
+            st = build.workers[n]
             if st is None:
                 continue
             self.status[n] = st
             self.progress.update(tid, completed=st.get("completed") or 0,
-                                 total=st.get("total"), description=f"w{n} {build['labels'][n]}")
+                                 total=st.get("total"), description=f"w{n} {build.labels[n]}")
             task = self._task(tid)
             if task is not None and not task.started:
                 self.progress.start_task(tid)
-        self.progress.update(self.all_task, completed=build["completed"], total=build["total"])
+        self.progress.update(self.all_task, completed=build.completed, total=build.total)
         for n, line in self.tailer.read_new_lines():
             self.add_worker_line(n, line)
-        record = read_run(self.prefix)
+        record = self.run.record()
         if record is None:
-            self.state = "finished" if build["done"] else "running"
-            self.done = build["done"]
+            self.state = "finished" if build.done else "running"
+            self.done = build.done
         else:
-            self.state = run_state(record, build)
+            self.state = self.run.state_of(record, build)
             self.done = self.state != "running"
         return self.done
 

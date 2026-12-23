@@ -65,7 +65,7 @@ from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
-from lux_pipeline.progress import distance_log_path
+from lux_pipeline.progress import Run
 from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager, remove_stale
 
@@ -251,7 +251,7 @@ class ReconcileManager(TaskManager):
         networkmap = cfgs.instantiate_map("networkmap")["store"]
         to_do = select_sources(cfgs, names=self.names, baseline=self.baseline, recids=self.recids)
         my_slice, max_slice = self.slice_for(n)
-        distance_log = distance_log_path(self.prefix, n) if self.prefix else None
+        distance_log = Run(self.prefix).distance_path(n) if self.prefix else None
         in_work_dir = {}
         if self.work_dir is not None:
             # this worker's slice of every source's changed records: a list

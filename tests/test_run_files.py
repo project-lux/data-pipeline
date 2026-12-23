@@ -1,6 +1,6 @@
 """Item W01: everything a run leaves on disk, read in one place
-(lux_pipeline.progress): read_build, the run record (<prefix>/run.json) that
-the driver writes, run_state and list_runs; and the record written by
+(lux_pipeline.progress): `Run.progress`, the run record (<prefix>/run.json) that
+the driver writes, `Run.state_of` and `Runs`; and the record written by
 the worker commands' handler and finished by the entry point."""
 
 import json
@@ -17,14 +17,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import progress, runtime
+from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import CommandHandler as CH
 from lux_pipeline.process.tasks._task_manager import TaskManager
-from lux_pipeline.progress import (
-    LogTailer, RunRecord, StatusWriter, count_workers, latest_prefix, list_runs, pid_alive,
-    read_build, read_run, run_path, run_state, status_path,
-)
+from lux_pipeline.progress import Run, RunRecord, Runs, StatusWriter, pid_alive
 from webui_fixtures import dead_pid, write_fake_run
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -41,45 +38,35 @@ def _restore_logger():
     LOGGER.setLevel(saved[1])
 
 
-# --- the moved readers ---------------------------------------------------------
+# --- Run.progress ------------------------------------------------------------------
 
 
-def test_the_readers_are_still_importable_where_they_were():
-    from lux_pipeline.cli import _handler, _view, watch
-    assert _view.LogTailer is LogTailer
-    assert watch.count_workers is count_workers and watch.latest_prefix is latest_prefix
-    assert _handler.RUNNING_WINDOW == progress.RUNNING_WINDOW == 3600
-
-
-# --- read_build ------------------------------------------------------------------
-
-
-def test_read_build_reads_every_worker_and_adds_up_the_visible_ones(tmp_path):
+def test_progress_reads_every_worker_and_adds_up_the_visible_ones(tmp_path):
     prefix = write_fake_run(tmp_path, "reconcile", 3, done=(True, False, False), totals=(100, 50, 10))
-    b = read_build(prefix, 3)
-    assert b["seen"] == 3 and b["done"] is False
-    assert (b["completed"], b["total"]) == (120, 160)
-    assert b["labels"] == {0: "source0", 1: "source1", 2: "source2"}
-    hidden = read_build(prefix, 3, visible={0, 1})
-    assert (hidden["completed"], hidden["total"]) == (80, 150)
+    b = Run(prefix).progress(3)
+    assert b.seen == 3 and b.done is False
+    assert (b.completed, b.total) == (120, 160)
+    assert b.labels == {0: "source0", 1: "source1", 2: "source2"}
+    hidden = Run(prefix).progress(3, visible={0, 1})
+    assert (hidden.completed, hidden.total) == (80, 150)
 
 
-def test_read_build_waits_for_workers_without_files_and_totals(tmp_path):
+def test_progress_waits_for_workers_without_files_and_totals(tmp_path):
     prefix = write_fake_run(tmp_path, "merge", 2, done=True, totals=(100, None))
-    b = read_build(prefix, 3)
-    assert b["workers"][2] is None and b["labels"][2] == "waiting"
-    assert b["seen"] == 2 and b["done"] is False        # w2 never reported
-    assert b["total"] is None                            # w1 has none yet
-    assert read_build(prefix, 2)["done"] is True
-    empty = read_build(str(tmp_path / "nothing"), 2)
-    assert (empty["seen"], empty["done"], empty["completed"], empty["total"]) == (0, False, 0, None)
+    b = Run(prefix).progress(3)
+    assert b.workers[2] is None and b.labels[2] == "waiting"
+    assert b.seen == 2 and b.done is False        # w2 never reported
+    assert b.total is None                            # w1 has none yet
+    assert Run(prefix).progress(2).done is True
+    empty = Run(str(tmp_path / "nothing")).progress(2)
+    assert (empty.seen, empty.done, empty.completed, empty.total) == (0, False, 0, None)
 
 
-def test_read_build_labels_follow_the_console_view(tmp_path):
+def test_progress_labels_follow_the_console_view(tmp_path):
     prefix = str(tmp_path / "x")
-    StatusWriter(status_path(prefix, 0), 0, throttle=0)(phase="references")
-    StatusWriter(status_path(prefix, 1), 1, throttle=0)(advance=1)
-    assert read_build(prefix, 2)["labels"] == {0: "references", 1: "running"}
+    StatusWriter(Run(prefix).status_path(0), 0, throttle=0)(phase="references")
+    StatusWriter(Run(prefix).status_path(1), 1, throttle=0)(advance=1)
+    assert Run(prefix).progress(2).labels == {0: "references", 1: "running"}
 
 
 # --- the record ------------------------------------------------------------------
@@ -90,15 +77,15 @@ def test_record_start_update_finish_round_trip(tmp_path):
     rec = RunRecord(prefix, "reconcile", ["lux", "reconcile", "--source", "ycba"], engine="mp",
                     workers=4, visible_workers=[0, 1, 2, 3], sources=["ycba"], parent="/p",
                     extra={"note": "x"}).start()
-    got = read_run(prefix)
+    got = Run(prefix).record()
     assert got["pid"] == os.getpid() and got["host"] == socket.gethostname()
     assert got["started"] and got["finished"] is None and got["exit"] is None
     assert (got["command"], got["argv"][1], got["sources"], got["parent"], got["note"]) == \
         ("reconcile", "reconcile", ["ycba"], "/p", "x")
     rec.update(current="merge")
-    assert read_run(prefix)["current"] == "merge"
+    assert Run(prefix).record()["current"] == "merge"
     rec.finish(exit=1, error="ValueError: no", workers=2)
-    got = read_run(prefix)
+    got = Run(prefix).record()
     assert (got["exit"], got["error"], got["workers"], got["visible_workers"]) == \
         (1, "ValueError: no", 2, [0, 1])
     assert got["finished"] >= got["started"]
@@ -109,13 +96,13 @@ def test_record_start_update_finish_round_trip(tmp_path):
 def test_record_finish_keeps_the_planned_count_when_no_files_say_otherwise(tmp_path):
     rec = RunRecord(str(tmp_path / "x"), "export", ["lux"], workers=4).start()
     rec.finish(exit=0, workers=0)
-    assert read_run(str(tmp_path / "x"))["workers"] == 4
+    assert Run(str(tmp_path / "x")).record()["workers"] == 4
 
 
 def test_a_record_that_cannot_be_written_does_not_raise(tmp_path):
     (tmp_path / "file").write_text("not a directory")
     RunRecord(str(tmp_path / "file" / "x"), "merge", ["lux"]).start().finish(exit=0)
-    assert read_run(str(tmp_path / "file" / "x")) is None
+    assert Run(str(tmp_path / "file" / "x")).record() is None
 
 
 def test_pid_alive():
@@ -124,12 +111,12 @@ def test_pid_alive():
     assert not pid_alive(None) and not pid_alive(0) and not pid_alive("nonsense")
 
 
-# --- run_state ---------------------------------------------------------------------
+# --- Run.state_of ---------------------------------------------------------------------
 
 
 def state(tmp_path, **kw):
     prefix = write_fake_run(tmp_path, "merge", 2, **kw)
-    return run_state(read_run(prefix), read_build(prefix, 2))
+    return Run.state_of(Run(prefix).record(), Run(prefix).progress(2))
 
 
 @pytest.mark.parametrize("exit, expected", [(0, "finished"), (1, "failed"), (130, "interrupted"),
@@ -146,7 +133,7 @@ def test_state_while_the_driver_runs_and_after_it_was_killed(tmp_path):
 
 def test_a_record_from_another_machine_falls_back_to_the_files(tmp_path):
     prefix = write_fake_run(tmp_path, "merge", 1, done=True, extra={"host": "elsewhere", "pid": 1})
-    assert run_state(read_run(prefix), read_build(prefix, 1)) == "finished"
+    assert Run.state_of(Run(prefix).record(), Run(prefix).progress(1)) == "finished"
 
 
 def test_state_without_a_record(tmp_path):
@@ -155,10 +142,10 @@ def test_state_without_a_record(tmp_path):
     assert state(tmp_path / "c", record=False, updated=time.time() - 7200) == "unknown"
 
 
-# --- list_runs ------------------------------------------------------------------------
+# --- Runs ------------------------------------------------------------------------
 
 
-def test_list_runs_finds_every_kind_of_run_newest_first(tmp_path):
+def test_runs_finds_every_kind_of_run_newest_first(tmp_path):
     logs = tmp_path / "logs"
     t = time.time()
     running = write_fake_run(logs, "reconcile", 2, ts="2026-11-02-090000", started=t - 30)
@@ -167,34 +154,34 @@ def test_list_runs_finds_every_kind_of_run_newest_first(tmp_path):
     build = str(logs / "build-2026-11-02-070000")
     RunRecord(build, "build", ["lux", "build"], extra={"phases": ["merge"], "steps": []}).start()
     # a build runs no workers itself: its record was written before the others
-    rec = json.loads(Path(run_path(build)).read_text())
+    rec = json.loads(Path(Run(build).record_path).read_text())
     rec["started"] = t - 90
-    Path(run_path(build)).write_text(json.dumps(rec))
-    runs = list_runs(str(logs))
-    assert [r["prefix"] for r in runs] == [running, killed, build, shell]
-    by = {r["prefix"]: r for r in runs}
-    assert by[running]["state"] == "running" and by[killed]["state"] == "killed"
-    assert by[shell]["state"] == "finished" and by[shell]["record"] is None
-    assert by[shell]["command"] == "export"                 # from the prefix
-    assert by[shell]["started"] == pytest.approx(
+    Path(Run(build).record_path).write_text(json.dumps(rec))
+    runs = Runs(str(logs)).describe()
+    assert [r.prefix for r in runs] == [running, killed, build, shell]
+    by = {r.prefix: r for r in runs}
+    assert by[running].state == "running" and by[killed].state == "killed"
+    assert by[shell].state == "finished" and by[shell].record is None
+    assert by[shell].command == "export"                 # from the prefix
+    assert by[shell].started == pytest.approx(
         time.mktime(time.strptime("2026-11-01-120000", "%Y-%m-%d-%H%M%S")))
-    assert by[build]["workers"] == 0 and by[build]["state"] == "running"
-    assert by[running]["progress"]["completed"] == 80
+    assert by[build].workers == 0 and by[build].state == "running"
+    assert by[running].progress.completed == 80
 
 
-def test_list_runs_counts_the_workers_the_files_show(tmp_path):
+def test_runs_counts_the_workers_the_files_show(tmp_path):
     # the record planned 4; the manager ran 2 (download, export, index-load)
     prefix = write_fake_run(tmp_path, "download", 2, done=True, exit=0, visible=[0, 1, 2, 3])
-    rec = json.loads(Path(run_path(prefix)).read_text())
+    rec = json.loads(Path(Run(prefix).record_path).read_text())
     rec["workers"] = 4
-    Path(run_path(prefix)).write_text(json.dumps(rec))
-    (run,) = list_runs(str(tmp_path))
-    assert run["workers"] == 2 and run["progress"]["done"] is True
-    assert run["state"] == "finished"
+    Path(Run(prefix).record_path).write_text(json.dumps(rec))
+    (run,) = Runs(str(tmp_path)).describe()
+    assert run.workers == 2 and run.progress.done is True
+    assert run.state == "finished"
 
 
-def test_list_runs_on_nothing():
-    assert list_runs(None) == [] and list_runs("/nonexistent/logs") == []
+def test_runs_on_nothing():
+    assert Runs(None).describe() == [] and Runs("/nonexistent/logs").describe() == []
 
 
 # --- the handler writes the record --------------------------------------------------
@@ -262,7 +249,7 @@ def test_a_worker_command_writes_and_finishes_its_record(tmp_path, monkeypatch, 
     monkeypatch.setenv("LUX_PARENT_RUN", "/logs/build-1")
     h, args, rest = run_handler(tmp_path, ["--source", "ycba,aat", "--max-workers", "3"])
     h.process(args, rest)
-    rec = read_run(str(tmp_path / "logs" / "quiet-1"))
+    rec = Run(str(tmp_path / "logs" / "quiet-1")).record()
     assert rec["command"] == "quiet" and rec["exit"] == 0 and rec["error"] is None
     assert rec["argv"][:2] == ["lux", "quiet"] and "--source" in rec["argv"]
     assert rec["sources"] == ["ycba", "aat"] and rec["parent"] == "/logs/build-1"
@@ -276,7 +263,7 @@ def test_a_failed_worker_is_recorded(tmp_path):
     h, args, rest = run_handler(tmp_path, ["--source", "ycba"], behaviour="fail")
     with pytest.raises(Exception, match="told to fail"):
         h.process(args, rest)
-    rec = read_run(str(tmp_path / "logs" / "quiet-1"))
+    rec = Run(str(tmp_path / "logs" / "quiet-1")).record()
     assert rec["exit"] == 1 and "told to fail" in rec["error"]
 
 
@@ -284,9 +271,9 @@ def test_an_interrupt_is_recorded(tmp_path):
     h, args, rest = run_handler(tmp_path, ["--source", "ycba"], behaviour="interrupt")
     with pytest.raises(KeyboardInterrupt):
         h.process(args, rest)
-    rec = read_run(str(tmp_path / "logs" / "quiet-1"))
+    rec = Run(str(tmp_path / "logs" / "quiet-1")).record()
     assert (rec["exit"], rec["error"]) == (130, "interrupted")
-    assert run_state(rec, read_build(rec["prefix"], 1)) == "interrupted"
+    assert Run.state_of(rec, Run(rec["prefix"]).progress(1)) == "interrupted"
 
 
 def test_whoever_starts_a_command_can_add_to_its_record(tmp_path, monkeypatch):
@@ -295,7 +282,7 @@ def test_whoever_starts_a_command_can_add_to_its_record(tmp_path, monkeypatch):
     monkeypatch.setenv("LUX_RUN_EXTRA", '{"web": true, "stdout": "/x/run.out"}')
     h, args, rest = run_handler(tmp_path, ["--source", "ycba"])
     h.process(args, rest)
-    rec = read_run(args.prefix)
+    rec = Run(args.prefix).record()
     assert rec["web"] is True and rec["stdout"] == "/x/run.out" and rec["exit"] == 0
     monkeypatch.setenv("LUX_RUN_EXTRA", "[1, 2")
     from lux_pipeline.cli._handler import run_extra
@@ -306,8 +293,8 @@ def test_one_slice_of_many_writes_no_record(tmp_path):
     h, args, rest = run_handler(tmp_path, ["--source", "ycba", "--my-worker", "1",
                                            "--max-workers", "3"])
     h.process(args, rest)
-    assert not Path(run_path(str(tmp_path / "logs" / "quiet-1"))).exists()
-    assert Path(status_path(str(tmp_path / "logs" / "quiet-1"), 1)).exists()
+    assert not Path(Run(str(tmp_path / "logs" / "quiet-1")).record_path).exists()
+    assert Path(Run(str(tmp_path / "logs" / "quiet-1")).status_path(1)).exists()
 
 
 def test_idle_workers_are_recorded_as_hidden(tmp_path):
@@ -350,7 +337,7 @@ def test_entry_records_how_the_command_ended(tmp_path, fake_command, capsys):
     code = entry.run(["quiet-cmd", "--engine", "null", "--no-ui", "--source", "ycba",
                       "--prefix", prefix])
     assert code == 1
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 1 and "2 harvest(s) failed" in rec["error"]
     assert rec["argv"] == ["lux", "quiet-cmd", "--engine", "null", "--no-ui", "--source", "ycba",
                            "--prefix", prefix]

@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from webui_fixtures import dead_pid, use_installation, write_fake_run  # noqa: E402
 
-from lux_pipeline.progress import describe_run, pid_alive, read_run  # noqa: E402
+from lux_pipeline.progress import Run, pid_alive  # noqa: E402
 from lux_pipeline.web.runner import CANCEL_ERROR, Runner, finish_file, last_line  # noqa: E402
 from lux_pipeline.web.settings import Settings  # noqa: E402
 from lux_pipeline.web.state import AppState  # noqa: E402
@@ -82,7 +82,7 @@ def runner(tmp_path, monkeypatch):
 
 
 def finished(prefix):
-    return lambda: (read_run(prefix) or {}).get("exit") is not None
+    return lambda: (Run(prefix).record() or {}).get("exit") is not None
 
 
 # --- command lines -----------------------------------------------------------
@@ -118,13 +118,13 @@ def test_a_second_run_in_the_same_second_gets_its_own_prefix(runner, monkeypatch
 def test_a_run_has_a_record_and_output_from_the_start(runner, monkeypatch):
     monkeypatch.setenv("FAKE_LUX", "ok")
     h = runner.start("list", ["--maps"])
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     assert rec["web"] is True and rec["stdout"] == os.path.join(h.prefix, "stdout.log")
     assert rec["argv"] == ["lux", "list", "--maps"] and rec["command"] == "list"
     assert rec["pid"] == h.pid != os.getpid()
     assert os.path.dirname(h.prefix) == runner.state.configs().log_dir
     wait_for(finished(h.prefix))
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     assert rec["exit"] == 0 and rec["error"] is None
     out = Path(h.prefix, "stdout.log").read_text()
     assert "--maps --no-ui --prefix " + h.prefix in out and "all done" in out
@@ -136,28 +136,28 @@ def test_a_failure_is_recorded_with_its_last_line(runner, monkeypatch):
     monkeypatch.setenv("FAKE_LUX", "exit3")
     h = runner.start("list", [])
     wait_for(finished(h.prefix))
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     assert rec["exit"] == 3 and rec["error"] == "lux list: ValueError: something broke"
-    assert describe_run(h.prefix)["state"] == "failed"
+    assert Run(h.prefix).describe().state == "failed"
 
 
 def test_a_driver_keeps_the_web_fields_in_its_own_record(runner, monkeypatch):
     monkeypatch.setenv("FAKE_LUX", "driver")
     h = runner.start("list", [])
     wait_for(finished(h.prefix))
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     # the driver's record (engine, workers), with the runner's fields from LUX_RUN_EXTRA
     assert rec["engine"] == "mp" and rec["workers"] == 2 and rec["exit"] == 0
     assert rec["web"] is True and rec["stdout"] == os.path.join(h.prefix, "stdout.log")
     wait_for(lambda: h.prefix not in runner.handles)
-    assert read_run(h.prefix)["exit"] == 0           # the reaper did not finish it again
+    assert Run(h.prefix).record()["exit"] == 0           # the reaper did not finish it again
 
 
 def test_finish_file_leaves_a_finished_record_alone(tmp_path):
     prefix = write_fake_run(tmp_path, "merge", 1, exit=0)
-    before = read_run(prefix)
+    before = Run(prefix).record()
     assert finish_file(prefix, 1, "late") is False
-    assert read_run(prefix) == before
+    assert Run(prefix).record() == before
     Path(f"{prefix}.out").write_text("one\n\ntwo\n  \n")
     assert last_line(f"{prefix}.out") == "two" and last_line(str(tmp_path / "nope")) is None
 
@@ -203,29 +203,29 @@ def test_cancel_ends_the_whole_process_group(runner, monkeypatch):
     h = runner.start("list", [])
     child = int(wait_for(lambda: Path(f"{h.prefix}.child").exists()
                          and Path(f"{h.prefix}.child").read_text()))
-    assert runner.cancellable(read_run(h.prefix)) is None
+    assert runner.cancellable(Run(h.prefix).record()) is None
     assert runner.cancel(h.prefix, grace=0.5) is True
     wait_for(finished(h.prefix))
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     assert rec["error"] == CANCEL_ERROR and rec["exit"] < 0
-    assert describe_run(h.prefix)["state"] == "interrupted"
+    assert Run(h.prefix).describe().state == "interrupted"
     wait_for(lambda: not pid_alive(child))            # the worker went too
 
 
 def test_only_a_running_web_run_can_be_cancelled(runner, tmp_path):
     log_dir = runner.state.configs().log_dir
     shell = write_fake_run(log_dir, "merge", 1, ts="2026-11-02-100000")
-    assert "started elsewhere" in runner.cancellable(read_run(shell))
+    assert "started elsewhere" in runner.cancellable(Run(shell).record())
     with pytest.raises(RuntimeError, match="started elsewhere"):
         runner.cancel(shell)
     build = write_fake_run(log_dir, "build", 0, ts="2026-11-02-110000", extra={"web": True})
     phase = write_fake_run(log_dir, "merge", 1, ts="2026-11-02-110001", extra={"parent": build})
-    assert "cancel the build" in runner.cancellable(read_run(phase))
+    assert "cancel the build" in runner.cancellable(Run(phase).record())
     done = write_fake_run(log_dir, "export", 1, ts="2026-11-02-120000", exit=0, extra={"web": True})
-    assert runner.cancellable(read_run(done)) == "it is not running"
+    assert runner.cancellable(Run(done).record()) == "it is not running"
     gone = write_fake_run(log_dir, "export", 1, ts="2026-11-02-130000", pid=dead_pid(),
                           extra={"web": True})
-    assert runner.cancellable(read_run(gone)) == "it is not running"
+    assert runner.cancellable(Run(gone).record()) == "it is not running"
     assert runner.cancellable(None) == "it has no record"
 
 
@@ -248,7 +248,7 @@ def test_adopt_watches_web_runs_still_running(runner):
         if sleeper.poll() is None:
             sleeper.kill()
     # not this server's child: no exit code to record; the record says the run was killed
-    assert read_run(mine)["exit"] is None
+    assert Run(mine).record()["exit"] is None
 
 
 def test_adopted_and_cancelled_is_finished_as_cancelled(runner):
@@ -261,7 +261,7 @@ def test_adopted_and_cancelled_is_finished_as_cancelled(runner):
         runner.cancel(prefix, grace=0.5)
         sleeper.wait(timeout=10)
         wait_for(finished(prefix))
-        rec = read_run(prefix)
+        rec = Run(prefix).record()
         assert rec["exit"] == -signal.SIGTERM and rec["error"] == CANCEL_ERROR
     finally:
         if sleeper.poll() is None:
@@ -275,7 +275,7 @@ def test_the_real_lux_list_runs_and_is_finished(runner):
     real = Runner(runner.state)
     h = real.start("list", ["--maps"])
     wait_for(finished(h.prefix), timeout=60)
-    rec = read_run(h.prefix)
+    rec = Run(h.prefix).record()
     out = Path(h.prefix, "stdout.log").read_text()
     assert rec["exit"] == 0, out
     assert "Maps" in out and "idmap" in out

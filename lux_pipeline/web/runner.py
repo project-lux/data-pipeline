@@ -35,10 +35,10 @@ from dataclasses import dataclass, field
 
 from lux_pipeline import runtime
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file,  # noqa: F401
-                                       free_prefix, last_line, lux_argv, out_path,
+                                       free_prefix, last_line, lux_argv,
                                        refuse_while_building, start_detached)
 from lux_pipeline.cli._introspect import GROUPS, listed_command_spec
-from lux_pipeline.progress import RunRecord, list_runs, pid_alive, read_run
+from lux_pipeline.progress import Run, RunRecord, Runs, pid_alive
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -131,7 +131,7 @@ class Runner:
         cfgs = self.state.configs()
         with self.lock:
             prefix = self.new_prefix(cfgs, command)
-            stdout = out_path(prefix)
+            stdout = Run(prefix).stdout_path
             argv = self.argv_for(command, list(tail), prefix)
             shown = ["lux", command, *tail]
             rec = RunRecord(prefix, command, shown, workers=0,
@@ -176,7 +176,7 @@ class Runner:
         if not record:
             return "it has no record"
         if not record.get("web"):
-            parent = read_run(record["parent"]) if record.get("parent") else None
+            parent = Run(record["parent"]).record() if record.get("parent") else None
             if parent and parent.get("web"):
                 return "it is a phase of a build: cancel the build"
             return f"it was started elsewhere: stop it there (pid {record.get('pid')})"
@@ -190,7 +190,7 @@ class Runner:
         """Stop a run the web started: SIGTERM to its process group (its
         workers too), SIGKILL after `grace` seconds if it is still there.
         RuntimeError saying why when it cannot be."""
-        record = read_run(prefix)
+        record = Run(prefix).record()
         why = self.cancellable(record)
         if why:
             raise RuntimeError(f"not cancelled: {why}")
@@ -231,12 +231,12 @@ class Runner:
         except Exception:
             return 0
         n = 0
-        for r in list_runs(log_dir):
-            rec = r["record"] or {}
-            if rec.get("web") and r["state"] == "running" and r["prefix"] not in self.handles:
-                self.handles[r["prefix"]] = RunHandle(r["prefix"], r["command"], rec.get("argv") or [],
-                                                      int(rec.get("pid") or 0), rec.get("started") or 0,
-                                                      rec.get("stdout") or "")
+        for r in Runs(log_dir).describe():
+            rec = r.record or {}
+            if rec.get("web") and r.running and r.prefix not in self.handles:
+                self.handles[r.prefix] = RunHandle(r.prefix, r.command, rec.get("argv") or [],
+                                                   int(rec.get("pid") or 0), rec.get("started") or 0,
+                                                   rec.get("stdout") or "")
                 n += 1
         if n:
             self._ensure_reaper()

@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from lux_pipeline import runtime
 from lux_pipeline.config import Config
 from lux_pipeline.config_schema import SOURCE_TYPES
-from lux_pipeline.progress import list_runs
+from lux_pipeline.progress import Runs
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -144,7 +144,7 @@ class AppState:
         return getattr(cfgs, "log_dir", None) if cfgs is not None else None
 
     def runs(self):
-        return list_runs(self.log_dir())
+        return Runs(self.log_dir()).describe()
 
     def running(self):
-        return [r for r in self.runs() if r["state"] == "running"]
+        return [r for r in self.runs() if r.running]

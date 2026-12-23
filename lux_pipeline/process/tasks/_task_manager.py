@@ -41,8 +41,7 @@ from lux_pipeline import runtime
 from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.log import (event_summary, logs_state, restore_logs, send_events_to,
                               send_timing_to)
-from lux_pipeline.progress import (StatusWriter, ensure_run_dir, log_path, null_progress, status_path,
-                                   timing_log_path)
+from lux_pipeline.progress import Run, StatusWriter, ensure_run_dir, null_progress
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -77,7 +76,7 @@ def make_file_handler(prefix, n, log_level="INFO"):
     lvl = (log_level or "INFO").upper()
     if not hasattr(logging, lvl):
         lvl = "INFO"
-    handler = logging.FileHandler(ensure_run_dir(log_path(prefix, n)), delay=True)
+    handler = logging.FileHandler(ensure_run_dir(Run(prefix).log_path(n)), delay=True)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(message)s", datefmt="%H:%M:%S"))
     handler.setLevel(getattr(logging, lvl))
     return handler
@@ -98,7 +97,7 @@ def attach_worker_log_handler(prefix, n, log_level="INFO"):
         handler = make_file_handler(prefix, n, log_level)
         lg.addHandler(handler)
         lg.setLevel(handler.level)
-        send_timing_to(timing_log_path(prefix, n))
+        send_timing_to(Run(prefix).timing_path(n))
         send_events_to(prefix, f"w{n}")
     else:
         lg.addHandler(logging.NullHandler())
@@ -169,7 +168,7 @@ def _run_worker(manager, n, prefix, log_level="INFO", capture_output=False):
             # the worker so the driver's tail is logged like the rest
             handlers = (list(logger.handlers), logger.level, logs_state())
         attach_worker_log_handler(prefix, n, log_level)
-        status = StatusWriter(status_path(prefix, n), n)
+        status = StatusWriter(Run(prefix).status_path(n), n)
         progress = status
         if capture_output:
             saved = (sys.stdout, sys.stderr)
