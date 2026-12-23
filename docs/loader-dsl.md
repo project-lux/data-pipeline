@@ -201,6 +201,7 @@ compressed LMDB values.
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
 | `lines.gz/tabjson` | `lux export --format tabjson` output | Re-loading an export of a cache |
 | `zip/lines/tabtext` | A zip of lines `<identifier><TAB><more columns>` | GeoNames |
+| `lines.gz/tabtext` | Gzipped lines of `<identifier><TAB><XML>` | VIAF's clusters |
 | `tar.gz/other` | A gzipped tar of XML files, each named for its record | ORCID's summaries archive (read from its shards, `lines.gz/tabjson` by file, once the download has split it) |
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
