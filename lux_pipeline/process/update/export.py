@@ -88,7 +88,7 @@ from lux_pipeline.process.update.changes import CHANGES_FILE, read_json, run_lab
 from lux_pipeline.process.update.merge import read_merge_list
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.ntriples import clean_iri
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.qlever.base import QleverStorage
 from lux_pipeline.storage.qlever.refgraph import PREFIX
 

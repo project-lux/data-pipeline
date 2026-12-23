@@ -1,734 +1,760 @@
-"""Superseded by mapper2.QleverMapper; not imported anywhere."""
+"""QleverMapper: a merged record as N-Triples for QLever search.
+
+The triples are artificial: one only where there is a search for it.
+"""
 
 import logging
-from rdflib import URIRef, Literal
+import math
+import re
+import unicodedata
+from decimal import Decimal
+from string import punctuation, whitespace
+
+import lxml.etree
+import lxml.html
+from shapely.wkt import loads
+
+from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
-from bs4 import BeautifulSoup
+from lux_pipeline.process.phases.portal import portal_tags
+from lux_pipeline.process.utils.ntriples import clean_datetime, clean_iri
 
 logger = logging.getLogger("lux_pipeline")
 
-examples = """
-PREFIX lux: <https://lux.collections.yale.edu/ns/>
-SELECT DISTINCT ?what WHERE {
-   ?what lux:recordText ?ftxt .
-   ?t ql:contains-word "guide* routing" .
-   ?t ql:contains-entity ?ftxt .
-   FILTER (contains(?ftxt, "guidebook routing")) # as a phrase
-  } LIMIT 100
+### TO DO
+# Consider: make different text fields for case sensitive/insensitive, diacritics/not diacritics
 
 
-PREFIX crm: <http://www.cidoc-crm.org/cidoc-crm/>
-PREFIX lux: <https://lux.collections.yale.edu/ns/>
-PREFIX la: <https://linked.art/ns/terms/>
-PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-SELECT DISTINCT ?what ?ql_matchingword_t_nann WHERE {
-  ?what a crm:E21_Person ;
-      crm:P2_has_type ?type ;
-      crm:P98i_was_born ?birth .
-  ?birth crm:P4_has_time-span ?ts .
-  ?ts crm:P82a_begin_of_the_begin ?tsb .
-  FILTER (?tsb < "1900-01-01T00:00:00Z"^^xsd:dateTime)
-  ?type crm:P1_is_identified_by ?name .
-  ?name crm:P190_has_symbolic_content ?txt .
-  ?t ql:contains-word "Nann*" ; ql:contains-entity ?txt .
-  } LIMIT 1000
+# A dict lookup rather than the chain of `in [list]` tests it replaces:
+# get_prefix is called once per record plus once per subject and per
+# influence, and the chain walked up to six list scans to answer "concept".
+PREFIX_BY_TYPE = {
+    "VisualItem": "work",
+    "LinguisticObject": "work",
+    "HumanMadeObject": "item",
+    "DigitalObject": "item",
+    "Person": "agent",
+    "Group": "agent",
+    "Place": "place",
+    # Set here is Collection / Holdings. UI decision to put in with concepts
+    "Type": "concept",
+    "Language": "concept",
+    "Material": "concept",
+    "Currency": "concept",
+    "MeasurementUnit": "concept",
+    "Activity": "event",
+    "Event": "event",
+    "Period": "event",
+    "Set": "set",
+}
 
-PREFIX lux: <https://lux.collections.yale.edu/ns/>
-SELECT DISTINCT ?what ?score WHERE {
-	?what a lux:Item ; lux:recordText ?ft ; lux:itemPrimaryName ?name .
-    ?t ql:contains-word "dort" ; ql:contains-entity ?ft .
-	OPTIONAL { ?t2 ql:contains-word "dort" ; ql:contains-entity ?name . }
-	BIND(?ql_score_word_t_dort + (?ql_score_word_t2_dort*4) AS ?score)
-} ORDER BY DESC(?score) LIMIT 25
-
-PREFIX textSearch: <https://qlever.cs.uni-freiburg.de/textSearch/>
-PREFIX lux: <https://lux.collections.yale.edu/ns/>
-SELECT DISTINCT ?what ?score WHERE {
-	?what a lux:Work ; lux:recordText ?ft ; lux:workPrimaryName ?name ; ?foo ?who .
-	?who lux:agentName ?name2 .
-
-    ?t ql:contains-word "froissart" ; ql:contains-entity ?ft .
-	?t2 ql:contains-word "froissart" ; ql:contains-entity ?name .
-	?t3 ql:contains-word "robinson" ; ql:contains-entity ?name2 .
-
-	BIND(?ql_score_word_t_froissart + (?ql_score_word_t2_froissart*4) + (?ql_score_word_t3_robinson*2) AS ?score)
-} ORDER BY DESC(?score)
+# One pass instead of six: str.translate walks the string once, where the
+# chained .replace() calls each scanned it and allocated a new string. Value
+# None deletes the character. Order didn't matter in the chained form either
+# -- no replacement produces a character a later one would match -- so this
+# is exactly equivalent.
+SANITIZE_TABLE = str.maketrans({"\r": " ", "\n": " ", "\t": " ", "-": " ", '"': None, "\\": None})
 
 
+def subject_refs(refs, depth=0):
+    """The linked subjects in ``refs``: every reference with an id, and in
+    place of a compound subject written inline, its components.
+
+    A subdivided heading such as "Hadith--Authorities" has no id of its own: it
+    is an inline ``Type`` whose ``created_by.influenced_by`` lists the linked
+    concepts it is built from (Hadith, Authorities). Skipping it left the work
+    with no subject at all, so it is replaced by those components, and "works
+    about Hadith AND about Authorities" finds it again. A component written
+    inline in turn is unpacked the same way, a few levels at most.
+    """
+    for ref in refs:
+        if type(ref) is not dict:
+            continue
+        if ref.get("id"):
+            yield ref
+        elif depth < 3:
+            parts = (ref.get("created_by") or {}).get("influenced_by") or []
+            yield from subject_refs(parts, depth + 1)
 
 
-
-SELECT ?p (COUNT(?p) AS ?ct) WHERE {
-?s ?p ?o .
-} GROUP BY (?p) ORDER BY DESC (?ct)
+# year, year-month or year-month-day with no time
+PARTIAL_DATE = re.compile(r"(-?(?:[1-9]\d{4,}|\d{4}))(?:-(\d\d)(?:-(\d\d))?)?")
 
 
-"""
+def _days_in_month(year, month):
+    if month == 2:
+        # proleptic Gregorian; % is floored in python, so this holds for
+        # negative years too
+        return 29 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28
+    return 30 if month in (4, 6, 9, 11) else 31
+
+
+def pad_datetime(value, end):
+    """Pad a year, year-month or date out to an xsd:dateTime. A begin value
+    is padded to the start of that period, and an end value to the end of
+    it: 1815 -> 1815-01-01T00:00:00 or 1815-12-31T23:59:59. Returns None if
+    the value isn't one of those forms."""
+    if type(value) is not str:
+        return None
+    m = PARTIAL_DATE.fullmatch(value.strip())
+    if not m:
+        return None
+    year, month, day = m.groups()
+    if month is None:
+        month = 12 if end else 1
+    elif not 1 <= int(month) <= 12:
+        return None
+    else:
+        month = int(month)
+    last = _days_in_month(int(year), month)
+    if day is None:
+        day = last if end else 1
+    elif not 1 <= int(day) <= last:
+        return None
+    else:
+        day = int(day)
+    time = "23:59:59" if end else "00:00:00"
+    return f"{year}-{month:02d}-{day:02d}T{time}"
+
+
+def format_decimal(value):
+    """A float as an xsd:decimal lexical form, or None if it has no such
+    form. str() writes 1e+30 and nan, and neither is a valid decimal."""
+    if not math.isfinite(value):
+        return None
+    s = str(value)
+    if "e" in s:
+        s = format(Decimal(s), "f")
+    return s
 
 
 class QleverMapper(Mapper):
+    def make_export_filename(self, name, my_slice):
+        """Not called by the export phase (phases/export.py names its own
+        files); kept for tests."""
+        return f"sources_{my_slice}.nt"
+
     def __init__(self, config):
         Mapper.__init__(self, config)
         self.configs = config["all_configs"]
-        self.luxns = "https://lux.collections.yale.edu/ns/"
-        self.crmns = "http://www.cidoc-crm.org/cidoc-crm/"
-        self.lans = "https://linked.art/ns/terms/"
-        self.skosns = "http://www.w3.org/2004/02/skos/core#"
-        self.rdfns = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-        self.scins = "http://www.ics.forth.gr/isl/CRMsci/"
-        self.digns = "http://www.ics.forth.gr/isl/CRMdig/"
-        self.dcns = "http://purl.org/dc/elements/1.1/"
-        self.dctns = "http://purl.org/dc/terms/"
-        self.datans = "https://lux.collections.yale.edu/data/"
+        # the tags `change` may carry: these units, plus every portal's tag
+        self.change_sources = ["ipch", "pmc", "ils", "yuag", "ycba", "ypm"]
+        self.change_sources += sorted(portal_tags(self.configs) - set(self.change_sources))
+        self.idmap = self.configs.get_idmap()
+        self.globals = self.configs.globals
 
-        self.triple_pattern = "<{subject}> <{predicate}> <{object}> ."
-        self.literal_pattern = "<{subject}> <{predicate}> {value}{datatype} ."
+        self.remove_diacritics = False
+        self.min_word_chars = 0
+        # self.padding_char = "Þ"
+        self.padding_char = b"\xc3\xbe".decode("utf-8")
+
+        self.primaryName = self.globals["primaryName"]
+        self.sortName = self.globals["sortName"]
+        self.gender = self.globals["gender"]
+        self.nationality = self.globals["nationality"]
+        self.occupation = self.globals["occupation"]
+        self.sortIdentifier = self.idmap["http://vocab.getty.edu/aat/300456575##quaType"]
+        self.height = self.idmap["http://vocab.getty.edu/aat/300055644##quaType"]
+        self.width = self.idmap["http://vocab.getty.edu/aat/300055647##quaType"]
+        self.depth = self.idmap["http://vocab.getty.edu/aat/300072633##quaType"]
+        self.weight = self.idmap["http://vocab.getty.edu/aat/300056240##quaType"]
+
+        # Triples are emitted as f-strings inline in transform():
+        #   <subject> <predicate> <object> .
+        #   <subject> <predicate> "value"datatype .
+        # They were str.format(**dict), which re-parses the pattern and builds
+        # a kwargs dict on every call -- and this is the innermost loop of the
+        # whole export, tens of triples for each of tens of millions of
+        # records. The f-string form is several times faster for identical
+        # output (tests/test_qlever_mapper.py pins it).
         self.number_type = "^^<http://www.w3.org/2001/XMLSchema#decimal>"
         self.date_type = "^^<http://www.w3.org/2001/XMLSchema#dateTime>"
+        self.wkt_type = "^^<http://www.opengis.net/ont/geosparql#wktLiteral>"
 
-        self.globals = self.configs.globals
-        self.ignore_props_for_refs = [
-            "identified_by",
-            "referred_to_by",
-            "equivalent",
-            "subject_of",
-            "attributed_by",
-            "contact_point",
-            "defined_by",
-            "shown_by",
-            "carried_by",
-            "digitally_carried_by",
-            "digitally_shown_by",
-            "approximated_by",
-            "dimension",
-            "access_point",
-            "digitally_carries",
-            "subject_to",
-            "assigned_by",
-            "exemplary_member_of",
-        ]
+        self.datans = "https://lux.collections.yale.edu/data/"
+        self.luxns = "https://lux.collections.yale.edu/ns/"
+        self.rdfns = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        self.rdfsns = "http://www.w3.org/2000/01/rdf-schema#"
+        self.lans = "https://linked.art/ns/terms/"
+        self.crmns = "http://www.cidoc-crm.org/cidoc-crm/"
 
-        self.type_map = {
-            "HumanMadeObject": f"{self.crmns}E22_Human-Made_Object",
-            "DigitalObject": f"{self.digns}D1_Digital_Object",
-            "VisualItem": f"{self.crmns}E36_Visual_Item",
-            "LinguisticObject": f"{self.crmns}E33_Linguistic_Object",
-            "Set": f"{self.lans}Set",
-            "Person": f"{self.crmns}E21_Person",
-            "Group": f"{self.crmns}E74_Group",
-            "Place": f"{self.crmns}E53_Place",
-            "Type": f"{self.crmns}E55_Type",
-            "Material": f"{self.crmns}E57_Material",
-            "Language": f"{self.crmns}E56_Language",
-            "Unit": f"{self.crmns}E58_Measurement_Unit",
-            "MeasurementUnit": f"{self.crmns}E58_Measurement_Unit",
-            "Currency": f"{self.crmns}E98_Currency",
-            "Event": f"{self.crmns}E5_Event",
-            "Activity": f"{self.crmns}E7_Activity",
-            "Period": f"{self.crmns}E4_Period",
-            "Production": f"{self.crmns}E12_Production",
-            "AttributeAssignment": f"{self.crmns}E13_Attribute_Assignment",
-            "Right": f"{self.crmns}E30_Right",
-            "Identifier": f"{self.crmns}E42_Identifier",
-            "TimeSpan": f"{self.crmns}E52_Time-Span",
-            "Dimension": f"{self.crmns}E54_Dimension",
-            "Creation": f"{self.crmns}E65_Creation",
-            "Formation": f"{self.crmns}E66_Formation",
-            "Birth": f"{self.crmns}E67_Birth",
-            "Dissolution": f"{self.crmns}E68_Dissolution",
-            "Death": f"{self.crmns}E69_Death",
-            "InformationObject": f"{self.crmns}E73_Information_Object",
-            "Name": f"{self.crmns}E33_E41_Linguistic_Appellation",
-            "DigitalService": f"{self.lans}DigitalService",
-            "Encounter": f"{self.scins}S19_Encounter",
-        }
+        self.temp_collection_aat = "http://vocab.getty.edu/aat/300025976"
+        self.temp_collection_uri = self.idmap[f"{self.temp_collection_aat}##quaType"]
 
-        self.prop_map = {
-            "identified_by": f"{self.crmns}P1_is_identified_by",
-            "classified_as": f"{self.crmns}P2_has_type",
-            "timespan": f"{self.crmns}P4_has_time-span",
-            "took_place_at": f"{self.crmns}P7_took_place_at",
-            "carried_out_by": f"{self.crmns}P14_carried_out_by",
-            "carried_out": f"{self.crmns}P14i_performed",
-            "influenced_by": f"{self.crmns}P15_was_influenced_by",
-            "used_specific_object": f"{self.crmns}P16_used_specific_object",
-            "used_for": f"{self.crmns}P16i_was_used_for",
-            "type": f"{self.rdfns}type",
-            "referred_to_by": f"{self.crmns}P67i_is_referred_to_by",
-            "equivalent": f"{self.lans}equivalent",
-            "representation": f"{self.crmns}P138i_has_representation",
-            "subject_of": f"{self.crmns}P129i_is_subject_of",
-            "attributed_by": f"{self.crmns}P140i_was_attributed_by",
-            "broader": f"{self.skosns}broader",
-            "created_by": f"{self.crmns}P94i_was_created_by",
-            "technique": f"{self.crmns}P32_used_general_technique",
-            "motivated_by": f"{self.crmns}P17_was_motivated_by",
-            "about": f"{self.crmns}P129_is_about",
-            "assigned": f"{self.crmns}P141_assigned",
-            "language": f"{self.crmns}P72_has_language",
-            "unit": f"{self.crmns}P91_has_unit",
-            "made_of": f"{self.crmns}P45_consists_of",
-            "dimension": f"{self.crmns}P43_has_dimension",
-            "format": f"{self.dcns}format",
-            "conforms_to": f"{self.dctns}conformsTo",
-            "digitally_carries": f"{self.lans}digitally_carries",
-            "digitally_shows": f"{self.lans}digitally_shows",
-            "digitally_available_via": f"{self.lans}digitally_available_via",
-            "access_point": f"{self.lans}access_point",
-            "caused_by": f"{self.scins}O13i_is_triggered_by",
-            "participant": f"{self.crmns}P11_had_participant",
-            "participated_in": f"{self.crmns}P11i_participated_in",
-            "contact_point": f"{self.crmns}P76_has_contact_point",
-            "residence": f"{self.crmns}P74_has_current_or_former_residence",
-            "formed_by": f"{self.crmns}P95i_was_formed_by",
-            "dissolved_by": f"{self.crmns}P99i_was_dissolved_by",
-            "born": f"{self.crmns}P98i_was_born",
-            "died": f"{self.crmns}P100i_died_in",
-            "current_owner": f"{self.crmns}P52_has_current_owner",
-            "current_custodian": f"{self.crmns}P50_has_current_keeper",
-            "current_location": f"{self.crmns}P55_has_current_location",
-            "carries": f"{self.crmns}P128_carries",
-            "shows": f"{self.crmns}P65_shows_visual_item",
-            "produced_by": f"{self.crmns}P108i_was_produced_by",
-            "destroyed_by": f"{self.crmns}P13i_was_destroyed_by",
-            "encountered_by": f"{self.scins}O19i_was_object_encountered_at",
-            "defined_by": f"{self.crmns}P168_place_is_defined_by",
-            "members_exemplified_by": f"{self.lans}members_exemplified_by",
-            "content": f"{self.crmns}P190_has_symbolic_content",
-            "represents": f"{self.crmns}P138_represents",
-            "represents_instance_of_type": f"{self.crmns}P199_represents_instance_of_type",
-            "digitally_shown_by": f"{self.lans}digitally_shown_by",
-            "digitally_carried_by": f"{self.lans}digitally_carried_by",
-            "assigned_by": f"{self.crmns}P141i_was_assigned_by",
-            "begin_of_the_begin": f"{self.crmns}P82a_begin_of_the_begin",
-            "begin_of_the_end": f"{self.crmns}crm:P81b_begin_of_the_end",
-            "end_of_the_end": f"{self.crmns}P82b_end_of_the_end",
-            "end_of_the_begin": f"{self.crmns}P81a_end_of_the_begin",
-            "assigned_property": f"{self.crmns}P177_assigned_property_of_type",
-            "value": f"{self.crmns}P90_has_value",
-            "subject_to": f"{self.crmns}P104_is_subject_to",
-            "occurs_during": f"{self.crmns}P10_during",
-            "used_object_of_type": f"{self.crmns}P125_used_object_of_type",
-        }
 
-    def walk_for_triples(self, node, conf, ignore=False):
-        if not "id" in node:
-            me = f"{conf['base']}_{conf['bid']}"
-            conf["bid"] += 1
-        else:
-            me = node["id"]
-            if me != conf["base"] and me.startswith(self.datans):
-                # Triples will come from its own record, including metatypes
-                if not ignore:
-                    conf["refs"][me] = 1
-                return me
-            else:
-                if not me.startswith(self.datans):
-                    # sanitize external links
-                    me = me.replace(" ", "%20")
-                    me = me.replace("\n", "")
-                    me = me.replace("\t", "")
-                    me = me.replace("\r", "")
-                    me = me.replace('"', "")
-                    me = me.replace("{", "%7B")
-                    me = me.replace("}", "%7D")
+    def sanitize_string(self, string):
+        if not string:
+            return ""
+        string = string.lower().translate(SANITIZE_TABLE)
+        # remove diacritics
+        if self.remove_diacritics:
+            nfkd_form = unicodedata.normalize("NFD", string)
+            string = "".join([c for c in nfkd_form if not unicodedata.category(c) == "Mn"])
 
-        try:
-            uri_me = URIRef(me).n3()
-        except Exception as e:
-            logger.warning(f"Failed to build URI from {me}")
-            logger.warning(e)
-            return None
+        if self.min_word_chars > 1:
+            string = " ".join(
+                [
+                    word.strip(whitespace + punctuation).ljust(self.min_word_chars, self.padding_char)
+                    for word in string.split()
+                ]
+            )
+        return string
 
-        for k, v in node.items():
-            if k in ["id", "_label", "@context"]:
-                continue
-            pred = self.prop_map.get(k, None)
-            if pred is None:
-                if k in ["part", "part_of"]:
-                    if "type" in node:
-                        mytype = node["type"]
-                        if mytype in [
-                            "LinguisticObject",
-                            "VisualItem",
-                            "DigitalObject",
-                            "Name",
-                            "Identifier",
-                            "InformationObject",
-                        ]:
-                            if k == "part":
-                                pred = f"{self.crmns}P106_is_composed_of"
-                            else:
-                                pred = f"{self.crmns}P106i_forms_part_of"
-                        elif mytype in [
-                            "Production",
-                            "Creation",
-                            "Formation",
-                            "Dissolution",
-                            "Event",
-                            "Activity",
-                            "Period",
-                            "AttributeAssignment",
-                        ]:
-                            if k == "part":
-                                pred = f"{self.crmns}P9_consists_of"
-                            else:
-                                pred = f"{self.crmns}P9i_forms_part_of"
-                        elif mytype == "HumanMadeObject":
-                            if k == "part":
-                                pred = f"{self.crmns}P46_is_composed_of"
-                            else:
-                                pred = f"{self.crmns}P46i_forms_part_of"
-                        elif mytype == "Place":
-                            if k == "part":
-                                pred = f"{self.crmns}P89i_contains"
-                            else:
-                                pred = f"{self.crmns}P89_falls_within"
-                        elif mytype in ["Type", "Currency", "MeasurementUnit", "Material", "Language"]:
-                            if k == "part":
-                                pred = f"{self.skosns}broader"
-                            else:
-                                pred = f"{self.skosns}narrower"
-                        else:
-                            logger.debug(f"Saw {mytype} as class for node with {k} property")
-                            pred = f"{self.luxns}{k}"
-                    else:
-                        logger.debug(f"Saw {node} with {k} but no type?")
-                        pred = f"{self.luxns}{k}"
-                elif k == "member_of":
-                    if v and type(v) == list and type(v[0]) == dict and "type" in v[0]:
-                        objtype = v[0]["type"]
-                        if objtype == "Set":
-                            pred = f"{self.lans}member_of"
-                        elif objtype == "Group":
-                            pred = f"{self.crmns}P107i_is_current_or_former_member_of"
-                        else:
-                            logger.debug(f"Saw {objtype} as class of object of 'member_of'")
-                            pred = f"{self.lans}member_of"
-                    elif "type" in node and node["type"] in ["Person", "Group"]:
-                        pred = f"{self.crmns}P107i_is_current_or_former_member_of"
-                    else:
-                        logger.debug(f"Saw {v} as value for member_of")
-                        pred = f"{self.lans}member_of"
-                else:
-                    logger.warning(f"Failed to process property: {k} in {me}")
-                    continue
-
-            t = {"subject": me, "predicate": pred}
-            ignore_now = ignore
-            if not ignore:
-                ignore = k in self.ignore_props_for_refs
-
-            if not type(v) in [list, dict]:
-                # process a value
-                if k in ["content", "format", "defined_by"]:
-                    value = v.replace("\t", "\\t")
-                    value = value.replace("\n", "\\n")
-                    value = value.replace("\r", "\\r")
-                    t["datatype"] = ""
-                    try:
-                        nvalue = Literal(value).n3()
-                        t["value"] = nvalue
-                    except Exception as e:
-                        logger.warning(f"Failed to process literal {v} in {me}")
-                        logger.warning(e)
-                        continue
-                    if k == "content":
-                        conf["recordText"].append(value)
-                elif k == "value":
-                    # t['datatype'] = self.number_type
-                    t["datatype"] = ""
-                    t["value"] = str(v)
-                elif k in ["begin_of_the_begin", "end_of_the_end", "begin_of_the_end", "end_of_the_begin"]:
-                    t["datatype"] = self.date_type
-                    t["value"] = f'"{v}"'
-                elif k == "type":
-                    t["object"] = self.type_map[v]
-                    conf["triples"].append(self.triple_pattern.format(**t))
-                    continue
-                elif k == "access_point":
-                    # magic @vocab props
-                    t["object"] = v
-                    conf["triples"].append(self.triple_pattern.format(**t))
-                    continue
-                elif k == "assigned_property":
-                    po = self.prop_map.get(v, None)
-                    if pos is None:
-                        logger.warning(f"Could not calculate expansion of {v} in {k}")
-                    else:
-                        t["object"] = pos
-                        conf["triples"].append(self.triple_pattern.format(**t))
-                    continue
-                else:
-                    logger.debug(f"Unhandled literal value type: {k} / {pred}")
-                    continue
-                conf["triples"].append(self.literal_pattern.format(**t))
-            elif type(v) == list:
-                for vi in v:
-                    if type(vi) == dict:
-                        obj = self.walk_for_triples(vi, conf, ignore)
-                        if obj is not None:
-                            t["object"] = obj
-                            conf["triples"].append(self.triple_pattern.format(**t))
-                    else:
-                        logger.debug(f"found non dict in a list :( {node}")
-            elif type(v) == dict:
-                obj = self.walk_for_triples(v, conf, ignore)
-                if obj is not None:
-                    t["object"] = obj
-                    conf["triples"].append(self.triple_pattern.format(**t))
-            ignore = ignore_now
-
-        return me
-
-    def do_bs_html(self, part):
-        content = part.get("content", "")
+    def do_bs_html(self, content):
+        # Same change as the marklogic mapper: BeautifulSoup(features="lxml")
+        # parsed with lxml and then built a second, complete bs4 tree on top
+        # of it, all of which was discarded for the text. Going straight to
+        # lxml is several times faster, and this runs over every statement of
+        # every record in the export.
         content = content.strip()
         if content.startswith("<"):
-            soup = BeautifulSoup(content, features="lxml")
-            clncont = soup.get_text()
-            if clncont == "":
-                pass
-            else:
-                part["content"] = clncont
+            try:
+                tree = lxml.html.fromstring(content)
+            except lxml.etree.ParserError:
+                # starts with '<' but isn't parseable as markup; leave as-is
+                return content
+            # bs4's get_text() leaves script/style contents out. text_content()
+            # would splice css and javascript into the record text, so drop
+            # those subtrees first -- with_tail keeps the text after them.
+            lxml.etree.strip_elements(tree, "script", "style", with_tail=False)
+            return tree.text_content()
+        return content
+
+    def datetime_value(self, value, end, me):
+        """The value as an xsd:dateTime, padding a partial date out to the
+        start (or end) of its period, or None if it can't be used."""
+        dt = clean_datetime(value)
+        if dt:
+            return dt
+        dt = pad_datetime(value, end)
+        if dt:
+            logger.debug(f"*** padded {'end' if end else 'begin'} date {value!r} to {dt} in {me} ***")
+        return dt
 
     def get_prefix(self, which):
-        if which in ["VisualItem", "LinguisticObject"]:
-            pfx = "work"
-        elif which in ["HumanMadeObject", "DigitalObject"]:
-            pfx = "item"
-        elif which in ["Person", "Group"]:
-            pfx = "agent"
-        elif which == "Place":
-            pfx = "place"
-        elif which in ["Type", "Language", "Material", "Currency", "MeasurementUnit"]:
-            # Set here is Collection / Holdings. UI decision to put in with concepts
-            pfx = "concept"
-        elif which in ["Activity", "Event", "Period"]:
-            pfx = "event"
-        elif which == "Set":
-            pfx = "set"
-        else:
-            logger.warning(f"Failed to find a prefix for {which}")
-            pfx = "other"
-        return pfx
+        if type(which) is dict and "type" in which:
+            which = which["type"]
+        try:
+            return PREFIX_BY_TYPE[which]
+        except (KeyError, TypeError):
+            # TypeError: `which` is still an unhashable dict, i.e. a node with
+            # no type at all
+            event("exports", f"Failed to find a prefix for {which}", failure="field",
+                  mapper="qlever", problem="no_prefix", type=str(which)[:200])
+            return "other"
 
+    @about_record(lambda self, record, *a, **kw: (
+        "merged", record.get("yuid") or record.get("identifier")
+        or record["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, record, rectype=None, reference=False):
-        # QLever needs NT / TTL format
-        # Returns a list of triples
-
         data = record["data"]
-        me = data["id"]
-
-        # strip html from content (at least for now)
-        for part in data.get("referred_to_by", []):
-            self.do_bs_html(part)
-        for rep in data.get("representation", []):
-            for dsb in rep.get("digitally_shown_by", []):
-                for ref in dsb.get("referred_to_by", []):
-                    self.do_bs_html(ref)
-
-        # Where do we generally live
-        cxns = [x["id"] for x in data.get("classified_as", []) if "id" in x]
-        if (self.globals["archives"] in cxns) and data["type"] == "Set":
-            pfx = "work"
-        else:
-            pfx = self.get_prefix(data["type"])
-
+        # Cleaned the same way as every reference to it, so links still meet
+        me = clean_iri(data["id"])
+        if not me:
+            raise ValueError(f"Record id is not a usable IRI: {data['id']!r}")
+        iri = clean_iri
+        rectype = data["type"]
+        pfx = self.get_prefix(rectype)
         triples = []
-        conf = {"triples": triples, "base": me, "bid": 0, "recordText": [], "refs": {}}
-        self.walk_for_triples(data, conf)
+        recordText = []
 
-        if cxns:
-            cxPred = f"{self.luxns}{pfx}ClassifiedAs"
-            for c in cxns:
-                t = {"subject": me, "predicate": cxPred, "object": c}
-                triples.append(self.triple_pattern.format(**t))
+        # TEMPORARY FIX 2026-09-18
+        if data['type'] == 'Set' and "classified_as" not in data:
+            data['classified_as'] = [{"id": self.temp_collection_uri, "type": "Type", "_label": "Final: Collection",\
+                "equivalent": [{"id": self.temp_collection_aat, "type": "Type", "_label": "Final: Collection"}]
+            }]
 
-        if conf["recordText"]:
-            value = " ".join(conf["recordText"])
-            try:
-                nvalue = Literal(value).n3()
-                t = {"subject": me, "predicate": f"{self.luxns}recordText", "value": nvalue, "datatype": ""}
-                triples.append(self.literal_pattern.format(**t))
-            except Exception as e:
-                logger.warning(f"Failed to build full record text for {me}: {e}")
 
-        shortcuts = {
-            "produced_by": "Production",
-            "created_by": "Creation",
-            "born": "Beginning",
-            "died": "Ending",
-            "formed_by": "Beginning",
-            "dissolved_by": "Ending",
-            "used_for": "Publication",
-            "encountered_by": "Encounter",
-            "carried_out": "Activity",
-        }
+        # Bind the namespaces and the title-cased prefix to locals. Every
+        # predicate below interpolates luxns, and there are tens of them per
+        # record over tens of millions of records -- a local is a LOAD_FAST
+        # where self.luxns is a LOAD_ATTR plus a dict lookup each time.
+        luxns = self.luxns
+        pfx_title = pfx.title()
 
-        for prop, predClass in shortcuts.items():
-            if prop in data:
-                node = data[prop]
-                apred = f"agentOf{predClass}"
-                ppred = f"placeOf{predClass}"
-                tpred = f"techniqueOf{predClass}"
-                cpred = f"causeOf{predClass}"
-                ipred = f"influenced{predClass}"
-                agents = []
-                places = []
-                techs = []
-                causes = []
-                influences = []
+        anyt = {"subject": me, "predicate": f"{luxns}{pfx}Any", "object": ""}
+        lt = {"subject": me, "predicate": "", "value": "", "datatype": ""}
 
-                if type(node) == dict:
-                    node = [node]
+        # Otherwise can't distinguish between event category and event vs period vs activity
+        t = {"subject": me, "predicate": f"{self.rdfns}type", "object": f"{luxns}{pfx_title}"}
+        triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+        t["object"] = f"{self.lans}{rectype}"
+        triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
 
-                for n in node:
-                    if "carried_out_by" in n:
-                        agents.extend([x["id"] for x in n["carried_out_by"] if "id" in x])
-                    if "took_place_at" in n:
-                        places.extend([x["id"] for x in n["took_place_at"] if "id" in x])
-                    if "technique" in n:
-                        techs.extend([x["id"] for x in n["technique"] if "id" in x])
-                    if "caused_by" in n:
-                        causes.extend([x["id"] for x in n["caused_by"] if "id" in x])
-                    if "influenced_by" in n:
-                        influences.extend([x["id"] for x in n["influenced_by"] if "id" in x])
-                    if "part" in n:
-                        for p in n["part"]:
-                            if "carried_out_by" in p:
-                                agents.extend([x["id"] for x in p["carried_out_by"] if "id" in x])
-                            if "took_place_at" in p:
-                                places.extend([x["id"] for x in p["took_place_at"] if "id" in x])
-                            if "technique" in p:
-                                techs.extend([x["id"] for x in p["technique"] if "id" in x])
-                            if "influenced_by" in p:
-                                influences.extend([x["id"] for x in p["influenced_by"] if "id" in x])
-                            if "attributed_by" in p:
-                                for aa in p["attributed_by"]:
-                                    if "assigned" in aa:
-                                        for p2 in aa["assigned"]:
-                                            if "carried_out_by" in p2:
-                                                agents.extend([x["id"] for x in p2["carried_out_by"] if "id" in x])
-                                            if "took_place_at" in p2:
-                                                places.extend([x["id"] for x in p2["took_place_at"] if "id" in x])
-                                            if "technique" in p2:
-                                                techs.extend([x["id"] for x in p2["technique"] if "id" in x])
+        # meta-metadata -- sources for the record
+        if "change" in record and record["change"]:
+            sources = record["change"].split("|")
+            okay = self.change_sources
+            t["predicate"] = f"{luxns}source"
+            for s in sources[:]:
+                if s in okay:
+                    # add triple
+                    t["object"] = f"{luxns}{s.upper()}"
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
 
-                    if "attributed_by" in n:
-                        for p in n["attributed_by"]:
-                            if "assigned" in p:
-                                for p2 in p["assigned"]:
-                                    if "carried_out_by" in p2:
-                                        agents.extend([x["id"] for x in p2["carried_out_by"] if "id" in x])
-                                    if "took_place_at" in p2:
-                                        places.extend([x["id"] for x in p2["took_place_at"] if "id" in x])
-                                    if "technique" in p2:
-                                        techs.extend([x["id"] for x in p2["technique"] if "id" in x])
+        # names
+        lt["datatype"] = ""
+        # .get: a record without identified_by is mapped, not failed
+        for idb in data.get("identified_by", []):
+            if "content" not in idb or not idb["content"]:
+                continue
+            val = self.sanitize_string(idb["content"])
+            recordText.append(val)
+            lt["value"] = val
+            if idb["type"] == "Name":
+                # primaryName
+                # `x.get("id", None)` put None in the list for classifications
+                # without an id. self.sortIdentifier and friends are idmap
+                # lookups that are themselves None when the aat term is
+                # missing, and `None in cxns` then matched anything untyped
+                # and mislabelled the field. Only real ids belong here.
+                cxns = [x["id"] for x in idb.get("classified_as", []) if "id" in x]
+                if self.primaryName in cxns:
+                    lt["predicate"] = f"{luxns}{pfx}PrimaryName"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                    lt["predicate"] = f"{luxns}primaryName"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                if self.sortName in cxns:
+                    lt["predicate"] = f"{luxns}{pfx}SortName"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                lt["predicate"] = f"{luxns}{pfx}Name"
+                triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                lt["predicate"] = f"{luxns}name"
+                triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+            else:
+                cxns = [x["id"] for x in idb.get("classified_as", []) if "id" in x]
+                if self.sortIdentifier in cxns:
+                    lt["predicate"] = f"{luxns}sortIdentifier"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                else:
+                    lt["predicate"] = f"{luxns}{pfx}Identifier"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
 
-                for a in agents:
-                    t = {"subject": me, "predicate": f"{self.luxns}{apred}", "object": a}
-                    triples.append(self.triple_pattern.format(**t))
-                for p in places:
-                    t = {"subject": me, "predicate": f"{self.luxns}{ppred}", "object": p}
-                    triples.append(self.triple_pattern.format(**t))
-                for tt in techs:
-                    t = {"subject": me, "predicate": f"{self.luxns}{tpred}", "object": tt}
-                    triples.append(self.triple_pattern.format(**t))
-                for c in causes:
-                    t = {"subject": me, "predicate": f"{self.luxns}{cpred}", "object": c}
-                    triples.append(self.triple_pattern.format(**t))
-                for i in influences:
-                    t = {"subject": me, "predicate": f"{self.luxns}{ipred}", "object": i}
-                    triples.append(self.triple_pattern.format(**t))
+        # statements
+        for rtb in data.get("referred_to_by", []):
+            # just add to recordText for now
+            ct = rtb.get("content", "")
+            if ct:
+                ct = self.do_bs_html(ct)
+                ct = self.sanitize_string(ct)
+                if ct:
+                    recordText.append(ct)
 
-        # Pre-construct other useful triples
+        # equivalents
+        t["predicate"] = f"{self.lans}equivalent"
+        for eq in data.get("equivalent", []):
+            if eqid := iri(eq.get("id")):
+                t["object"] = eqid
+                triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
 
-        # Make primary name its own triple
-        if "identified_by" in data:
-            for nm in data["identified_by"]:
-                nmcxns = [y["id"] for y in nm.get("classified_as", []) if "id" in y]
-                if (
-                    "type" in nm
-                    and nm["type"] == "Name"
-                    and self.globals["primaryName"] in nmcxns
-                    and "content" in nm
-                ):
-                    t = {"subject": me, "predicate": f"{self.luxns}primaryName", "value": "", "datatype": ""}
-                    v = nm["content"]
-                    value = v.replace("\t", "\\t")
-                    value = value.replace("\n", "\\n")
-                    value = value.replace("\r", "\\r")
+        # digital image
+        # true iff representation/digitally_shown_by/access_point/id
+        rep = data.get("representation", None)
+        hasDigitalImage = 0
+        if rep:
+            rep = rep[0].get("digitally_shown_by", None)
+            if rep:
+                rep = rep[0].get("access_point", None)
+                if rep:
+                    rep = rep[0].get("id", None)
+                    if rep:
+                        hasDigitalImage = 1
+
+        lt["predicate"] = f"{luxns}{pfx}HasDigitalImage"
+        lt["value"] = hasDigitalImage
+        lt["datatype"] = self.number_type
+        triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+        lt['datatype'] = ""
+
+        # all classifications
+        # agentClassification, workClassification (etc)
+        t["predicate"] = f"{luxns}{pfx}Classification"
+        for cls in data.get("classified_as", []):
+            if o := iri(cls.get("id")):
+                t["object"] = o
+                triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                anyt["object"] = o
+                triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+        # beginning/endingis 
+        drels = {}
+        if pfx in ["work", "concept", "set"] or rectype in ["DigitalObject"]:
+            drels["created_by"] = "Beginning"
+            drels["used_for"] = "Publication"
+        elif rectype == "HumanMadeObject":
+            drels["produced_by"] = "Beginning"
+            drels["encountered_by"] = "Encounter"
+            drels["used_for"] = "Publication"
+            # possible: destroyed_by, modified_by, removed_by
+        elif rectype == "Person":
+            drels["born"] = "Beginning"
+            drels["died"] = "Ending"
+            drels["carried_out"] = "Activity"
+            drels["participated_in"] = "Activity"
+        elif rectype == "Group":
+            drels["formed_by"] = "Beginning"
+            drels["dissolved_by"] = "Ending"
+            drels["carried_out"] = "Activity"
+            drels["participated_in"] = "Activity"
+
+        # Process embedded activities down to single artificial relationships
+        for dprop, dtyp in drels.items():
+            vals = data.get(dprop, None)
+            if not vals:
+                continue
+            if type(vals) is not list:
+                vals = [vals]
+            # depends only on the prefix and the relation, not on val
+            pcls = f"{pfx_title}{dtyp}"
+            for val in vals:
+                if type(val) is not dict:
+                    logger.debug(f"*** string not dict: {dprop} in {me} ***")
+                    continue
+                check = [val]
+                check.extend(val.get("part", []))
+                for bit in check:
+                    whos = bit.get("carried_out_by", [])
+                    t["predicate"] = f"{luxns}agentOf{pcls}"
+                    for who in whos:
+                        if o := iri(who.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+                    wheres = bit.get("took_place_at", [])
+                    t["predicate"] = f"{luxns}placeOf{pcls}"
+                    for where in wheres:
+                        if o := iri(where.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+                    # concatenate, don't extend: bit.get() returns the
+                    # record's own list and extending it appended the
+                    # technique entries into its classified_as
+                    types = bit.get("classified_as", []) + bit.get("technique", [])
+                    t["predicate"] = f"{luxns}typeOf{pcls}"
+                    for typ in types:
+                        if o := iri(typ.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+                    causes = bit.get("caused_by", [])
+                    t["predicate"] = f"{luxns}causeOf{pcls}"
+                    for cause in causes:
+                        if o := iri(cause.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+                    infs = bit.get("influenced_by", []) + bit.get("used_specific_object", [])
+                    for inf in infs:
+                        if "type" in inf:
+                            infpfx = self.get_prefix(inf["type"])
+                            t["predicate"] = f"{luxns}{infpfx}InfluenceOf{pcls}"
+                        else:
+                            continue
+                        if o := iri(inf.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+                    # timespan
+                    timespan = bit.get("timespan", {})
+                    if timespan:
+                        # start, end dates
+                        lt["datatype"] = self.date_type
+                        startval = self.datetime_value(timespan.get("begin_of_the_begin"), False, me)
+                        if startval:
+                            lt["predicate"] = f"{luxns}startOf{pcls}"
+                            lt["value"] = startval
+                            triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                        endval = self.datetime_value(timespan.get("end_of_the_end"), True, me)
+                        if endval:
+                            lt["predicate"] = f"{luxns}endOf{pcls}"
+                            lt["value"] = endval
+                            triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+
+        # memberOf
+        for member in data.get("member_of", []):
+            # the type is spliced into the predicate IRI, so it must be a
+            # plain class name
+            mtyp = member.get("type")
+            if type(mtyp) is not str or not (mtyp.isascii() and mtyp.isalnum()):
+                continue
+            if o := iri(member.get("id")):
+                t["object"] = o
+                t["predicate"] = f"{luxns}{pfx}MemberOf{mtyp}"
+                triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                anyt["object"] = o
+                triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+        # partOf
+        parents = data.get("part_of", [])
+        for parent in parents:
+            if o := iri(parent.get("id")):
+                t["predicate"] = f"{luxns}{pfx}PartOf"
+                t["object"] = o
+                triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                anyt["object"] = o
+                triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+        # isOnline for items, works, sets
+        if pfx in ["item", "work", "set"]:
+            isOnline = hasDigitalImage
+            if not isOnline:
+                if data["type"] == "DigitalObject" and "access_point" in data:
+                    isOnline = 1
+                elif "subject_of" in data:
+                    for so in data["subject_of"]:
+                        if "digitally_carried_by" in so:
+                            for dcb in so["digitally_carried_by"]:
+                                if "access_point" in dcb:
+                                    for apo in dcb["access_point"]:
+                                        if "id" in apo:
+                                            ap = apo.get("id", "")
+                                            if (
+                                                ap
+                                                and not ap.startswith("https://search.library.yale.edu/")
+                                                and not ap.startswith("https://collections.britishart.yale.edu/")
+                                                and not ap.startswith("https://artgallery.yale.edu/")
+                                                and not ap.startswith("https://collections.peabody.yale.edu/")
+                                                and not ap.startswith("https://archives.yale.edu/")
+                                            ):
+                                                isOnline = 1
+            lt["predicate"] = f"{luxns}{pfx}IsOnline"
+            lt["value"] = isOnline
+            lt["datatype"] = self.number_type
+            triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+
+        # Class Specific relationships
+        if pfx in ["work", "set"]:
+            # Language
+            langs = data.get("language", [])
+            t["predicate"] = f"{luxns}{pfx}Language"
+            for lang in langs:
+                if o := iri(lang.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+            # Subjects, with each inline compound heading's components in its
+            # place; once each, as two headings often share a component
+            abouts = data.get("about", []) + data.get("represents", [])
+            seen = set()
+            for about in subject_refs(abouts):
+                if (o := iri(about.get("id"))) and o not in seen:
+                    seen.add(o)
+                    t["object"] = o
+                    abpfx = self.get_prefix(about)
+                    t["predicate"] = f"{luxns}{pfx}About{abpfx.title()}"
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+            # Public Domain
+            #
+            isPublicDomain = 0
+            if "subject_to" in data:
+                for r in data["subject_to"]:
+                    if "classified_as" in r:
+                        for c in r["classified_as"]:
+                            if "id" in c and "creativecommons.org/publicdomain" in c["id"]:
+                                isPublicDomain = 1
+                                break
+
+            lt["datatype"] = self.number_type
+            lt["value"] = isPublicDomain
+            lt["predicate"] = f"{luxns}{pfx}IsPublicDomain"
+            triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+
+            # Set specific predicates
+            if pfx == "set":
+                curates = data.get("used_for", [])
+                t["predicate"] = f"{luxns}setCuratedBy"
+                for c in curates:
+                    for cby in c.get("carried_out_by", []):
+                        if o := iri(cby.get("id")):
+                            t["object"] = o
+                            triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                            anyt["object"] = o
+                            triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+        elif pfx == "item":
+            # carries/shows
+            carries = (data.get("carries", []) + data.get("shows", [])
+                       + data.get("digitally_carries", [])
+                       + data.get("digitally_shows", []))
+            for c in carries:
+                if o := iri(c.get("id")):
+                    t["object"] = o
+                    t["predicate"] = f"{luxns}carries"
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+            # materials
+            mats = data.get("made_of", [])
+            t["predicate"] = f"{luxns}material"
+            for mat in mats:
+                if o := iri(mat.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+
+            # dimensions
+            dims = data.get("dimension", [])
+            lt["datatype"] = self.number_type
+            for d in dims:
+                if "value" in d:
                     try:
-                        nvalue = Literal(value).n3()
-                        t["value"] = nvalue
-                    except Exception as e:
-                        logger.warning(f"Failed to process literal {v} in {data['identifier']}")
-                        logger.warning(e)
+                        # if it doesn't convert, then it'll break in qlever regardless
+                        val = format_decimal(float(d["value"]))
+                    except (ValueError, TypeError):
                         continue
-                    triples.append(self.literal_pattern.format(**t))
+                    if val is None:
+                        continue
+                    lt["value"] = val
+                    cxns = [x["id"] for x in d.get("classified_as", []) if "id" in x]
+                    if self.height in cxns:
+                        lt["predicate"] = f"{luxns}height"
+                    elif self.width in cxns:
+                        lt["predicate"] = f"{luxns}width"
+                    elif self.depth in cxns:
+                        lt["predicate"] = f"{luxns}depth"
+                    elif self.weight in cxns:
+                        lt["predicate"] = f"{luxns}weight"
+                    else:
+                        continue
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                    lt["predicate"] = f"{luxns}dimension"
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
 
-        # {pfx}Any
-        for ref in conf["refs"].keys():
-            t = {"subject": me, "predicate": f"{self.luxns}{pfx}Any", "object": ref}
-            triples.append(self.triple_pattern.format(**t))
-
-        if pfx == "agent":
-            natls = [
-                x["id"]
-                for x in data.get("classified_as", [])
-                if self.globals["nationality"] in [y["id"] for y in x.get("classified_as", [])] and "id" in x
-            ]
-            for f in natls:
-                t = {"subject": me, "predicate": f"{self.luxns}agentNationality", "object": f}
-                triples.append(self.triple_pattern.format(**t))
-
-            occs = [
-                x["id"]
-                for x in data.get("classified_as", [])
-                if self.globals["occupation"] in [y["id"] for y in x.get("classified_as", [])] and "id" in x
-            ]
-            for f in occs:
-                t = {"subject": me, "predicate": f"{self.luxns}agentOccupation", "object": f}
-                triples.append(self.triple_pattern.format(**t))
-        elif data["type"] in ["LinguisticObject", "Set", "VisualItem"]:
-            if "about" in data:
-                for a in data["about"]:
-                    if "id" in a:
-                        t = {"subject": me, "predicate": f"{self.luxns}about_or_depicts", "object": a["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-                        # add target specific triples
-                        if "type" in a:
-                            typ = self.get_prefix(a["type"])
-                            t = {"subject": me, "predicate": f"{self.luxns}about_or_depicts_{typ}", "object": a["id"]}
-                            triples.append(self.triple_pattern.format(**t))
-        elif pfx == "event":
-            # Add triples for carried_out_by, took_place_at of record, vs production etc
-            if "carried_out_by" in data:
-                ags = [x["id"] for x in data.get("carried_out_by", []) if "id" in x]
-                aPred = f"{self.luxns}{pfx}CarriedOutBy"
-                for a in ags:
-                    t = {"subject": me, "predicate": aPred, "object": a}
-                    triples.append(self.triple_pattern.format(**t))
-            if "took_place_at" in data:
-                places = [x["id"] for x in data.get("took_place_at", []) if "id" in x]
-                pPred = f"{self.luxns}{pfx}TookPlaceAt"
-                for p in places:
-                    t = {"subject": me, "predicate": pPred, "object": p}
-                    triples.append(self.triple_pattern.format(**t))
+        elif pfx == "agent":
+            # nationality, occupation, gender
+            cxns = data.get("classified_as", [])
+            for cxn in cxns:
+                if o := iri(cxn.get("id")):
+                    metas = [x["id"] for x in cxn.get("classified_as", []) if "id" in x]
+                    if self.nationality in metas:
+                        t["predicate"] = f"{luxns}nationality"
+                    elif self.occupation in metas:
+                        t["predicate"] = f"{luxns}occupation"
+                    elif self.gender in metas:
+                        t["predicate"] = f"{luxns}gender"
+                    else:
+                        continue
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
 
         elif pfx == "concept":
-            if "created_by" in data and "influenced_by" in data["created_by"]:
-                for inf in data["created_by"]["influenced_by"]:
-                    if "id" in inf and "type" in inf:
-                        typ = self.get_prefix(inf["type"])
-                        t = {"subject": me, "predicate": f"{self.luxns}influenced_by_{typ}", "object": inf["id"]}
-                        triples.append(self.triple_pattern.format(**t))
+            broaders = data.get("broader", [])
+            for b in broaders:
+                if o := iri(b.get("id")):
+                    t["predicate"] = f"{luxns}broader"
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
 
-        if data["type"] == "Person":
-            # Do person indexes here
-            genders = [
-                x["id"]
-                for x in data.get("classified_as", [])
-                if self.globals["gender"] in [y["id"] for y in x.get("classified_as", [])] and "id" in x
-            ]
-            for f in genders:
-                t = {"subject": me, "predicate": f"{self.luxns}agentGender", "object": f}
-                triples.append(self.triple_pattern.format(**t))
+        elif pfx == "place":
+            wkt = data.get("defined_by", "")
+            if wkt:
+                # Clean the WKT string of points that can't exist
+                # parse the string using shapely
+                okay = True
+                try:
+                    geom = loads(wkt)
+                    if geom.is_empty:
+                        okay = False
+                except Exception as e:
+                    okay = False
+                if okay:
+                    # test the whole geometry is within the bounds of
+                    # lat/long. The bounding box covers every geometry type;
+                    # this used to read geom.exterior, which only Polygons
+                    # have, so a LINESTRING raised and lost the whole record
+                    minx, miny, maxx, maxy = geom.bounds
+                    if not (-90 <= miny and maxy <= 90 and -180 <= minx and maxx <= 180):
+                        okay = False
+                    if okay:
+                        lt["predicate"] = f"{luxns}placeWKT"
+                        # shapely accepts line breaks that would split the
+                        # triple; collapse all whitespace to single spaces
+                        lt["value"] = " ".join(wkt.split())
+                        lt["datatype"] = self.wkt_type
+                        triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
 
-            if "born" in data and "timespan" in data["born"]:
-                bd = data["born"]["timespan"].get("begin_of_the_begin", "")
-                if bd:
-                    t = {
-                        "subject": me,
-                        "predicate": f"{self.luxns}agentBeginDate",
-                        "value": f'"{bd}"',
-                        "datatype": self.date_type,
-                    }
-                    triples.append(self.literal_pattern.format(**t))
-            if "died" in data and "timespan" in data["died"]:
-                dd = data["died"]["timespan"].get("end_of_the_end", "")
-                if dd:
-                    t = {
-                        "subject": me,
-                        "predicate": f"{self.luxns}agentEndDate",
-                        "value": f'"{dd}"',
-                        "datatype": self.date_type,
-                    }
-                    triples.append(self.literal_pattern.format(**t))
+        elif pfx == "event":
+            whos = data.get("carried_out_by", [])
+            t["predicate"] = f"{luxns}agentOfEvent"
+            for who in whos:
+                if o := iri(who.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+            wheres = data.get("took_place_at", [])
+            t["predicate"] = f"{luxns}placeOfEvent"
+            for where in wheres:
+                if o := iri(where.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+            causes = data.get("caused_by", [])
+            t["predicate"] = f"{luxns}causeOfEvent"
+            for cause in causes:
+                if o := iri(cause.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+            infs = data.get("influenced_by", []) + data.get("used_specific_object", [])
+            for inf in infs:
+                if "type" in inf:
+                    infpfx = self.get_prefix(inf["type"])
+                    t["predicate"] = f"{luxns}eventUsed{infpfx.title()}"
+                else:
+                    continue
+                if o := iri(inf.get("id")):
+                    t["object"] = o
+                    triples.append(f'<{me}> <{t["predicate"]}> <{t["object"]}> .')
+                    anyt["object"] = o
+                    triples.append(f'<{me}> <{anyt["predicate"]}> <{anyt["object"]}> .')
+            # timespan
+            timespan = data.get("timespan", {})
+            if timespan:
+                # start, end dates
+                lt["datatype"] = self.date_type
+                startval = self.datetime_value(timespan.get("begin_of_the_begin"), False, me)
+                if startval:
+                    lt["predicate"] = f"{luxns}startOfEvent"
+                    lt["value"] = startval
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+                endval = self.datetime_value(timespan.get("end_of_the_end"), True, me)
+                if endval:
+                    lt["predicate"] = f"{luxns}endOfEvent"
+                    lt["value"] = endval
+                    triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
+        else:
+            raise ValueError(f"Unsupported prefix: {pfx}")
 
-        elif data["type"] == "Group":
-            if "formed_by" in data and "timespan" in data["formed_by"]:
-                bd = data["formed_by"]["timespan"].get("begin_of_the_begin", "")
-                if bd:
-                    t = {
-                        "subject": me,
-                        "predicate": f"{self.luxns}agentBeginDate",
-                        "value": f'"{bd}"',
-                        "datatype": self.date_type,
-                    }
-                    triples.append(self.literal_pattern.format(**t))
-            if "dissolved_by" in data and "timespan" in data["dissolved_by"]:
-                dd = data["dissolved_by"]["timespan"].get("end_of_the_end", "")
-                if dd:
-                    t = {
-                        "subject": me,
-                        "predicate": f"{self.luxns}agentEndDate",
-                        "value": f'"{dd}"',
-                        "datatype": self.date_type,
-                    }
-                    triples.append(self.literal_pattern.format(**t))
+        # add in recordText, with prefix
 
-        elif data["type"] == "Set":
-            if "used_for" in data:
-                for uf in data["used_for"]:
-                    if "classified_as" in uf and "carried_out_by" in uf:
-                        for c in uf["classified_as"]:
-                            if "id" in c and c["id"] == self.globals["curation"]:
-                                for who in uf["carried_out_by"]:
-                                    if "id" in who:
-                                        t = {
-                                            "subject": me,
-                                            "predicate": f"{self.luxns}agentOfCuration",
-                                            "object": who["id"],
-                                        }
-                                        triples.append(self.triple_pattern.format(**t))
-
-        elif data["type"] == "HumanMadeObject":
-            if "carries" in data:
-                for c in data["carries"]:
-                    if "id" in c:
-                        t = {"subject": me, "predicate": f"{self.luxns}carries_or_shows", "object": c["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-            if "shows" in data:
-                for s in data["shows"]:
-                    if "id" in s:
-                        t = {"subject": me, "predicate": f"{self.luxns}carries_or_shows", "object": s["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-
-        elif data["type"] == "DigitalObject":
-            if "digitally_carries" in data:
-                for c in data["digitally_carries"]:
-                    if "id" in c:
-                        t = {"subject": me, "predicate": f"{self.luxns}carries_or_shows", "object": c["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-            if "digitally_shows" in data:
-                for s in data["digitally_shows"]:
-                    if "id" in s:
-                        t = {"subject": me, "predicate": f"{self.luxns}carries_or_shows", "object": s["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-
-        elif data["type"] == "VisualItem":
-            if "represents" in data:
-                for r in data["represents"]:
-                    if "id" in r:
-                        t = {"subject": me, "predicate": f"{self.luxns}about_or_depicts", "object": r["id"]}
-                        triples.append(self.triple_pattern.format(**t))
-
-                        if "type" in r:
-                            typ = self.get_prefix(r["type"])
-                            t = {"subject": me, "predicate": f"{self.luxns}about_or_depicts_{typ}", "object": r["id"]}
-                            triples.append(self.triple_pattern.format(**t))
+        # Every element was sanitized as it went in, and joining with a space
+        # can't introduce anything the sanitizer strips -- so re-sanitizing
+        # here was a second full scan of the largest string in the record for
+        # no change to it.
+        rtxt = " ".join([x for x in recordText if x])
+        lt["predicate"] = f"{luxns}{pfx}RecordText"
+        lt["value"] = rtxt
+        lt["datatype"] = ""
+        triples.append(f'<{me}> <{lt["predicate"]}> "{lt["value"]}"{lt["datatype"]} .')
 
         return triples
