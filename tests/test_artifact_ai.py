@@ -172,7 +172,7 @@ def test_a_full_pull_keeps_each_subjects_current_values_in_the_order_chai_made_t
     assert store.get(a)[0] == {"id": first, "value": link(NAF + "n2")}
     assert store.subject_of(third) == b
     assert store.get(ILS + "nothing") == []
-    meta = store.meta()
+    meta = store.meta
     store.close()
     assert meta["clock"] == at(20).isoformat()
     assert meta["basis"] == {"task": "links", "versions": [1], "valueSchema": SCHEMA}
@@ -501,7 +501,7 @@ def test_links_check_values_with_their_own_schema(tmp_path, chai):
     assert entry["from"]["left_out"] == {"schema": 2}
     assert entry["left_out"][0]["origin"] == f"chai result {bad}"
     store = AiStore(cache.path("ai_links"))
-    assert store.meta()["basis"]["valueSchema"]["required"] == ["relation", "other"]
+    assert store.meta["basis"]["valueSchema"]["required"] == ["relation", "other"]
     store.close()
 
 

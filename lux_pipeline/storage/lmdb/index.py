@@ -45,10 +45,8 @@ import os
 import re
 import shutil
 
-import lmdb
-
 from lux_pipeline.process.utils.io import md5_file
-from lux_pipeline.storage.lmdb.base import Lmdb, TabLmdb
+from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter, TabLmdb
 from lux_pipeline.storage.lmdb.runs import RunWriter, SortedRuns
 
 logger = logging.getLogger("lux_pipeline")
@@ -102,21 +100,6 @@ class IndexRunWriter(RunWriter):
             self.spill()
 
 
-def _put(env, chunk):
-    """Append `chunk` (keys ascending) in one transaction, growing the map
-    when it is full."""
-    for _ in range(Lmdb.GROW_ATTEMPTS):
-        try:
-            with env.begin(write=True) as txn, txn.cursor() as cur:
-                _, added = cur.putmulti(chunk, append=True)
-            if added != len(chunk):
-                raise RuntimeError(f"index merge: {len(chunk) - added} keys out of order")
-            return
-        except lmdb.MapFullError:
-            env.set_mapsize(env.info()["map_size"] * 2)
-    raise RuntimeError(f"index merge: the map did not grow enough after {Lmdb.GROW_ATTEMPTS} doublings")
-
-
 def open_index(path, cls=TabLmdb):
     """The single-file index at `path` (a `TabLmdb` unless `cls`), read only
     and without a lock: nothing writes an index once it is made."""
@@ -125,19 +108,25 @@ def open_index(path, cls=TabLmdb):
 
 def index_entries(path):
     """The number of entries of the single-file LMDB at `path`."""
-    env = lmdb.open(path, readonly=True, lock=False, subdir=False, max_dbs=1)
-    try:
-        return env.stat()["entries"]
-    finally:
-        env.close()
+    with LmdbFile(path) as f:
+        return f.count()
+
+
+def _entries(rows):
+    """The index's entries from its merged rows: each key once, with the
+    first row's recid and class."""
+    last = None
+    for key, recid, typ in rows:
+        if key != last:
+            last = key
+            yield key, recid + b"\t" + typ if typ else recid
 
 
 def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
     """Merge the runs `workers` workers left in `directory` into a new
-    single-file index at `path` (written as ``<path>.tmp-<pid>`` and
-    renamed, so a failed merge leaves no file there). Returns
-    ``{"entries", "runs", "md5"}``; raises when a worker has not finished
-    its runs."""
+    single-file index at `path` (`LmdbWriter`: a failed merge leaves no
+    file there). Returns ``{"entries", "runs", "md5"}``; raises when a
+    worker has not finished its runs."""
     runs = IndexRuns(directory)
     missing = runs.missing(workers)
     if missing:
@@ -145,42 +134,10 @@ def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):
         raise RuntimeError(f"{path}: worker(s) {shown} of {workers} have not finished their "
                            f"index runs in {directory}")
     count = len(runs.files())
-    size = max(map_size, 2 * runs.size())
-
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
-    if os.path.exists(tmp):
-        os.remove(tmp)
-    env = lmdb.open(tmp, map_size=size, max_dbs=1, subdir=False, lock=False, metasync=False,
-                    sync=False)
-    entries = 0
-    try:
-        chunk = []
-        last = None
-        for key, recid, typ in runs.merged():
-            if key == last:
-                continue
-            last = key
-            chunk.append((key, recid + b"\t" + typ if typ else recid))
-            if len(chunk) >= Lmdb.WRITE_CHUNK:
-                _put(env, chunk)
-                entries += len(chunk)
-                chunk = []
-        if chunk:
-            _put(env, chunk)
-            entries += len(chunk)
-        env.sync(True)
-        env.close()
-        # read back at once, while the file is still in the page cache
-        digest = md5_file(tmp)
-    except BaseException:
-        env.close()
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
-    os.replace(tmp, path)
+    with LmdbWriter(path, max(map_size, 2 * runs.size())) as w:
+        entries = w.append(_entries(runs.merged()))
+    # read back at once, while the file is still in the page cache
+    digest = md5_file(path)
     if remove_runs:
         runs.remove()
     return {"entries": entries, "runs": count, "md5": digest}

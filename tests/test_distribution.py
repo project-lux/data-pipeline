@@ -178,7 +178,7 @@ def test_uuid_store_from_unordered_slices(tmp_path):
             assert list(s.keys(cls)) == want and m["classes"][cls] == len(want)
         # blocks of at most 30 keys
         with s.env.begin() as txn:
-            cur = txn.cursor(db=s.index)
+            cur = txn.cursor(db=s.dbs[D.INDEX_DB])
             assert cur.set_key(b"Person")
             sizes = [len(b) for b in cur.iternext_dup()]
         assert max(sizes) == 30 * 16 and all(n % 16 == 0 for n in sizes)
@@ -202,7 +202,7 @@ def test_text_store_blocks_stay_under_the_limit_and_in_order(tmp_path):
         keys = list(s.keys("Person"))
         assert keys == sorted(f"wikidata:{i}".encode() for i in ids)
         with s.env.begin() as txn:
-            cur = txn.cursor(db=s.index)
+            cur = txn.cursor(db=s.dbs[D.INDEX_DB])
             cur.set_key(b"Person")
             blocks = [bytes(b) for b in cur.iternext_dup()]
         assert all(len(b) <= 500 for b in blocks) and len(blocks) > 1
@@ -237,12 +237,20 @@ def test_a_failed_build_leaves_the_old_store(tmp_path, monkeypatch):
         assert s.meta["classes"] == {"Person": 50}
 
 
-def test_a_full_map_says_how_to_retry(tmp_path, monkeypatch):
-    write_runs(tmp_path / "runs", [(u, "Person") for u in uuids(3000)])
-    monkeypatch.setenv("LUX_LMDB_MAP_GB", "0.0001")
-    with pytest.raises(RuntimeError, match="set LUX_LMDB_MAP_GB higher.*--merge-only"):
-        D.build_store(str(tmp_path / "s.lmdb"), str(tmp_path / "runs"), "uuid")
-    assert not (tmp_path / "s.lmdb").exists() and (tmp_path / "runs").exists()
+def test_a_full_map_grows(tmp_path, monkeypatch):
+    """The first size is a guess: a store that outgrows it is still whole,
+    each record and index block in it once."""
+    us = uuids(3000)
+    write_runs(tmp_path / "runs", [(u, "Person") for u in us])
+    monkeypatch.setattr(D.LmdbWriter, "MIN_MAP", 2 ** 18)
+    real = D.LmdbWriter.__init__
+    monkeypatch.setattr(D.LmdbWriter, "__init__",
+                        lambda self, path, map_size, **kw: real(self, path, 1, **kw))
+    st = D.build_store(str(tmp_path / "s.lmdb"), str(tmp_path / "runs"), "uuid")
+    assert st["records"] == 3000 and st["index_blocks"] == 100
+    with D.DistributionStore(str(tmp_path / "s.lmdb")) as s:
+        assert s.count(D.DATA_DB) == 3000 and s.count(D.INDEX_DB) == 100
+        assert [D.decode_key("uuid", k) for k in s.keys("Person")] == sorted(us)
 
 
 # --- the loader reads a text store back -------------------------------------

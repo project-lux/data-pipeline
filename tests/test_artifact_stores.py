@@ -112,7 +112,7 @@ def test_a_store_compiles_the_getty_ids_and_the_language_types(tmp_path, monkeyp
     # Wikidata is not a source here: its URI is never canonical, so not kept
     assert store_.get(WD + "Q1860") is None
     assert len(store_) == 3
-    meta = store_.meta()
+    meta = store_.meta
     assert meta["members"]["type_overrides"]["not canonical"] == 1
     assert meta["members"]["getty_replacement_uris"]["judgments"] == 2
     assert entry["files"][0]["rows"] == 3
@@ -161,7 +161,7 @@ def test_a_replacement_by_itself_keeps_only_its_class(tmp_path):
     s = read(cache)
     assert s.get(a) is None
     assert s.get(b) == {"type": "Language", "origin": [{"artifact": "m"}]}
-    assert s.meta()["members"]["m"]["itself"] == 1
+    assert s.meta["members"]["m"]["itself"] == 1
 
 
 def test_chains_are_followed_and_take_the_first_class_on_them():
@@ -229,7 +229,7 @@ def test_write_store_leaves_out_keys_lmdb_cannot_hold(tmp_path):
                           {"store": "s"})
     assert written == {"entries": 1, "too long": 1}
     s = JudgmentStore(path)
-    assert s.get("a") == {"id": None} and s.meta()["too long"] == 1
+    assert s.get("a") == {"id": None} and s.meta["too long"] == 1
     # one file, no lock file beside it
     assert sorted(p.name for p in tmp_path.iterdir()) == ["s.lmdb"]
 

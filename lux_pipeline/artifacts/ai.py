@@ -59,13 +59,11 @@ import json
 import logging
 import os
 import re
-import shutil
 import zlib
-
-import lmdb
 
 from .base import ArtifactError, ArtifactGenerator
 from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -78,8 +76,6 @@ OVERLAP = datetime.timedelta(hours=1)
 # the databases of the file
 VALUES_DB = b"values"
 IDS_DB = b"ids"
-META_DB = b"meta"
-META_KEY = b"store"
 # the left out rows kept in the file's meta (the counts by reason are all)
 LEFT_OUT_KEPT = 1000
 # why a row is left out (docs/ai-artifacts.md, "Rows LUX leaves out")
@@ -116,10 +112,6 @@ def _pack(value):
 
 def _unpack(data):
     return json.loads(zlib.decompress(data))
-
-
-def _json(value):
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
 # --- chai -------------------------------------------------------------------------------------
@@ -262,146 +254,81 @@ class DumpSource:
 
 # --- the file -----------------------------------------------------------------------------------
 
-def open_env(path, readonly=False, map_size=None):
-    """The LMDB environment of an AI artifact's file (one file, no lock file)."""
-    if readonly:
-        return lmdb.open(path, subdir=False, readonly=True, lock=False, readahead=False,
-                         max_dbs=3)
-    return lmdb.open(path, subdir=False, lock=False, max_dbs=3, metasync=False, sync=False,
-                     map_size=map_size or (1 << 30))
-
-
-def read_meta(env):
-    with env.begin() as txn:
-        data = txn.get(META_KEY, db=env.open_db(META_DB, txn=txn))
-    return json.loads(data) if data else {}
-
-
-class AiStore:
+class AiStore(LmdbFile):
     """An AI artifact's file, read only, opened on first use: `get` a
     subject's values, `get_many`, `items` in key order, `subject_of` a chai
     id, `meta`."""
 
-    def __init__(self, path):
-        self.path = path
-        self.env = None
-
-    def open(self):
-        if self.env is None:
-            if not os.path.isfile(self.path):
-                raise ArtifactError(f"{self.path} does not exist")
-            self.env = open_env(self.path, readonly=True)
-            self.values = self.env.open_db(VALUES_DB, create=False)
-            self.ids = self.env.open_db(IDS_DB, create=False)
-        return self
-
-    def close(self):
-        if self.env is not None:
-            self.env.close()
-            self.env = None
-
-    def _key(self, subject):
-        k = subject.encode("utf-8")
-        return k if len(k) <= self.env.max_key_size() else None
+    databases = (VALUES_DB, IDS_DB)
+    missing_error = ArtifactError
+    load = staticmethod(_unpack)
 
     def get(self, subject):
         """``[{"id", "value"}]`` of `subject`, ``[]`` when it has none."""
-        self.open()
-        k = self._key(subject)
-        if k is None:
-            return []
-        with self.env.begin(db=self.values) as txn:
-            data = txn.get(k)
-        return _unpack(data) if data else []
+        return self.get_from(VALUES_DB, subject) or []
 
     def get_many(self, subjects):
         """``{subject: [{"id", "value"}]}`` for those of `subjects` it has."""
-        self.open()
-        keys = sorted({k for k in (self._key(s) for s in subjects) if k})
-        with self.env.begin(db=self.values) as txn, txn.cursor() as cur:
-            return {k.decode("utf-8"): _unpack(v) for k, v in cur.getmulti(keys)}
+        return self.get_many_from(VALUES_DB, subjects)
 
     def items(self):
         """Every ``(subject, values)`` in key order."""
-        self.open()
-        with self.env.begin(db=self.values) as txn, txn.cursor() as cur:
-            for k, v in cur:
-                yield k.decode("utf-8"), _unpack(v)
+        return self.items_from(VALUES_DB)
 
     def subject_of(self, chai_id):
         self.open()
-        with self.env.begin(db=self.ids) as txn:
+        with self.env.begin(db=self.dbs[IDS_DB]) as txn:
             data = txn.get(chai_id.encode("ascii"))
         return data.decode("utf-8") if data else None
 
-    def meta(self):
-        self.open()
-        return read_meta(self.env)
-
     def __len__(self):
-        self.open()
-        with self.env.begin() as txn:
-            return txn.stat(self.values)["entries"]
+        return self.count(VALUES_DB)
 
 
-class _Writer:
-    """Changes to an AI artifact's file in one write transaction, the map
-    grown as it fills (`run` replays `fn` from the start on a full map)."""
+class AiWriter(LmdbWriter):
+    """Makes an AI artifact's file, a new one or from a copy of an earlier
+    one (`start_from`). `run` gives a function this writer in one
+    transaction; the other methods are for use inside it."""
 
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, start_from=None):
+        size = max(1 << 30, 2 * os.path.getsize(start_from) if start_from else 0)
+        super().__init__(path, size, databases=AiStore.databases, start_from=start_from)
+        self.txn = None
 
-    def run(self, fn, map_size=None):
-        size = map_size or max(1 << 30, 2 * os.path.getsize(self.path)
-                               if os.path.exists(self.path) else 0)
-        for _ in range(12):
-            env = open_env(self.path, map_size=size)
-            try:
-                self.values = env.open_db(VALUES_DB)
-                self.ids = env.open_db(IDS_DB)
-                self.meta_db = env.open_db(META_DB)
-                with env.begin(write=True) as txn:
-                    self.txn = txn
-                    result = fn(self)
-                env.sync(True)
-                return result
-            except lmdb.MapFullError:
-                size *= 2
-            finally:
-                self.txn = None
-                env.close()
-        raise ArtifactError(f"{self.path}: did not fit in {size:,} bytes")
+    def run(self, fn):
+        """``fn(self)`` in one transaction, from its start again if the map
+        had to grow."""
+        def work(txn):
+            self.txn = txn
+            return fn(self)
+        try:
+            return self.write(work)
+        finally:
+            self.txn = None
 
     def get(self, subject):
-        data = self.txn.get(subject.encode("utf-8"), db=self.values)
+        data = self.txn.get(subject.encode("utf-8"), db=self.dbs[VALUES_DB])
         return _unpack(data) if data else []
 
     def put(self, subject, values):
         k = subject.encode("utf-8")
         if values:
-            self.txn.put(k, _pack(values), db=self.values)
+            self.txn.put(k, _pack(values), db=self.dbs[VALUES_DB])
         else:
-            self.txn.delete(k, db=self.values)
+            self.txn.delete(k, db=self.dbs[VALUES_DB])
 
     def subject_of(self, chai_id):
-        data = self.txn.get(chai_id.encode("ascii"), db=self.ids)
+        data = self.txn.get(chai_id.encode("ascii"), db=self.dbs[IDS_DB])
         return data.decode("utf-8") if data else None
 
     def put_id(self, chai_id, subject):
-        self.txn.put(chai_id.encode("ascii"), subject.encode("utf-8"), db=self.ids)
+        self.txn.put(chai_id.encode("ascii"), subject.encode("utf-8"), db=self.dbs[IDS_DB])
 
     def drop_id(self, chai_id):
-        self.txn.delete(chai_id.encode("ascii"), db=self.ids)
-
-    def meta(self):
-        data = self.txn.get(META_KEY, db=self.meta_db)
-        return json.loads(data) if data else {}
-
-    def put_meta(self, meta):
-        self.txn.put(META_KEY, _json(meta), db=self.meta_db)
+        self.txn.delete(chai_id.encode("ascii"), db=self.dbs[IDS_DB])
 
     def count(self):
-        return self.txn.stat(self.values)["entries"]
+        return self.txn.stat(self.dbs[VALUES_DB])["entries"]
 
 
 # --- the generator ------------------------------------------------------------------------------
@@ -534,11 +461,8 @@ class AiResults(ArtifactGenerator):
         previous = self.previous()
         meta = {}
         if previous:
-            env = open_env(previous, readonly=True)
-            try:
-                meta = read_meta(env)
-            finally:
-                env.close()
+            with AiStore(previous) as store:
+                meta = store.meta
         dump = self.params.get("file")
         why_full = None
         if dump:
@@ -566,8 +490,7 @@ class AiResults(ArtifactGenerator):
             stats = self.full_pull(path, self.open_chai())
         else:
             logger.info(f"artifact {self.name}: updating from chai since the last pull")
-            shutil.copyfile(previous, path)
-            stats = self.update(path)
+            stats = self.update(path, previous)
         self.left_out = stats.pop("left_out_rows")
         self.made_from = {"chai": None if dump else self.setting, "task": self.task,
                           "versions": self.versions, "why_full": why_full, **stats}
@@ -577,17 +500,12 @@ class AiResults(ArtifactGenerator):
         """Write every current row of the task `source` (a `ChaiSource`, or
         a `DumpSource` read from file `dump`) gives to a new file at `path`."""
         state = {"counts": {}, "kept": []}
-        if os.path.exists(path):
-            os.remove(path)
         dumped = {"path": os.path.abspath(dump), "md5": md5_file(dump)} if dump else None
-        with source as chai:
+        with source as chai, AiWriter(path) as writer:
             clock = chai.clock
             rows = chai.current()
             batch = []
             totals = {"values": 0}
-            writer = _Writer(path)
-            # the first pass creates the databases
-            writer.run(lambda w: None)
 
             def flush(w):
                 for subject, values in batch:
@@ -617,13 +535,14 @@ class AiResults(ArtifactGenerator):
                 batch.append((current, values))
             writer.run(flush)
 
-        added = totals["values"]
-        meta = {"task": self.task, "basis": self.basis(), "clock": _iso(clock),
-                "full_at": _iso(clock), "values": added, "left_out": state["kept"],
-                "left_out_counts": state["counts"]}
-        if dumped:
-            meta["dump"] = dumped
-        subjects = writer.run(lambda w: (w.put_meta(meta), w.count())[1])
+            added = totals["values"]
+            meta = {"task": self.task, "basis": self.basis(), "clock": _iso(clock),
+                    "full_at": _iso(clock), "values": added, "left_out": state["kept"],
+                    "left_out_counts": state["counts"]}
+            if dumped:
+                meta["dump"] = dumped
+            writer.put_meta(meta)
+            subjects = writer.run(lambda w: w.count())
         logger.info(f"artifact {self.name}: {added:,} values for {subjects:,} records"
                     + (f", {sum(state['counts'].values()):,} rows left out" if state["counts"] else ""))
         out = {"pull": "full", "clock": _iso(clock), "since": None, "subjects": subjects,
@@ -633,14 +552,11 @@ class AiResults(ArtifactGenerator):
             out.update(file=dumped["path"], md5=dumped["md5"])
         return out
 
-    def update(self, path):
-        """Apply to the file at `path` (a copy of the published one) what
-        chai made and rejected since its last pull."""
-        env = open_env(path, readonly=True)
-        try:
-            meta = read_meta(env)
-        finally:
-            env.close()
+    def update(self, path, previous):
+        """Make the file at `path` from `previous`, the published one, and
+        what chai made and rejected since its last pull."""
+        with AiStore(previous) as store:
+            meta = store.meta
         last = _parse(meta.get("clock"))
         since = last - OVERLAP
         with self.open_chai() as chai:
@@ -692,11 +608,13 @@ class AiResults(ArtifactGenerator):
             for chai_id in rejected:
                 drop(chai_id)
             values = (meta.get("values") or 0) + stats["added"] - stats["dropped"]
-            w.put_meta({**meta, "basis": self.basis(), "clock": _iso(clock), "values": values,
-                        "left_out": state["kept"], "left_out_counts": state["counts"]})
             return stats, w.count(), values, state
 
-        stats, subjects, values, state = _Writer(path).run(apply)
+        with AiWriter(path, start_from=previous) as writer:
+            stats, subjects, values, state = writer.run(apply)
+            writer.put_meta({**meta, "basis": self.basis(), "clock": _iso(clock),
+                             "values": values, "left_out": state["kept"],
+                             "left_out_counts": state["counts"]})
         new_left_out = stats.pop("new_left_out")
         logger.info(f"artifact {self.name}: {len(changes):,} rows and {len(rejected):,} rejections "
                     f"since {_iso(since)}: {stats['added']:,} added, {stats['dropped']:,} dropped"
