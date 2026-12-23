@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.sources.orcid import downloader as od
 from lux_pipeline.sources.orcid.downloader import OrcidDownloader, figshare_api_url, summaries_file

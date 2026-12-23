@@ -40,7 +40,7 @@ import logging
 import os
 import shutil
 
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_schema import Index
 from lux_pipeline.storage.lmdb.base import LMDB_COPY
 from lux_pipeline.storage.lmdb.index import IndexRunWriter, LoadedRows, LoadedRowSets, \

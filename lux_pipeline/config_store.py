@@ -364,7 +364,7 @@ class ConfigRecords:
         cannot be refused for what the record's own file says), and a record
         the change disables is not checked (Config never files it)."""
         local = self.local_overrides()
-        prefix = _config.TYPE_PATCH_PREFIX
+        prefix = _config.LocalOverrides.TYPE_PATCH_PREFIX
         keys = self.keys_of_type(key[len(prefix):]) if key.startswith(prefix) else [key]
         if not key.startswith(prefix) and key not in self.configs.record_origins:
             raise self.unknown(key)

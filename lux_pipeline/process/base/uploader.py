@@ -128,7 +128,7 @@ def placeholder_problem(dest):
 def uploader_class(record):
     """``(class, None)`` for an upload record's uploader, or ``(None, why
     not)``."""
-    from lux_pipeline.config import resolve_object
+    from lux_pipeline.process.utils.objects import resolve_object
     path = record.get("uploaderClass") or DEFAULT_UPLOADER
     cls, error = resolve_object(path)
     if cls is None:

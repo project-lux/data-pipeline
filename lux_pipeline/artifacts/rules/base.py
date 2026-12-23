@@ -36,7 +36,7 @@ while mapping.
 
 import logging
 
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 
 logger = logging.getLogger("lux_pipeline")
 

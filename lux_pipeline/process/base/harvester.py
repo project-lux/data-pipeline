@@ -66,7 +66,7 @@ import requests
 import ujson as json
 from lux_pipeline.process.utils import safe_xml
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.update_manager import UpdateManager
 from lux_pipeline.process.utils.io import count_lines
 from lux_pipeline.progress import Sliced, null_progress

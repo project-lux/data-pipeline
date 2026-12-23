@@ -62,7 +62,7 @@ import tempfile
 
 from lux_pipeline import config_schema, runtime
 from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, parse_value, set_key, unset_key
-from lux_pipeline.config import TYPE_PATCH_PREFIX
+from lux_pipeline.config import LocalOverrides
 
 from ._handler import BaseHandler, refuse_while_building
 
@@ -276,7 +276,7 @@ class CommandHandler(BaseHandler):
     def do_unset(self, records, args):
         key, path = self.one_key(args, "unset", 1)
         if args.local:
-            if not key.startswith(TYPE_PATCH_PREFIX):
+            if not key.startswith(LocalOverrides.TYPE_PATCH_PREFIX):
                 # there to remove, as lux reads it here
                 unset_key(copy.deepcopy(records.effective(key)), path)
             # null in a merge patch removes the key

@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.tasks.download_task import DownloadManager
 from lux_pipeline.sources.oclc.downloader import ViafDownloader
 from lux_pipeline.sources.pleiades.downloader import PleiadesDownloader

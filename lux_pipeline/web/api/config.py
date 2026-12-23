@@ -19,7 +19,7 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 
 from lux_pipeline import config_schema as schema
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, warnings_only
 from lux_pipeline.cli._handler import refuse_while_building
 from lux_pipeline.cli.list import source_rows

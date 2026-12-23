@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.config import Config, LocalOverrides, merge_patch, patch_between
+from lux_pipeline.config import Config, LocalOverrides
+from lux_pipeline.process.utils.merge_patch import merge_patch, patch_between
 from webui_fixtures import add_subconfig_store, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")

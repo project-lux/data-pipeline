@@ -3,11 +3,12 @@ import json
 import os
 import re
 import logging
-import importlib
 from .config_schema import (COMPONENT, COMPONENTS, DISABLEABLE, INDEX, POSTGRES_SETTINGS, RECORD,
                             RECORDS, SETTING, SETTINGS, SOURCE_TYPES, Index, RecordType, Setting,
                             StoreName)
 from .log import warn_once
+from .process.utils.merge_patch import merge_patch
+from .process.utils.objects import importObject
 from .process.utils.uricache import URICache, _MISSING
 
 
@@ -32,104 +33,6 @@ def match_at_start(uri, m):
     i = uri.find(m)
     return i >= 0 and MATCH_PREFIX.fullmatch(uri, 0, i) is not None
 
-def _resolve(path):
-    """``(object, exception, message)`` for a dotted object path, without
-    logging or raising: the object or None; when it cannot be had, the
-    exception importObject raises and a sentence for people. A path not
-    under ``lux_pipeline.`` is tried as given and then under it; a module
-    that exists but fails to import (a missing dependency, say) is that
-    module's error, not "no module"."""
-    if "." not in path:
-        return (None, ValueError(f"Need module.class instead of {path}"),
-                f"{path!r} is not a module.Class path")
-    candidates = [path] if path.startswith("lux_pipeline.") else [path, f"lux_pipeline.{path}"]
-    first, message = None, None
-    for cand in candidates:
-        modname, _, clsname = cand.rpartition(".")
-        try:
-            module = importlib.import_module(modname)
-        except ModuleNotFoundError as e:
-            if e.name and (modname == e.name or modname.startswith(e.name + ".")):
-                first = first or e
-                message = f"no module {modname}"
-                continue
-            return None, e, f"importing {modname}: {e}"
-        except Exception as e:
-            return None, e, f"importing {modname}: {type(e).__name__}: {e}"
-        if not hasattr(module, clsname):
-            return (None, AttributeError(f"module {modname!r} has no attribute {clsname!r}"),
-                    f"{modname} has no {clsname}")
-        return getattr(module, clsname), None, None
-    return None, first, message
-
-
-def resolve_object(path):
-    """``(object or None, error or None)`` for a dotted object path,
-    resolved exactly as `importObject` resolves it but without logging or
-    raising: for checking a configuration (the error is a sentence)."""
-    obj, _, message = _resolve(path)
-    return obj, message
-
-
-# c.f. https://github.com/cheshire3/cheshire3/blob/develop/cheshire3/dynamic.py#L43
-def importObject(objectType):
-    """The object a dotted path names (a ``*Class`` value, say); None for
-    an empty one. Raises ValueError (no dot), ModuleNotFoundError,
-    AttributeError (no such class), or the module's own import error, logged
-    as critical."""
-    if not objectType:
-        return None
-    obj, exc, _ = _resolve(objectType)
-    if exc is not None:
-        if not isinstance(exc, (ValueError, AttributeError)):
-            logger.critical(f"Could not import {objectType}: {exc}")
-        raise exc
-    return obj
-
-
-# --- local overrides ---------------------------------------------------------------
-
-# a local override file named "@<type>.json" changes every record of that type
-TYPE_PATCH_PREFIX = "@"
-
-
-def merge_patch(target, patch):
-    """`target` with the JSON merge patch `patch` applied (RFC 7386): an
-    object's keys are merged one by one, ``null`` removes a key, anything
-    else replaces the value; a patch that is not an object replaces the
-    whole value (``null``: none). `target` is not changed."""
-    if not isinstance(patch, dict):
-        return copy.deepcopy(patch)
-    out = dict(target) if isinstance(target, dict) else {}
-    for k, v in patch.items():
-        if v is None:
-            out.pop(k, None)
-        else:
-            out[k] = merge_patch(out.get(k), v)
-    return out
-
-
-def patch_between(old, new):
-    """The merge patch that makes `old` into `new` (``{}``: none needed;
-    ``None`` when `new` is None: the record removed)."""
-    if new is None:
-        return None
-    if not isinstance(old, dict) or not isinstance(new, dict):
-        return copy.deepcopy(new)
-    out = {}
-    for k in old:
-        if k not in new:
-            out[k] = None
-    for k, v in new.items():
-        if k not in old:
-            out[k] = copy.deepcopy(v)
-        elif old[k] != v:
-            if isinstance(old[k], dict) and isinstance(v, dict):
-                out[k] = patch_between(old[k], v)
-            else:
-                out[k] = copy.deepcopy(v)
-    return out
-
 
 class LocalOverrides:
     """This machine's changes to the configuration, kept out of it: the
@@ -148,6 +51,9 @@ class LocalOverrides:
     record. Read once, when `Config` is built; a file that is not JSON, or
     is not an object (or ``null``), stops it, naming the file."""
 
+    # a file named "@<type>.json" changes every record of that type
+    TYPE_PATCH_PREFIX = "@"
+
     def __init__(self, directory):
         self.directory = directory
         self.patches = {}         # record key -> (path, patch)
@@ -163,7 +69,7 @@ class LocalOverrides:
             except ValueError as e:
                 raise ValueError(f"local override {path} is not JSON: {e}") from None
             key = name[:-len(".json")]
-            if key.startswith(TYPE_PATCH_PREFIX):
+            if key.startswith(self.TYPE_PATCH_PREFIX):
                 if not isinstance(patch, dict):
                     raise ValueError(f"local override {path} should be an object (a merge patch "
                                      f"for every {key[1:]} record)")
@@ -180,8 +86,8 @@ class LocalOverrides:
     def get(self, key):
         """The patch for `key` (``@<type>`` for a type's), ``{}`` when
         there is none: a copy, to change and `write`."""
-        if key.startswith(TYPE_PATCH_PREFIX):
-            found = self.type_patches.get(key[len(TYPE_PATCH_PREFIX):])
+        if key.startswith(self.TYPE_PATCH_PREFIX):
+            found = self.type_patches.get(key[len(self.TYPE_PATCH_PREFIX):])
         else:
             found = self.patches.get(key)
         return copy.deepcopy(found[1]) if found else {}
@@ -194,7 +100,7 @@ class LocalOverrides:
         patches = patches or {}
         paths = []
         typ = rec.get("type") if isinstance(rec, dict) else None
-        tkey = TYPE_PATCH_PREFIX + str(typ)
+        tkey = self.TYPE_PATCH_PREFIX + str(typ)
         if tkey in patches or typ in self.type_patches:
             patch = patches[tkey] if tkey in patches else self.type_patches[typ][1]
             rec = merge_patch(rec, patch)
@@ -210,8 +116,8 @@ class LocalOverrides:
     def unused(self):
         """The files that patched nothing: ``[(path, key or @type)]``."""
         out = [(p, k) for k, (p, _) in self.patches.items() if k not in self.applied]
-        out += [(p, TYPE_PATCH_PREFIX + t) for t, (p, _) in self.type_patches.items()
-                if TYPE_PATCH_PREFIX + t not in self.applied]
+        out += [(p, self.TYPE_PATCH_PREFIX + t) for t, (p, _) in self.type_patches.items()
+                if self.TYPE_PATCH_PREFIX + t not in self.applied]
         return sorted(out)
 
     def write(self, key, patch):
@@ -222,14 +128,14 @@ class LocalOverrides:
             if os.path.exists(path):
                 os.remove(path)
             self.patches.pop(key, None)
-            self.type_patches.pop(key[len(TYPE_PATCH_PREFIX):], None)
+            self.type_patches.pop(key[len(self.TYPE_PATCH_PREFIX):], None)
             return path
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(patch, indent=2, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
-        if key.startswith(TYPE_PATCH_PREFIX):
-            self.type_patches[key[len(TYPE_PATCH_PREFIX):]] = (path, patch)
+        if key.startswith(self.TYPE_PATCH_PREFIX):
+            self.type_patches[key[len(self.TYPE_PATCH_PREFIX):]] = (path, patch)
         else:
             self.patches[key] = (path, patch)
         return path

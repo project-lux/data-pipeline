@@ -20,6 +20,7 @@ needs the other records of the stores (a key or a name already used).
 from lux_pipeline import config as _config
 from lux_pipeline import config_schema as schema
 from lux_pipeline.artifacts.record import ArtifactRecord
+from lux_pipeline.process.utils.objects import resolve_object
 
 WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
 
@@ -51,7 +52,7 @@ class RecordCheck:
             if not value:
                 problems.append(f"{k} is empty (null switches the component off)")
                 continue
-            _, error = _config.resolve_object(value)
+            _, error = resolve_object(value)
             if error:
                 problems.append(f"{k}: {error}")
         return problems
@@ -203,7 +204,7 @@ class SourceCheck(RecordCheck):
         path = self.data.get("mapperClass")
         if not isinstance(path, str) or not path:
             return False
-        cls, error = _config.resolve_object(path)
+        cls, error = resolve_object(path)
         if error or cls is None:
             return False
         from lux_pipeline.process.base.mapper import Mapper
@@ -390,7 +391,7 @@ class ArtifactCheck(RecordCheck):
         download with more to it (`artifacts.pairs.NtPairs`), whose download
         keys are used."""
         from lux_pipeline.artifacts.download import Download
-        cls, error = _config.resolve_object(self.data.get("generatorClass"))
+        cls, error = resolve_object(self.data.get("generatorClass"))
         return not error and isinstance(cls, type) and issubclass(cls, Download)
 
     def member_problems(self, cls):
