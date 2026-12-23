@@ -11,7 +11,10 @@ uploads:
 * `rsync.RsyncTransfer`: a directory or files from an rsync mirror (a source's
   ``rsync`` key);
 * `s3.S3Transfer`: a bucket prefix or one object, as ``aws s3 sync`` copies
-  it (a source's ``s3`` key).
+  it (a source's ``s3`` key);
+* `wikidata.WikidataTransfer`: edits to one property's statements on
+  Wikidata's items, as a bot (upload only), beside `wikidata.WikidataApi`,
+  the one client of Wikidata's API.
 
 Every transfer's ``download`` brings its destination up to date, reports
 to a progress callable as an HTTP download does (``progress(total=,
@@ -19,9 +22,9 @@ completed=, advance=, description=)``), and returns ``(files, bytes)``
 fetched. Nothing a loader could read is left half written: a file arrives
 under a temporary name and is renamed into place when complete.
 
-A transfer that can write gives ``upload`` beside ``download``: S3 so far
-(`transfer_for` picks one for a destination URL), for an uploader to hand
-its files to.
+A transfer that can write gives ``upload`` beside ``download``: S3, and
+Wikidata (`transfer_for` picks one for a destination URL), for an uploader
+to hand what it sends to.
 
 The entry transfers (`entry_transfers`) are named by a source key
 (`Transfer.key`): `Transfer.specs` reads and checks a source's entries
@@ -92,13 +95,18 @@ class Transfer:
 
 def transfer_for(dest, cfgs=None):
     """The transfer that can upload to the URL `dest`, as this machine's
-    settings (`cfgs`) have it (`Transfer.for_configs`); ValueError for one
-    no transfer can write to (only ``s3://`` so far)."""
+    settings (`cfgs`) have it (`Transfer.for_configs`): ``s3://`` a bucket,
+    ``https://www.wikidata.org/`` Wikidata's items; ValueError for any
+    other."""
+    # imported here: both modules import this one
     if isinstance(dest, str) and dest.startswith("s3://"):
-        # imported here: s3.py imports this module
         from lux_pipeline.process.network.s3 import S3Transfer
         return S3Transfer.for_configs(cfgs)
-    raise ValueError(f"cannot upload to {dest!r}: only s3:// destinations are supported")
+    from lux_pipeline.process.network.wikidata import WIKIDATA, WikidataTransfer
+    if isinstance(dest, str) and dest.startswith(WIKIDATA):
+        return WikidataTransfer.for_configs(cfgs)
+    raise ValueError(f"cannot upload to {dest!r}: only s3:// and {WIKIDATA} destinations are "
+                     f"supported")
 
 
 def entry_transfers():

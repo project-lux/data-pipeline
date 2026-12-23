@@ -4,16 +4,16 @@ Wikidata items carry the LUX record they are as *Yale LUX ID*
 ([P13591](https://www.wikidata.org/wiki/Property:P13591)), `<slug>/<uuid>`.
 The first upload, in 2025, added 1.24 million and nothing has updated them
 since, so some name records LUX no longer has. `lux upload --type
-wikidata_ids` works out what should change. **It only plans; there is no
-code here that edits Wikidata.**
+wikidata_ids` works out what should change, and makes nothing: a person
+checks the plan, and `--file` sends it ([Sending a plan](#sending-a-plan)).
 
 It is an upload like the others (`LuxIdUploader`,
 `lux_pipeline/sources/wikidata/uploader.py`), whose file is the plan: the
-uploader decides what goes, and a transfer moves it. A person checks a plan
-before it goes, so the command stops once it is made, and `lux build` and
-`lux upload --all` never run it. The transfer is not written yet: `--file
-<plan.tsv>`, which will send a checked plan, says Wikidata is somewhere it
-cannot upload to. The record, in pipeline-configs `subs/uploads_cache/`:
+uploader decides what goes, and a transfer (`WikidataTransfer`,
+`lux_pipeline/process/network/wikidata.py`) makes the edits. A person
+checks a plan before it goes, so the command stops once it is made, and
+`lux build` and `lux upload --all` never run it. The record, in
+pipeline-configs `subs/uploads_cache/`:
 
 ```json
 {
@@ -21,7 +21,8 @@ cannot upload to. The record, in pipeline-configs `subs/uploads_cache/`:
     "type": "upload",
     "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
     "dest": "https://www.wikidata.org/",
-    "maxChange": 0.25
+    "maxChange": 0.25,
+    "perMinute": 60
 }
 ```
 
@@ -117,10 +118,51 @@ lux upload --type wikidata_ids --remove-unlinked
 ```
 
 An item merged into another on Wikidata is followed to the one it is now,
-where that one has a LUX ID. Several items in one LUX record each get its
-ID.
+where that one has a LUX ID. Several items in one LUX record get none of it
+(`shared_record`): LUX merged things that are not one, or Wikidata has one
+thing twice, and that is decided before anything is sent.
 
 An item in LUX records of different classes (a person, and the concept of
 them as a subject) gets the ID of each, and each class is settled by itself:
 a person's ID removed by hand does not hold back the concept's. The class is
 the first part of the ID, so a Type and a Material are both `concept`.
+
+## Sending a plan
+
+On the production machine, after checking the plan (`review.tsv` and the
+counts in `plan.json`):
+
+```
+lux upload --type wikidata_ids --file <data_dir>/wikidata_ids/plan-<time> --limit 30
+```
+
+The bot logs in with a bot password (Special:BotPasswords, the "Edit
+existing pages" grant), kept in `~/.lux/wikidata-bot.json` and readable by
+its owner alone; the command refuses if others can read it:
+
+```
+{"username": "YaleLuxBot@lux", "password": "..."}
+chmod 600 ~/.lux/wikidata-bot.json
+```
+
+Before reading the plan it logs in and checks the account has the `bot` and
+`edit` rights. It refuses a plan made on another machine, from another
+idmap, over `maxChange`, or before the last build (the idmap's update token
+has changed since: make a new plan).
+
+* `--limit N` makes only the first N edits, whole items: a small run to
+  look at on Wikidata before the rest.
+* The plan's removals are left out, and counted, unless `--remove`.
+* `perMinute` (60) is every request the workers make, reads and edits,
+  shared between them. Each edit waits while Wikidata's servers lag
+  (`maxlag`).
+
+Each item is read again before it is edited, and an edit is made only if
+the item is still as the plan found it: a row already made is `done`, so a
+plan sent again carries on where it stopped; an item edited, merged or
+deleted since is `skipped`. A refused login or a blocked account stops the
+run at once. Each row is a line of `w<n>.edits` in the run's directory
+(`<log_dir>/upload-<time>/`): the row, then `made` and the revision,
+`done`, `skipped` or `failed` and why. Each edit's summary ends `#luxplan`,
+which the edits artifact keeps, so a value a plan took off can be put back
+by a later plan, and one a person took off cannot.

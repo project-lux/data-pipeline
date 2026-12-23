@@ -3,9 +3,10 @@
 Wikidata items carry the record they are in LUX as `Yale LUX ID` (P13591),
 ``<slug>/<uuid>``. `LuxIdUploader` works out what those should be against
 what they are; a `WikidataItem` is one item's side of that, and settles
-what it needs. Nothing here can edit Wikidata: an uploader decides what
-goes and a transfer moves it, and there is no transfer for Wikidata yet.
-docs/wikidata-ids.md is the operator's guide.
+what it needs. A plan a person has checked is sent with ``--file``: the
+uploader decides what goes and the transfer (`process.network.wikidata.
+WikidataTransfer`) makes the edits. docs/wikidata-ids.md is the operator's
+guide.
 """
 
 import csv
@@ -16,11 +17,12 @@ import re
 from collections import Counter
 
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
-from lux_pipeline.artifacts.wikidata import BotEdits
+from lux_pipeline.artifacts.wikidata import PLAN_MARK, BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader
 from lux_pipeline.process.update.cascade import uuid_of
-from lux_pipeline.process.update.changes import write_json
+from lux_pipeline.process.update.changes import read_json, write_json
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.progress import Run
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap import snapshot
 
@@ -163,7 +165,11 @@ class LuxIdUploader(BaseUploader):
 
     and writes ``plan.tsv``, ``review.tsv`` and ``plan.json`` to
     ``<data_dir>/wikidata_ids/plan-<UTC time>/``. That is all it does:
-    a plan is for a person to check (`needs_review`). ``maxChange`` is the
+    a plan is for a person to check (`needs_review`), then ``lux upload
+    --type wikidata_ids --file <plan>`` sends it (`uploads_from`): its
+    edits, but its removals only with ``--remove``, only the first
+    ``--limit`` edits, at most ``perMinute`` requests a minute over all the
+    workers (default 60). ``maxChange`` is the
     share of the values on Wikidata a plan may replace or remove before it
     is refused: a merged cache half built, or another map, looks like that.
     ``--remove-unlinked`` removes the ids LUX no longer has a link for too.
@@ -173,9 +179,19 @@ class LuxIdUploader(BaseUploader):
     `check_canonical` refuses unless the machine's own ``.env`` says so."""
 
     needs_review = True
-    options = ("remove_unlinked",)
+    options = ("remove_unlinked", "remove", "limit")
     dest_prefix = "https://www.wikidata.org/"
-    optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits"}
+    optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits", "perMinute": 60}
+
+    # each edit's summary; `PLAN_MARK` lets `BotEdits` tell an edit a plan
+    # made from one a person made as the bot
+    SUMMARIES = {"add": f"the Yale LUX record of this item {PLAN_MARK}",
+                 "replace": f"the Yale LUX record of this item now: the old one is gone, or "
+                            f"another item's {PLAN_MARK}",
+                 "remove": f"not this item's Yale LUX record: gone, or another item's "
+                           f"{PLAN_MARK}"}
+    # the items of a plan one upload (a worker's turn) takes
+    ITEMS_PER_UPLOAD = 500
 
     STATEMENTS = f"""PREFIX p: <http://www.wikidata.org/prop/>
 PREFIX ps: <http://www.wikidata.org/prop/statement/>
@@ -206,6 +222,11 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
                                   or not 0 < share <= 1):
             problems.append(f"maxChange should be a share, over 0 and at most 1, not {share!r}")
+        rate = record.get("perMinute")
+        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int)
+                                 or not 0 < rate <= 200):
+            problems.append(f"perMinute should be a whole number of requests, 1 to 200, "
+                            f"not {rate!r}")
         return problems
 
     def check_canonical(self):
@@ -256,8 +277,14 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
                                f"(docs/wikidata-ids.md)")
         artifacts.make(name)
         for _, _, qid, action, value in BotEdits.read(artifacts.path(name)):
-            if self.is_lux_id(value) and not action.startswith("wbremoveclaims"):
+            if not self.is_lux_id(value):
+                continue
+            if not action.startswith("wbremoveclaims"):
                 self.item(qid).add("uploaded", value)
+            elif BotEdits.planned(action):
+                # a plan took it away: if LUX has it for the item again, it
+                # goes back
+                self.item(qid).uploaded.discard(value)
         if not any(i.uploaded for i in self.items.values()):
             raise RuntimeError(f"artifact {name} has no LUX id the bot added")
 
@@ -430,6 +457,109 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
                 f"the plan changes {s['altered_share']:.0%} of the values on Wikidata, more than "
                 f"maxChange ({s['max_change']:.0%}): check the build and the idmap, and {out}")
         return [{"src": plan, "dest": self.destination(), "label": f"{self.name}/plan.tsv"}]
+
+    # ----------------------------------------------------------- sending one
+
+    def plan_files(self, path):
+        """``(plan.json's counts, plan.tsv's path)`` for `path`, a plan's
+        directory or its ``plan.tsv``."""
+        path = os.path.abspath(os.path.expanduser(path))
+        top = os.path.dirname(path) if os.path.isfile(path) else path
+        summary, plan = os.path.join(top, "plan.json"), os.path.join(top, "plan.tsv")
+        if not (os.path.isfile(summary) and os.path.isfile(plan)):
+            raise FileNotFoundError(f"upload {self.name}: {path} is not a plan (a directory with "
+                                    f"plan.json and plan.tsv, which lux upload --type {self.name} "
+                                    f"makes)")
+        return read_json(summary), plan
+
+    def check_plan(self, summary):
+        """Raise ``RuntimeError`` unless the plan was made here, from this
+        idmap as it is now, and is not over ``maxChange``."""
+        machine = getattr(self.configs, "machine_alias", None)
+        if summary.get("machine") != machine:
+            raise RuntimeError(f"the plan was made on {summary.get('machine')!r}, and this is "
+                               f"{machine!r}: send it from where it was made")
+        if summary.get("idmap") != self.configs.idmap_name:
+            raise RuntimeError(f"the plan was made from idmap {summary.get('idmap')!r}, not "
+                               f"{self.configs.idmap_name!r}")
+        if summary.get("over_limit"):
+            raise RuntimeError(f"the plan changes {summary.get('altered_share'):.0%} of the "
+                               f"values on Wikidata, more than maxChange: it is not sent")
+        token = self.configs.get_idmap().update_token
+        if summary.get("token") != token:
+            raise RuntimeError(f"the plan was made at update token {summary.get('token')}, and "
+                               f"the idmap is at {token} now: a build has run since, so make a "
+                               f"new plan (lux upload --type {self.name})")
+
+    def read_plan(self, plan):
+        """``plan.tsv``'s rows, grouped by item in its order."""
+        with open(plan, newline="", encoding="utf-8") as fh:
+            rows = csv.reader(fh, delimiter="\t", lineterminator="\n")
+            if tuple(next(rows, ())) != self.PLAN_COLS:
+                raise ValueError(f"upload {self.name}: {plan} is not a plan "
+                                 f"({', '.join(self.PLAN_COLS)})")
+            items = {}
+            for row in rows:
+                items.setdefault(row[0], []).append(tuple(row))
+        return items
+
+    def uploads_from(self, path):
+        """The edits of a plan a person has checked (`check_plan`), its
+        items in turns of `ITEMS_PER_UPLOAD`: each item in one upload, so
+        one worker. Its removals are left out but with ``--remove``; with
+        ``--limit N``, only its first N edits, whole items."""
+        self.check_canonical()
+        summary, plan = self.plan_files(path)
+        self.check_plan(summary)
+        items = self.read_plan(plan)
+        left_out = 0
+        if not self.params.get("remove"):
+            for qid in list(items):
+                kept = [r for r in items[qid] if r[1] != "remove"]
+                left_out += len(items[qid]) - len(kept)
+                if kept:
+                    items[qid] = kept
+                else:
+                    del items[qid]
+        limit = self.params.get("limit")
+        if limit:
+            taken, total = {}, 0
+            for qid, rows in items.items():
+                if total and total + len(rows) > limit:
+                    break
+                taken[qid] = rows
+                total += len(rows)
+            items = taken
+        edits = sum(len(r) for r in items.values())
+        logger.info(f"upload {self.name}: {edits:,} edit(s) to {len(items):,} item(s) of "
+                    f"{os.path.dirname(plan)}"
+                    + (f", the first {limit:,} at most" if limit else "")
+                    + (f"; {left_out:,} removal(s) left out (--remove makes them)"
+                       if left_out else ""))
+        if not items:
+            raise ValueError(f"upload {self.name}: nothing in {plan} to send")
+        qids, dest, out = list(items), self.destination(), []
+        for start in range(0, len(qids), self.ITEMS_PER_UPLOAD):
+            part = qids[start:start + self.ITEMS_PER_UPLOAD]
+            out.append({"src": plan, "dest": dest, "label": f"{self.name}/{part[0]}-{part[-1]}",
+                        "rows": [r for q in part for r in items[q]]})
+        return out
+
+    def per_minute(self):
+        """This worker's share of ``perMinute``."""
+        rate = self.record.get("perMinute") or self.optional_keys["perMinute"]
+        return rate / max(self.max_slice, 1)
+
+    def process(self, upload):
+        """Make one upload's edits (`WikidataTransfer.upload`), logged in
+        once per worker; each row a line of ``w<n>.edits``."""
+        if getattr(self, "_wikidata", None) is None:
+            self._wikidata = self.transfer()
+        log = Run(self.run_prefix).edits_path(max(self.my_slice, 0)) if self.run_prefix else None
+        return self._wikidata.upload(
+            upload["src"], upload["dest"], self.progress, upload["label"], rows=upload["rows"],
+            prop=LUX_ID_PROPERTY, summaries=self.SUMMARIES, kind=WikidataItem.class_of,
+            per_minute=self.per_minute(), log_path=log)
 
     @staticmethod
     def counts(numbers):

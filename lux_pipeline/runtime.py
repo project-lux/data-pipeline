@@ -23,6 +23,7 @@ from dotenv import dotenv_values
 
 from lux_pipeline.config import Config
 from lux_pipeline.log import warn_once
+from lux_pipeline.process.utils.io import lux_home_file
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -32,7 +33,7 @@ _cfgs = None
 def dotenv_paths():
     """Where ``lux`` looks for a ``.env``, in order of precedence: the
     current directory, then ``~/.lux/.env``."""
-    return [Path.cwd() / ".env", Path.home() / ".lux" / ".env"]
+    return [Path.cwd() / ".env", Path(lux_home_file(".env"))]
 
 
 def find_dotenvs():
@@ -78,7 +79,7 @@ def resolve_env(value):
     directory's ``.env``. Raises ``FileNotFoundError`` saying what was
     tried."""
     if "/" not in value and os.sep not in value and value not in (".", ".."):
-        named = Path.home() / ".lux" / f"{value}.env"
+        named = Path(lux_home_file(f"{value}.env"))
         if named.is_file():
             return named
         raise FileNotFoundError(f"no .env for --env {value} (tried {named}; for a file or "

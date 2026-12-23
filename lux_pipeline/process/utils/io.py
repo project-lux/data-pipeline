@@ -249,6 +249,13 @@ def write_json(path, data, dumps=json.dumps, newline=False, **dumps_args):
         fh.write(text + "\n" if newline else text)
 
 
+def lux_home_file(name):
+    """``~/.lux/<name>``: a person's own settings and secrets (the ``.env``,
+    Google's token, the Wikidata bot's password), never in a data directory
+    that is copied and backed up."""
+    return os.path.join(os.path.expanduser("~"), ".lux", name)
+
+
 def write_private(path, text, mode=0o600):
     """Write `text` to `path`, readable by its owner alone (`mode`): a new
     file is created so, an existing one is made so before anything is

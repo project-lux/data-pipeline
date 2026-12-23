@@ -653,6 +653,8 @@ running.
 | `--phases P,...` | With `--build-check`: the build's phases. |
 | `--file PATH` | With one `--type`: send what that upload made before (the backup directory a failed upload left) instead of making it again. |
 | `--remove-unlinked` | With `--type wikidata_ids`: also remove the IDs whose record LUX still has but no longer links to any Wikidata item ([wikidata-ids.md](wikidata-ids.md)). |
+| `--remove` | With `--type wikidata_ids --file`: also make the plan's removals (left out and counted otherwise). |
+| `--limit N` | With `--type wikidata_ids --file`: make only the plan's first N edits, whole items. |
 | `--force` | Make what is checked before it is sent even though a build looks to be running. |
 
 ### lux build

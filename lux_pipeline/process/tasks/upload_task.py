@@ -42,7 +42,7 @@ class UploadManager(TaskManager):
 
     def prepare_single(self, name):
         uploader = make_uploader(self.configs, name, params={
-            "remove_unlinked": getattr(self.args, "remove_unlinked", False)})
+            k: getattr(self.args, k, None) for k in ("remove_unlinked", "remove", "limit")})
         existing = getattr(self.args, "file", None)
         if uploader.needs_review and not existing:
             self.to_review += [(name, u) for u in uploader.get_uploads()]
@@ -134,6 +134,7 @@ class UploadManager(TaskManager):
             try:
                 if name not in uploaders:
                     uploaders[name] = make_uploader(cfgs, name)
+                    uploaders[name].run_prefix = self.prefix
                 uploader = uploaders[name].prepare(n, self.max_workers, progress=progress)
                 files, size = uploader.process(u)
             except Exception as e:

@@ -10,9 +10,9 @@ import pytest
 
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.tasks.harvest_task import HarvestManager
-from lux_pipeline.sources.wikidata import api as wikidata_api
+from lux_pipeline.process.network import wikidata as wikidata_api
 from lux_pipeline.sources.wikidata import harvester
-from lux_pipeline.sources.wikidata.api import WikidataApi, WikidataApiError
+from lux_pipeline.process.network.wikidata import WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.fetcher import WdFetcher
 from lux_pipeline.sources.wikidata.harvester import WikidataHarvester
 from lux_pipeline.storage.cache.filesystem import FsCache
