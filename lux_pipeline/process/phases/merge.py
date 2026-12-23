@@ -114,9 +114,6 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
         idmap = snapshot.reader(cfgs, idmap, "merge")
     recids = list(recids)
 
-    order = sorted([(x["namespace"], x.get("merge_order", -1)) for x in cfgs.external.values()], key=lambda x: x[1])
-    pref_order = [x[0] for x in order if x[1] >= 0]
-
     reider = Reidentifier(cfgs, idmap)
     # an update's directory only when given: a build builds it as it always did
     ref_mgr = (ReferenceManager(cfgs, idmap, work_dir=work_dir) if work_dir
@@ -156,6 +153,8 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     # for the cross-slice claim check below
     claims = ClusterClaims(cfgs)
     claim_member = claims.claim_member
+    # the order the references pass tries a cluster's external members in
+    pref_order = claims.pref_order
     internal_namespaces = claims.namespaces
     # the internal sources this run is actually merging
     todo_names = {s["name"] for (n, s) in to_do}
