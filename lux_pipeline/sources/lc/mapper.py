@@ -124,19 +124,21 @@ class LcMapper(Mapper):
                 record["data"]["equivalent"] = new
         return record
 
-    def transform(self, record, rectype=None, reference=False):
-        if not self.acquirer:
-            self.acquirer = self.config["acquirer"]
-
+    def graph_root(self, record):
+        """An LC record as a tree: `(identifier, node)`, the node the record
+        is about with the other nodes of its `@graph` put where it refers
+        to them (`reconstitute`). None when the graph does not hold that
+        node, or the node is of a type not wanted (`ignore_types`)."""
         rec = record["data"]
         if "@id" in rec and rec["@id"].startswith("/authorities/"):
             ident = rec["@id"].rsplit("/", 1)[1]
             topid = f"{self.namespace}{ident}"
         elif "@context" in rec and type(rec["@context"]) == dict:
             topid = rec["@context"]["about"]
+            ident = topid.rsplit("/", 1)[-1]
         else:
-            identifier = record["identifier"]
-            topid = f"{self.namespace}{identifier}"
+            ident = record["identifier"]
+            topid = f"{self.namespace}{ident}"
 
         if len(rec.keys()) == 1 and "value" in rec:
             rec["@graph"] = rec["value"]
@@ -158,9 +160,20 @@ class LcMapper(Mapper):
                 if bad_type in new["@type"]:
                     # Trash it
                     return None
-            if rectype != "LinguisticObject" and "madsrdf:Title" in new["@type"]:
-                # Also trash it
-                return None
+        return ident, new
+
+    def transform(self, record, rectype=None, reference=False):
+        if not self.acquirer:
+            self.acquirer = self.config["acquirer"]
+
+        root = self.graph_root(record)
+        if root is None:
+            return None
+        new = root[1]
+
+        if "@type" in new and rectype != "LinguisticObject" and "madsrdf:Title" in new["@type"]:
+            # Also trash it
+            return None
         return new
 
     def guess_type(self, new):

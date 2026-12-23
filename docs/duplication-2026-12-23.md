@@ -543,6 +543,8 @@ Facts about a command are in parallel tables keyed by its name.
   (`sources/lc/index_loader.py:10-46`) copies `LcMapper.transform`'s preamble
   (`lc/mapper.py:131-161`). Owner: a `JsonLdMapper(Mapper)` base;
   `LcMapper.graph_root(record)` called by both. About 150 lines.
+  **[done]** for `LcMapper.graph_root`, which the mapper's `transform` and
+  the index loader's `acquire_record` both call. The rest is open.
 - Yale units: "Collection Item" classification in four mappers
   (`sources/yale/yuag/mapper.py:134-152`, `ypm:109-128`, `ycba:83-101`,
   `library:150-183`), differing in which AAT ids count; "drop entries lacking
