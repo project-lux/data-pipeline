@@ -234,6 +234,20 @@ class Mapper(object):
     def to_plain_string(self, value):
         return str(value) if isinstance(value, etree._ElementUnicodeResult) else value
 
+    def parse_xml(self, xml):
+        """The root element of a record's XML: the first match of the
+        mapper's `XML_ROOT` in its namespaces (`self.nss`). None when the
+        XML has no such element (a redirection record, likely); XML that
+        does not parse raises."""
+        if "<?xml" in xml:
+            # lxml refuses a str with an encoding declaration
+            xml = bytes(xml, "utf-8")
+        dom = safe_xml.XML(xml)
+        try:
+            return dom.xpath(self.XML_ROOT, namespaces=self.nss)[0]
+        except Exception:
+            return None
+
     def extract_index_data(self, record):
         """From a datacache record, the entries the loader writes to
         per-slice TSV files while loading:
@@ -450,20 +464,6 @@ class Mapper(object):
         changes, so it changes nothing: the type overrides it used to apply
         are applied as the record is mapped (`apply_judgments`)."""
         return None
-
-    def parse_xml(self, xml):
-        """The root element of a record's XML: the first match of the
-        mapper's `XML_ROOT` in its namespaces (`self.nss`). None when the
-        XML has no such element (a redirection record, likely); XML that
-        does not parse raises."""
-        if "<?xml" in xml:
-            # lxml refuses a str with an encoding declaration
-            xml = bytes(xml, "utf-8")
-        dom = safe_xml.XML(xml)
-        try:
-            return dom.xpath(self.XML_ROOT, namespaces=self.nss)[0]
-        except Exception:
-            return None
 
     def transform(self, record, rectype, reference=False):
         # No op
