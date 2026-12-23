@@ -129,10 +129,11 @@ def finish_file(prefix, exit, error=None):
 DRIVER_COMMANDS = ("build", "update")
 
 # the commands whose runs are not a build: a download writes only its
-# source's dump files, which no build step reads (a load does, and a load of
-# the source being downloaded is not guarded against), so a download runs
+# source's dump files, which no build step reads (a load does: it refuses a
+# source being downloaded, `refuse_while_downloading`), so a download runs
 # beside a build, and a build or a guarded command beside a download
 NOT_BUILDS = ("download",)
+DOWNLOAD = "download"
 
 
 def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now=None):
@@ -197,6 +198,32 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     out = list(running)
     out.extend(p for p, _rec in drivers if p not in out)
     return out
+
+
+def refuse_while_downloading(cfgs, sources, command, force=False):
+    """Raise ``RuntimeError`` when a ``lux download`` of one of `sources` is
+    running on this machine (its driver alive, its record unfinished:
+    `Runs.drivers`): a download replaces the source's dump files, and the
+    workers of a load beside it could read two versions of them. ``force``
+    turns the refusal into a warning. Returns the downloads' prefixes.
+
+    A download started after the load is not seen, and a slice of one
+    started by hand (``--my-worker``, no run record) is not either."""
+    wanted = set(sources)
+    found = []
+    for prefix, rec in Runs(getattr(cfgs, "log_dir", None)).drivers((DOWNLOAD,)):
+        both = [s for s in rec.get("sources") or [] if s in wanted]
+        if both:
+            found.append((prefix, rec, both))
+    if not found:
+        return []
+    msg = "; ".join(f"a download of {', '.join(both)} is running ({p}, pid {rec.get('pid')})"
+                    for p, rec, both in found)
+    if not force:
+        raise RuntimeError(f"{msg}; not running {command} during it: its workers could read "
+                           f"two versions of the dump. Wait for it to finish, or pass --force")
+    logger.warning(f"{msg}; running {command} anyway (--force)")
+    return [p for p, _rec, _both in found]
 
 
 def command_argv(args):

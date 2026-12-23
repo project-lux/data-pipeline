@@ -311,7 +311,8 @@ the configuration names.
   anyway" to override), as are build phases and confirmed commands from
   the Commands pages (a command with `--force` can be forced). Two phases
   started from the web never run at once. A download is neither: it runs
-  beside a build or a phase, and nothing waits for it. One counts run, one bloat
+  beside a build or a phase, and nothing waits for it, except a load of
+  the source it is downloading, which the load itself refuses. One counts run, one bloat
   report and one set of health checks at a time.
 * **Other sites' pages** (`Sec-Fetch-Site`, which every current browser
   sends) can link to this server's pages but load or post nothing: an

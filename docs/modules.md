@@ -368,7 +368,8 @@ tests); `lux pg-maintain --expire-yuids DAYS` deletes the long-missing, YUIDs an
 
 the steps between reconcile and merge as `BaseHandler`s; all refuse while a build runs
 (`_handler.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
-build: its run record says so, and a slice with no record counts); `new-token` has `needs_configs = False` and never
+build: its run record says so, and a slice with no record counts; `lux load` instead refuses a source
+a running download names, `refuse_while_downloading`); `new-token` has `needs_configs = False` and never
 builds the idmap; `lux identify` is always a run (`BaseHandler.always_a_run`: `_entry.run` gives it
 `default_prefix` when no `--prefix` is), and each link it refuses (a different-from pair spanning
 the two clusters) is a `diffs` event, `failure: refused_link` with the pair, votes, cluster sizes
