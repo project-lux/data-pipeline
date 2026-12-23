@@ -3,7 +3,6 @@ and the MARC file loaded as the JSON NDL's web site gives, mapped, and the redir
 subject Wikidata's P349 names as a name authority (`artifacts/ndl.py`,
 issue #12). No database, no network."""
 
-import io
 import json
 import sys
 import zipfile
@@ -21,7 +20,7 @@ from lux_pipeline.artifacts.stores import entity_judgments
 from lux_pipeline.sources.japan.fetcher import JapanShFetcher
 from lux_pipeline.sources.japan.loader import JapanLoader, JapanShLoader, span
 from lux_pipeline.sources.japan.mapper import JapanMapper, JapanShMapper
-from lux_pipeline.process.utils import marc
+from marc_fixture import marc_record
 from webui_fixtures import make_configs, make_installation
 
 SH = "http://id.ndl.go.jp/auth/ndlsh/"
@@ -252,20 +251,6 @@ def test_record_problems():
 # --- the names: JAPAN/MARC (A) ----------------------------------------------------------------
 
 
-def marc_record(ident, *fields, status="n", when="20250401101421.0"):
-    """An ISO 2709 record of `fields`: (tag, indicators, "$a...$d...")."""
-    texts = [("001", ident), ("005", when)]
-    texts += [(tag, ind + text.replace("$", "\x1f")) for tag, ind, text in fields]
-    directory, body = b"", b""
-    for tag, text in texts:
-        value = text.encode("utf-8") + b"\x1e"
-        directory += f"{tag}{len(value):04d}{len(body):05d}".encode()
-        body += value
-    base = 24 + len(directory) + 1
-    total = base + len(body) + 1
-    return f"{total:05d}{status}z  a22{base:05d}n  4500".encode() + directory + b"\x1e" + body + b"\x1d"
-
-
 SOSEKI = ("00054222", ("010", "  ", "$an  79032889"),
           ("024", "7 ", "$a0000 0001 2100 0000$2isni"), ("024", "7 ", "$aDA1$2nii"),
           ("100", "1 ", "$6880-01$a夏目, 漱石,$d1867-1916"),
@@ -366,16 +351,6 @@ def test_name_slices_share_the_records(tmp_path):
         names_loader(tmp_path, SOSEKI, TOWN, CLAN, cache=cache, my_slice=n, max_slice=2).process()
         got.append(set(cache))
     assert got[0] | got[1] == {"00054222", "00000020", "00000003"} and not got[0] & got[1]
-
-
-@pytest.mark.parametrize("raw", [b"<rdf:RDF>", marc_record(*TOWN)[:-9], b"00010"])
-def test_a_file_that_is_not_marc_or_is_cut_short_raises(raw):
-    with pytest.raises(ValueError):
-        list(marc.records(io.BytesIO(raw)))
-
-
-def test_marc_records_may_be_followed_by_a_line_break():
-    assert len(list(marc.records(io.BytesIO(marc_record(*TOWN) + b"\r\n")))) == 1
 
 
 @pytest.mark.parametrize("text, dates", [

@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from lxml import etree
-from lux_pipeline.process.utils import safe_xml
+from lux_pipeline.process.utils import marc, safe_xml
 
 # how much content (after inflation) the decisions are made on
 SAMPLE_BYTES = 1024 * 1024
@@ -56,7 +56,8 @@ MAGIC = (
 
 # member names worth opening in an archive; anything else is ignored (the
 # .csv beside the .json in the ROR zip). A name without an extension is opened.
-MEMBER_EXTENSIONS = (".json", ".jsonl", ".ndjson", ".jsonld", ".xml")
+MEMBER_EXTENSIONS = (".json", ".jsonl", ".ndjson", ".jsonld", ".xml",
+                     ".mrc", ".marc", ".dat")
 COMPRESSION_EXTENSIONS = {".gz": "gz", ".bz2": "bz2", ".tgz": "gz"}
 # one complete object on one line is a record or a one-line JSON Lines file;
 # these names say which
@@ -374,6 +375,10 @@ def _sniff_stream(found, opener, size, nested):
         return _sniff_tar(found, opener, comp)
 
     sample = _read(opener, SAMPLE_BYTES, comp)
+    if marc.is_marc(sample):
+        found.evidence["keys"] = "MARC records, each known by its 001"
+        found.spec = _with_compression("marc/raw", comp)
+        return found
     text = sample.decode("utf-8", errors="replace").lstrip("﻿")
     stripped = text.lstrip()
     found.evidence["head"] = stripped[:60].replace("\n", "\\n")
