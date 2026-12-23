@@ -157,14 +157,19 @@ goes on the step that reads the compressed bytes.
 | `marc` | A file of MARC 21 records in their exchange format (ISO 2709, `.mrc`), in UTF-8 | Each record, parsed only by the worker that stores it. Reads a file of any size. A MARC-8 file has to be converted first (`yaz-marcdump`). |
 | `lmdb` | An LMDB distribution store (a directory holding `data.mdb`) | Each value whose key starts `<source name>:`; the rest of the key is the name |
 
-Every container leaves out what operating systems put in directories and
-archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
+Every container leaves out the names that are never records: any name, or
+directory on its path, that starts with a dot (`._*`, `.DS_Store`,
+`.gitkeep`, rsync's `.~tmp~/`), and what operating systems put in
+directories and archives: `__MACOSX/`, `Thumbs.db`, `desktop.ini`.
+`lux guess-dump-type` leaves out the same names (both read
+`process/utils/io.py`: `is_ignored_name`, `strip_compression`,
+`JSON_EXTENSIONS`).
 
 ### Formats
 
 | Format | Takes | Makes |
 |---|---|---|
-| `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.jsonc`, `.jsonld` or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
+| `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.ndjson`, `.jsonc`, `.jsonld` (after `.gz`, `.bz2`, `.z`) or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
 | `raw` | An item already parsed by `array`, `dict` or `graph` | The item as it is |
 | | A record from `marc` | [MARC-in-JSON](https://github.com/marc4j/marc4j/wiki/MARC-in-JSON-Description): `{"leader", "fields": [{"001": ...}, {"245": {"ind1", "ind2", "subfields": [{"a": ...}]}}]}`, or what the loader's `post_process_marc` makes of it |
 | `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --format tabjson` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
