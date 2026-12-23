@@ -16,7 +16,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.process.utils import host_cpu, timing_report
+from lux_pipeline.process.utils import host_cpu
+from lux_pipeline.process.utils.timing_report import TimingReport, read_phases
 from lux_pipeline.process.utils.timing import PhaseTimer
 
 TICKS = 100
@@ -168,13 +169,13 @@ def test_a_phase_takes_its_earliest_and_latest_readings(tmp_path):
     write(tmp_path, "merge", 0, reading(0, 1000, 0, 0, 0), reading(3600, 8200, 3600, 7200, 3600), 0)
     write(tmp_path, "merge", 1, reading(5, 1001, 1, 1, 1), reading(3590, 8100, 3590, 7100, 3590), 5)
     write(tmp_path, "merge", 2, reading(9, 1002, 2, 2, 2), reading(3700, 8300, 3700, 7300, 3700), 9)
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["merge"])
-    h = s["host"]
+    s = read_phases(str(tmp_path), "merge")[0]
+    h = s.host
     assert h["seconds"] == 3700 and h["postgres"] == 7300
     assert h["postgres_cores"] == pytest.approx(7300 / 3700)
     # slice 0's start to slice 2's end: 7300 of 14700 cpu-seconds waiting on io
     assert h["iowait_percent"] == pytest.approx(7300 / 14700 * 100)
-    lines = "\n".join(timing_report.report_lines("merge", s))
+    lines = "\n".join(s.lines())
     assert "postgres 2.0 cpu-hours (2.0 cores) beside the workers' 0.1" in lines
     assert "machine 25% busy, 50% iowait over 4 cpus" in lines
     assert "(postgres kept 2.0 cores busy meanwhile)" in lines
@@ -186,8 +187,8 @@ def test_the_summary_measures_the_whole_span(tmp_path, capsys, monkeypatch):
     # merge starts an hour after reconcile ends
     write(tmp_path, "merge", 0, reading(7200, 3600, 7200, 0, 7200),
           reading(10800, 18000, 7200, 3600, 7200), 7200)
-    t = timing_report.overall_summary(timing_report.directory_data(str(tmp_path))[0])
-    assert t["host"]["seconds"] == 10800 and t["host"]["postgres"] == 18000
+    t = TimingReport(str(tmp_path)).overall
+    assert t.host["seconds"] == 10800 and t.host["postgres"] == 18000
     assert entry.run(["--no-ui", "timing-report", "--dir", str(tmp_path)]) == 0
     assert "start to end: postgres 5.0 cpu-hours" in capsys.readouterr().out
     assert entry.run(["timing-report", "--dir", str(tmp_path)]) == 0
@@ -199,8 +200,8 @@ def test_macos_readings_show_no_iowait(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "160")
     write(tmp_path, "merge", 0, reading(0, 10, 100, None, 900),
           reading(60, 70, 150, None, 1450), 0, max_slice=1)
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["merge"])
-    assert "machine 8% busy over 4 cpus" in "\n".join(timing_report.report_lines("merge", s))
+    s = read_phases(str(tmp_path), "merge")[0]
+    assert "machine 8% busy over 4 cpus" in "\n".join(s.lines())
     assert entry.run(["timing-report", "--dir", str(tmp_path)]) == 0
     assert "n/a" in capsys.readouterr().out
 
@@ -210,9 +211,9 @@ def test_old_files_have_no_host_line(tmp_path):
     js = {"phase": "merge", "slice": 0, "records": 1, "seconds": 10, "cpu_seconds": 5,
           "complete": True, "records_per_second": 0.1, "stages": {}}
     (d / "timing-merge-0.json").write_text(json.dumps(js))
-    s = timing_report.summarise(timing_report.load(str(d))["merge"])
-    assert s["host"] is None
-    assert not any("postgres" in l for l in timing_report.report_lines("merge", s))
+    s = read_phases(str(d), "merge")[0]
+    assert s.host is None
+    assert not any("postgres" in l for l in s.lines())
 
 
 def test_postgres_reading_is_reused_briefly(tmp_path, monkeypatch):

@@ -99,7 +99,7 @@ import time
 from datetime import datetime
 
 from lux_pipeline import runtime
-from lux_pipeline.process.utils import timing_report
+from lux_pipeline.process.utils.timing_report import TimingReport
 from lux_pipeline.progress import RUN_DEPTH, RunRecord, read_run
 
 from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv, default_prefix,
@@ -572,7 +572,7 @@ class CommandHandler(BaseHandler):
         it: a problem is a warning."""
         path = os.path.join(log_dir, TIMING_REPORT)
         try:
-            lines = timing_report.directory_report(log_dir)
+            lines = TimingReport(log_dir).lines()
             with open(f"{path}.tmp", "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
             os.replace(f"{path}.tmp", path)

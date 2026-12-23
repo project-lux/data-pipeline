@@ -624,13 +624,13 @@ def timed(hdlr):
 
 
 def test_the_end_of_a_build_writes_the_timing_report(tmp_path, capsys):
-    from lux_pipeline.process.utils import timing_report
+    from lux_pipeline.process.utils.timing_report import TimingReport
     hdlr = make(tmp_path)
     path = timed(hdlr)
     run(hdlr, [])
     text = Path(path).read_text()
     assert "1,234" in text and "merge" in text
-    assert text == "\n".join(timing_report.directory_report(hdlr.configs.log_dir)) + "\n"
+    assert text == "\n".join(TimingReport(hdlr.configs.log_dir).lines()) + "\n"
 
 
 def test_a_failed_upload_still_gets_a_timing_report(tmp_path, monkeypatch):

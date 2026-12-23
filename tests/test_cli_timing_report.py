@@ -21,6 +21,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import _timing_view, _entry as entry
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.process.utils import timing_report
+from lux_pipeline.process.utils.timing_report import TimingReport, read_phases
 from lux_pipeline.process.utils.timing import PhaseTimer
 
 
@@ -70,14 +71,14 @@ def wide(monkeypatch):
 
 def test_summary_adds_the_slices_up(tmp_path):
     merge_run(tmp_path, slow_seconds=7200)
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["merge"])
-    assert (s["slices"], s["complete"], s["records"]) == (3, 3, 108000)
-    assert s["wall"] == 7200                        # the slowest slice
-    assert s["worker_seconds"] == 14400
-    assert s["cpu_percent"] == 50
+    s = read_phases(str(tmp_path), "merge")[0]
+    assert (s.slices, s.complete, s.records) == (3, 3, 108000)
+    assert s.wall == 7200                        # the slowest slice
+    assert s.worker_seconds == 14400
+    assert s.cpu_percent == 50
     # merge.fetch is nested inside merge: listed, never subtracted twice
-    assert set(s["top_stages"]) == {"merge", "write"}
-    assert s["unattributed"] == pytest.approx(14400 * 0.25)
+    assert {st.name for st in s.top} == {"merge", "write"}
+    assert s.unattributed == pytest.approx(14400 * 0.25)
 
 
 def test_lux_prints_every_phase(tmp_path, capsys):
@@ -296,11 +297,11 @@ def test_the_view_shares_the_numbers_with_the_text(tmp_path):
     """Both renderers read the same helpers: the straggler and overrun
     figures are computed once, in lux_pipeline.process.utils.timing_report."""
     merge_run(tmp_path, slow_seconds=7200)
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["merge"])
-    sr = timing_report.slice_rates(s)
-    assert sr["slow"] == [2] and sr["fast"] == [] and not sr["even"]
-    assert timing_report.slice_rates({**s, "slices": 2}) is None
-    assert timing_report.nested_overrun(s, "merge") == 0
+    s = read_phases(str(tmp_path), "merge")[0]
+    sr = s.rates
+    assert sr.slow == [2] and sr.fast == [] and not sr.even
+    assert timing_report.PhaseSummary("merge", s.runs[:2]).rates is None
+    assert s.overrun("merge") == 0
 
 
 # --- build order and the summary of every phase ----------------------------
@@ -359,46 +360,45 @@ def test_old_files_take_their_times_from_the_mtime(tmp_path):
     fn = tmp_path / "timing-merge-0.json"
     import os
     os.utime(fn, (T0, T0))
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["merge"])
-    assert (s["started_at"], s["ended_at"], s["times_estimated"]) == (T0 - 600, T0, True)
+    s = read_phases(str(tmp_path), "merge")[0]
+    assert (s.started_at, s.ended_at, s.times_estimated) == (T0 - 600, T0, True)
 
 
 def test_overall_summary(tmp_path):
     end = build(tmp_path)
-    phases, _ = timing_report.directory_data(str(tmp_path))
-    assert [p[0] for p in phases] == ["reconcile", "identify", "merge", "export"]
-    t = timing_report.overall_summary(phases)
-    assert t["phases"] == 4
-    assert (t["started_at"], t["ended_at"], t["elapsed"]) == (T0, end, end - T0)
-    assert t["between"] == 180 and t["in_phases"] == end - T0 - 180
-    assert t["gaps"] == []
-    assert [r[0] for r in t["timeline"]] == ["reconcile", "identify", "merge", "export"]
-    assert t["wall"] == 7900 + 2700 + 10800 + 2400
+    report = TimingReport(str(tmp_path))
+    assert [p.phase for p in report.phases] == ["reconcile", "identify", "merge", "export"]
+    t = report.overall
+    assert len(t.phases) == 4
+    assert (t.started_at, t.ended_at, t.elapsed) == (T0, end, end - T0)
+    assert t.between == 180 and t.in_phases == end - T0 - 180
+    assert t.gaps == []
+    assert [r[0] for r in t.timeline] == ["reconcile", "identify", "merge", "export"]
+    assert t.wall == 7900 + 2700 + 10800 + 2400
     # merge's wall shared out by worker time: half of it waiting on the idmap
-    ph, name, secs, share = t["bottlenecks"][0]
+    ph, name, secs, share = t.bottlenecks[0]
     assert (ph, name, secs) == ("merge", "fetch_idmap", 5400)
-    assert share == pytest.approx(5400 / t["wall"])
-    assert ("merge", "merge", 3240, pytest.approx(3240 / t["wall"])) in t["bottlenecks"]
-    assert len(t["bottlenecks"]) == timing_report.TOP_BOTTLENECKS
+    assert share == pytest.approx(5400 / t.wall)
+    assert ("merge", "merge", 3240, pytest.approx(3240 / t.wall)) in t.bottlenecks
+    assert len(t.bottlenecks) == timing_report.TOP_BOTTLENECKS
     # nested stages never compete with their parent
-    assert all(name != "acquire.map" for _, name, _, _ in t["bottlenecks"])
+    assert all(name != "acquire.map" for _, name, _, _ in t.bottlenecks)
     # reconcile's slowest slice ran 2400s past the median
-    assert t["stragglers"] == [("reconcile", 2400, [2])]
-    assert t["incomplete"] == [] and not t["times_estimated"]
+    assert t.stragglers == [("reconcile", 2400, [2])]
+    assert t.incomplete == [] and not t.times_estimated
 
 
 def test_one_phase_has_no_summary(tmp_path, capsys):
     merge_run(tmp_path)
-    phases, _ = timing_report.directory_data(str(tmp_path))
-    assert timing_report.overall_summary(phases) is None
+    assert TimingReport(str(tmp_path)).overall is None
     assert lux("--dir", str(tmp_path)) == 0
     assert "=== all" not in capsys.readouterr().out
 
 
 def test_far_apart_phases_are_flagged(tmp_path):
     build(tmp_path, gap=7 * 3600)
-    t = timing_report.overall_summary(timing_report.directory_data(str(tmp_path))[0])
-    assert [(a, b) for a, b, _ in t["gaps"]] == [("reconcile", "identify"), ("identify", "merge"),
+    t = TimingReport(str(tmp_path)).overall
+    assert [(a, b) for a, b, _ in t.gaps] == [("reconcile", "identify"), ("identify", "merge"),
                                                 ("merge", "export")]
 
 
@@ -453,23 +453,22 @@ def mixed_reconcile(d):
 
 def test_an_earlier_runs_slices_are_left_out(tmp_path):
     mixed_reconcile(tmp_path)
-    stale = {}
-    phases = timing_report.load(str(tmp_path), stale=stale)
-    assert sorted(r["slice"] for r in phases["reconcile"]) == [0, 1, 2, 3]
-    assert len(phases["reconcile-refs"]) == 4
-    assert stale == {"reconcile": [f"timing-reconcile-{n}.json" for n in range(4, 8)],
-                     "reconcile-refs": ["timing-reconcile-refs-all.json"]}
-    s = timing_report.summarise(phases["reconcile"])
-    assert (s["started_at"], s["wall"], s["slices"]) == (T0, 8100, 4)
+    phases = {p.phase: p for p in read_phases(str(tmp_path))}
+    s = phases["reconcile"]
+    assert sorted(r["slice"] for r in s.runs) == [0, 1, 2, 3]
+    assert s.stale_files == [f"timing-reconcile-{n}.json" for n in range(4, 8)]
+    refs = phases["reconcile-refs"]
+    assert refs.slices == 4 and refs.stale_files == ["timing-reconcile-refs-all.json"]
+    assert (s.started_at, s.wall, s.slices) == (T0, 8100, 4)
 
 
 def test_the_timeline_starts_with_the_latest_run(tmp_path):
     mixed_reconcile(tmp_path)
-    t = timing_report.overall_summary(timing_report.directory_data(str(tmp_path))[0])
-    assert t["started_at"] == T0
-    assert [(r[0], r[1]) for r in t["timeline"]] == [("reconcile", T0),
+    t = TimingReport(str(tmp_path)).overall
+    assert t.started_at == T0
+    assert [(r[0], r[1]) for r in t.timeline] == [("reconcile", T0),
                                                     ("reconcile-refs", T0 + 8200)]
-    assert t["spread_out"] == [] and t["gaps"] == []
+    assert t.spread_out == [] and t.gaps == []
 
 
 def test_left_out_files_are_named(tmp_path, capsys, wide):
@@ -487,10 +486,9 @@ def test_the_latest_run_wins_even_unsliced(tmp_path):
     for n in range(4):
         write_timing(tmp_path, "reconcile", n, 1000, 8100, 4000, {}, started_at=OLD, max_slice=4)
     write_timing(tmp_path, "reconcile", "all", 1, 60, 30, {}, started_at=T0, max_slice=-1)
-    stale = {}
-    phases = timing_report.load(str(tmp_path), stale=stale)
-    assert [r["file"] for r in phases["reconcile"]] == ["timing-reconcile-all.json"]
-    assert len(stale["reconcile"]) == 4
+    phases = {p.phase: p for p in read_phases(str(tmp_path))}
+    assert [r["file"] for r in phases["reconcile"].runs] == ["timing-reconcile-all.json"]
+    assert len(phases["reconcile"].stale_files) == 4
 
 
 def test_slices_spread_over_days_are_flagged(tmp_path, capsys):
@@ -499,8 +497,8 @@ def test_slices_spread_over_days_are_flagged(tmp_path, capsys):
     write_timing(tmp_path, "reconcile", 0, 1000, 8100, 4000, {}, started_at=OLD, max_slice=2)
     write_timing(tmp_path, "reconcile", 1, 1000, 8100, 4000, {}, started_at=T0, max_slice=2)
     write_timing(tmp_path, "merge", 0, 1000, 3600, 1000, {}, started_at=T0 + 9000)
-    t = timing_report.overall_summary(timing_report.directory_data(str(tmp_path))[0])
-    assert [(ph, w) for ph, _, w in t["spread_out"]] == [("reconcile", 8100)]
+    t = TimingReport(str(tmp_path)).overall
+    assert [(ph, w) for ph, _, w in t.spread_out] == [("reconcile", 8100)]
     assert lux("--dir", str(tmp_path)) == 0
     assert ("reconcile's slices span 4d 02h but its wall clock is 2h 15m -- slices from "
             "more than one run?") in capsys.readouterr().out
@@ -525,15 +523,13 @@ def runs_below(logs):
 
 def test_each_phase_from_its_latest_run_below(tmp_path):
     runs_below(tmp_path)
-    stale = {}
-    phases = timing_report.load(str(tmp_path), stale=stale)
-    assert [r["file"] for r in phases["reconcile"]] == [
+    phases = {p.phase: p for p in read_phases(str(tmp_path))}
+    assert [r["file"] for r in phases["reconcile"].runs] == [
         f"reconcile-b/timing-reconcile-{n}.json" for n in range(4)]
-    assert {r["dir"] for r in phases["merge"]} == {"build-c/merge"}
-    assert stale == {}                                 # another run's directory is not stale
-    data, _ = timing_report.directory_data(str(tmp_path))
-    assert [(ph, s["dir"], s["slices"]) for ph, s, _ in data] == [
-        ("reconcile", "reconcile-b", 4), ("merge", "build-c/merge", 2)]
+    assert {r["dir"] for r in phases["merge"].runs} == {"build-c/merge"}
+    # another run's directory is not stale
+    assert [(p.phase, p.dir, p.slices, p.stale_files) for p in phases.values()] == [
+        ("reconcile", "reconcile-b", 4, []), ("merge", "build-c/merge", 2, [])]
 
 
 def test_a_run_or_a_build_reports_on_itself(tmp_path, capsys):
@@ -544,8 +540,7 @@ def test_a_run_or_a_build_reports_on_itself(tmp_path, capsys):
     assert lux("--dir", str(tmp_path / "reconcile-a")) == 0
     out = capsys.readouterr().out
     assert "0/8 finished" not in out and "8/8 finished" in out and "  run " not in out
-    phases, _ = timing_report.directory_data(str(tmp_path / "build-c"))
-    assert [(ph, s["dir"]) for ph, s, _ in phases] == [("merge", "merge")]
+    assert [(p.phase, p.dir) for p in read_phases(str(tmp_path / "build-c"))] == [("merge", "merge")]
     assert lux_rich("--dir", str(tmp_path)) == 0
     assert "run reconcile-b" in capsys.readouterr().out
 
@@ -555,7 +550,7 @@ def test_profiles_come_from_the_reported_run(tmp_path):
     for n in range(2):
         write_timing(tmp_path / "reconcile-b", "reconcile", n, 10, 60, 30, {},
                      started_at=time.time() + 60, max_slice=2)
-    phases, none_found = timing_report.directory_data(str(tmp_path), profile=5)
-    assert phases[0][1]["dir"] == "reconcile-b" and phases[0][2] is None and none_found
-    phases, none_found = timing_report.directory_data(str(tmp_path / "reconcile-a"), profile=5)
-    assert phases[0][2]["slices"] == 1 and not none_found
+    report = TimingReport(str(tmp_path), profile=5)
+    assert report.phases[0].dir == "reconcile-b" and report.phases[0].profile is None and report.no_profiles
+    report = TimingReport(str(tmp_path / "reconcile-a"), profile=5)
+    assert report.phases[0].profile.slices == 1 and not report.no_profiles
