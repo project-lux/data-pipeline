@@ -73,6 +73,7 @@ import tempfile
 import time
 
 from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.progress import null_progress
 
 from .base import ArtifactError, ShrinkError, file_rows, said
@@ -214,14 +215,6 @@ def record_sha256(record):
     data = {k: v for k, v in record.items() if k != "all_configs"}
     text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def md5_file(path):
-    h = hashlib.md5()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _git(directory, *args):

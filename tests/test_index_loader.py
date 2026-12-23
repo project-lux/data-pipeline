@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.base import index_loader as il
-from lux_pipeline.process.base.index_loader import MAX_KEY_BYTES, IndexLoader, new_index
+from lux_pipeline.process.base.index_loader import MAX_KEY_BYTES, IndexLoader
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.lmdb.index_build import merge_index, open_index
 
@@ -217,27 +217,11 @@ def test_periodic_log_line(caplog, monkeypatch):
     assert "2 of 3 in" in caplog.text
 
 
-def test_the_base_class_builds_in_runs_not_whole(tmp_path):
-    assert IndexLoader.builds_in_runs
-    with pytest.raises(NotImplementedError):
-        make_loader(RECORDS).build_whole({"reconcile_id": str(tmp_path / "x.lmdb")})
-
-
-def test_new_index_is_one_file_without_a_lock(tmp_path):
-    path = tmp_path / "x.lmdb"
-    idx = new_index(str(path), 2**20)
-    idx.update({"k": ["r", "Type"]})
-    idx.close()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.lmdb"]
-    assert read(path) == {"k": ["r", "Type"]}
-
-
-@pytest.mark.parametrize("module, cls, runs", [
-    ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader", True),
+@pytest.mark.parametrize("module, cls", [
+    ("lux_pipeline.sources.lc.index_loader", "LCIndexLoader"),
 ])
-def test_subclasses_import_and_build_from_a_config(module, cls, runs):
+def test_subclasses_import_and_build_from_a_config(module, cls):
     klass = getattr(importlib.import_module(module), cls)
     ldr = klass({"name": "x", "all_configs": SimpleNamespace(data_dir="/d"), "datacache": None,
                  "namespace": "http://x.org/"})
     assert isinstance(ldr, IndexLoader) and ldr.name == "x"
-    assert klass.builds_in_runs is runs

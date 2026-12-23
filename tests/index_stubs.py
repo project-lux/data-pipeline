@@ -8,7 +8,13 @@ import os
 import tempfile
 
 from lux_pipeline.config import Config, index_artifact_name
-from lux_pipeline.process.base.index_loader import new_index
+from lux_pipeline.storage.lmdb.base import TabLmdb
+
+
+def new_index(path, map_size=2**20):
+    """A new single-file index at `path` to write, with no lock file."""
+    return TabLmdb.open(str(path), "c", map_size=map_size, subdir=False, lock=False,
+                        readahead=False)
 
 
 class IndexConfigs:

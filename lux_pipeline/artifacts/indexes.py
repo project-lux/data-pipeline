@@ -8,16 +8,14 @@ LMDB, ``<source>.<index>.lmdb`` under ``<indexes_dir>/artifacts``. Its
 generator is `SourceIndex`, which drives the source's index loader
 (`lux_pipeline.process.base.index_loader.IndexLoader`).
 
-The work is in three functions the generator and the index manager
+The work is in two functions the generator and the index manager
 (`lux_pipeline.process.tasks.index_task.IndexManager`, which makes several
 indexes at once across every worker) share:
 
 * `write_slice`: one worker's slice of a source's datacache, as sorted runs
   for each index being made;
 * `merge_slices`: an index merged from every worker's runs into one file,
-  with its md5;
-* `build_whole`: the indexes of a loader that reads files of its own
-  (``builds_in_runs = False``), written whole in one worker.
+  with its md5.
 
 **Fed by the load** ("Read the big files once"): a source whose loader
 lists an index in its ``index_rows`` (wikidata's and VIAF's
@@ -47,7 +45,7 @@ import shutil
 from lux_pipeline.config import index_artifact_name, resolve_object
 from lux_pipeline.storage.lmdb.base import LMDB_COPY
 from lux_pipeline.storage.lmdb.index_build import (IndexRunWriter, index_entries, latest_rows,
-                                                   md5_file, merge_index, open_index, prune_rows,
+                                                   merge_index, open_index, prune_rows,
                                                    rows_complete, rows_size, write_rows_record)
 
 from .base import ArtifactError, ArtifactGenerator
@@ -179,12 +177,6 @@ def loader_class(cfg):
     return cls
 
 
-def builds_in_runs(cls):
-    """Whether an index loader class makes its indexes from the datacache's
-    rows, so every worker takes a slice."""
-    return bool(getattr(cls, "builds_in_runs", True))
-
-
 def source_loader(cfgs, source):
     """Source `source`'s index loader, its components built once
     (`records.instantiate_source`)."""
@@ -231,20 +223,6 @@ def rows_made_from(found):
            "loaded": record.get("started"), "slices": record.get("slices")}
     if record.get("max_records") is not None:
         out["max_records"] = record["max_records"]
-    return out
-
-
-def build_whole(ldr, paths, map_size, progress):
-    """A loader that reads files of its own: each index of ``paths``
-    (``{index: file}``) written whole in this process. Returns ``{index:
-    {"entries", "md5"}}``."""
-    ldr.prepare(0, 1, progress=progress)
-    ldr.build_whole(paths, map_size)
-    out = {}
-    for index, path in paths.items():
-        if not os.path.isfile(path):
-            raise ArtifactError(f"{ldr.name}: {type(ldr).__name__} wrote no {index} index")
-        out[index] = {"entries": index_entries(path), "md5": md5_file(path)}
     return out
 
 
@@ -324,14 +302,11 @@ class SourceIndex(ArtifactGenerator):
             self.md5s[rel] = result["md5"]
             return {rel: result["entries"]}
         ldr = source_loader(self.configs, self.source)
-        if builds_in_runs(type(ldr)):
-            runs = runs_dir(out_dir)
-            written = write_slice(ldr, {self.index: runs}, 0, 1, self.progress)
-            logger.info(f"{self.source}: {written.get('records', 0):,} records, "
-                        f"{written.get(self.index, 0):,} {self.index} rows")
-            result = merge_slices(path, runs, 1, self.map_size)
-        else:
-            result = build_whole(ldr, {self.index: path}, self.map_size, self.progress)[self.index]
+        runs = runs_dir(out_dir)
+        written = write_slice(ldr, {self.index: runs}, 0, 1, self.progress)
+        logger.info(f"{self.source}: {written.get('records', 0):,} records, "
+                    f"{written.get(self.index, 0):,} {self.index} rows")
+        result = merge_slices(path, runs, 1, self.map_size)
         self.md5s[rel] = result["md5"]
         return {rel: result["entries"]}
 

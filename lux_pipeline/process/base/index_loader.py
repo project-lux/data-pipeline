@@ -18,18 +18,12 @@ records give the same key, the smallest recid wins, whatever the order
 (compared by its number: `storage.lmdb.index_build.recid_rank`).
 Names longer than `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited
 to 511 bytes).
-
-A loader that reads files of its own rather than the datacache (viaf and
-wikidata read what their ``lux load`` left in ``temp_dir``) sets
-``builds_in_runs = False`` and implements `build_whole`, which writes the
-indexes whole, in one worker.
 """
 
 import logging
 import time
 
 from lux_pipeline.progress import Sliced
-from lux_pipeline.storage.lmdb.base import TabLmdb
 from lux_pipeline.storage.lmdb.index_build import IndexRunWriter
 
 logger = logging.getLogger("lux_pipeline")
@@ -41,18 +35,7 @@ LOG_EVERY = 100000
 WHICH = {"reconcile_label": "names", "reconcile_id": "uris"}
 
 
-def new_index(path, map_size=2**30):
-    """A new single-file index at `path` to write (`build_whole`): no lock
-    file, as one process writes it, and no writemap, so the file is only as
-    large as what is in it."""
-    return TabLmdb.open(path, "c", map_size=map_size, subdir=False, lock=False, readahead=False)
-
-
 class IndexLoader(Sliced):
-    # True: made from the datacache's rows, every worker writing its slice's
-    # runs (`write_runs`); False: `build_whole` reads files of its own
-    builds_in_runs = True
-
     def __init__(self, config):
         self.config = config
         self.configs = config.get("all_configs")
@@ -158,10 +141,3 @@ class IndexLoader(Sliced):
         for index, writer in writers.values():
             out[index] = writer.close()["rows"]
         return out
-
-    def build_whole(self, paths, map_size=2**30):
-        """Write each index of ``paths`` (``{index name: file}``) whole, in
-        this process, as single-file LMDBs (`new_index`); for a loader that
-        does not build in runs."""
-        raise NotImplementedError(f"{type(self).__name__} builds from the datacache's rows "
-                                  f"(write_runs), not whole")

@@ -39,14 +39,12 @@
 
 import logging
 import os
-import shutil
 from pathlib import Path
 
 import lmdb
 import ujson as json
 
 from lux_pipeline.process.utils.batches import in_batches
-from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -354,18 +352,6 @@ class Lmdb(object):
         v = self._pre_value(value)
         self._write(lambda txn: txn.put(k, v))
 
-    def __delitem__(self, key):
-        # Deleting an absent key is not an error, as it was not before.
-        k = self._pre_key(key)
-        self._write(lambda txn: txn.delete(k))
-
-    def pop(self, key, default=None):
-        k = self._pre_key(key)
-        value = self._write(lambda txn: txn.pop(k))
-        if value is None:
-            return default
-        return self._post_value(value)
-
     def update(self, other=(), **kwds):
         """Bulk write, sorted by encoded key and committed in chunks.
 
@@ -410,35 +396,11 @@ class Lmdb(object):
         db = self._main_db()
         self._write(lambda txn: txn.drop(db, delete=False))
 
-    # --- native backup (lux_pipeline.process.backup) ---
-
-    def backup(self, dest_dir, stem, progress=null_progress):
-        """LMDB's own hot copy, compacted, to ``<stem>.lmdb/`` in
-        `dest_dir`: consistent under concurrent readers, and needs free
-        space equal to the live data."""
-        rel = f"{stem}.lmdb"
-        target = os.path.join(dest_dir, rel)
-        os.makedirs(target, exist_ok=True)
-        self.env.copy(target, compact=True)
-        n = len(self)
-        progress(advance=n)
-        return {"format": LMDB_COPY, "files": [rel], "rows": n, "extra": {"path": self.env.path()}}
-
-    def restore(self, src_dir, entry, progress=null_progress):
-        """Replace this environment's files with the copy in `entry`. Closes
-        this instance: open the path again to use the restored index."""
-        path = self.env.path()
-        self.close()
-        remove_lmdb(path)
-        os.makedirs(path)
-        shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"),
-                        os.path.join(path, "data.mdb"))
-        progress(advance=entry["rows"])
-        return entry["rows"]
+    # --- backups (lux_pipeline.process.backup; artifacts.indexes.IndexFile makes them) ---
 
     @staticmethod
     def check_files(src_dir, entry):
-        """The problems with a `backup` entry's files: a copy whose entries
+        """The problems with a native backup entry's files: a copy whose entries
         are not as many as the manifest says."""
         f = entry["files"][0]
         env = lmdb.open(os.path.join(src_dir, f), readonly=True, lock=False, max_dbs=1)
@@ -448,16 +410,7 @@ class Lmdb(object):
             env.close()
         return [] if n == entry["rows"] else [f"{f}: {n:,} entries, manifest says {entry['rows']:,}"]
 
-    def backup_size(self):
-        """Bytes the copy needs at most: the data file."""
-        return os.path.getsize(os.path.join(self.env.path(), "data.mdb"))
-
     # --- lifecycle ---
-
-    def commit(self):
-        # Writes commit as they are made; this exists because callers on the
-        # generic cache interface call it.
-        pass
 
     def sync(self):
         self.env.sync()

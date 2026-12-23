@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.config_store import artifact_problems, index_problems
-from lux_pipeline.process.base.index_loader import IndexLoader, new_index
+from lux_pipeline.process.base.index_loader import IndexLoader
 from lux_pipeline.process.base.reconciler import (LmdbReconciler, skip_unusable_indexes,
                                                   unusable_indexes)
 from lux_pipeline.process.tasks.index_task import IndexManager
@@ -38,16 +38,6 @@ class PlainIndexLoader(IndexLoader):
 
     def extract_names(self, rec):
         return {rec["_label"]: 1} if rec.get("_label") else {}
-
-
-class FileIndexLoader(IndexLoader):
-    """A loader that reads files of its own: its identifier index whole."""
-    builds_in_runs = False
-
-    def build_whole(self, paths, map_size=2**30):
-        idx = new_index(paths["reconcile_id"], map_size)
-        idx.update({"http://file.org/1": ["f1", "Type"]})
-        idx.close()
 
 
 def edit_record(root, key, **changes):
@@ -213,9 +203,9 @@ def test_the_manager_slices_the_source_and_merges_each_index(tmp_path):
     cache = cfgs.artifacts_cache
     m = IndexManager(cfgs, 2, Namespace(), names=[LABEL, IDS])
     m.plan(cache)
-    assert {n: p["how"] for n, p in m.plans.items()} == {LABEL: "runs", IDS: "runs"}
+    assert {n: p["rows"] for n, p in m.plans.items()} == {LABEL: None, IDS: None}
     for n in range(2):
-        assert m._distributed(n, cfgs, lambda **kw: None) == {"made": {}, "failed": {}}
+        m._distributed(n, cfgs, lambda **kw: None)
     built = m.merge_all()           # two indexes: a pool of two
     m.publish(cache, built, 1.0)
     assert m.summary() == {"made": [LABEL, IDS], "failed": {}}
@@ -248,15 +238,6 @@ def test_lux_artifact_source_makes_its_indexes(tmp_path, monkeypatch):
     assert leftover == []
     with pytest.raises(ArtifactError, match="ycba has no indexes block"):
         CommandHandler(cfgs).process(args, ["--source", "ycba"])
-
-
-def test_a_loader_reading_its_own_files_is_made_whole(tmp_path, monkeypatch):
-    from lux_pipeline.process.tasks import _task_manager
-    cfgs = seeded(tmp_path, loader=FileIndexLoader, indexes={"reconcile_id": {}})
-    monkeypatch.setattr(_task_manager.runtime, "get_configs", lambda: cfgs)
-    m = IndexManager(cfgs, 3, Namespace(), names=[IDS])
-    assert m.process(cfgs.artifacts_cache, engine="null") == {"made": [IDS], "failed": {}}
-    assert read(cfgs.index_path("aat", "reconcile_id")) == {"http://file.org/1": ["f1", "Type"]}
 
 
 # --- reconcile -----------------------------------------------------------------------

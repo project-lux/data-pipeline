@@ -61,7 +61,7 @@ import os
 import shutil
 
 from .base import ArtifactError, ArtifactGenerator, file_rows
-from .cache import md5_file
+from lux_pipeline.process.utils.io import md5_file
 from .download import Download
 
 logger = logging.getLogger("lux_pipeline")

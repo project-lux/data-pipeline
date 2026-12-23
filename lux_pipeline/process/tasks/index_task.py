@@ -4,18 +4,15 @@
 ``lux artifact`` hands it the index artifacts it is asked to make
 (``<source>.<index>``). The driver plans each: its source, which index, a
 temporary directory beside where its file goes (``.tmp-<name>-*`` under
-``<indexes_dir>/artifacts``) and whether its loader builds in runs.
+``<indexes_dir>/artifacts``) and what it is merged from.
 
-* **In runs** (the loader reads the datacache: `IndexLoader.builds_in_runs`):
-  every worker reads its slice of the source's datacache once and writes
-  sorted runs for each of that source's indexes being made
+* **The datacache** (read by the source's index loader): every worker
+  reads its slice of the source's datacache once and writes sorted runs
+  for each of that source's indexes being made
   (`artifacts.indexes.write_slice`). When the workers have finished, the
   driver merges each index from its runs into one file, several indexes at
   once in a process pool (`merge_slices`, which also takes the file's md5).
-* **Whole** (an index loader that reads files of its own,
-  ``builds_in_runs = False``): worker `n` takes every ``max_workers``-th
-  such source and writes its indexes whole (`build_whole`).
-* **From a load's rows** (an index the source's loader writes as it loads:
+* **A load's rows** (an index the source's loader writes as it loads:
   wikidata's and VIAF's ``reconcile_id``, `artifacts.indexes.load_fed`): no
   worker; the driver merges the newest complete set of rows with the
   others (`merge_rows`; the rows stay), and the entry's ``from`` names the
@@ -38,9 +35,8 @@ from multiprocessing import get_context
 
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.cache import source_group
-from lux_pipeline.artifacts.indexes import (build_whole, builds_in_runs, latest_load_rows,
-                                            load_fed, loader_class, rows_made_from, runs_dir,
-                                            source_loader, write_slice)
+from lux_pipeline.artifacts.indexes import (latest_load_rows, load_fed, loader_class,
+                                            rows_made_from, runs_dir, source_loader, write_slice)
 from lux_pipeline.storage.lmdb.index_build import merge_index
 from ._task_manager import TaskManager, WorkerFailed
 
@@ -62,9 +58,9 @@ class IndexManager(TaskManager):
         super().__init__(configs, max_workers, args)
         self.names = list(names)
         self.force = force
-        # {name: {"source", "index", "tmp", "rel", "map_size", "how", "rows"}}
-        # (how: "runs", "whole" or "rows"): set on the driver, read by the
-        # workers from the pickled manager
+        # {name: {"source", "index", "tmp", "rel", "map_size", "rows"}} (rows:
+        # the load's, None for one made from the datacache): set on the
+        # driver, read by the workers from the pickled manager
         self.plans = {}
         self.made = []
         self.failed = {}
@@ -85,9 +81,8 @@ class IndexManager(TaskManager):
                     rows = latest_load_rows(self.configs, source, rec["index"])
                     if rows is None:
                         raise ArtifactError(gen.blockers()[0])
-                    how = "rows"
                 else:
-                    how = "runs" if builds_in_runs(loader_class(cfg)) else "whole"
+                    loader_class(cfg)     # refused here, before any worker, when there is none
             except (ArtifactError, KeyError, TypeError) as e:
                 self.fail(name, e)
                 continue
@@ -96,7 +91,7 @@ class IndexManager(TaskManager):
             tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=cache.lmdb_directory)
             self.plans[name] = {"source": source, "index": rec["index"], "tmp": tmp, "rel": rel,
                                 "map_size": 2 ** int(rec.get("mapExponent") or 30),
-                                "how": how, "rows": rows}
+                                "rows": rows}
         return self.plans
 
     def fail(self, name, error):
@@ -106,24 +101,22 @@ class IndexManager(TaskManager):
     def out_path(self, plan):
         return os.path.join(plan["tmp"], plan["rel"])
 
-    def by_source(self, how):
-        """``[(source, [name])]`` of the plans made `how` (``runs``,
-        ``whole``), in the order they were asked for."""
+    def by_source(self):
+        """``[(source, [name])]`` of the plans made from a datacache, in the
+        order they were asked for."""
         out = {}
         for name, plan in self.plans.items():
-            if plan["how"] == how:
+            if plan["rows"] is None:
                 out.setdefault(plan["source"], []).append(name)
         return list(out.items())
 
     # ----------------------------------------------------------- workers
 
     def _distributed(self, n, cfgs, progress):
-        """Worker `n`: its slice of every source built in runs, then its share
-        of the whole ones. ``{"made": {name: {"entries", "md5"}}, "failed":
-        {name: why}}`` for the whole ones; a slice that fails leaves no done
-        marker, so its index fails at the merge."""
-        out = {"made": {}, "failed": {}}
-        for source, names in self.by_source("runs"):
+        """Worker `n`: its slice of every source read from its datacache. A
+        slice that fails leaves no done marker, so its index fails at the
+        merge."""
+        for source, names in self.by_source():
             progress(phase="index", description=source)
             try:
                 ldr = source_loader(cfgs, source)
@@ -137,33 +130,19 @@ class IndexManager(TaskManager):
                         f"{written.get('records', 0):,} records, " + ", ".join(
                             f"{written.get(self.plans[nm]['index'], 0):,} "
                             f"{self.plans[nm]['index']} rows" for nm in names))
-        for source, names in self.by_source("whole")[n::self.max_workers]:
-            progress(phase="index", description=source)
-            try:
-                ldr = source_loader(cfgs, source)
-                plans = {self.plans[nm]["index"]: nm for nm in names}
-                paths = {idx: self.out_path(self.plans[nm]) for idx, nm in plans.items()}
-                built = build_whole(ldr, paths, self.plans[names[0]]["map_size"], progress)
-            except Exception as e:
-                logger.error(f"{source}: indexes not built in worker {n}: "
-                             f"{type(e).__name__}: {e}", exc_info=True)
-                out["failed"].update({nm: f"{type(e).__name__}: {e}" for nm in names})
-                continue
-            out["made"].update({plans[idx]: result for idx, result in built.items()})
-        return out
 
     # ----------------------------------------------------------- driver
 
     def merge_all(self):
-        """Merge each index built in runs or from a load's rows, several at
+        """Merge each index from its workers' runs or a load's rows, several at
         once; ``{name: {"entries", "md5"}}`` of those merged, the rest
         counted failed."""
         jobs = []
         for name, plan in self.plans.items():
-            if plan["how"] == "runs":
+            if plan["rows"] is None:
                 jobs.append((name, self.out_path(plan), runs_dir(plan["tmp"]), self.max_workers,
                              plan["map_size"], True))
-            elif plan["how"] == "rows":
+            else:
                 directory, record = plan["rows"]
                 jobs.append((name, self.out_path(plan), directory, record["slices"],
                              plan["map_size"], False))
@@ -220,31 +199,17 @@ class IndexManager(TaskManager):
             self.plan(cache)
             if not self.plans:
                 return self.summary()
-            whole = self.by_source("whole")
             if engine == "null":
                 # the null engine runs worker 0 only
                 self.max_workers = 1
-            elif not self.by_source("runs"):
-                self.max_workers = max(1, min(self.max_workers, len(whole)))
             logger.info(f"making {len(self.plans)} index(es): {', '.join(self.plans)}")
-            results = []
-            if whole or self.by_source("runs"):
+            if self.by_source():
                 logger.info(f"over {self.max_workers} worker(s)")
                 try:
-                    results = super().process(engine, prefix, view) or []
+                    super().process(engine, prefix, view)
                 except WorkerFailed as e:
                     logger.error(f"index workers failed: {e}")
-            built = {}
-            for r in results:
-                if isinstance(r, dict):
-                    built.update(r.get("made", {}))
-                    for name, why in r.get("failed", {}).items():
-                        self.failed[name] = why
-            for name, plan in self.plans.items():
-                if plan["how"] == "whole" and name not in built and name not in self.failed:
-                    self.failed[name] = "its worker did not finish"
-            built.update(self.merge_all())
-            self.publish(cache, built, time.time() - start)
+            self.publish(cache, self.merge_all(), time.time() - start)
         finally:
             for plan in self.plans.values():
                 shutil.rmtree(plan["tmp"], ignore_errors=True)

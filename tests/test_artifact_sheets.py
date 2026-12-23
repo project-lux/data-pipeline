@@ -161,7 +161,7 @@ def test_a_workbook_records_its_path_and_md5(tmp_path, monkeypatch):
     book = tmp_path / "curation.xlsx"
     book.write_bytes(b"not really a workbook")
     imp = sheets.sheet_import(make_configs(install(tmp_path / "i")), str(book))
-    assert imp.made_from() == {"file": str(book), "md5": sheets.md5_of(book)}
+    assert imp.made_from() == {"file": str(book), "md5": sheets.md5_file(book)}
 
 
 def test_a_missing_tab_keeps_the_previous_file(tmp_path, monkeypatch):

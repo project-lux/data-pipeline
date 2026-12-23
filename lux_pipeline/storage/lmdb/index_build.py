@@ -41,7 +41,6 @@ An index is read with `open_index`: read only, without a lock file (the
 file is never written again once made; a new one replaces it).
 """
 
-import hashlib
 import heapq
 import json
 import logging
@@ -52,6 +51,7 @@ import struct
 
 import lmdb
 
+from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.storage.lmdb.distribution import (done_marker, missing_workers, read_buffer,
                                                     worker_runs)
 from lux_pipeline.storage.lmdb.base import Lmdb, TabLmdb
@@ -179,14 +179,6 @@ def index_entries(path):
         return env.stat()["entries"]
     finally:
         env.close()
-
-
-def md5_file(path):
-    h = hashlib.md5()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def merge_index(path, directory, workers, map_size=2**30, remove_runs=True):

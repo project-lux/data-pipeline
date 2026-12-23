@@ -65,7 +65,7 @@ import zlib
 import lmdb
 
 from .base import ArtifactError, ArtifactGenerator
-from .cache import md5_file
+from lux_pipeline.process.utils.io import md5_file
 
 logger = logging.getLogger("lux_pipeline")
 

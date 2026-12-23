@@ -39,7 +39,7 @@ import logging
 import os
 
 from .base import ArtifactError, ArtifactGenerator, sparql_json
-from .cache import md5_file
+from lux_pipeline.process.utils.io import md5_file
 from .copied import PACKAGE, is_uri, package_path, uri_lines
 
 logger = logging.getLogger("lux_pipeline")
