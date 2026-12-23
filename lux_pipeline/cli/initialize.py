@@ -94,13 +94,11 @@ import sys
 from datetime import date
 from pathlib import Path
 
-import requests
-
 from lux_pipeline.config import Config, LocalOverrides
 from lux_pipeline.process.utils.merge_patch import patch_between
 from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING, SETTINGS, StoreName
 from lux_pipeline.environment import DEFAULT_ENV, HOME_ENV, EnvFile, EnvHome
-from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.network.http import HttpClient
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, missing_schema_files, schema_file_names
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.storage.postgres.server import PostgresServer
@@ -647,7 +645,7 @@ class Installation:
         fetched, failed = [], []
         for fn in missing:
             try:
-                r = requests.get(SCHEMA_BASE_URL + fn, timeout=(10, 60), headers={"User-Agent": USER_AGENT})
+                r = HttpClient().get(SCHEMA_BASE_URL + fn)
                 r.raise_for_status()
                 json.loads(r.text)
                 (sdir / fn).write_text(r.text)
