@@ -13,6 +13,9 @@ item lands is marked ``planned``.
 """
 
 import functools
+import multiprocessing
+import os
+import re
 from dataclasses import dataclass, field
 
 # What Config.handle_config_record accepts.
@@ -188,6 +191,175 @@ INDEXES = (Index("reconcile_label", "name"), Index("reconcile_id", "id"))
 INDEX = {i.name: i for i in INDEXES}
 
 
+@dataclass(frozen=True)
+class Setting:
+    """A machine setting: what differs from one machine to the next, kept
+    out of the configuration records so one configuration (pipeline-configs)
+    serves every machine. It is the environment's `variable` (env.template;
+    `runtime` loads ./.env and ~/.lux/.env into the environment before the
+    Config is built, and every worker, child lux and Ray task gets the same
+    environment), else the system record's `key`, else `default`.
+
+    `directory`: a relative value is under ``base_dir``. `default`: a tuple
+    names a directory below another setting's (``("data_dir", "backups")``),
+    a function is called, anything else is the value; None: there is none.
+    `pattern` and `wants`: what a value must match, and the words for it."""
+    key: str
+    variable: str
+    directory: bool = False
+    number: bool = False
+    required: bool = False
+    default: object = None
+    pattern: object = None
+    wants: str = ""
+
+    def default_for(self, cfgs):
+        """The setting's default on `cfgs` (a `Config` whose earlier
+        settings of `SETTINGS` are settled)."""
+        default = self.default
+        if isinstance(default, tuple):
+            return os.path.join(getattr(cfgs, default[0]), *default[1:])
+        return default() if callable(default) else default
+
+    def problem(self, value):
+        """Why `value` cannot be this setting's, as a sentence; None when
+        it can (or the setting has no `pattern`)."""
+        if self.pattern is None:
+            return None
+        if not isinstance(value, str) or not self.pattern.fullmatch(value):
+            return f"{self.key} {value!r} should be {self.wants}"
+        return None
+
+    @staticmethod
+    def from_env(settings, environ=None):
+        """``{key: value}`` for the `settings` whose variable is set and
+        not empty in `environ` (default ``os.environ``); a number where the
+        setting is one. Raises ``ValueError`` naming a variable that is
+        not."""
+        environ = os.environ if environ is None else environ
+        out = {}
+        for setting in settings:
+            value = environ.get(setting.variable)
+            if value is None or not value.strip():
+                continue
+            value = value.strip()
+            if setting.number:
+                try:
+                    value = int(value)
+                except ValueError:
+                    raise ValueError(f"{setting.variable}={value!r}: a whole number is wanted")
+            out[setting.key] = value
+        return out
+
+
+def _default_workers():
+    # three less than the cores (postgres and the controlling process need
+    # some), never fewer than one
+    return max(1, multiprocessing.cpu_count() - 3)
+
+
+# In the order `Config` settles them: a default may name a setting above it.
+# A value in the environment wins over the system record's.
+SETTINGS = (
+    # with no default in the code: the environment or the system record says
+    Setting("base_dir", "LUX_BASE_DIR", required=True),
+    Setting("data_dir", "LUX_DATA_DIR", directory=True, required=True),
+    Setting("exports_dir", "LUX_EXPORTS_DIR", directory=True, required=True),
+    Setting("dumps_dir", "LUX_DUMPS_DIR", directory=True),
+    Setting("indexes_dir", "LUX_INDEXES_DIR", directory=True, default=("data_dir",)),
+    Setting("temp_dir", "LUX_TEMP_DIR", directory=True, default=("base_dir", "tmp")),
+    Setting("log_dir", "LUX_LOG_DIR", directory=True),
+    # where the N-Triples go (`lux export --type nt`): on the build machine
+    # a sibling of exports_dir, elsewhere exports_dir itself will do
+    Setting("nt_dir", "LUX_NT_DIR", directory=True, default=("exports_dir",)),
+    # where the LMDB distribution stores go (`lux export --format lmdb`)
+    Setting("distribution_dir", "LUX_DISTRIBUTION_DIR", directory=True, default=("exports_dir",)),
+    # where `lux backup` writes (`--dest` overrides): set it on a machine
+    # whose data_dir is on a small disk
+    Setting("backup_dir", "LUX_BACKUP_DIR", directory=True, default=("data_dir", "backups")),
+    # where artifacts and their manifest.json live (docs/artifacts.md)
+    Setting("artifacts_dir", "LUX_ARTIFACTS_DIR", directory=True,
+            default=("data_dir", "artifacts")),
+    # the reference graph (storage/qlever/refgraph.py, docs/refgraph.md): its
+    # QLever index, Qleverfile and access token (a build intermediate, like
+    # the idmap snapshot); and the server's URL, by default on this machine
+    Setting("refgraph_dir", "LUX_REFGRAPH_DIR", directory=True,
+            default=("indexes_dir", "refgraph")),
+    Setting("refgraph_url", "LUX_REFGRAPH_URL", default="http://localhost:7019"),
+    # how many workers a parallel phase may start by default
+    Setting("max_workers", "LUX_MAX_WORKERS", number=True, default=_default_workers),
+    Setting("idmap_name", "LUX_IDMAP_NAME"),
+    # this machine's name where machines share a place: an upload's
+    # {machine} (backups under backup/<alias>/); lux initialize asks for it.
+    # One segment of a path or an S3 key
+    Setting("machine_alias", "LUX_MACHINE_ALIAS",
+            pattern=re.compile(r"[a-z0-9][a-z0-9_-]{0,39}"),
+            wants="lower-case letters, digits, - and _ (at most 40, starting with a letter "
+                  "or digit)"),
+    # on the production machine only: the name of the idmap LUX is published
+    # from (sources/wikidata/uploader.py, which reads it from the environment
+    # alone: the system record is every machine's)
+    Setting("canonical_idmap", "LUX_CANONICAL_IDMAP"),
+    # the curators' Google Sheet (the google_sheets artifact): not in the
+    # configuration, which is public
+    Setting("google_sheet_id", "LUX_GOOGLE_SHEET_ID"),
+    # ... and the key file of a Google service account to read it as, instead
+    # of the OAuth token (process/sheets.py GoogleSheetImport)
+    Setting("google_service_account", "LUX_GOOGLE_SERVICE_ACCOUNT"),
+    # chai's Postgres, where the AI artifacts are pulled from (a libpq
+    # connection string or postgresql:// URL; artifacts/ai.py): a secret
+    Setting("chai_dsn", "LUX_CHAI_DSN"),
+    # the ~/.aws profile S3 reads and writes use (S3Transfer.for_configs):
+    # boto3's own chain otherwise (AWS_* variables, AWS_PROFILE, the
+    # instance role), which a .env cannot set (only LUX_ variables)
+    Setting("aws_profile", "LUX_AWS_PROFILE"),
+    # this machine's changes to the configuration's records (LocalOverrides;
+    # relative to base_dir, which `Config.read_local_overrides` sees to)
+    Setting("local_config_dir", "LUX_LOCAL_CONFIG"),
+)
+SETTING = {s.key: s for s in SETTINGS}
+# ... and the Postgres connection, over the cache defaults (every Postgres
+# cache and map reads them unless its own record says otherwise)
+POSTGRES_SETTINGS = (
+    Setting("host", "LUX_PG_HOST"),
+    Setting("port", "LUX_PG_PORT", number=True),
+    Setting("user", "LUX_PG_USER"),
+    Setting("password", "LUX_PG_PASSWORD"),
+    Setting("dbname", "LUX_PG_DBNAME"),
+)
+# {variable: Setting} of every variable that says something of the machine
+MACHINE_VARIABLES = {s.variable: s for s in (*SETTINGS, *POSTGRES_SETTINGS)}
+
+
+class StoreName:
+    """What may name a source or a map's table. A source's name starts each
+    of its Postgres tables (<name>_data_cache, <name>_ext_record_cache, ...),
+    and a map without a tableName is a table of its name; both go into SQL
+    unquoted. So only what Postgres reads unquoted, in lower case (it folds
+    the rest, and the table is then not found again by its name), and short
+    enough to leave room for the suffixes within its 63-byte names."""
+
+    PATTERN = re.compile(r"[a-z_][a-z0-9_]*")
+    MAX = 40
+
+    @classmethod
+    def problem(cls, name, what="name"):
+        """Why `name` cannot name a source or a map's table, as a sentence;
+        None when it can."""
+        if not isinstance(name, str) or not name:
+            return f"{what} is missing: it names the source's tables"
+        if not cls.PATTERN.fullmatch(name):
+            bad = sorted({c for c in name
+                          if not (c.isascii() and (c.islower() or c.isdigit() or c == "_"))})
+            why = (f"it has {', '.join(repr(c) for c in bad)}" if bad
+                   else "it starts with a digit")
+            return (f"{what} {name!r} cannot name a Postgres table: {why}; use lower case "
+                    f"letters, digits and _, starting with a letter or _")
+        if len(name) > cls.MAX:
+            return f"{what} {name!r} is {len(name)} characters; at most {cls.MAX}"
+        return None
+
+
 def _c(name, help_):
     """The catalogue entry of component `name`'s class key."""
     return _k("class", help_, default=COMPONENT[name].default)
@@ -214,7 +386,7 @@ _JSON_SCHEMA = _k("any", "A JSON Schema (an object, or the path of a file, relat
                          "generated from this catalogue.", nullable=True)
 
 # A machine's directories, workers and identity map name: its .env's LUX_*
-# variable (env.template, config.ENV_SETTINGS) wins over the record's key.
+# variable (env.template, `SETTINGS`) wins over the record's key.
 BASE = {
     "type": _TYPE,
     "base_dir": _k("path", "Root of the installation; relative *_dir values resolve under it. "

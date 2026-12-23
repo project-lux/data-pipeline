@@ -283,7 +283,8 @@ def test_upload_command_is_listed_and_confirmed():
 
 
 def test_machine_placeholder_is_the_machine_alias(tmp_path):
-    from lux_pipeline.config import machine_alias_problem
+    from lux_pipeline.config_schema import SETTING
+    machine_alias_problem = SETTING["machine_alias"].problem
     cfgs = cfgs_with(tmp_path, b={"dest": "s3://yale-lux-data/backup/{machine}/idmap/",
                                   "from": "backup_dir"})
     with pytest.raises(ValueError, match="has no alias: set LUX_MACHINE_ALIAS"):

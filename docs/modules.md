@@ -59,18 +59,20 @@ edited)
 another source's URI (double wrapping) names nothing, and `fix_identifier` refuses control
 characters (`CONTROL_CHARS`; `IdentityResolver.write_record` refuses them too): data from outside
 cannot name another source's records or split the assertion files. A machine's settings are `LUX_*`
-variables (`ENV_SETTINGS`: the `*_dir`s, `LUX_MAX_WORKERS`, `LUX_IDMAP_NAME`, `LUX_MACHINE_ALIAS`
-(`machine_alias`, `machine_alias_problem`: an upload's `{machine}`, backups under
+variables (the table `config_schema.SETTINGS`, a `Setting` each: its key, variable, default and
+whether it is a directory, a number or required; `Config.settle_settings` gives each its default
+and puts a relative directory under `base_dir`, in the table's order: the `*_dir`s, `LUX_MAX_WORKERS`, `LUX_IDMAP_NAME`, `LUX_MACHINE_ALIAS`
+(`machine_alias`, checked by its `Setting.problem`: an upload's `{machine}`, backups under
 `s3://yale-lux-data/backup/<alias>/`; `lux initialize` asks for it, the host name suggested
 (`initialize.suggest_machine_alias`), `--machine-alias`; testinstall's *machine alias* check fails
 when an upload needs it and it is unset), `LUX_REFGRAPH_DIR` / `LUX_REFGRAPH_URL` (`refgraph_dir`,
-default `<indexes_dir>/refgraph`; `refgraph_url`, default `DEFAULT_REFGRAPH_URL`), `LUX_AWS_PROFILE`
+default `<indexes_dir>/refgraph`; `refgraph_url`, default `http://localhost:7019`), `LUX_AWS_PROFILE`
 (`aws_profile`: the `~/.aws` profile every S3 read and write uses, `Transfer.for_configs` /
 `transfer_for(dest, cfgs)` / `S3Transfer(profile=)`; named explicitly, it wins over `AWS_*`
 variables in the environment; unset, boto3's chain; writing logs the credentials' source);
-`ENV_POSTGRES`: `LUX_PG_*` over a copy of `defaults["cache"]`), from the `.env` (`env.template`),
+`POSTGRES_SETTINGS`: `LUX_PG_*` over a copy of `defaults["cache"]`), from the `.env` (`env.template`),
 winning over the system record, which wins over the code's defaults; `base_dir`, `data_dir`,
-`exports_dir` must be set by one (`REQUIRED_SETTINGS`); `Config.settings_from_env` says which came
+`exports_dir` must be set by one (`required` in the table); `Config.settings_from_env` says which came
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
 `.env` (`ENV_LAYOUT`), which is `~/.lux/default.env` with `~/.lux/.env` a symlink to it on a
 machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-home-dotenv`
@@ -95,7 +97,7 @@ renamed names no module: nothing rewrites it); `resolve_object` is the same reso
 optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup_dir`;
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
 map's `name` (and a map's `tableName`) that Postgres cannot use unquoted stops loading
-(`store_name_problem`: `[a-z_][a-z0-9_]*`, at most 40), and so does one key used by records of two
+(`config_schema.StoreName.problem`: `[a-z_][a-z0-9_]*`, at most 40), and so does one key used by records of two
 kinds in different stores (`check_key_clash`, `record_kind`: a source and an artifact `aat`; a later
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
@@ -894,7 +896,7 @@ an update that stops before then leaves them for the next
 
 docs/ai-artifacts.md: AI results from chai-engine, one artifact per task. `AiResults` (record:
 `task`, `versions`, optional `chai` (the `LUX_` variable holding the connection string, default
-`LUX_CHAI_DSN`, a machine setting in `ENV_SETTINGS`), `valueSchema`, `processorClass`; one `.lmdb`
+`LUX_CHAI_DSN`, a machine setting in `config_schema.SETTINGS`), `valueSchema`, `processorClass`; one `.lmdb`
 file) reads chai's `lux_results` view (`ChaiSource`: one read-only repeatable-read transaction,
 `clock`, `current`, `changes(since)`, `rejected(since)`, `newer`; tests stub it by patching
 `AiResults.open_chai`): the first make a full pull, later ones copy the published file and apply
@@ -1002,7 +1004,7 @@ B the place URI, the `parenthetical_places` rule table through `SheetArtifact.ta
 listing only some `SHEET_FILES` keeps only those tabs), a tab missing keeping the previous file;
 `made_from()` says which spreadsheet; the files are the `google_sheets` artifact (`ARTIFACT`;
 `artifacts/sheets.py` `SheetArtifact`, the sheet is `LUX_GOOGLE_SHEET_ID` (`Config.google_sheet_id`,
-a machine setting in `ENV_SETTINGS`, never in the public configuration) else
+a machine setting in `config_schema.SETTINGS`, never in the public configuration) else
 `<data_dir>/google_sheet_id.txt` with a warning; read as the service account whose key file
 `LUX_GOOGLE_SERVICE_ACCOUNT` names (`sheets.service_account_path`: `~` expanded, relative under
 `data_dir`; the sheet shared with its email; a 403/404 says so), else as a person with
