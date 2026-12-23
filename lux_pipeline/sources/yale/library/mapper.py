@@ -1,4 +1,4 @@
-from lux_pipeline.process.base.mapper import Mapper
+from lux_pipeline.sources.yale.unit_mapper import UnitMapper
 import logging
 
 logger = logging.getLogger("lux_pipeline")
@@ -32,9 +32,9 @@ single_props = [
 ]
 
 
-class YulMapper(Mapper):
+class YulMapper(UnitMapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        UnitMapper.__init__(self, config)
         self.config = config
         # library nodes that are another unit's objects (once
         # stupid_table.json) are entity judgments now: the sheet's
@@ -59,6 +59,22 @@ class YulMapper(Mapper):
                         logger.debug(f"found non dict in a list :( {node}")
             elif type(v) == dict:
                 self.walk_multi(v)
+
+    def is_collection_item(self, data):
+        """An object or a digital object, or a record with an ILS identifier
+        that is not a holdings one."""
+        # FIXME: This doesn't work for archives
+        if data["type"] in ["HumanMadeObject", "DigitalObject"]:
+            return True
+        # FIXME: an identifier with no content, or a classification with no
+        # id: tell by _label?
+        return any(
+            cxn.get("id") == "http://vocab.getty.edu/aat/300435704"
+            and "content" in ident
+            and ident["content"].startswith("ils:yul:")
+            and not ident["content"].startswith("ils:yul:mfhd:")
+            for ident, cxn in self.classified_identifiers(data)
+        )
 
     def transform(self, rec, rectype, reference=False):
         data = rec["data"]
@@ -146,42 +162,7 @@ class YulMapper(Mapper):
                         cxn["id"] = "http://vocab.getty.edu/aat/300456575"
 
         # Add collection item flag
-        # FIXME: This doesn't work for archives
-
-        item = False
-        if data["type"] in ["HumanMadeObject", "DigitalObject"]:
-            item = True
-        elif "identified_by" in data:
-            ids = [x for x in data["identified_by"] if x["type"] == "Identifier"]
-            for i in ids:
-                if "classified_as" in i:
-                    for c in i["classified_as"]:
-                        if (
-                            "id" in c
-                            and c["id"] == "http://vocab.getty.edu/aat/300435704"
-                            and "content" in i
-                            and i["content"].startswith("ils:yul:")
-                            and not i["content"].startswith("ils:yul:mfhd:")
-                        ):
-                            # we're an item
-                            item = True
-                            break
-                        elif not "id" in c or not "content" in i:
-                            # FIXME: Fix this based on _label?
-                            pass
-        if item:
-            if "classified_as" in data:
-                classes = data["classified_as"]
-            else:
-                classes = []
-            classes.append(
-                {
-                    "id": "http://vocab.getty.edu/aat/300404024",
-                    "type": "Type",
-                    "_label": "Collection Item",
-                }
-            )
-            data["classified_as"] = classes
+        self.mark_collection_item(data)
 
         if "defined_by" in data and data["defined_by"] == "":
             del data["defined_by"]

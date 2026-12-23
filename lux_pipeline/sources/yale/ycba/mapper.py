@@ -2,15 +2,15 @@ import logging
 import ujson as json
 from shapely.geometry import shape
 
-from lux_pipeline.process.base.mapper import Mapper
+from lux_pipeline.sources.yale.unit_mapper import UnitMapper
 from lux_pipeline.process.utils.mapper_utils import validate_timespans
 
 logger = logging.getLogger("lux_pipeline")
 
 
-class YcbaMapper(Mapper):
+class YcbaMapper(UnitMapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        UnitMapper.__init__(self, config)
         self.datacache = self.configs.internal["ycba"]["datacache"]
 
     def should_merge_into(self, base, to_merge):
@@ -80,25 +80,7 @@ class YcbaMapper(Mapper):
         validate_timespans(data)
 
         # 2022-01-14 - Add Collection Item classification
-        if "identified_by" in data:
-            item = False
-            ids = [x for x in data["identified_by"] if x["type"] == "Identifier"]
-            for i in ids:
-                if "classified_as" in i:
-                    for c in i["classified_as"]:
-                        if c["id"] == "http://vocab.getty.edu/aat/300312355":
-                            # we're an item
-                            item = True
-                            break
-            if item:
-                if "classified_as" in data:
-                    classes = data["classified_as"]
-                else:
-                    classes = []
-                classes.append(
-                    {"id": "http://vocab.getty.edu/aat/300404024", "type": "Type", "_label": "Collection Item"}
-                )
-                data["classified_as"] = classes
+        self.mark_collection_item(data)
 
         # Rewrite any Place's coordinates into WKT
         if data["type"] == "Place" and "defined_by" in data:
