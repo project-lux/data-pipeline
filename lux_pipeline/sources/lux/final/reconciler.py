@@ -11,18 +11,18 @@ class GlobalReconciler(LmdbReconciler):
 
     def __init__(self, config):
         super().__init__(config)
-        from lux_pipeline.artifacts.stores.pairs import has_store
-        self._has_store = has_store(self.configs)
+        from lux_pipeline.artifacts.stores.pairs import PairsStore
+        self._has_store = PairsStore.configured(self.configs)
         if not self._has_store:
             logger.warning("No pairs artifact: no same-as or different-from pairs")
 
     def diff_origin(self, a, b):
         """Where the store's different-from pair `a`, `b` came from, as
-        text, or None (`pairs.origin_text`)."""
+        text, or None (`PairsStore.origin_text`)."""
         if not getattr(self, "_has_store", False):
             return None
-        from lux_pipeline.artifacts.stores.pairs import origin_text
-        return origin_text(self.configs, "diffs", a, b)
+        from lux_pipeline.artifacts.stores.pairs import PairsStore
+        return PairsStore.origin_text(self.configs, "diffs", a, b)
 
     def reconcile(self, record, reconcileType="uri"):
 
@@ -47,8 +47,8 @@ class GlobalReconciler(LmdbReconciler):
         # Only have a map of uris, no types
         vals = set([])
         if ids and getattr(self, "_has_store", False):
-            from lux_pipeline.artifacts.stores.pairs import pairs_store
-            store = pairs_store(self.configs)
+            from lux_pipeline.artifacts.stores.pairs import PairsStore
+            store = PairsStore.opened(self.configs)
             if store is not None:
                 which = "equivs" if reconcileType == "uri" else "diffs"
                 ids = [i for i in ids if isinstance(i, str) and i]

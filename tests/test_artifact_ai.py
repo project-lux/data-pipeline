@@ -465,7 +465,7 @@ def pairs_record(members):
 
 
 def test_links_become_pairs_in_the_pairs_store(tmp_path, chai):
-    from lux_pipeline.artifacts.stores.pairs import KIND_NAMES, pairs_for, pairs_store
+    from lux_pipeline.artifacts.stores.pairs import KIND_NAMES, PairsStore
     a = ILS + "a"
     same = chai.add(a, {"relation": "sameAs", "other": NAF + "n1", "label": "x"}, 1)
     diff = chai.add(a, link(ILS + "b", "differentFrom"), 2)
@@ -476,8 +476,8 @@ def test_links_become_pairs_in_the_pairs_store(tmp_path, chai):
     cache.make("ai_links")
     cache.make("pairs")
 
-    store = pairs_store(cfgs)
-    found = {(p["relation"], p["partner"]): p["origin"] for p in pairs_for(store, [a])}
+    store = PairsStore.opened(cfgs)
+    found = {(p["relation"], p["partner"]): p["origin"] for p in store.pairs_of([a])}
     assert found == {(KIND_NAMES["equivs"], NAF + "n1"): [{"artifact": "ai_links", "id": same}],
                      (KIND_NAMES["diffs"], ILS + "b"): [{"artifact": "ai_links", "id": diff}]}
     # a made member changed makes the store stale, as for any member

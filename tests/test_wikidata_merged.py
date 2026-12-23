@@ -45,7 +45,7 @@ def reconcile(tmp_path, monkeypatch):
     def run(cited, held, store):
         """The equivalents, less itself, of an internal record citing
         `cited` when AAT has the records `held`."""
-        monkeypatch.setattr(store_mod, "pairs_store", lambda configs: store)
+        monkeypatch.setattr(store_mod.PairsStore, "opened", lambda configs: store)
         glob = object.__new__(GlobalReconciler)
         glob.configs, glob._has_store = cfgs, True
         glob.debug, glob.debug_graph = False, {}

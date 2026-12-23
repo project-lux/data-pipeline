@@ -3,12 +3,11 @@
 
 `RecordFixes` compiles its members' edits to one record each, keyed
 ``<source>:<identifier>`` and ``uri:<canonical URI>``, each key's rows in
-the order they are applied; `FixesStore` reads it, and `fixes_store` opens
-it once per process.
+the order they are applied; `FixesStore` reads it.
 
 `Mapper.apply_record_fixes`, the last step of `post_mapping`, looks up the
 record's own key and the ``uri:`` keys of its id and its equivalents in one
-transaction (`lookup_keys`), keeps the rows for this source (or ``*``) and
+transaction (`FixesStore.lookup_keys`), keeps the rows for this source (or ``*``) and
 the record's class (`rows_for`), and applies them in the store's order
 (`apply`). The merged mapper does the same for the merged record, keyed by
 its YUID's UUID, and resolves an ``UNLINK`` target to the YUID its
@@ -16,7 +15,6 @@ references use (`Cleaner.resolve_yuid`).
 """
 
 import copy
-import datetime
 import json
 import logging
 
@@ -24,7 +22,7 @@ from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.utils.xpath_ops import process_operation, split_last_step
 
 from ..base import ArtifactError
-from .base import CompiledStore, StoreReader, class_problem, opened_store, where, write_store
+from .base import CompiledStore, StoreReader, class_problem, where, write_store
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -150,6 +148,7 @@ class RecordFixes(CompiledStore):
     same record is a warning."""
 
     compiles = "fix_rows"
+    kind = "record fixes"
     db_name = b"fixes"
 
     def known_source(self, name):
@@ -268,41 +267,13 @@ class RecordFixes(CompiledStore):
     def generate(self, out_dir):
         rel = self.one_file()
         entries, counts = self.compile()
-        meta = {"store": self.name, "kind": "record fixes",
-                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                **counts}
+        meta = self.meta(counts)
         written = write_store(self.out_path(out_dir, rel), self.db_name, entries, meta)
         logger.info(f"{self.name}: {counts['rows']:,} rows under {written['entries']:,} keys; "
-                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
-                                for m, c in counts["members"].items())
+                    + self.member_counts(counts)
                     + (f"; {written['too long']:,} keys too long for LMDB left out"
                        if written["too long"] else ""))
         return {rel: counts["rows"]}
-
-
-class FixesStore(StoreReader):
-    """The record fixes store's file (`RecordFixes`), read: ``get`` /
-    ``get_many`` give a key's rows."""
-
-    db_name = RecordFixes.db_name
-
-
-# --- applied as a record is mapped --------------------------------------------------------------
-
-STORE = "record_fixes"
-STORE_FILE = "record_fixes.lmdb"
-
-# {(pid, path): (mtime, FixesStore)}: one reader per process and file
-_stores = {}
-
-
-def fixes_store(configs):
-    """The record fixes store `configs` has made, opened on first use in this
-    process, or None (`stores.base.opened_store`): no ``record_fixes`` record
-    is a warning once per process, and no fixes."""
-    return opened_store(configs, STORE, STORE_FILE, FixesStore, _stores,
-                        f"no {STORE} artifact in the configuration: the curators' fixes "
-                        f"(the sheet's Fixes tab) are not applied (docs/artifacts.md)")
 
 
 def bare(identifier):
@@ -310,34 +281,48 @@ def bare(identifier):
     return identifier.split("##qua", 1)[0] if isinstance(identifier, str) else identifier
 
 
-def lookup_keys(source, identifier, data):
-    """The store's keys for a record of `source`: its identifier's, then
-    the ``uri:`` keys of its own id and each equivalent's."""
-    keys = [f"{source}:{bare(identifier)}"] if identifier else []
-    ids = [data.get("id")]
-    equivs = data.get("equivalent") or []
-    if isinstance(equivs, dict):
-        equivs = [equivs]
-    ids += [e.get("id") for e in equivs if isinstance(e, dict)]
-    keys += [f"uri:{u}" for u in ids if isinstance(u, str) and u]
-    return list(dict.fromkeys(keys))
+class FixesStore(StoreReader):
+    """The record fixes store's file (`RecordFixes`), read: ``get`` /
+    ``get_many`` give a key's rows."""
+
+    artifact = "record_fixes"
+    file = "record_fixes.lmdb"
+    without = ("the curators' fixes (the sheet's Fixes tab) are not applied "
+               "(docs/artifacts.md)")
+    db_name = RecordFixes.db_name
+
+    @staticmethod
+    def lookup_keys(source, identifier, data):
+        """The store's keys for a record of `source`: its identifier's, then
+        the ``uri:`` keys of its own id and each equivalent's."""
+        keys = [f"{source}:{bare(identifier)}"] if identifier else []
+        ids = [data.get("id")]
+        equivs = data.get("equivalent") or []
+        if isinstance(equivs, dict):
+            equivs = [equivs]
+        ids += [e.get("id") for e in equivs if isinstance(e, dict)]
+        keys += [f"uri:{u}" for u in ids if isinstance(u, str) and u]
+        return list(dict.fromkeys(keys))
+
+    def rows_for(self, source, identifier, data):
+        """The rows there are for this record of `source`, in the order
+        they are applied: each once, whichever keys found it, and only those
+        whose ``source`` is `source` or ``*`` and whose ``class``, if any, is
+        the record's."""
+        found = self.get_many(self.lookup_keys(source, identifier, data))
+        rows = {}
+        for key_rows in found.values():
+            for row in key_rows:
+                if row["source"] not in (source, ANY_SOURCE):
+                    continue
+                if row.get("class") and row["class"] != data.get("type"):
+                    continue
+                rows[row["n"]] = row
+        return [rows[n] for n in sorted(rows)]
 
 
-def rows_for(store, source, identifier, data):
-    """The rows the store has for this record of `source`, in the order
-    they are applied: each once, whichever keys found it, and only those
-    whose ``source`` is `source` or ``*`` and whose ``class``, if any, is
-    the record's."""
-    found = store.get_many(lookup_keys(source, identifier, data))
-    rows = {}
-    for key_rows in found.values():
-        for row in key_rows:
-            if row["source"] not in (source, ANY_SOURCE):
-                continue
-            if row.get("class") and row["class"] != data.get("type"):
-                continue
-            rows[row["n"]] = row
-    return [rows[n] for n in sorted(rows)]
+# --- applied as a record is mapped --------------------------------------------------------------
+
 
 
 def apply(data, rows, resolve=None):

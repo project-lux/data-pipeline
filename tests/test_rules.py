@@ -34,11 +34,6 @@ GERMANY, FRANCE, ENGLAND = LCNAF + "n80125898", LCNAF + "n79058874", LCNAF + "n8
 PLACES = "parenthetical_places"
 
 
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(rule_tables, "_stores", {})
-
-
 def rule_record(name=PLACES, **extra):
     return {"name": name, "type": "rule", "ruleClass": "lux_pipeline.artifacts.rules.places.ParentheticalPlace",
             "table": PLACES, "sources": ["lcnaf"], "classes": ["Place"], **extra}

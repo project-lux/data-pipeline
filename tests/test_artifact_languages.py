@@ -261,9 +261,9 @@ def test_a_known_different_equivalent_does_not_count(built):
 
 
 def test_the_store_is_opened_once_per_process(built):
-    from lux_pipeline.artifacts.stores.entity_judgments import judgment_store
-    a = judgment_store(built)
-    assert a is judgment_store(built)
+    from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
+    a = JudgmentStore.opened(built)
+    assert a is JudgmentStore.opened(built)
     # Wikidata is not a source here: only the AAT and LC ids are judged
     assert len(a) == 6 and a.get(AAT + "300388306")["type"] == "Language"
 

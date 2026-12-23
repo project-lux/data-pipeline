@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import webui_fixtures
 from lux_pipeline.artifacts.ndl import SubjectRedirects
-from lux_pipeline.artifacts.stores import entity_judgments
 from lux_pipeline.sources.japan.fetcher import JapanShFetcher
 from lux_pipeline.sources.japan.loader import JapanLoader, JapanShLoader, span
 from lux_pipeline.sources.japan.mapper import JapanMapper, JapanShMapper
@@ -199,7 +198,6 @@ SOURCES = ("ycba", "aat", "japansh", "wikidata")
 
 @pytest.fixture
 def installation(monkeypatch, tmp_path):
-    monkeypatch.setattr(entity_judgments, "_stores", {})
     monkeypatch.setitem(webui_fixtures.SOURCES, "japansh",
                         ("external", SH, SH + "{identifier}.json",
                          {"mapperClass": "lux_pipeline.sources.japan.mapper.JapanShMapper"}))

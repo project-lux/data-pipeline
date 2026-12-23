@@ -9,17 +9,14 @@ each pair's origins in ``origins``; `PairsStore` reads it. Its readers:
 * every mapper's `trash_different_from`, through that reconciler;
 * identify (`IdentityResolver.load_diff_pairs`): every different-from pair.
 
-`pairs_store` opens it once per process. With no ``pairs`` record (an
-installation not caught up), they read the merged source's old
-``global_equivs`` / ``global_diffs`` indexes as they are, with a warning
-once per process; nothing writes those any more.
+`PairsStore.opened` opens it once per process. With no ``pairs`` record
+there are no pairs, with a warning once per process.
 """
 
-import datetime
 import logging
 
 from ..base import ArtifactError
-from .base import CompiledStore, StoreReader, opened_store, where, write_store
+from .base import CompiledStore, StoreReader, where, write_store
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -75,6 +72,7 @@ class Pairs(CompiledStore):
     is an `ArtifactError`."""
 
     compiles = "pairs"
+    kind = "pairs"
     db_name = b"equivs"
     other_dbs = (b"diffs", b"origins")
 
@@ -166,16 +164,13 @@ class Pairs(CompiledStore):
     def generate(self, out_dir):
         rel = self.one_file()
         partners, origins, counts = self.compile()
-        meta = {"store": self.name, "kind": "pairs",
-                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                **counts}
+        meta = self.meta(counts)
         written = write_store(self.out_path(out_dir, rel), self.db_name, partners["equivs"], meta,
                               more={b"diffs": partners["diffs"], b"origins": origins})
         too_long = sum(d["too long"] for d in written["databases"].values())
         logger.info(f"{self.name}: {counts['equivs']:,} same-as and {counts['diffs']:,} "
                     f"different-from pairs; "
-                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
-                                for m, c in counts["members"].items())
+                    + self.member_counts(counts)
                     + (f"; {too_long:,} keys too long for LMDB left out" if too_long else ""))
         return {rel: counts["pairs"]}
 
@@ -184,6 +179,9 @@ class PairsStore(StoreReader):
     """The pairs store's file (`Pairs`), read: a URI's partners in
     ``equivs`` or ``diffs``, and a pair's origins."""
 
+    artifact = "pairs"
+    file = "pairs.lmdb"
+    without = "no same-as or different-from pairs (docs/artifacts.md, Pairs)"
     db_name = Pairs.db_name
     other_dbs = Pairs.other_dbs
 
@@ -201,56 +199,32 @@ class PairsStore(StoreReader):
         """Every ``(uri, [partner, ...])`` in `which`, in URI order."""
         return self.items_from(which.encode("ascii"))
 
+    def pairs_of(self, uris):
+        """``[{"relation", "uri", "partner", "origin": [...]}]``: every pair
+        of `uris` (canonical), same-as first, each with where it came
+        from."""
+        return [{"relation": KIND_NAMES[which], "uri": uri, "partner": p,
+                 "origin": self.origins(which, uri, p)}
+                for which in PAIR_KINDS
+                for uri, partners in self.partners(which, uris).items()
+                for p in partners]
+
+    @classmethod
+    def origin_text(cls, configs, which, a, b):
+        """Where the pair `a`, `b` in `which` came from, as text
+        (``google_sheets row 12; wikidata_differents line 4``); None without
+        a store or with no origin recorded. Never raises: for a log line."""
+        try:
+            store = cls.opened(configs)
+            if store is None:
+                return None
+            return "; ".join(where(o) for o in store.origins(which, a, b)) or None
+        except Exception:
+            return None
+
 
 # --- applied as a record is mapped --------------------------------------------------------------
 
-STORE = "pairs"
-STORE_FILE = "pairs.lmdb"
-
-# {(pid, path): (mtime, PairsStore)}: one reader per process and file
-_stores = {}
-
-
-def has_store(configs):
-    """Whether the configuration has the ``pairs`` record."""
-    return STORE in (getattr(configs, "artifacts", None) or {})
-
-
-def pairs_store(configs):
-    """The pairs store `configs` has made, opened on first use in this
-    process, or None: no ``pairs`` record (a warning once per process: the
-    old indexes are read instead), not made (`Config.artifact_path` warns),
-    or a configuration with no artifacts (a test's stub)."""
-    return opened_store(configs, STORE, STORE_FILE, PairsStore, _stores,
-                        f"no {STORE} artifact in the configuration: the merged source's "
-                        f"global_equivs / global_diffs indexes are read as they are, and nothing "
-                        f"updates them (docs/artifacts.md, Pairs)")
-
-
-def pairs_for(store, uris):
-    """``[{"relation", "uri", "partner", "origin": [...]}]``: every pair of
-    `uris` (canonical) in the store, same-as first, each with where it came
-    from."""
-    out = []
-    for which in ("equivs", "diffs"):
-        for uri, partners in store.partners(which, uris).items():
-            for p in partners:
-                out.append({"relation": KIND_NAMES[which], "uri": uri, "partner": p,
-                            "origin": store.origins(which, uri, p)})
-    return out
-
-
-def origin_text(configs, which, a, b):
-    """Where the pair `a`, `b` in `which` came from, as text
-    (``google_sheets row 12; wikidata_differents line 4``); None without a
-    store or with no origin recorded. Never raises: for a log line."""
-    try:
-        store = pairs_store(configs)
-        if store is None:
-            return None
-        return "; ".join(where(o) for o in store.origins(which, a, b)) or None
-    except Exception:
-        return None
 
 
 def describe(pair):

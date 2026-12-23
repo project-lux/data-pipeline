@@ -23,8 +23,7 @@ from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.record_fixes import FixesStore, fix_row_problem, typed_argument
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.artifacts.stores import record_fixes
-from lux_pipeline.artifacts.stores.record_fixes import apply, lookup_keys, rows_for
+from lux_pipeline.artifacts.stores.record_fixes import apply
 from lux_pipeline.sources.lux.final.mapper import Cleaner
 from webui_fixtures import make_configs, make_installation, seed_records
 from sheet_fixtures import make_sheet  # noqa: E402
@@ -34,11 +33,6 @@ ULAN = "http://vocab.getty.edu/ulan/"
 YCBA = "https://ycba-lux.s3.amazonaws.com/v3/"
 SOURCES = ("ycba", "aat", "ulan")
 NAME = "/identified_by[classified_as/id='http://vocab.getty.edu/aat/300404670']/content"
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(record_fixes, "_stores", {})
 
 
 def row(source="ycba", identifier="obj/1", path="/_label", operation="UPDATE", argument="fixed",
@@ -230,7 +224,7 @@ def test_fix_row_problems(kw, problem):
 # --- the rows a record gets --------------------------------------------------------------------
 
 
-class Rows:
+class Rows(FixesStore):
     """A stand-in store: ``{key: rows}``."""
 
     def __init__(self, entries):
@@ -247,7 +241,7 @@ def stored(n, source="ycba", **kw):
 
 def test_lookup_keys_are_the_identifier_and_every_uri():
     data = {"id": YCBA + "obj/1", "equivalent": [{"id": AAT + "1"}, {"id": YCBA + "obj/1"}]}
-    assert lookup_keys("ycba", "obj/1##quaHumanMadeObject", data) == [
+    assert FixesStore.lookup_keys("ycba", "obj/1##quaHumanMadeObject", data) == [
         "ycba:obj/1", f"uri:{YCBA}obj/1", f"uri:{AAT}1"]
 
 
@@ -259,7 +253,7 @@ def test_rows_for_a_source_or_any_of_the_class_once_in_order():
                   f"uri:{AAT}1": [both, stored(0, source="*"), stored(5, source="aat")],
                   f"uri:{AAT}2": [both, stored(2, **{"class": "Person"}),
                                   stored(4, **{"class": "HumanMadeObject"})]})
-    assert [r["n"] for r in rows_for(store, "ycba", "obj/1", data)] == [0, 1, 3, 4]
+    assert [r["n"] for r in store.rows_for("ycba", "obj/1", data)] == [0, 1, 3, 4]
 
 
 def test_apply_runs_every_operation_and_delete_slash_drops():
@@ -412,7 +406,7 @@ def test_journey_and_lux_show_list_the_rows_a_record_got(tmp_path):
     cache.make("record_fixes")
     cfgs = make_configs(root, instantiate=True)
     ref = records.resolve(cfgs, seeded["ycba"]["uri"])
-    j = records.journey(cfgs, ref)
+    j = records.Journey(cfgs, ref).look()
     assert {k: [r["n"] for r in v] for k, v in j["fixes"].items()} == {"ycba": [0], "merged": [1]}
     lines = summary_lines(j)
     assert "  fixes        1 row(s) for merged" in lines
