@@ -2,13 +2,14 @@ import logging
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
-from lux_pipeline.process.utils import safe_xml
 import re
 
 logger = logging.getLogger("lux_pipeline")
 
 
 class ViafMapper(Mapper):
+    XML_ROOT = "/viaf:VIAFCluster"
+
     def __init__(self, config):
         Mapper.__init__(self, config)
 
@@ -115,22 +116,6 @@ class ViafMapper(Mapper):
             if eq not in out:
                 out.append(eq)
         return out
-
-    def parse_xml(self, xml):
-        nss = self.nss
-        if "<?xml" in xml:
-            xml = bytes(xml, "utf-8")
-        try:
-            dom = safe_xml.XML(xml)
-        except:
-            raise
-            return None
-        try:
-            top = dom.xpath("/viaf:VIAFCluster", namespaces=nss)[0]
-        except:
-            # Likely a redirection record
-            return None
-        return top
 
     def transform(self, record, rectype=None, reference=False):
         nss = self.nss

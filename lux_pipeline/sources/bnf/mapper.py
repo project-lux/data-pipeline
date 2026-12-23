@@ -1,7 +1,6 @@
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
-from lux_pipeline.process.utils import safe_xml
 
 # BnfXmlMapper (the configured mapper): names from skos:prefLabel and
 # skos:altLabel (foaf:name, or rdfs:label for a place, only when there is no
@@ -15,6 +14,7 @@ from lux_pipeline.process.utils import safe_xml
 
 
 class BnfXmlMapper(Mapper):
+    XML_ROOT = "/rdf:RDF"
 
     def __init__(self, config):
         Mapper.__init__(self, config)
@@ -32,22 +32,6 @@ class BnfXmlMapper(Mapper):
             "rdagroup2elements":"http://rdvocab.info/ElementsGr2/"
         }
         self.lang = self.process_langs.get("fr","")
-
-    def parse_xml(self, xml):
-        nss = self.nss
-        if '<?xml' in xml:
-            xml = bytes(xml, 'utf-8')
-        try:
-            dom = safe_xml.XML(xml)
-        except:
-            raise
-            return None
-        try:
-            top = dom.xpath('/rdf:RDF', namespaces=nss)[0]
-        except:
-            # Likely a redirection record
-            return None
-        return top
 
     def guess_type(self, rec, ident):
         nss = self.nss
