@@ -40,7 +40,9 @@ import os
 import re
 import tarfile
 
-from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_rows, tsv_iri
+from lux_pipeline.process.network.sparql import tsv_iri
+
+from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
 from .stores.pairs import RELATIONS
@@ -131,7 +133,7 @@ class SparqlPairs(ArtifactGenerator):
                      "SELECT ?from ?to WHERE { ?from <...P1889> ?to }"}}
 
     Each query selects ``?from`` and ``?to``; the answer is fetched as TSV,
-    streamed to disk (`sparql_tsv`), and written as a ``from,to`` CSV,
+    streamed to disk (`SparqlClient.tsv`), and written as a ``from,to`` CSV,
     sorted, each pair once whichever way round it came (both relations go
     both ways). A row that is not two IRIs (a literal, Wikidata's unknown
     value) is left out with a warning; better, the query filters them. A
@@ -200,8 +202,7 @@ class SparqlPairs(ArtifactGenerator):
         each cell made a URI by `value` (default: the IRI it holds), a row
         it makes None of left out."""
         pairs, skipped, example = set(), 0, None
-        for cells in sparql_rows(endpoint, query, tsv, ("from", "to"),
-                                 timeout=self.option("timeout")):
+        for cells in self.sparql(endpoint).rows(query, tsv, ("from", "to")):
             a, b = (value(c) if c is not None else None for c in cells)
             if a is None or b is None:
                 skipped += 1

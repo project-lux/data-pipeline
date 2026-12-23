@@ -8,7 +8,7 @@ import re
 import zipfile
 from urllib.parse import urljoin
 
-from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.network.http import USER_AGENT
 from lux_pipeline.process.base.harvester import HarvestProtocol, OwnFeedHarvester
 from lux_pipeline.process.utils import marc
 

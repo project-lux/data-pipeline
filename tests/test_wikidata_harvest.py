@@ -9,9 +9,9 @@ import logging
 import pytest
 
 from lux_pipeline.process.change_log import ChangeLog
+from lux_pipeline.process.network.sparql import SparqlClient
 from lux_pipeline.process.tasks.harvest_task import HarvestManager
 from lux_pipeline.sources.wikidata import api as wikidata_api
-from lux_pipeline.sources.wikidata import harvester
 from lux_pipeline.sources.wikidata.api import WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.fetcher import WdFetcher
 from lux_pipeline.sources.wikidata.harvester import WikidataHarvester
@@ -58,7 +58,8 @@ class Wikidata:
 @pytest.fixture
 def live(monkeypatch):
     wd = Wikidata()
-    monkeypatch.setattr(harvester, "sparql_rows", wd.rows)
+    monkeypatch.setattr(SparqlClient, "rows", lambda client, query, path, names:
+                        wd.rows(client.endpoint, query, path, names))
     monkeypatch.setattr(WikidataApi, "ask", lambda api, params: wd.ask(api, params))
     return wd
 
@@ -233,7 +234,7 @@ def client(monkeypatch):
     api = WikidataApi()
     api.waits, api.answers, api.params = waits, [], []
 
-    def get(url, params, timeout):
+    def get(url, params, timeout, **kw):
         api.params.append(params)
         return api.answers.pop(0)
     monkeypatch.setattr(api.session, "get", get)

@@ -6,7 +6,7 @@ import time
 
 import requests
 
-from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.network.http import USER_AGENT, HttpClient
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -21,7 +21,16 @@ class WikidataApiError(RuntimeError):
         self.error = error or {}
 
 
-class WikidataApi:
+class _Again(Exception):
+    """An answer worth asking for again: `error` the API's account of it,
+    `after` the seconds it said to wait."""
+
+    def __init__(self, why, error=None, after=0):
+        super().__init__(why)
+        self.error, self.after = error or {}, after
+
+
+class WikidataApi(HttpClient):
     """One client of the API; its threads share one allowance.
 
     Wikidata lets a client whose ``User-Agent`` says who to contact make 200
@@ -31,14 +40,16 @@ class WikidataApi:
     PER_MINUTE = 180
     PARALLEL = 3
     ATTEMPTS = 6
+    timeout = 60
+    attempts = ATTEMPTS
+    pause = 5
     # the most entities one request may name
     BATCH = 50
 
     def __init__(self, url=API, user_agent=USER_AGENT, per_minute=PER_MINUTE):
+        super().__init__(user_agent=user_agent, session=True)
         self.url = url
-        self.pause = 60 / per_minute
-        self.session = requests.Session()
-        self.session.headers["User-Agent"] = user_agent
+        self.turn = 60 / per_minute
         self._lock = threading.Lock()
         self._next = 0
 
@@ -46,35 +57,35 @@ class WikidataApi:
         with self._lock:
             now = time.monotonic()
             turn = max(now, self._next)
-            self._next = turn + self.pause
+            self._next = turn + self.turn
         if turn > now:
             time.sleep(turn - now)
+
+    def _ask_once(self, params):
+        self._wait_turn()
+        try:
+            resp = self.get(self.url, params={"format": "json", **params})
+            js = resp.json() if resp.status_code == 200 else None
+        except (requests.RequestException, ValueError) as e:
+            raise _Again(f"{type(e).__name__}: {e}")
+        if isinstance(js, dict) and "error" not in js:
+            return js
+        error = js["error"] if isinstance(js, dict) else {}
+        why = f"answered {resp.status_code}: {resp.text[:200]}"
+        if error.get("code") == "no-such-entity":
+            raise WikidataApiError(f"{self.url}: {why}", error)
+        asked = resp.headers.get("Retry-After", "")
+        raise _Again(why, error, int(asked) if asked.isdigit() else 0)
 
     def ask(self, params):
         """The answer to `params`, asked again (`ATTEMPTS` in all, waiting
         as long as it is told to) when it is an error, but for an entity
         that is not there, which will not be there the next time either."""
-        for attempt in range(1, self.ATTEMPTS + 1):
-            wait, error = 5 * 2 ** (attempt - 1), {}
-            self._wait_turn()
-            try:
-                resp = self.session.get(self.url, params={"format": "json", **params}, timeout=60)
-                js = resp.json() if resp.status_code == 200 else None
-                if isinstance(js, dict) and "error" not in js:
-                    return js
-                error = js["error"] if isinstance(js, dict) else {}
-                why = f"answered {resp.status_code}: {resp.text[:200]}"
-                asked = resp.headers.get("Retry-After", "")
-                wait = max(wait, int(asked)) if asked.isdigit() else wait
-            except (requests.RequestException, ValueError) as e:
-                why = f"{type(e).__name__}: {e}"
-            if error.get("code") == "no-such-entity":
-                break
-            if attempt < self.ATTEMPTS:
-                logger.warning(f"{self.url}: {why}; asking again in {wait}s "
-                               f"({attempt} of {self.ATTEMPTS})")
-                time.sleep(wait)
-        raise WikidataApiError(f"{self.url}: {why}", error)
+        try:
+            return self.retrying(lambda: self._ask_once(params), self.url, errors=(_Again,),
+                                 wait_for=lambda e: e.after)
+        except _Again as e:
+            raise WikidataApiError(f"{self.url}: {e}", e.error)
 
     def entities(self, identifiers):
         """``{identifier: entity}`` for up to `BATCH` Q ids, as the dump has

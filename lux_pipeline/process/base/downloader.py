@@ -82,7 +82,7 @@ import re
 
 import requests
 
-from lux_pipeline.process.network.http import DECOMPRESS, HttpTransfer
+from lux_pipeline.process.network.http import DECOMPRESS, USER_AGENT, HttpClient, HttpTransfer
 from lux_pipeline.process.network.base import entry_transfers
 from lux_pipeline.progress import Sliced
 
@@ -90,7 +90,6 @@ logger = logging.getLogger("lux_pipeline")
 
 _INDEX_RE = re.compile(r"\[(\d+)\]")
 
-USER_AGENT = "lux-pipeline/0.1 (+https://github.com/project-lux/data-pipeline)"
 
 
 class BaseDownloader(Sliced):
@@ -176,14 +175,16 @@ class BaseDownloader(Sliced):
 
     # --- splash-page helpers ---------------------------------------------
 
-    def headers(self):
-        return {"User-Agent": self.user_agent}
+    def http_client(self):
+        """The `HttpClient` this source's requests are made with: its
+        timeout, TLS verification and ``User-Agent``."""
+        return HttpClient(timeout=self.timeout, verify=self.verify_ssl(),
+                          user_agent=self.user_agent)
 
     def fetch_webpage(self, url):
         """Return the text at ``url``, or ``None`` (logged) if the request fails."""
         try:
-            response = requests.get(url, timeout=self.timeout, verify=self.verify_ssl(),
-                                    headers=self.headers())
+            response = self.http_client().get(url)
             response.raise_for_status()
             return response.text
         except requests.RequestException as e:
@@ -260,9 +261,8 @@ class BaseDownloader(Sliced):
 
     def http_transfer(self):
         """The `HttpTransfer` this source's files are streamed with: its
-        timeout, chunk size, TLS verification, headers and connections."""
-        return HttpTransfer(timeout=self.timeout, chunk_size=self.chunk_size,
-                            verify=self.verify_ssl(), headers=self.headers(),
+        client (`http_client`), chunk size and connections."""
+        return HttpTransfer(self.http_client(), chunk_size=self.chunk_size,
                             connections=self.connections())
 
     def process(self, download, overwrite=True):

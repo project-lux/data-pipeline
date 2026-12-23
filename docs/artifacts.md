@@ -1412,7 +1412,7 @@ companion PR.
    build-differents` read them. The two together give all but 5,621 of
    the 846,423 pairs `build-differents` last wrote (May 2026; edits
    since): 699,465 and 197,981 pairs, 15 s, 340 MB. Fetched as TSV and
-   streamed to disk (`base.sparql_tsv`; the JSON is 185 MB), written as
+   streamed to disk (`SparqlClient.tsv`; the JSON is 185 MB), written as
    sorted `from,to` CSVs with each pair once either way round; a row that
    is not two IRIs (Wikidata's unknown value, a property) is left out
    with a warning, and the queries filter them anyway. `maxAgeDays` 90,

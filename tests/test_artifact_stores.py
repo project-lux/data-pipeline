@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
 from lux_pipeline.config_checks import ArtifactCheck
-from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.languages import LanguageTypes
@@ -35,7 +35,7 @@ SOURCES = ("ycba", "aat", "ulan")
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved
@@ -90,7 +90,7 @@ def test_a_store_compiles_the_getty_ids_and_the_language_types(tmp_path, monkeyp
     langs = judged("type_overrides", [])
     cache = cache_for(tmp_path, getty, langs,
                       store(["getty_replacement_uris", "type_overrides"]))
-    monkeypatch.setattr(artifact_base.requests, "get", lambda *a, **k: Answer(sparql([
+    monkeypatch.setattr(network_http.requests, "get", lambda *a, **k: Answer(sparql([
         (AAT + "300000001", AAT + "300000002"),
         (ULAN + "500000001-agent", ULAN + "500000002")])))
     cache.make("getty_replacement_uris")

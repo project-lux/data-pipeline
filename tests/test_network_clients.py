@@ -1,0 +1,232 @@
+"""The HTTP and SPARQL clients (`process/network/http.HttpClient`,
+`process/network/sparql.SparqlClient`): one place for who the pipeline says
+it is, how long it waits and how it asks again."""
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from lux_pipeline.process.network import http as network_http
+from lux_pipeline.process.network.http import USER_AGENT, HttpClient
+from lux_pipeline.process.network.sparql import (MAX_URL_QUERY, SparqlClient, SparqlError, tsv_iri,
+                                                 tsv_literal)
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Every request made through `requests.get` / `requests.post`, each
+    answered by the next of ``asked.answers`` (an exception is raised)."""
+    seen = SimpleNamespace(calls=[], answers=[], waits=[])
+
+    def ask(how):
+        def go(url, **kw):
+            seen.calls.append((how, url, kw))
+            answer = seen.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return go
+    monkeypatch.setattr(network_http.requests, "get", ask("get"))
+    monkeypatch.setattr(network_http.requests, "post", ask("post"))
+    monkeypatch.setattr(network_http.time, "sleep", seen.waits.append)
+    return seen
+
+
+class Answer:
+    def __init__(self, text="", status=200):
+        self.text, self.status_code = text, status
+
+    def json(self):
+        import json
+        return json.loads(self.text)
+
+    def iter_content(self, chunk_size):
+        yield self.text.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+# --- HttpClient --------------------------------------------------------------------------------
+
+def test_a_request_carries_the_clients_settings(asked):
+    asked.answers = [Answer("a"), Answer("b")]
+    client = HttpClient()
+    assert client.get("https://x.org/a").text == "a"
+    assert asked.calls[0] == ("get", "https://x.org/a", {
+        "headers": {"User-Agent": USER_AGENT}, "verify": True, "timeout": (10, 60)})
+    assert "lux-pipeline" in USER_AGENT and "github.com/project-lux" in USER_AGENT
+    client = HttpClient(timeout=5, verify=False, headers={"Accept": "text/plain"}, user_agent="me")
+    client.post("https://x.org/b", data="d")
+    assert asked.calls[1] == ("post", "https://x.org/b", {
+        "headers": {"User-Agent": "me", "Accept": "text/plain"}, "verify": False, "timeout": 5,
+        "data": "d"})
+
+
+def test_one_request_may_add_headers_and_take_its_own_time(asked):
+    asked.answers = [Answer(), Answer()]
+    client = HttpClient(headers={"Accept": "a", "X": "1"})
+    client.get("https://x.org/", headers={"Accept": "b"}, timeout=1, stream=True)
+    assert asked.calls[0][2] == {"headers": {"User-Agent": USER_AGENT, "Accept": "b", "X": "1"},
+                                 "verify": True, "timeout": 1, "stream": True}
+    client.get("https://x.org/")
+    assert asked.calls[1][2]["headers"] == {"User-Agent": USER_AGENT, "Accept": "a", "X": "1"}
+
+
+def test_a_session_carries_the_headers_and_every_request(monkeypatch):
+    calls = []
+
+    class Session:
+        def __init__(self):
+            self.headers = {}
+
+        def get(self, url, **kw):
+            calls.append((url, kw))
+            return Answer("ok")
+    monkeypatch.setattr(network_http.requests, "Session", Session)
+    client = HttpClient(session=True, headers={"Accept": "a"})
+    assert client.session.headers == {"User-Agent": USER_AGENT, "Accept": "a"}
+    client.get("https://x.org/1")
+    client.get("https://x.org/2", headers={"Range": "bytes=0-0"})
+    assert calls == [("https://x.org/1", {"verify": True, "timeout": (10, 60)}),
+                     ("https://x.org/2", {"headers": {"Range": "bytes=0-0"}, "verify": True,
+                                          "timeout": (10, 60)})]
+    assert HttpClient().session is None
+
+
+def test_retrying_asks_again_waiting_longer_and_raises_the_last(asked, caplog):
+    client = HttpClient(attempts=4, pause=3)
+    answers = [requests.ConnectionError("down"), requests.Timeout("slow"), "got it"]
+
+    def ask():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        assert client.retrying(ask, "https://x.org") == "got it"
+    assert asked.waits == [3, 6]
+    assert "https://x.org: down; asking again in 3s (1 of 4)" in caplog.text
+    assert "slow; asking again in 6s (2 of 4)" in caplog.text
+
+    answers[:] = [requests.ConnectionError(str(n)) for n in range(4)]
+    asked.waits.clear()
+    with pytest.raises(requests.ConnectionError, match="3"):
+        client.retrying(ask, "https://x.org")
+    assert asked.waits == [3, 6, 12]
+
+
+def test_retrying_leaves_other_errors_alone_and_waits_as_long_as_told(asked):
+    client = HttpClient(attempts=3, pause=5)
+
+    def broken():
+        raise KeyError("not the network")
+    with pytest.raises(KeyError):
+        client.retrying(broken, "x")
+    assert asked.waits == []
+
+    class Later(Exception):
+        after = 40
+    answers = [Later(), Later(), "ok"]
+
+    def ask():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    assert client.retrying(ask, "x", errors=(Later,), wait_for=lambda e: e.after) == "ok"
+    assert asked.waits == [40, 40]          # more than the 5 and 10 of its own
+
+
+# --- SparqlClient ------------------------------------------------------------------------------
+
+RESULT = '{"results": {"bindings": [{"a": {"value": "x"}}]}}'
+
+
+def test_select_gives_the_text_and_the_bindings(asked):
+    asked.answers = [Answer(RESULT)]
+    client = SparqlClient("https://sparql.example/")
+    assert client.select("SELECT ?a") == (RESULT, [{"a": {"value": "x"}}])
+    how, url, kw = asked.calls[0]
+    assert (how, url) == ("get", "https://sparql.example/")
+    assert kw == {"params": {"query": "SELECT ?a"}, "verify": True, "timeout": 600,
+                  "headers": {"User-Agent": USER_AGENT,
+                              "Accept": "application/sparql-results+json"}}
+
+
+def test_a_long_query_is_posted_whatever_is_asked_for(asked, tmp_path):
+    long = "SELECT ?a" + " " * MAX_URL_QUERY
+    asked.answers = [Answer(RESULT), Answer("?a\n<x>\n")]
+    client = SparqlClient("https://sparql.example/")
+    client.select(long)
+    assert list(client.rows(long, str(tmp_path / "t"), ("a",))) == [("<x>",)]
+    assert [(how, kw["data"]) for how, _, kw in asked.calls] == [("post", {"query": long})] * 2
+    assert not (tmp_path / "t").exists()
+
+
+@pytest.mark.parametrize("answers, says", [
+    ([Answer("<html>busy</html>")] * 3, "did not answer with a SPARQL JSON result: <html>busy"),
+    ([Answer("oops", 503)] * 3, "https://sparql.example/ answered 503: oops"),
+    ([Answer('{"results": {"bindings": 3}}')] * 3, "results.bindings is not a list"),
+    ([requests.ConnectionError("no route")] * 3,
+     "https://sparql.example/: ConnectionError: no route"),
+])
+def test_a_bad_answer_is_asked_again_then_the_clients_error(asked, answers, says):
+    asked.answers = list(answers)
+    with pytest.raises(SparqlError, match=says):
+        SparqlClient("https://sparql.example/").select("SELECT ?a")
+    assert len(asked.calls) == 3 and asked.waits == [10, 20]
+
+
+def test_a_good_answer_after_a_bad_one_is_used_and_the_error_class_is_the_callers(asked):
+    class Mine(Exception):
+        pass
+    asked.answers = [Answer("busy", 500), Answer(RESULT)]
+    assert SparqlClient("https://s/", error=Mine).select("q")[1] == [{"a": {"value": "x"}}]
+    asked.answers = [Answer("busy", 500)]
+    with pytest.raises(Mine, match="answered 500"):
+        SparqlClient("https://s/", error=Mine, attempts=1).select("q")
+
+
+def test_rows_gives_the_variables_asked_for_and_checks_the_header(asked, tmp_path):
+    path = str(tmp_path / "t.tsv")
+    asked.answers = [Answer('?b\t?a\n"1"\t<x>\n"2"\n')]
+    client = SparqlClient("https://s/", attempts=1)
+    assert list(client.rows("q", path, ("a", "b"))) == [("<x>", '"1"'), (None, '"2"')]
+    assert asked.calls[0][2]["stream"] is True
+    assert asked.calls[0][2]["headers"]["Accept"] == "text/tab-separated-values"
+    asked.answers = [Answer("?b\n<x>\n")]
+    with pytest.raises(SparqlError, match="the answer has b, not a"):
+        list(client.rows("q", path, ("a",)))
+    asked.answers = [Answer("<html>busy</html>\n")]
+    with pytest.raises(SparqlError, match="did not answer with a SPARQL TSV result"):
+        list(client.rows("q", path, ("a",)))
+    assert not (tmp_path / "t.tsv").exists()
+
+
+def test_an_update_is_posted_once_and_its_json_answer_returned(asked):
+    asked.answers = [Answer('{"done": 1}')]
+    client = SparqlClient("https://s/")
+    assert client.update("INSERT DATA { <a> <b> <c> }", params={"access-token": "t"}) == {"done": 1}
+    how, url, kw = asked.calls[0]
+    assert how == "post" and kw["data"] == b"INSERT DATA { <a> <b> <c> }"
+    assert kw["params"] == {"access-token": "t"}
+    assert kw["headers"]["Content-Type"] == "application/sparql-update"
+    asked.answers = [requests.ConnectionError("down")]
+    with pytest.raises(SparqlError, match="https://s/: ConnectionError: down"):
+        client.update("x")
+    asked.answers = [Answer("not json")]
+    with pytest.raises(SparqlError, match="did not answer with JSON: not json"):
+        client.update("x")
+    assert len(asked.calls) == 3 and asked.waits == []
+
+
+def test_tsv_cells():
+    assert tsv_iri(" <http://x/1> ") == "http://x/1" and tsv_iri('"x"') is None
+    assert tsv_literal('"a\\tb"@en') == "a\tb" and tsv_literal("<http://x>") is None
+    assert tsv_literal('"1"^^<http://www.w3.org/2001/XMLSchema#integer>') == "1"

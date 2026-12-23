@@ -94,11 +94,10 @@ import sys
 from datetime import date
 from pathlib import Path
 
-import requests
 
 from lux_pipeline.config import ENV_SETTINGS, Config, LocalOverrides, machine_alias_problem, \
     patch_between
-from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.network.http import HttpClient
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
@@ -383,7 +382,7 @@ def fetch_schemas(data_dir):
         if target.exists():
             continue
         try:
-            r = requests.get(SCHEMA_BASE_URL + fn, timeout=(10, 60), headers={"User-Agent": USER_AGENT})
+            r = HttpClient().get(SCHEMA_BASE_URL + fn)
             r.raise_for_status()
             json.loads(r.text)
             target.write_text(r.text)

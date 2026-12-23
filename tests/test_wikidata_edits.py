@@ -59,7 +59,7 @@ class Api:
     def __exit__(self, *exc):
         pass
 
-    def get(self, url, params, timeout):
+    def get(self, url, params, timeout, **kw):
         if self.refuse:
             return self.refuse.pop(0)
         self.asked.append(params)
