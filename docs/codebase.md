@@ -173,7 +173,7 @@ A source config describes its dump files as `input_files`: a dict of load type (
     (container[.compression]/)*format[.compression]
 
     containers:  dir dirs pair zip tar lines dict array arraylines xmls marc lmdb
-    formats:     json raw other tabjson
+    formats:     json raw other tabjson tabtext
     compression: gz bz2 z
 
     dir         a directory of files
@@ -188,6 +188,7 @@ A source config describes its dump files as `input_files`: a dict of load type (
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
     tabjson     <identifier><TAB><JSON record>, as lux export --format tabjson writes
+    tabtext     <identifier><TAB><text>: the text goes to post_process_other(text, identifier)
     raw         an already parsed item: JSON (from dict / array) or a MARC record, stored as MARC-in-JSON
     other       anything else, kept as text under {"data": ...}
 ```
