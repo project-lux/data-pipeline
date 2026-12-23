@@ -178,7 +178,7 @@ def test_a_zip_without_one_nt_file(tmp_path):
 
 
 def test_records_map_without_load_having_run(tmp_path):
-    # another entry point (load_export2) never reads the links
+    # another entry point (load_export) never reads the links
     ldr = setup(tmp_path)
     assert ldr.post_process_json(record("sh1")) == record("sh1")
 

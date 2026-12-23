@@ -577,7 +577,7 @@ def test_file_override_for_an_export_goes_through_the_dsl(tmp_path):
     assert ldr.out_cache == {"r1": {"id": "1"}, "r2": {"id": "2"}}
 
 
-def test_file_override_with_unknown_content_and_no_export_configured_uses_load_export2(tmp_path):
+def test_file_override_with_unknown_content_and_no_export_configured_uses_load_export(tmp_path):
     fn = tmp_path / "export_test.bin"
     fn.write_bytes(b"\x00\x01 not anything")
     cache = DeferringCache()

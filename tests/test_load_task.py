@@ -59,8 +59,8 @@ class FakeLoader(Loader):
         self.calls.append(("process", overwrite))
         return 1
 
-    def load_export2(self):
-        self.calls.append(("load_export2",))
+    def load_export(self):
+        self.calls.append(("load_export",))
 
     def names(self):
         return [c[0] for c in self.calls]
@@ -156,14 +156,14 @@ def test_max_records_reaches_prepare():
     assert cfgs.loader("ror").calls[0][4] == 50
 
 
-def test_export_uses_load_export2_on_worker_0_only():
+def test_export_uses_load_export_on_worker_0_only():
     cfgs = StubConfigs(ycba=FakeLoader("ycba", dsl=True), ror=FakeLoader("ror"))
     m = manager(cfgs, ["ycba", "ror"], workers=2, type="export")
     assert m.run_single(1) == []
     assert m.run_single(0) == ["ycba", "ror"]
     for name in ("ycba", "ror"):
         ldr = cfgs.loader(name)
-        assert ldr.names() == ["prepare", "prepare", "load_export2"]
+        assert ldr.names() == ["prepare", "prepare", "load_export"]
         assert ldr.calls[0][3] == "export"
 
 

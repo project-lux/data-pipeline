@@ -96,7 +96,7 @@ itself; the rule then only chooses record over name.
 replaces the configured file for one run: see `Loader.override_file`.
 
 Every source is loaded this way (`process`): there is no ``load()`` of a
-source's own. ``load_export2()``, at the bottom, reads a LUX export of a
+source's own. ``load_export()``, at the bottom, reads a LUX export of a
 datacache for ``lux load --type export`` when the config does not describe
 the export file.
 
@@ -1172,7 +1172,7 @@ class Loader(Sliced):
         else the type its content shows, else the configured file's type.
         The replacement need not be the shape the config describes (an
         ``identifier<TAB>json`` export for a source whose configured export
-        is a zip, say). For ``export`` with none of those (load_export2's
+        is a zip, say). For ``export`` with none of those (load_export's
         format) the path replaces ``export_path``, which that reads."""
         sniffed = None if path_type else self.sniffed_type(path)
         if (load_type == "export" and not path_type and not sniffed
@@ -1300,7 +1300,7 @@ class Loader(Sliced):
                 self._rows = None
 
     def _load_files(self, overwrite=True):
-        """`process`, less the index rows. Commits are deferred and checkpointed per record as load_export2
+        """`process`, less the index rows. Commits are deferred and checkpointed per record as load_export
         does; a file that fails is logged, the rest are still loaded, and
         the failures are raised together at the end so the worker is seen
         to fail."""
@@ -1368,7 +1368,7 @@ class Loader(Sliced):
 
     # --- the LUX export of a datacache ----------------------------------------
 
-    def load_export2(self):
+    def load_export(self):
         where = self.config["all_configs"].dumps_dir +"/harvested"
         fn = getattr(self, "export_path", None) or os.path.join(where, f"export_{self.config['name']}.jsonl.gz")
         if not os.path.exists(fn):
