@@ -299,6 +299,11 @@ class BaseUploader(Sliced):
         before it starts. Nothing here can tell, so None."""
         return None
 
+    def current(self):
+        """Asked when `stale` is None: what to tell a person who wants to
+        know whether to upload again, or None when nothing here can tell."""
+        return None
+
 
 class FileUploader(BaseUploader):
     """The files below a directory setting that match its globs, each to
@@ -514,6 +519,9 @@ class IdmapBackupUploader(BaseUploader):
             raise ValueError(f"upload {self.name}: no backup_dir on this machine")
         return os.path.join(base, "offsite", self.name)
 
+    # the latest backup's pointer, once `stale` has found the map as it was
+    unchanged_since = None
+
     def latest_url(self):
         return self.destination() + LATEST.format(map=self.map_name())
 
@@ -630,7 +638,13 @@ class IdmapBackupUploader(BaseUploader):
             return (f"upload {self.name}: {self.map_name()} has changed since its latest "
                     f"backup, {latest.get('url')} ({latest.get('uploaded')}): "
                     f"lux upload --type {self.name}")
+        self.unchanged_since = latest
         return None
+
+    def current(self):
+        latest = self.unchanged_since
+        return latest and (f"{self.name}: {self.map_name()} has not changed since its latest backup, "
+                           f"{latest.get('url')} ({latest.get('uploaded')}): nothing to upload")
 
 
 def idmap_backups(cfgs, map_name=None):
