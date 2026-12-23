@@ -1,8 +1,7 @@
 """A source with no input_files and no dumpFilePath (aat, tgn, ulan, gbif,
 wikimedia: harvested or fetched, since the S3 zip exports were dropped from
-the configuration) has nothing for `lux load` to read. The base
-Loader.load() used to fail on it with UnboundLocalError, which failed
-`lux load --source all`; it now logs that and returns."""
+the configuration) has nothing for `lux load` to read: `lux load --source
+all` says so and goes on."""
 
 import logging
 import sys
@@ -32,5 +31,5 @@ def test_a_source_with_no_files_loads_nothing(tmp_path, caplog):
     ldr = loader(tmp_path)
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
         how = manager()._load_one(0, ldr, lambda **kw: None)
-    assert how == "load" and not ldr.uses_dsl
+    assert how == "process" and ldr.my_files == []
     assert "aat: no input_files or dumpFilePath; nothing to load" in caplog.text

@@ -194,7 +194,7 @@ def test_input_files_without_records_falls_back_to_the_dump_file(tmp_path, caplo
                                              "path": "links.zip"}]}})
     with caplog.at_level("ERROR", logger="lux_pipeline"):
         ldr.prepare()
-    assert ldr.uses_dsl and [f["path"] for f in ldr.my_files] == [str(dump)]
+    assert [f["path"] for f in ldr.my_files] == [str(dump)]
     assert "No configured file" not in caplog.text
     ldr.process()
     assert ldr.out_cache == {"1": {"id": "1"}}

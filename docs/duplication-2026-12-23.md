@@ -471,6 +471,14 @@ Facts about a command are in parallel tables keyed by its name.
 
 ### 4.1 Legacy `load()` loaders beside the loader DSL
 
+- **[done]** GeoNames, LC, ORCID, VIAF and Wikidata are loaded by the DSL
+  (`tabtext`, `index_entries`, a record's own time: #650-#655), and
+  `Loader.load`, the `get_identifier_*` and `filter_line` hooks,
+  `start_progress`, `reads_own_files`, `dump_type`, `uses_dsl`,
+  `YulLoader.load` and the load manager's three-way dispatch are gone
+  (#656). The loaders of the sources with no configuration record (section
+  2) keep a `load()` nothing calls. Still to do on a build server: the
+  full-size loads compared with the last ones.
 - Copies: `process/base/loader.py:1381-1438` (`Loader.load`);
   `sources/wikidata/loader.py:44-140`; `sources/oclc/loader.py:51-121`;
   `sources/orcid/loader.py:136-181, 261-303`;

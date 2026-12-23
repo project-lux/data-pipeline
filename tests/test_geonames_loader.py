@@ -72,7 +72,7 @@ def loaded(ldr):
 def test_reads_the_zips_or_the_text_files(tmp_path, zipped):
     write(tmp_path / "geonames", zipped)
     ldr = loader(tmp_path / "geonames")
-    assert ldr.uses_dsl and [os.path.basename(f["path"]) for f in ldr.my_files] == \
+    assert [os.path.basename(f["path"]) for f in ldr.my_files] == \
         ["allCountries.zip" if zipped else "allCountries.txt"]
     cache = loaded(ldr)
     assert sorted(cache) == ["4831725", "4839366"]
@@ -231,7 +231,7 @@ def test_lux_load_runs_one_slice_per_worker(tmp_path):
     many(d, 4)
     ldr = loader(d)
     # the load manager takes the DSL path, a slice to a worker
-    assert ldr.uses_dsl and type(ldr).load is Loader.load
+    assert not hasattr(ldr, "load")
     ldr.process()
     assert sorted(ldr.out_cache, key=int) == ["1", "2", "3", "4"]
 

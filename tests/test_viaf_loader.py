@@ -59,7 +59,7 @@ def load(tmp_path):
                          "dumpFilePath": str(dump), "dumpFileType": "lines.gz/tabtext",
                          "indexes": {"reconcile_id": {}}})
     loader.prepare(0, 1)
-    assert loader.uses_dsl and loader.total == 14000000
+    assert loader.total == 14000000
     loader.process()
     found = load_rows(cfgs, "viaf", "reconcile_id").latest()
     rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found.directory))

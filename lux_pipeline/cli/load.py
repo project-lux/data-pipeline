@@ -9,12 +9,11 @@
     lux load --source ycba --file extra.jsonl.gz --file-type lines.gz/json
 
 Replaces `manage-data.py --load` and `import_parallel.sh`. See
-`lux_pipeline.process.tasks.load_task` for how each loader is dispatched.
+`lux_pipeline.process.tasks.load_task` for what each worker calls.
 
 `--file` loads the given file (or directory) instead of the one selected
 source's configured one; `--file-type` gives its loader-DSL type
-(otherwise one guessed from the content, else the configured file's). A loader with its own `load()` reads the file
-its own way and takes no `--file-type`.
+(otherwise one guessed from the content, else the configured file's).
 """
 
 import os

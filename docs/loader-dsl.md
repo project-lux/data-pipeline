@@ -520,9 +520,11 @@ used as `"type": "sachbegriff.gz/json"`. Register steps in `_init_dsl`, not
 `__init__`, and do not open files in `__init__`: every source's loader is
 built whenever the configuration is instantiated.
 
-A loader that overrides `load()` and whose config has no `input_files` or
-`dumpFileType` takes the legacy path: `lux load` calls its `load()` and the
-DSL is not used. Do not write new loaders that way.
+Every source is loaded through the DSL: `lux load` calls the loader's
+`process()` and nothing else. A `load()` method of a loader's own is not
+called (the loaders of sources with no configuration record still have
+theirs, until those sources are brought back or deleted). A `dumpFilePath`
+with no `dumpFileType` is read as its name suggests (`guess_fmt`).
 
 A source's side files go under an `input_files` key of their own, which
 `lux download` fetches and the loader class reads itself: GeoNames'
