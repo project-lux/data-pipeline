@@ -27,14 +27,17 @@ compiled, how it is read and how it is applied as a record is mapped:
   `PairsStore`, read by reconcile and identify).
 
 This module has what they share: `write_store`, `StoreReader`,
-`CompiledStore`, `opened_store` (one reader per process), `class_problem`
-and `where`.
+`CompiledStore`, `OpenStores` (one reader per process), `class_problem`
+and `where`. Code that reads a store asks its reader class for it,
+``PairsStore.opened(configs)``.
 """
 
+import datetime
 import hashlib
 import json
 import logging
 import os
+import time
 
 from lux_pipeline.log import warn_once
 from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
@@ -98,12 +101,34 @@ class StoreReader(LmdbFile):
     several in one transaction. ``meta`` is what the store says of itself:
     its members, counts, when it was built."""
 
+    # the artifact the store is, its file, and what having no record of it
+    # means, for the log
+    artifact = None
+    file = None
+    without = None
     db_name = None
     # the store's other databases (`write_store`'s `more`), read with
     # `get_from` and the like
     other_dbs = ()
     missing_error = ArtifactError
     load = staticmethod(json.loads)
+
+    @classmethod
+    def configured(cls, configs):
+        """Whether the configuration has the store's artifact record."""
+        return cls.artifact in (getattr(configs, "artifacts", None) or {})
+
+    @classmethod
+    def opened(cls, configs):
+        """The store `configs` has made, opened on first use in this
+        process (`OpenStores`), or None: no record of it (a warning once
+        per process), not made, or a configuration with no artifacts (a
+        test's stub)."""
+        stores = getattr(configs, "open_stores", None)
+        if stores is None:
+            return None
+        return stores.get(cls.artifact, cls.file, cls,
+                          f"no {cls.artifact} artifact in the configuration: {cls.without}")
 
     @property
     def databases(self):
@@ -127,6 +152,8 @@ class CompiledStore(ArtifactGenerator):
     does not implement it is a ``lux config check`` problem."""
 
     compiles = None
+    # what the store's ``meta`` says it holds
+    kind = None
     required_keys = ("artifacts",)
 
     def member_items(self):
@@ -134,6 +161,19 @@ class CompiledStore(ArtifactGenerator):
         members in the record's order."""
         for member, (gen, files) in self.members.items():
             yield from ((member, item) for item in getattr(gen, self.compiles)(files))
+
+    def meta(self, counts):
+        """What the store says of itself, with `counts` of what it was
+        compiled from."""
+        return {"store": self.name, "kind": self.kind,
+                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **counts}
+
+    @staticmethod
+    def member_counts(counts):
+        """The members' counts as text, those that are 0 left out."""
+        return "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
+                         for m, c in counts["members"].items())
 
     def one_file(self):
         files = self.config.get("files") or []
@@ -157,58 +197,61 @@ def where(origin):
     return " ".join(str(v) if k == "artifact" else f"{k} {v}" for k, v in origin.items())
 
 
-# a store's path is resolved again after this many seconds:
-# `Config.artifact_path` reads the manifest to say whether the store is
-# stale, and a reader asked once per record (reconcile asks the pairs store
-# for every record) need not
-PATH_SECONDS = 60
+class OpenStores:
+    """The compiled stores a configuration's code reads
+    (`Config.open_stores`): where each is, and its reader, opened on first
+    use in this process and again when the file changes.
 
+    The readers are the process's, not one configuration's: LMDB refuses to
+    open a file twice in one process, and a process may have two
+    configurations (the web UI's, built again after an edit, while a
+    request still reads with the last)."""
 
-def store_path(configs, name, rel):
-    """`Config.artifact_path` of store `name`'s file `rel`, remembered on
-    `configs` (``_store_paths``: {(pid, name, rel): (path, when)}) for
-    `PATH_SECONDS` once there is one."""
-    import time
-    paths = getattr(configs, "_store_paths", None)
-    if paths is None:
-        paths = {}
-        try:
-            configs._store_paths = paths
-        except AttributeError:
-            pass
-    key = (os.getpid(), name, rel)
-    hit = paths.get(key)
-    now = time.monotonic()
-    if hit is not None and now - hit[1] < PATH_SECONDS:
-        return hit[0]
-    path = configs.artifact_path(name, rel)
-    if path:
-        paths[key] = (path, now)
-    return path
+    # a store's path is resolved again after this many seconds:
+    # `Config.artifact_path` reads the manifest to say whether the store is
+    # stale, and a reader asked once per record (reconcile asks the pairs
+    # store for every record) need not
+    path_seconds = 60
 
+    # {(pid, path): (mtime, reader)}; the pid, as a forked worker must not
+    # read with what its parent opened
+    readers = {}
 
-def opened_store(configs, name, rel, reader, opened, missing):
-    """The store `configs` has made as artifact `name` (its file `rel`),
-    a `reader` opened on first use in this process and again when the file
-    changes, kept in `opened` (``{(pid, path): (mtime, reader)}``); or
-    None: no `name` record (`missing`, logged once per process as a
-    catch-up warning), not made (`Config.artifact_path` warns), or a
-    configuration with no artifacts (a test's stub)."""
-    if not callable(getattr(configs, "artifact_path", None)):
-        return None
-    if name not in (getattr(configs, "artifacts", None) or {}):
-        warn_once(missing)
-        return None
-    path = store_path(configs, name, rel)
-    if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
-        return None
-    key = (os.getpid(), path)
-    mtime = os.path.getmtime(path)
-    hit = opened.get(key)
-    if hit is not None and hit[0] == mtime:
-        return hit[1]
-    if hit is not None:
-        hit[1].close()
-    store = reader(path)
-    opened[key] = (mtime, store)
-    return store
+    def __init__(self, configs):
+        self.configs = configs
+        # {(name, rel): (path, when)}
+        self.paths = {}
+
+    def path(self, name, rel):
+        """`Config.artifact_path` of store `name`'s file `rel`, remembered
+        for `path_seconds` once there is one."""
+        hit = self.paths.get((name, rel))
+        now = time.monotonic()
+        if hit is not None and now - hit[1] < self.path_seconds:
+            return hit[0]
+        path = self.configs.artifact_path(name, rel)
+        if path:
+            self.paths[(name, rel)] = (path, now)
+        return path
+
+    def get(self, name, rel, reader, missing):
+        """The `reader` (a `StoreReader` class) of artifact `name`'s file
+        `rel`, or None: no `name` record (`missing`, logged once per
+        process as a catch-up warning), or not made (`Config.artifact_path`
+        warns)."""
+        if name not in self.configs.artifacts:
+            warn_once(missing)
+            return None
+        path = self.path(name, rel)
+        if not path or not path.endswith(".lmdb") or not os.path.isfile(path):
+            return None
+        key = (os.getpid(), path)
+        mtime = os.path.getmtime(path)
+        hit = self.readers.get(key)
+        if hit is not None and hit[0] == mtime:
+            return hit[1]
+        if hit is not None:
+            hit[1].close()
+        store = reader(path)
+        self.readers[key] = (mtime, store)
+        return store

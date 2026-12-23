@@ -350,12 +350,12 @@ class IdentityResolver(object):
         by_uri = defaultdict(list)
 
         # the pairs store's different-from pairs (docs/artifacts.md, Pairs)
-        from lux_pipeline.artifacts.stores.pairs import has_store, pairs_store
-        if not has_store(self.configs):
+        from lux_pipeline.artifacts.stores.pairs import PairsStore
+        if not PairsStore.configured(self.configs):
             logger.warning("No pairs artifact configured; clustering without different-from "
                            "pairs")
             return diffs
-        store = pairs_store(self.configs)
+        store = PairsStore.opened(self.configs)
         if store is None:
             logger.error("the pairs artifact is not made: clustering without different-from "
                          "pairs (lux artifact --type pairs)")

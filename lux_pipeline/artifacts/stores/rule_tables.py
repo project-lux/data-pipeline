@@ -3,7 +3,7 @@ read and applied.
 
 `RuleTables` compiles the tables the record rules
 (`lux_pipeline.artifacts.rules`) read, keyed ``<table>:<key>``; `TableStore`
-reads it, and `tables_store` opens it once per process.
+reads it, and applies the rules (`TableStore.apply`).
 
 `Mapper.apply_rules`, in `post_mapping` after the entity judgments and
 before the record fixes, asks `RuleSet.for_class` for the rules of this
@@ -17,13 +17,12 @@ whose table is not in it (no ``rule_tables`` record, the store not made)
 changes nothing.
 """
 
-import datetime
 import logging
 
 from lux_pipeline.artifacts.rules.base import rule_class, table_rules
 
 from ..base import ArtifactError
-from .base import CompiledStore, StoreReader, opened_store, where, write_store
+from .base import CompiledStore, StoreReader, where, write_store
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -43,6 +42,7 @@ class RuleTables(CompiledStore):
     differ. Only when rows were bad and none was good is nothing made."""
 
     compiles = "table_rows"
+    kind = "rule tables"
     db_name = b"tables"
 
     def compile(self):
@@ -108,9 +108,7 @@ class RuleTables(CompiledStore):
     def generate(self, out_dir):
         rel = self.one_file()
         entries, counts = self.compile()
-        meta = {"store": self.name, "kind": "rule tables",
-                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                **counts}
+        meta = self.meta(counts)
         written = write_store(self.out_path(out_dir, rel), self.db_name, entries, meta)
         logger.info(f"{self.name}: "
                     + (", ".join(f"{t} {n:,}" for t, n in sorted(counts["tables"].items()))
@@ -123,6 +121,10 @@ class RuleTables(CompiledStore):
 class TableStore(StoreReader):
     """The rule tables store's file (`RuleTables`), read."""
 
+    artifact = "rule_tables"
+    file = "rule_tables.lmdb"
+    without = ("record rules (parenthetical places, ...) are not applied "
+               "(docs/artifacts.md)")
     db_name = RuleTables.db_name
 
     def lookup(self, wanted):
@@ -131,23 +133,31 @@ class TableStore(StoreReader):
         keys = {f"{t}:{k}": (t, k) for t, k in wanted}
         return {keys[k]: v["value"] for k, v in self.get_many(list(keys)).items()}
 
+    def apply(self, rules, data):
+        """Apply `rules` (those for the record's class) to record `data` from
+        the tables: every key they could use read in one
+        transaction. Returns ``[(rule name, what it did)]``."""
+        wanted = {r.name: [(r.table, k) for k in r.keys(data)] for r in rules}
+        keys = [k for ks in wanted.values() for k in ks]
+        if not keys:
+            return []
+        found = self.lookup(keys)
+        if not found:
+            return []
+        done = []
+        for rule in rules:
+            mine = {k: found[(rule.table, k)] for _, k in wanted[rule.name]
+                    if (rule.table, k) in found}
+            if not mine:
+                continue
+            what = rule.apply(data, mine)
+            if what:
+                done.append((rule.name, what))
+        return done
+
 
 # --- applied as a record is mapped --------------------------------------------------------------
 
-STORE = "rule_tables"
-STORE_FILE = "rule_tables.lmdb"
-
-# {(pid, path): (mtime, TableStore)}: one reader per process and file
-_stores = {}
-
-
-def tables_store(configs):
-    """The rule tables store `configs` has made, opened on first use in
-    this process, or None (`stores.base.opened_store`): no ``rule_tables``
-    record is a warning once per process, and no rule changes anything."""
-    return opened_store(configs, STORE, STORE_FILE, TableStore, _stores,
-                        f"no {STORE} artifact in the configuration: record rules (parenthetical "
-                        f"places, ...) are not applied (docs/artifacts.md)")
 
 
 class RuleSet:
@@ -177,26 +187,3 @@ class RuleSet:
         if cls not in self._by_class:
             self._by_class[cls] = [r for r in self.rules if r.applies_to(cls)]
         return self._by_class[cls]
-
-
-def apply(rules, data, store):
-    """Apply `rules` (those for the record's class) to record `data` from
-    the tables in `store`: every key they could use read in one
-    transaction. Returns ``[(rule name, what it did)]``."""
-    wanted = {r.name: [(r.table, k) for k in r.keys(data)] for r in rules}
-    keys = [k for ks in wanted.values() for k in ks]
-    if not keys:
-        return []
-    found = store.lookup(keys)
-    if not found:
-        return []
-    done = []
-    for rule in rules:
-        mine = {k: found[(rule.table, k)] for _, k in wanted[rule.name]
-                if (rule.table, k) in found}
-        if not mine:
-            continue
-        what = rule.apply(data, mine)
-        if what:
-            done.append((rule.name, what))
-    return done

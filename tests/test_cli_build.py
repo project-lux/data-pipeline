@@ -568,8 +568,8 @@ def test_a_build_without_reconcile_is_not_checked(tmp_path, monkeypatch, now_rea
 
 def test_mapping_stores_are_the_stores_mapping_applies():
     from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
-    assert set(build.MAPPING_STORES) == {entity_judgments.STORE, rule_tables.STORE,
-                                         record_fixes.STORE}
+    assert set(build.MAPPING_STORES) == {entity_judgments.JudgmentStore.artifact, rule_tables.TableStore.artifact,
+                                         record_fixes.FixesStore.artifact}
 
 
 @pytest.mark.parametrize("argv,fresh", [

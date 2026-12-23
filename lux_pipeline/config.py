@@ -519,6 +519,7 @@ class Config(object):
         # (derive_index_artifacts)
         self.derived_artifacts = {}
         self._artifacts_cache = None
+        self._open_stores = None
         # {record key: record} for "type": "rule" records: the record rules
         # (lux_pipeline.artifacts.rules) mappers apply, each reading a table of the
         # rule_tables store (docs/artifacts.md, "Record rules")
@@ -856,6 +857,15 @@ class Config(object):
             from .artifacts.cache import ArtifactCache
             self._artifacts_cache = ArtifactCache(self)
         return self._artifacts_cache
+
+    @property
+    def open_stores(self):
+        """The `OpenStores` the compiled stores (`artifacts/stores`) are
+        read through, built on first use (it opens nothing)."""
+        if self._open_stores is None:
+            from .artifacts.stores.base import OpenStores
+            self._open_stores = OpenStores(self)
+        return self._open_stores
 
     def artifact_path(self, name, file=None):
         """The path of artifact `name`'s file, for code that reads it; None
