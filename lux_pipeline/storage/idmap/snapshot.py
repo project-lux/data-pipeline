@@ -40,7 +40,6 @@ SQL outside the pipeline is not seen. Only the plain Postgres map has one:
 a subsidiary map's answers depend on its master, which can change under it.
 """
 
-import json
 import logging
 import os
 import re
@@ -50,9 +49,7 @@ import tempfile
 import time
 import uuid
 
-import lmdb
-
-from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -61,6 +58,9 @@ FORMAT = 1
 # Rows per write transaction while building: bounds the dirty pages one
 # transaction holds without making the commits a cost.
 COMMIT_EVERY = 1_000_000
+
+FWD_DB = b"fwd"
+MEMBERS_DB = b"members"
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 _QUA = "##qua"
@@ -254,19 +254,6 @@ def _lines(path):
             yield bytes.fromhex(a.decode("ascii")), bytes.fromhex(b.decode("ascii"))
 
 
-def _append(env, db, rows):
-    """Append `rows` (already in key order) in transactions of
-    `COMMIT_EVERY`. Returns how many."""
-    n = 0
-    for batch in in_batches(rows, COMMIT_EVERY):
-        with env.begin(write=True, db=db) as txn:
-            _, added = txn.cursor().putmulti(batch, append=True)
-        if added != len(batch):
-            raise RuntimeError(f"idmap snapshot: {len(batch) - added} rows out of key order")
-        n += len(batch)
-    return n
-
-
 def _clusters(rows):
     """``(yuid, packed members)`` from ``(yuid, key)`` rows in YUID order."""
     cur, members = None, []
@@ -298,8 +285,6 @@ def build(cfgs, idmap, path=None, work_dir=None):
     codec = Codec.for_idmap(idmap)
     started = time.time()
     td = tempfile.mkdtemp(prefix="idmap-snapshot-", dir=work_dir or cfgs.temp_dir)
-    tmp = f"{path}.tmp"
-    discard(tmp)
     try:
         dump = os.path.join(td, "map.tsv")
         with open(dump, "w", buffering=16 * 1024 * 1024) as fh:
@@ -309,7 +294,7 @@ def build(cfgs, idmap, path=None, work_dir=None):
         t_dump = time.time()
 
         fwd_hex, rev_hex = os.path.join(td, "fwd.hex"), os.path.join(td, "rev.hex")
-        too_long, missing, max_key = 0, 0, 511
+        too_long, missing, max_key = 0, 0, SnapshotFile.max_key
         with open(dump, encoding="utf-8", buffering=16 * 1024 * 1024) as fh, \
                 open(fwd_hex, "w", buffering=16 * 1024 * 1024) as ff, \
                 open(rev_hex, "w", buffering=16 * 1024 * 1024) as fr:
@@ -336,11 +321,10 @@ def build(cfgs, idmap, path=None, work_dir=None):
         t_sort = time.time()
 
         size = max(4 * (os.path.getsize(fwd_sorted) + os.path.getsize(rev_sorted)), 1 << 30)
-        env = lmdb.open(tmp, map_size=size, max_dbs=3, subdir=False, lock=False,
-                        metasync=False, sync=False, readahead=False)
-        try:
-            rows = _append(env, env.open_db(b"fwd"), _lines(fwd_sorted))
-            yuids = _append(env, env.open_db(b"members"), _clusters(_lines(rev_sorted)))
+        with LmdbWriter(path, size, databases=SnapshotFile.databases,
+                        meta_key=SnapshotFile.meta_key) as w:
+            rows = w.append(_lines(fwd_sorted), FWD_DB, chunk=COMMIT_EVERY)
+            yuids = w.append(_clusters(_lines(rev_sorted)), MEMBERS_DB, chunk=COMMIT_EVERY)
             meta = {
                 "format": FORMAT,
                 "map": cfgs.idmap_name,
@@ -357,17 +341,9 @@ def build(cfgs, idmap, path=None, work_dir=None):
                             "write": round(time.time() - t_sort, 1)},
                 "codec": codec.tables(),
             }
-            with env.begin(write=True, db=env.open_db(b"meta")) as txn:
-                txn.put(b"meta", json.dumps(meta).encode("utf-8"))
-            env.sync(True)
-        finally:
-            env.close()
-        os.replace(tmp, path)
+            w.put_meta(meta)
         # the next write in this process discards this one in turn
         idmap._snapshot_discarded = False
-    except BaseException:
-        discard(tmp)
-        raise
     finally:
         shutil.rmtree(td, ignore_errors=True)
     meta["seconds"]["total"] = round(time.time() - started, 1)
@@ -382,17 +358,19 @@ def build(cfgs, idmap, path=None, work_dir=None):
 
 # ------------------------------------------------------------------ checking
 
+class SnapshotFile(LmdbFile):
+    """The snapshot's file; its keys and values are `Codec`'s."""
+
+    databases = (FWD_DB, MEMBERS_DB)
+    meta_key = b"meta"
+
+
 def read_meta(path):
     """The snapshot's meta, or None when there is no readable one."""
     if not os.path.exists(path):
         return None
-    env = lmdb.open(path, readonly=True, lock=False, subdir=False, max_dbs=3)
-    try:
-        with env.begin(db=env.open_db(b"meta", create=False)) as txn:
-            raw = txn.get(b"meta")
-        return json.loads(raw) if raw else None
-    finally:
-        env.close()
+    with SnapshotFile(path) as f:
+        return f.meta or None
 
 
 def problem(cfgs, idmap, path=None):
@@ -440,17 +418,14 @@ class SnapshotIdMap:
         self.live = live
         self.configs = live.configs
         self.update_token = live.update_token
-        self.env = lmdb.open(path, readonly=True, lock=False, subdir=False, max_dbs=3,
-                             readahead=False)
+        self.file = SnapshotFile(path)
         # every handle before the transaction: one opened after it is not
         # valid in it
-        self._fwd = self.env.open_db(b"fwd", create=False)
-        self._members = self.env.open_db(b"members", create=False)
-        meta_db = self.env.open_db(b"meta", create=False)
-        self._txn = self.env.begin(buffers=False)
-        self.meta = json.loads(self._txn.get(b"meta", db=meta_db))
+        self.meta = self.file.meta
+        self._fwd, self._members = self.file.dbs[FWD_DB], self.file.dbs[MEMBERS_DB]
+        self._txn = self.file.env.begin(buffers=False)
         self.codec = Codec.from_meta(self.meta["codec"])
-        self._max_key = self.env.max_key_size()
+        self._max_key = self.file.max_key
         self._yuid_out = live.prefix_map_out["yuid"]
 
     # what live does to a key on the way in and a value on the way out
@@ -540,10 +515,10 @@ class SnapshotIdMap:
 
     def shutdown(self):
         """Close the snapshot; `live` is the caller's to close."""
-        if self.env is not None:
+        if self._txn is not None:
             self._txn.abort()
-            self.env.close()
-            self.env = None
+            self._txn = None
+            self.file.close()
 
 
 def reader(cfgs, idmap, what="", quiet=False):

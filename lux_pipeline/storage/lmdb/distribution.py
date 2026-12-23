@@ -47,24 +47,22 @@ A store is built from sorted runs (`lux_pipeline.storage.lmdb.runs`):
    compressed record), up to `RUN_BYTES` of them to a run.
 2. `build_store` appends every run's rows to the store in key order, one
    write transaction per `COMMIT_EVERY` records, building the index blocks
-   as it goes. It is written to ``<path>.tmp`` and moved into place when
-   complete, so a failed build never replaces a good store.
+   as it goes. It is moved into place when complete (`LmdbWriter`), so a
+   failed build never replaces a good store.
 
 `DistributionStore` reads one.
 """
 
-import json
 import logging
 import os
-import shutil
 import struct
 import time
 import uuid
 import zlib
 
-import lmdb
 import ujson
 
+from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 from lux_pipeline.storage.lmdb.runs import RunWriter, SortedRuns
 
 logger = logging.getLogger("lux_pipeline")
@@ -73,8 +71,6 @@ FORMAT_VERSION = 1
 KEY_FORMATS = ("uuid", "text")
 DATA_DB = b"data"
 INDEX_DB = b"index"
-META_DB = b"meta"
-META_KEY = b"store"
 
 ZLIB_LEVEL = 1
 # 30 x 16 = 480 bytes, under LMDB's 511-byte limit on a dupsort value
@@ -186,24 +182,14 @@ class StoreRunWriter(RunWriter):
 # --- step 2: the store ---------------------------------------------------------
 
 
-def _map_size(run_bytes):
-    """A ceiling for the store's size. Values over about 2kB go to overflow
-    pages, rounded up to whole 4kB pages, so up to twice what the runs
-    hold, plus the index; ``LUX_LMDB_MAP_GB`` overrides."""
-    gb = os.getenv("LUX_LMDB_MAP_GB")
-    if gb:
-        return int(float(gb) * 1024 ** 3)
-    return int(run_bytes * 2.5) + 256 * 1024 * 1024
+class _IndexBlocks:
+    """The index's blocks: per class the keys not yet in one, and in `full`
+    the ``(class, block)`` pairs to write."""
 
-
-class _Index:
-    """Per-class pending keys, written out a block at a time."""
-
-    def __init__(self, txn_ref, db, key_format):
-        self.txn_ref = txn_ref
-        self.db = db
+    def __init__(self, key_format):
         self.key_format = key_format
         self.pending = {}
+        self.full = []
         self.blocks = 0
 
     def add(self, cls, key):
@@ -221,7 +207,7 @@ class _Index:
         keys = self.pending.pop(cls, None)
         if keys:
             sep = b"" if self.key_format == "uuid" else TEXT_SEPARATOR
-            self.txn_ref[0].put(cls, sep.join(keys), db=self.db, dupdata=True)
+            self.full.append((cls, sep.join(keys)))
             self.blocks += 1
 
     def flush_all(self):
@@ -240,24 +226,28 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
     buffering = runs.read_buffer(len(files))
     logger.info(f"Merging {len(files):,} runs ({run_bytes / 1024 ** 3:.1f} GB), reading "
                 f"{buffering / 1024 ** 2:.0f} MB at a time from each")
-    tmp = f"{path}.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
     start = last = time.time()
-    env = lmdb.open(tmp, map_size=_map_size(run_bytes), max_dbs=3, metasync=False,
-                    sync=False, map_async=True)
     stats = {"records": 0, "duplicates": 0, "unindexed": 0, "classes": {}}
-    try:
-        data = env.open_db(DATA_DB)
-        index_db = env.open_db(INDEX_DB, dupsort=True)
-        meta_db = env.open_db(META_DB)
-        txn = [env.begin(write=True)]
-        index = _Index(txn, index_db, key_format)
-        in_batch = 0
+    # Values over about 2kB go to overflow pages, rounded up to whole 4kB
+    # pages, so up to twice what the runs hold, plus the index
+    map_size = int(run_bytes * 2.5) + 256 * 1024 * 1024
+    with LmdbWriter(path, map_size, databases=DistributionStore.databases,
+                    dupsort=DistributionStore.dupsort, directory=True) as w:
+        index = _IndexBlocks(key_format)
+        batch = []
+
+        def put(txn):
+            w.append_in(txn, batch, DATA_DB)
+            with txn.cursor(w.dbs[INDEX_DB]) as cur:
+                cur.putmulti(index.full, dupdata=True)
+
+        last_key = None
         for key, cls, value in runs.merged():
-            # in key order, so append is always true unless the key repeats
-            if not txn[0].put(key, value, db=data, append=True):
+            if key == last_key:
                 stats["duplicates"] += 1
                 continue
+            last_key = key
+            batch.append((key, value))
             stats["records"] += 1
             if cls:
                 index.add(cls, key)
@@ -265,11 +255,10 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
                 stats["classes"][c] = stats["classes"].get(c, 0) + 1
             else:
                 stats["unindexed"] += 1
-            in_batch += 1
-            if in_batch >= COMMIT_EVERY:
-                txn[0].commit()
-                txn[0] = env.begin(write=True)
-                in_batch = 0
+            if len(batch) >= COMMIT_EVERY:
+                w.write(put)
+                batch.clear()
+                index.full.clear()
                 if not stats["records"] % 1000000:
                     # the rate since the start, and over the last million:
                     # the overall one hides a step change for a long time
@@ -280,8 +269,9 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
                                 f"(last million {1000000 / max(now - last, 1e-9):,.0f}/s)")
                     last = now
         index.flush_all()
+        w.write(put)
         stats["index_blocks"] = index.blocks
-        description = {
+        w.put_meta({
             "format": FORMAT_VERSION, "keys": key_format, "compression": "zlib",
             "zlib_level": ZLIB_LEVEL,
             "index": ({"block_keys": UUID_BLOCK, "key_bytes": 16} if key_format == "uuid"
@@ -290,23 +280,7 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
             "unindexed": stats["unindexed"],
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             **(meta or {}),
-        }
-        txn[0].put(META_KEY, json.dumps(description).encode("utf-8"), db=meta_db)
-        txn[0].commit()
-        env.sync(True)
-    except lmdb.MapFullError:
-        env.close()
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise RuntimeError(f"the store outgrew its {_map_size(run_bytes) / 1024 ** 3:.1f} GB "
-                           f"map; set LUX_LMDB_MAP_GB higher and run the merge again "
-                           f"(lux export ... --merge-only)") from None
-    except BaseException:
-        env.close()
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise
-    env.close()
-    shutil.rmtree(path, ignore_errors=True)
-    os.replace(tmp, path)
+        })
     if remove_runs:
         runs.remove()
     stats.update(path=path, runs=len(files), seconds=round(time.time() - start, 1))
@@ -320,7 +294,7 @@ def build_store(path, runs_dir, key_format, meta=None, remove_runs=True):
 # --- reading -------------------------------------------------------------------
 
 
-class DistributionStore:
+class DistributionStore(LmdbFile):
     """A built store, read-only.
 
         with DistributionStore(path) as st:
@@ -330,26 +304,25 @@ class DistributionStore:
             st.get("4f0c...-...")                       # uuid or source:id text
     """
 
+    databases = (DATA_DB, INDEX_DB)
+    dupsort = (INDEX_DB,)
+
     def __init__(self, path):
-        self.env = lmdb.open(path, max_dbs=3, readonly=True, lock=False, readahead=False)
-        self.data = self.env.open_db(DATA_DB)
-        self.index = self.env.open_db(INDEX_DB, dupsort=True)
-        meta_db = self.env.open_db(META_DB)
-        with self.env.begin() as txn:
-            raw = txn.get(META_KEY, db=meta_db)
-        self.meta = json.loads(raw) if raw else {}
+        super().__init__(path)
         self.key_format = self.meta.get("keys", "uuid")
 
-    def _key(self, key):
+    @staticmethod
+    def load(data):
+        return ujson.loads(zlib.decompress(data))
+
+    def encode_key(self, key):
         if isinstance(key, bytes):
             return key
         return uuid.UUID(key).bytes if self.key_format == "uuid" else key.encode("utf-8")
 
     def get(self, key):
         """The record (parsed) for a key (bytes, or its text form), or None."""
-        with self.env.begin() as txn:
-            value = txn.get(self._key(key), db=self.data)
-        return None if value is None else ujson.loads(zlib.decompress(value))
+        return self.get_from(DATA_DB, key)
 
     def classes(self):
         return dict(self.meta.get("classes", {}))
@@ -357,7 +330,7 @@ class DistributionStore:
     def keys(self, cls):
         """Every key of class `cls`, in key order, as bytes."""
         with self.env.begin(buffers=True) as txn:
-            cur = txn.cursor(db=self.index)
+            cur = txn.cursor(db=self.dbs[INDEX_DB])
             if cur.set_key(cls.encode("utf-8")):
                 for block in cur.iternext_dup():
                     yield from split_block(self.key_format, block)
@@ -366,14 +339,5 @@ class DistributionStore:
         """``(key text, record)`` for every record of class `cls`."""
         with self.env.begin(buffers=True) as txn:
             for key in self.keys(cls):
-                value = txn.get(key, db=self.data)
-                yield decode_key(self.key_format, key), ujson.loads(zlib.decompress(value))
-
-    def close(self):
-        self.env.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
+                value = txn.get(key, db=self.dbs[DATA_DB])
+                yield decode_key(self.key_format, key), self.load(value)

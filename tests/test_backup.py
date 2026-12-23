@@ -386,7 +386,9 @@ def store_classes():
                 "idmap.subsidiary"):
         m = importlib.import_module(f"lux_pipeline.storage.{mod}")
         for name, cls in inspect.getmembers(m, inspect.isclass):
-            if cls.__module__ != m.__name__ or name in ("PoolManager", "ReadOnlyMaster"):
+            if cls.__module__ != m.__name__ or name in (
+                    "PoolManager", "ReadOnlyMaster",
+                    "LmdbFile", "LmdbWriter"):      # files made again, not backed up
                 continue
             if issubclass(cls, Exception):
                 continue

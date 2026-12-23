@@ -167,7 +167,7 @@ def test_the_store_keeps_each_tables_rows_checked_by_its_rule(tmp_path, caplog):
     assert s.lookup([(PLACES, "France"), (PLACES, "Germany"), (PLACES, "Atlantis")]) == {
         (PLACES, "France"): ENGLAND, (PLACES, "Germany"): GERMANY}
     assert s.get(f"{PLACES}:France")["origin"] == {"artifact": "m", "row": 7}
-    meta = s.meta()
+    meta = s.meta
     assert meta["tables"] == {PLACES: 2} and meta["members"]["m"]["no rule"] == 1
     s.close()
     entry = cache.entry("rule_tables")

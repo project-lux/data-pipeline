@@ -110,7 +110,7 @@ def test_rows_are_compiled_typed_and_keyed(tmp_path):
     assert merged["argument"] == "quoted" and merged["source"] == "merged"
     assert s.get(f"uri:{AAT}3")[0]["argument"] == {"id": AAT + "4", "type": "Type"}
     assert s.get(f"uri:{AAT}3")[0]["operation"] == "APPEND"
-    assert s.meta()["members"]["m"]["rows"] == 6
+    assert s.meta["members"]["m"]["rows"] == 6
     assert cache.entry("record_fixes")["files"][0]["rows"] == 6
     s.close()
 
@@ -129,7 +129,7 @@ def test_a_bad_row_is_left_out_and_the_store_made_with_the_rest(tmp_path, caplog
     assert "2 bad rows left out, made with the other 1" in caplog.text
     s = read(cache)
     assert len(s) == 1 and s.get("ycba:obj/1")[0]["argument"] == "fixed"
-    assert s.meta()["members"]["m"]["bad"] == 2 and s.meta()["left out"] == 2
+    assert s.meta["members"]["m"]["bad"] == 2 and s.meta["left out"] == 2
     s.close()
     entry = cache.entry("record_fixes")
     assert [o["origin"] for o in entry["left_out"]] == ["m row 2", "m row 3"]
@@ -165,7 +165,7 @@ def test_unconfigured_sources_and_uncanonical_uris_are_left_out_with_a_warning(t
     s = read(cache)
     # the row with one canonical equivalent of two is kept, under that one
     assert len(s) == 1 and s.get(f"uri:{AAT}1")[0]["equivalent"] == [AAT + "1"]
-    assert s.meta()["members"]["m"] == {"rows": 1, "bad": 0, "source not configured": 1,
+    assert s.meta["members"]["m"] == {"rows": 1, "bad": 0, "source not configured": 1,
                                         "not canonical": 3}
     # the rows dropped whole are listed in the manifest; the one kept under
     # its canonical equivalent is not

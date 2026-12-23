@@ -168,7 +168,7 @@ def test_pairs_are_canonical_both_ways_with_their_origins(tmp_path):
     assert s.origins("equivs", AAT + "2", AAT + "1") == [{"artifact": "recon", "line": 1}]
     assert s.origins("diffs", ULAN + "500000002", ULAN + "500000001") == [
         {"artifact": "getty", "line": 2}]
-    meta = s.meta()
+    meta = s.meta
     assert (meta["equivs"], meta["diffs"], meta["pairs"]) == (2, 1, 3)
     entry = cfgs.artifacts_cache.entry("pairs")
     assert entry["files"][0]["rows"] == 3 and "left_out" not in entry
@@ -203,7 +203,7 @@ def test_bad_pairs_are_left_out_and_the_store_made_with_the_rest(tmp_path, caplo
         ("recon line 4", "http://nowhere.org/1 cannot be made canonical"),
     ]
     # the same record on both sides once canonical says nothing: counted only
-    assert s.meta()["members"]["recon"]["itself"] == 2
+    assert s.meta["members"]["recon"]["itself"] == 2
     assert "3 bad pairs left out, made with the other 2" in caplog.text
     level, why = cfgs.artifacts_cache.stale("pairs")
     assert level == "warning" and why.startswith("3 left out when it was made, the first recon "
@@ -234,7 +234,7 @@ def test_a_pair_both_same_and_different_is_a_warning_and_different_wins(tmp_path
     assert f"{AAT}1 and {AAT}2 are both the same and different (recon line 1; getty line 1): " \
            f"different-from wins" in caplog.text
     s = read(cfgs)
-    assert s.meta()["both"] == 1
+    assert s.meta["both"] == 1
     assert s.partners("diffs", [AAT + "1"]) == {AAT + "1": [AAT + "2"]}
 
 

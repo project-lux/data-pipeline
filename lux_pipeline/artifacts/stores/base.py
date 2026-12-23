@@ -36,16 +36,11 @@ import json
 import logging
 import os
 
-import lmdb
+from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 from ..base import ArtifactError, ArtifactGenerator
 
 logger = logging.getLogger("lux_pipeline")
-
-# the named databases of a store's file: the entries, and b"store" -> JSON
-# describing it (`StoreReader.meta`)
-META_DB = b"meta"
-META_KEY = b"store"
 
 
 def _dumps(value):
@@ -64,34 +59,16 @@ def write_store(path, db_name, entries, meta, more=None):
     rows = {name: sorted((k.encode("utf-8"), _dumps(v)) for k, v in ents.items())
             for name, ents in dbs.items()}
     size = sum(len(k) + len(v) for r in rows.values() for k, v in r) + len(_dumps(meta))
-    map_size = max(1 << 20, 4 * size)
-    for _ in range(8):
-        if os.path.exists(path):
-            os.remove(path)
-        env = lmdb.open(path, subdir=False, lock=False, map_size=map_size, max_dbs=len(dbs) + 1,
-                        metasync=False, sync=False)
-        try:
-            limit = env.max_key_size()
-            counts = {}
-            with env.begin(write=True) as txn:
-                for name, r in rows.items():
-                    kept = [(k, v) for k, v in r if len(k) <= limit]
-                    with txn.cursor(env.open_db(name, txn=txn)) as cur:
-                        cur.putmulti(kept, append=True)
-                    counts[name] = {"entries": len(kept), "too long": len(r) - len(kept)}
-                txn.put(META_KEY, _dumps({**meta, **counts[db_name]}),
-                        db=env.open_db(META_DB, txn=txn))
-            env.sync(True)
-            out = dict(counts[db_name])
-            if more:
-                out["databases"] = {n.decode("ascii"): c for n, c in counts.items()}
-            return out
-        except lmdb.MapFullError:
-            map_size *= 2
-        finally:
-            env.close()
-    raise ArtifactError(f"{path}: {sum(len(r) for r in rows.values()):,} entries did not fit in "
-                        f"{map_size:,} bytes")
+    counts = {}
+    with LmdbWriter(path, max(1 << 20, 4 * size), databases=tuple(dbs)) as w:
+        for name, r in rows.items():
+            kept = [(k, v) for k, v in r if len(k) <= LmdbFile.max_key]
+            counts[name] = {"entries": w.append(kept, name), "too long": len(r) - len(kept)}
+        w.put_meta({**meta, **counts[db_name]})
+    out = dict(counts[db_name])
+    if more:
+        out["databases"] = {n.decode("ascii"): c for n, c in counts.items()}
+    return out
 
 
 def content_digest(path):
@@ -100,83 +77,36 @@ def content_digest(path):
     values in key order. Two compilations of the same entries have the
     same digest; the file's md5 differs every time."""
     h = hashlib.sha256()
-    env = lmdb.open(path, subdir=False, readonly=True, lock=False, max_dbs=64)
-    try:
-        with env.begin() as txn:
-            names = sorted(k for k, _ in txn.cursor() if k != META_DB)
+    with LmdbFile(path) as f:
+        names = [n for n in f.names() if n != LmdbFile.meta_db]
+    f = LmdbFile(path)
+    f.databases = names
+    with f:
         for name in names:
-            db = env.open_db(name, create=False)
             h.update(b"db\0%d\0%s" % (len(name), name))
-            with env.begin(db=db) as txn:
+            with f.env.begin(db=f.dbs[name]) as txn:
                 for k, v in txn.cursor():
                     h.update(b"%d\0%d\0" % (len(k), len(v)))
                     h.update(k)
                     h.update(v)
-    finally:
-        env.close()
     return h.hexdigest()
 
 
-class StoreReader:
-    """A compiled store's file, read only. Opened on first use (so a worker
-    process opens its own); ``get`` one key, ``get_many`` several in one
-    transaction."""
+class StoreReader(LmdbFile):
+    """A compiled store's file, read only: ``get`` one key, ``get_many``
+    several in one transaction. ``meta`` is what the store says of itself:
+    its members, counts, when it was built."""
 
     db_name = None
-    # the store's other databases (`write_store`'s `more`), read with `db`
+    # the store's other databases (`write_store`'s `more`), read with
+    # `get_from` and the like
     other_dbs = ()
+    missing_error = ArtifactError
+    load = staticmethod(json.loads)
 
-    def __init__(self, path):
-        self.path = path
-        self.env = None
-        self.db = None
-        self.dbs = {}
-
-    def open(self):
-        if self.env is None:
-            if not os.path.isfile(self.path):
-                raise ArtifactError(f"{self.path} does not exist")
-            self.env = lmdb.open(self.path, subdir=False, readonly=True, lock=False,
-                                 readahead=False, max_dbs=2 + len(self.other_dbs))
-            self.db = self.env.open_db(self.db_name, create=False)
-            self.dbs = {self.db_name: self.db}
-            for name in self.other_dbs:
-                self.dbs[name] = self.env.open_db(name, create=False)
-        return self
-
-    def close(self):
-        if self.env is not None:
-            self.env.close()
-            self.env = self.db = None
-            self.dbs = {}
-
-    def get_from(self, db_name, key):
-        """The value at `key` in database `db_name`, or None (a key too
-        long for LMDB is never there: `write_store` left it out)."""
-        self.open()
-        k = key.encode("utf-8")
-        if len(k) > self.env.max_key_size():
-            return None
-        with self.env.begin(db=self.dbs[db_name]) as txn:
-            value = txn.get(k)
-        return None if value is None else json.loads(value)
-
-    def get_many_from(self, db_name, keys):
-        """``{key: value}`` for those of `keys` database `db_name` has, in
-        one transaction."""
-        self.open()
-        limit = self.env.max_key_size()
-        wanted = sorted({k for k in (k.encode("utf-8") for k in keys) if len(k) <= limit})
-        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
-            return {k.decode("utf-8"): json.loads(v) for k, v in cur.getmulti(wanted)}
-
-    def items_from(self, db_name):
-        """Every ``(key, value)`` of database `db_name`, in key order: one
-        cursor scan."""
-        self.open()
-        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
-            for k, v in cur:
-                yield k.decode("utf-8"), json.loads(v)
+    @property
+    def databases(self):
+        return (self.db_name, *self.other_dbs)
 
     def get(self, key):
         """The value at `key`, or None."""
@@ -186,19 +116,8 @@ class StoreReader:
         """``{key: value}`` for those of `keys` the store has."""
         return self.get_many_from(self.db_name, keys)
 
-    def meta(self):
-        """What the store says of itself: its members, counts, when it was
-        built."""
-        self.open()
-        meta_db = self.env.open_db(META_DB, create=False)
-        with self.env.begin(db=meta_db) as txn:
-            value = txn.get(META_KEY)
-        return json.loads(value) if value else {}
-
     def __len__(self):
-        self.open()
-        with self.env.begin() as txn:
-            return txn.stat(self.db)["entries"]
+        return self.count(self.db_name)
 
 
 class CompiledStore(ArtifactGenerator):

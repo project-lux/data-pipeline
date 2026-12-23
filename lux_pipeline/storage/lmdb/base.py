@@ -37,8 +37,10 @@
 # .lmdb files open with this code and files written by it open with the old
 # code.
 
+import json as plain_json
 import logging
 import os
+import shutil
 from pathlib import Path
 
 import lmdb
@@ -74,6 +76,254 @@ def remove_lmdb(path, missing_ok=True):
             raise
 
 
+class LmdbFile:
+    """An LMDB file made whole (`LmdbWriter`) and never changed after, read
+    only: named databases, and a description of itself in ``meta``. A
+    subclass says which databases, and how a key and a value are stored.
+
+    Opened on first use, so a worker process opens its own, and without a
+    lock, as nothing writes it. Each read is its own transaction. (`Lmdb`
+    is the store with one unnamed database, the reconciliation indexes',
+    which keeps a transaction open between lookups.)"""
+
+    # its databases but ``meta``, and those of them that are dupsort
+    databases = ()
+    dupsort = ()
+    # the database it describes itself in, and the description's key there
+    meta_db = b"meta"
+    meta_key = b"store"
+    # LMDB's own limit on a key, in bytes
+    max_key = 511
+    # raised when there is no file
+    missing_error = FileNotFoundError
+
+    def __init__(self, path):
+        self.path = path
+        self.env = None
+        # {database name: handle}
+        self.dbs = {}
+        self._meta = None
+
+    @staticmethod
+    def load(data):
+        """A stored value as the reads give it."""
+        return data
+
+    def encode_key(self, key):
+        """A key as it is stored."""
+        return key.encode("utf-8")
+
+    def open(self):
+        if self.env is None:
+            if not os.path.exists(self.path):
+                raise self.missing_error(f"{self.path} does not exist")
+            env = lmdb.open(self.path, subdir=os.path.isdir(self.path), readonly=True, lock=False,
+                            readahead=False, max_dbs=len(self.databases) + 1)
+            try:
+                self.dbs = {name: env.open_db(name, create=False, dupsort=name in self.dupsort)
+                            for name in self.databases}
+            except BaseException:
+                env.close()
+                raise
+            self.env = env
+        return self
+
+    def close(self):
+        if self.env is not None:
+            self.env.close()
+            self.env = self._meta = None
+            self.dbs = {}
+
+    def __enter__(self):
+        return self.open()
+
+    def __exit__(self, *exc):
+        self.close()
+
+    @property
+    def meta(self):
+        """What the file says of itself, ``{}`` when nothing."""
+        if self._meta is None:
+            self.open()
+            db = self.env.open_db(self.meta_db, create=False)
+            with self.env.begin(db=db) as txn:
+                data = txn.get(self.meta_key)
+            self._meta = plain_json.loads(data) if data else {}
+        return self._meta
+
+    def names(self):
+        """The names of the file's databases, ``meta`` too, in order."""
+        self.open()
+        with self.env.begin() as txn:
+            return list(txn.cursor().iternext(values=False))
+
+    def count(self, db_name=None):
+        """The entries of a database (default the unnamed one)."""
+        self.open()
+        with self.env.begin() as txn:
+            return (txn.stat(self.dbs[db_name]) if db_name else txn.stat())["entries"]
+
+    def get_from(self, db_name, key):
+        """The value at `key` in database `db_name`, or None (a key too
+        long for LMDB is never there)."""
+        self.open()
+        k = self.encode_key(key)
+        if len(k) > self.max_key:
+            return None
+        with self.env.begin(db=self.dbs[db_name]) as txn:
+            data = txn.get(k)
+        return None if data is None else self.load(data)
+
+    def get_many_from(self, db_name, keys):
+        """``{key: value}`` for those of `keys` database `db_name` has, in
+        one transaction."""
+        self.open()
+        wanted = {k: key for k, key in ((self.encode_key(key), key) for key in keys)
+                  if len(k) <= self.max_key}
+        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
+            return {wanted[k]: self.load(v) for k, v in cur.getmulti(sorted(wanted))}
+
+    def items_from(self, db_name):
+        """Every ``(key, value)`` of database `db_name`, in key order: one
+        cursor scan."""
+        self.open()
+        with self.env.begin(db=self.dbs[db_name]) as txn, txn.cursor() as cur:
+            for k, v in cur:
+                yield k.decode("utf-8"), self.load(v)
+
+
+class LmdbWriter:
+    """Makes the LMDB file at `path` whole: written as ``<path>.tmp`` and
+    moved into place at the end of the ``with`` block, so a reader never
+    sees half of one and a failure leaves what was there.
+
+        with LmdbWriter(path, size, databases=(b"values",)) as w:
+            w.append(rows, b"values")       # in key order
+            w.put_meta({...})
+
+    `map_size` is where the map starts; it grows when it is full.
+    `databases` and `dupsort` are the reader's (`LmdbFile`). `directory`
+    makes an LMDB directory (``data.mdb`` in it) rather than a single file.
+    `start_from` is a file to begin with a copy of. Writing is not synced
+    until the end: until then there is nothing to keep."""
+
+    # Pairs per write transaction in a bulk write (`Lmdb.update` too). Large
+    # enough that the per-commit cost is noise, small enough that a
+    # 40M-entry load never asks one transaction to hold the lot as dirty
+    # pages.
+    WRITE_CHUNK = 100_000
+
+    # Doublings of the map to try before giving up on a MapFullError.
+    GROW_ATTEMPTS = 12
+
+    # The smallest map to start with: room for the empty databases, which are
+    # made before anything is written.
+    MIN_MAP = 2 ** 20
+
+    def __init__(self, path, map_size, databases=(), dupsort=(), meta_key=LmdbFile.meta_key,
+                 directory=False, start_from=None):
+        self.path = path
+        self.tmp = f"{path}.tmp"
+        self.map_size = max(int(map_size), self.MIN_MAP)
+        self.databases = databases
+        self.dupsort = dupsort
+        self.meta_key = meta_key
+        self.directory = directory
+        self.start_from = start_from
+        self.env = None
+        self.dbs = {}
+
+    def _remove(self, path):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+
+    def __enter__(self):
+        parent = os.path.dirname(self.path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._remove(self.tmp)
+        try:
+            if self.start_from:
+                shutil.copyfile(self.start_from, self.tmp)
+            # a directory keeps its lock file, for readers that open it with one
+            self.env = lmdb.open(self.tmp, map_size=self.map_size, subdir=self.directory,
+                                 lock=self.directory, max_dbs=len(self.databases) + 1,
+                                 metasync=False, sync=False, readahead=False)
+            # a file with only the unnamed database has no description
+            names = (*self.databases, LmdbFile.meta_db) if self.databases else ()
+            self.dbs = {name: self.env.open_db(name, dupsort=name in self.dupsort) for name in names}
+        except BaseException:
+            self._abandon()
+            raise
+        return self
+
+    def __exit__(self, kind, *exc):
+        if kind is not None:
+            self._abandon()
+            return
+        try:
+            self.env.sync(True)
+            self.env.close()
+            if self.directory:
+                self._remove(self.path)
+            os.replace(self.tmp, self.path)
+        except BaseException:
+            self._abandon()
+            raise
+
+    def _abandon(self):
+        if self.env is not None:
+            self.env.close()
+        self._remove(self.tmp)
+
+    @classmethod
+    def write_to(cls, env, fn):
+        """Run `fn(txn)` in a write transaction on `env` and return its
+        result; when the map is full, double it and run `fn` again. The
+        failed transaction left nothing in the file, but `fn` must not
+        change anything outside it that a second run would count twice. The
+        process must have no other transaction open on `env`: growing
+        replaces the mapping."""
+        for _ in range(cls.GROW_ATTEMPTS):
+            try:
+                with env.begin(write=True) as txn:
+                    return fn(txn)
+            except lmdb.MapFullError:
+                env.set_mapsize(env.info()["map_size"] * 2)
+        raise lmdb.MapFullError(
+            f"Could not grow {env.path()} in {cls.GROW_ATTEMPTS} doublings (map_size is now "
+            f"{env.info()['map_size']} bytes). Is there disk space?")
+
+    def write(self, fn):
+        """`write_to` this file."""
+        return self.write_to(self.env, fn)
+
+    def append_in(self, txn, rows, db_name=None):
+        """Append the list `rows` of ``(key, value)`` to a database (default
+        the unnamed one) in `txn`: keys ascending, each above every key
+        already there."""
+        with txn.cursor(self.dbs[db_name] if db_name else None) as cur:
+            _, added = cur.putmulti(rows, append=True)
+        if added != len(rows):
+            raise RuntimeError(f"{self.path}: {len(rows) - added} keys out of order")
+
+    def append(self, rows, db_name=None, chunk=None):
+        """Append every one of `rows`, `chunk` to a transaction. Returns how
+        many."""
+        n = 0
+        for batch in in_batches(rows, chunk or self.WRITE_CHUNK):
+            self.write(lambda txn, b=batch: self.append_in(txn, b, db_name))
+            n += len(batch)
+        return n
+
+    def put_meta(self, meta):
+        """What the file says of itself (`LmdbFile.meta`)."""
+        data = plain_json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        self.write(lambda txn: txn.put(self.meta_key, data, db=self.dbs[LmdbFile.meta_db]))
+
+
 class Lmdb(object):
     """Dict-like LMDB store. Subclasses supply the key/value codecs.
 
@@ -81,15 +331,6 @@ class Lmdb(object):
     instance, not per thread. Every caller in this pipeline is a process, so
     that is the trade being made deliberately. Open one instance per process.
     """
-
-    # Pairs per write transaction in update() and an index's merge
-    # (storage/lmdb/index). Large enough that the per-commit cost is noise
-    # against the sort, small enough that a 40M-entry bulk load never asks one
-    # transaction to hold the lot as dirty pages.
-    WRITE_CHUNK = 100_000
-
-    # Doublings of map_size to try before giving up on a MapFullError.
-    GROW_ATTEMPTS = 12
 
     def __init__(self, env, autogrow=True, writable=False):
         self.env = env
@@ -215,23 +456,13 @@ class Lmdb(object):
                 f"{self.env.path()} was opened read-only (flag 'r'); "
                 f"reopen with 'w' or 'c' to write to it"
             )
-        for _attempt in range(self.GROW_ATTEMPTS):
-            try:
-                with self.env.begin(write=True) as txn:
-                    result = fn(txn)
-                self._drop_reader()
-                return result
-            except lmdb.MapFullError:
-                self._drop_reader()
-                if not self.autogrow:
-                    raise
-                # the setter drops the reader again; harmless and keeps the
-                # invariant in one place
-                self.map_size = self.map_size * 2
-        raise lmdb.MapFullError(
-            f"Could not grow {self.env.path()} in {self.GROW_ATTEMPTS} doublings "
-            f"(map_size is now {self.map_size} bytes). Is there disk space?"
-        )
+        # before the write, as growing the map needs no reader; and the
+        # snapshot could not see what is written
+        self._drop_reader()
+        if self.autogrow:
+            return LmdbWriter.write_to(self.env, fn)
+        with self.env.begin(write=True) as txn:
+            return fn(txn)
 
     def _main_db(self):
         # The unnamed main database -- the one lmdbm used, which is what keeps
@@ -377,7 +608,7 @@ class Lmdb(object):
             items.extend((pre_k(k), pre_v(v)) for k, v in kwds.items())
         items.sort(key=lambda kv: kv[0])
 
-        for chunk in in_batches(items, self.WRITE_CHUNK):
+        for chunk in in_batches(items, LmdbWriter.WRITE_CHUNK):
             self._write(lambda txn, c=chunk: self._putmulti(txn, c))
 
     @staticmethod
@@ -403,11 +634,8 @@ class Lmdb(object):
         """The problems with a native backup entry's files: a copy whose entries
         are not as many as the manifest says."""
         f = entry["files"][0]
-        env = lmdb.open(os.path.join(src_dir, f), readonly=True, lock=False, max_dbs=1)
-        try:
-            n = env.stat()["entries"]
-        finally:
-            env.close()
+        with LmdbFile(os.path.join(src_dir, f)) as copy:
+            n = copy.count()
         return [] if n == entry["rows"] else [f"{f}: {n:,} entries, manifest says {entry['rows']:,}"]
 
     # --- lifecycle ---
