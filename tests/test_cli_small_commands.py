@@ -252,6 +252,36 @@ def test_a_long_silent_worker_was_killed_and_only_warns(tmp_path, caplog):
     assert "reconcile-2026-10-26-090000: 1 worker(s)" in caplog.text
 
 
+def write_record(cfgs, run, command):
+    path = Path(cfgs.log_dir) / run / "run.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"command": command, "argv": ["lux", command]}))
+
+
+def test_a_download_is_not_a_build(tmp_path):
+    """A download writes only its source's dump files, which no build step
+    reads: it holds nothing up, and a build beside it still does."""
+    cfgs = StubConfigs(tmp_path)
+    write_status(cfgs, "download-2026-12-23-090000/w0.status")
+    write_status(cfgs, "download-2026-12-23-090000/w1.status")
+    write_record(cfgs, "download-2026-12-23-090000", "download")
+    assert refuse_while_building(cfgs, "identify") == []
+    write_status(cfgs, "load-2026-12-23-090500/w0.status")
+    write_record(cfgs, "load-2026-12-23-090500", "load")
+    with pytest.raises(RuntimeError) as e:
+        refuse_while_building(cfgs, "identify")
+    assert "load-2026-12-23-090500" in str(e.value) and "download-" not in str(e.value)
+
+
+def test_a_worker_with_no_record_counts(tmp_path):
+    """A slice started from a shell has no run record: what it runs is
+    unknown, so it is a build."""
+    cfgs = StubConfigs(tmp_path)
+    write_status(cfgs, "download-2026-12-23-090000/w0.status")
+    with pytest.raises(RuntimeError, match="a build is running"):
+        refuse_while_building(cfgs, "identify")
+
+
 def test_unreadable_status_files_are_skipped(tmp_path):
     cfgs = StubConfigs(tmp_path)
     (Path(cfgs.log_dir) / "load-2026-10-27-090000").mkdir(parents=True)

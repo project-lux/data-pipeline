@@ -128,6 +128,12 @@ def finish_file(prefix, exit, error=None):
 # is running for as long as they are, between its steps too
 DRIVER_COMMANDS = ("build", "update")
 
+# the commands whose runs are not a build: a download writes only its
+# source's dump files, which no build step reads (a load does, and a load of
+# the source being downloaded is not guarded against), so a download runs
+# beside a build, and a build or a guarded command beside a download
+NOT_BUILDS = ("download",)
+
 
 def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now=None):
     """Raise ``RuntimeError`` when a ``lux`` build looks to be running:
@@ -139,7 +145,8 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     does. The run this process is a step of (``LUX_PARENT_RUN``) and this
     process's own record do not count. ``force`` turns the refusal into a
     warning. Older unfinished workers are warned about (probably killed)
-    and do not block. Returns the running builds' prefixes.
+    and do not block. A run of a command in `NOT_BUILDS` (``lux
+    download``) is not a build. Returns the running builds' prefixes.
 
     For the steps that must not overlap a phase: identify rewrites the map
     from whatever assertions exist, write-refs clears the queue the workers
@@ -150,9 +157,15 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     now = time.time() if now is None else now
     running, stale = {}, {}
     runs = Runs(getattr(cfgs, "log_dir", None))
+    commands = {}
     for fn, st in runs.unfinished_workers():
         got = Run.of_status_file(fn)
         prefix = got[0] if got else fn
+        if got:
+            if prefix not in commands:
+                commands[prefix] = (Run(prefix).record() or {}).get("command")
+            if commands[prefix] in NOT_BUILDS:
+                continue
         age = now - (st.get("updated") or 0)
         group = running if age <= window else stale
         group.setdefault(prefix, []).append(age)

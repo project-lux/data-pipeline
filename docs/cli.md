@@ -387,6 +387,12 @@ One file is one worker's, however many there are. A source's
 connections, in pieces that are asked for again if they fail. Set it only
 as high as the server allows: Wikimedia's own limit is 3.
 
+A download is not a build: what it replaces, no build step reads, so it
+runs beside a build or a load, and nothing that refuses while a build runs
+refuses while a download does. A load of the source being downloaded is
+the exception, and nothing stops it: its workers could read two versions
+of the dump.
+
 | Option | Meaning |
 |---|---|
 | `--type T` | Which files: `all` (default), or a key of `input_files` such as `records` or `export`. |

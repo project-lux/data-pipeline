@@ -35,14 +35,16 @@ from dataclasses import dataclass, field
 
 from lux_pipeline import runtime
 from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file,  # noqa: F401
-                                       free_prefix, last_line, lux_argv,
+                                       NOT_BUILDS, free_prefix, last_line, lux_argv,
                                        refuse_while_building, start_detached)
 from lux_pipeline.cli._introspect import GROUPS, listed_command_spec
 from lux_pipeline.progress import Run, RunRecord, Runs, pid_alive
 
 logger = logging.getLogger("lux_pipeline")
 
-PHASES = frozenset(GROUPS["phases"])
+# the phases that are refused while a build runs, and of which the web
+# starts one at a time: a download (`NOT_BUILDS`) is neither
+PHASES = frozenset(GROUPS["phases"]) - frozenset(NOT_BUILDS)
 FORBIDDEN = ("--my-worker", "--my_worker", "--debug", "--prefix", "--env", "--background", "-b")
 CANCEL_ERROR = "cancelled from the web"
 DRY_RUN_TIMEOUT = 20
@@ -108,12 +110,13 @@ class Runner:
     def check(self, command, spec, force, guarded=None):
         """Refuse what the shell would refuse now (RuntimeError): a phase,
         or a run that rewrites what a build depends on (`guarded`; default:
-        any run of a command that can), while a build runs."""
+        any run of a command that can), while a build runs. A download
+        (`NOT_BUILDS`) is never refused: what it replaces no build reads."""
         if not spec["runnable"]:
             raise ValueError(f"lux {command} is not run from the web UI")
         if guarded is None:
             guarded = spec["confirms"] is not None
-        if command in PHASES or guarded:
+        if command not in NOT_BUILDS and (command in PHASES or guarded):
             has_force = any(o["dest"] == "force" for o in spec["options"])
             refuse_while_building(self.state.configs(), command, force and has_force)
         if command in PHASES:
