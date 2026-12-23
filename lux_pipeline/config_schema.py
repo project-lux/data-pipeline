@@ -112,6 +112,82 @@ COMPONENTS = (
 COMPONENT = {c.name: c for c in COMPONENTS}
 
 
+@dataclass(frozen=True)
+class Index:
+    """One of a source's reconciliation indexes, named in its ``indexes``
+    block:
+
+        "indexes": {"reconcile_label": {}, "reconcile_id": {"maxAgeDays": 60}}
+
+    Each entry is an artifact derived from the source's record when the
+    configuration is read (`Config.derive_index_artifacts`, docs/artifacts.md
+    "Source indexes"): ``<source>.<index>`` (`artifact_name`), one
+    single-file LMDB, ``<source>.<index>.lmdb`` under
+    ``<indexes_dir>/artifacts``, made by `GENERATOR`. `INDEXES` is the
+    table of them."""
+    name: str
+    # the short word `lux counts` / `lux list` print for the index
+    label: str
+
+    GENERATOR = "lux_pipeline.artifacts.indexes.SourceIndex"
+    # an entry's keys, with their defaults (mapExponent: the source's
+    # mapSizeExponent, else 30)
+    ENTRY_KEYS = {"maxAgeDays": 90, "errorAgeDays": None, "maxShrink": None,
+                  "mapExponent": None}
+    # the source's keys that decide what its index holds: a change to one
+    # makes the index stale (the derived record's SHA-256 changes)
+    BASIS_KEYS = ("indexLoaderClass", "reconcilerClass", "mapperClass", "namespace")
+
+    @classmethod
+    def of(cls, name):
+        """The index named `name`; one the table does not have is its own
+        label."""
+        return INDEX.get(name) or cls(name, name)
+
+    @classmethod
+    def entries(cls, cfg):
+        """``{index name: entry}`` of source record `cfg`'s ``indexes``
+        block, the table's names only and in its order; an entry that is
+        not a dict but is set counts as ``{}``."""
+        block = cfg.get("indexes") or {}
+        if not isinstance(block, dict):
+            return {}
+        out = {}
+        for index in INDEXES:
+            entry = block.get(index.name)
+            if entry is None or entry is False:
+                continue
+            out[index.name] = dict(entry) if isinstance(entry, dict) else {}
+        return out
+
+    def artifact_name(self, source):
+        """The artifact this index of source `source` is:
+        ``<source>.<index>``."""
+        return f"{source}.{self.name}"
+
+    def record(self, cfg, entry):
+        """The artifact record derived from source record `cfg`'s entry
+        `entry` (a dict) for this index."""
+        source = cfg["name"]
+        name = self.artifact_name(source)
+        exp = entry.get("mapExponent") or cfg.get("mapSizeExponent") or 30
+        rec = {"type": "artifact", "name": name, "derived_from": source, "index": self.name,
+               "generatorClass": self.GENERATOR, "files": [f"{name}.lmdb"], "sources": [source],
+               "mapExponent": int(exp),
+               # what decides the index's contents, so the record's SHA-256
+               # changes with any of them
+               "basis": {"index": entry, **{k: cfg.get(k) for k in self.BASIS_KEYS}}}
+        for key in ("maxAgeDays", "errorAgeDays", "maxShrink"):
+            value = entry.get(key, self.ENTRY_KEYS[key])
+            if value is not None:
+                rec[key] = value
+        return rec
+
+
+INDEXES = (Index("reconcile_label", "name"), Index("reconcile_id", "id"))
+INDEX = {i.name: i for i in INDEXES}
+
+
 def _c(name, help_):
     """The catalogue entry of component `name`'s class key."""
     return _k("class", help_, default=COMPONENT[name].default)

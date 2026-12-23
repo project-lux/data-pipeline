@@ -278,7 +278,7 @@ class ConfigRecords:
 
     def derived_record(self, key, local=False):
         """The artifact record of derived index `key`, as `Config` derives it
-        (`config.index_record`) from its source's record: the source's file as
+        (`config_schema.Index.record`) from its source's record: the source's file as
         it is, or with `local` the record as lux reads it here (`effective`,
         which is what ``cfgs.artifacts`` holds). ConfigError when `key` is not
         a derived index, or the source's record (so read) has no such entry."""
@@ -287,11 +287,11 @@ class ConfigRecords:
             raise self.unknown(key)
         source, index = derived
         data = self.effective(source) if local else self.find(source).read(source)
-        entry = _config.source_index_entries(data).get(index)
+        entry = schema.Index.entries(data).get(index)
         if entry is None:
             raise ConfigError(f"{key}: source {source}'s file has no indexes.{index} entry; a local "
                               f"override adds it (--effective shows the index as lux reads it here)")
-        return _config.index_record(data, index, entry)
+        return schema.INDEX[index].record(data, entry)
 
     def find(self, key):
         """The `ConfigCache` holding the record `key` Config uses.

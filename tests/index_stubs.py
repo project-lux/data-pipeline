@@ -7,7 +7,8 @@ files, and `write_index` makes one, file and manifest entry, as
 import os
 import tempfile
 
-from lux_pipeline.config import Config, index_artifact_name
+from lux_pipeline.config import Config
+from lux_pipeline.config_schema import Index
 from lux_pipeline.storage.lmdb.base import TabLmdb
 
 
@@ -44,7 +45,7 @@ class IndexConfigs:
 def write_index(cfgs, source, index, entries):
     """Make index `index` of `source` hold `entries` (``{key: value}``):
     its file and its manifest entry. Returns the file's path."""
-    name = index_artifact_name(source, index)
+    name = Index.of(index).artifact_name(source)
     cache = cfgs.artifacts_cache
     rel = cache.files(name)[0]
     os.makedirs(cache.lmdb_directory, exist_ok=True)

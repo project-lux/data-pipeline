@@ -40,7 +40,8 @@ import logging
 import os
 import shutil
 
-from lux_pipeline.config import index_artifact_name, resolve_object
+from lux_pipeline.config import resolve_object
+from lux_pipeline.config_schema import Index
 from lux_pipeline.storage.lmdb.base import LMDB_COPY
 from lux_pipeline.storage.lmdb.index import IndexRunWriter, LoadedRows, LoadedRowSets, \
     index_entries, merge_index
@@ -59,7 +60,7 @@ MAX_KEY_BYTES = 499
 def load_rows(cfgs, source, index):
     """The `LoadedRowSets` of `index` the loads of `source` write."""
     return LoadedRowSets(os.path.join(cfgs.artifacts_cache.lmdb_directory, ROWS_DIR,
-                                      index_artifact_name(source, index)))
+                                      Index.of(index).artifact_name(source)))
 
 
 def source_loader_class(cfg):
@@ -131,7 +132,7 @@ class LoadRows:
             out[index] = writer.close()["rows"]
             if rows.complete():
                 removed = sets.prune(rows.directory)
-                logger.info(f"{self.source}: {index_artifact_name(self.source, index)} rows "
+                logger.info(f"{self.source}: {Index.of(index).artifact_name(self.source)} rows "
                             f"complete in {rows.directory} ({rows.size:,} bytes)"
                             + (f"; {len(removed)} older set(s) removed" if removed else ""))
         if self.dropped:
@@ -185,7 +186,7 @@ def write_slice(ldr, dirs, worker, workers, progress):
 
 class SourceIndex(ArtifactGenerator):
     """Makes one of a source's indexes. The record is derived
-    (`lux_pipeline.config.index_record`): ``derived_from`` the source,
+    (`lux_pipeline.config_schema.Index.record`): ``derived_from`` the source,
     ``index`` which, ``mapExponent`` its map size. `generate` builds it in
     this process; ``lux artifact`` makes several at once over every worker
     instead (`IndexManager`)."""
@@ -398,7 +399,7 @@ def old_index_files(cfgs):
         artifact = None
         if index is not None:
             source = name[:-len(".lmdb")].split("_to_", 1)[1]
-            candidate = index_artifact_name(source, index)
+            candidate = Index.of(index).artifact_name(source)
             if getattr(cfgs, "derived_artifacts", {}).get(candidate) == source:
                 artifact = candidate
         entry = entries.get(artifact) if artifact else None

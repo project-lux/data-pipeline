@@ -100,6 +100,20 @@ kinds in different stores (`check_key_clash`, `record_kind`: a source and an art
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
 
+### A source's indexes
+
+`config_schema.INDEXES` is the table of the reconciliation indexes a source
+may name in its `indexes` block: an `Index` each (`reconcile_label`,
+`reconcile_id`), with the short word `lux list` and `lux counts` print for
+it (`label`: `name`, `id`; `LazyIndexes` knows its two indexes by the same
+words). `Index.entries(cfg)` is a source record's block, the table's names
+only; `index.artifact_name(source)` is `<source>.<index>`;
+`index.record(cfg, entry)` is the artifact record
+`Config.derive_index_artifacts` files (`Index.ENTRY_KEYS`: an entry's keys
+and defaults; `Index.BASIS_KEYS`: the source's keys that make the index
+stale). `Index.of(name)` is the index of a name from outside (a file's name,
+`--index`): one the table does not have is its own label.
+
 ### A source's components
 
 `config_schema.COMPONENTS` is the one statement of what a source is built
@@ -360,12 +374,12 @@ performance-backlog §4.4), the references pass still looks
 
 docs/artifacts.md "Source indexes": a source's reconciliation indexes are artifacts derived from its
 `indexes` block when the configuration is read (`Config.derive_index_artifacts`,
-`config.index_record`; `cfgs.derived_artifacts`): `<source>.<index>` (only `reconcile_label`,
-`reconcile_id`: `INDEX_NAMES`), file `<source>.<index>.lmdb`, a single-file LMDB (`subdir=False`)
+`config_schema.Index.record`; `cfgs.derived_artifacts`): `<source>.<index>` (only `reconcile_label`,
+`reconcile_id`: the table `config_schema.INDEXES`), file `<source>.<index>.lmdb`, a single-file LMDB (`subdir=False`)
 under `<indexes_dir>/artifacts`, `sources: [source]`, `derived_from`, `index`, `mapExponent`,
 `maxAgeDays` default 90, and `basis` (the entry plus `indexLoaderClass`, `reconcilerClass`,
 `mapperClass`, `namespace`: a change to one changes the record's SHA-256, a warning); an entry's
-keys are `INDEX_ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
+keys are `Index.ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
 `differentDbPath` / `reconcileDumpPath` are retired: `config_checks.SourceCheck.index_problems`; an
 artifacts_cache record with a derived name is replaced and an error). Newer datacache records do not
 make an index stale (`ArtifactCache.note`, shown by `lux artifact`); `Config.index_path(source,
