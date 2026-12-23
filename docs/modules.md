@@ -635,7 +635,8 @@ the maps' interfaces, as `AbstractCache` is the caches': `AbstractMap` (required
 `delete`, `has_item`, `iter_keys`, `clear`, `__len__`; the dict methods, `keys`, `update`, `commit`,
 `shutdown` have defaults) and `AbstractIdmap` (`mint`, `assign_bulk` too; `get_multi` and
 `get_cluster` by default; the shortened keys, `_set_prefixes`; `_typed_key`, `_new_yuid`;
-`is_token`, `read_update_token`, `update_token_path`). What only some maps can do is not stubbed:
+`is_token`, `read_update_token`, `update_token_path`). The member set `get` returns is the caller's
+own to change; `get_cluster`'s and `get_multi`'s may be the memory cache's. What only some maps can do is not stubbed:
 callers use `getattr` (`tests/test_idmap_abstract.py`)
 
 ## `storage/postgres/base.py`, `storage/portable.py`
