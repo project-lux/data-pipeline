@@ -541,7 +541,12 @@ Facts about a command are in parallel tables keyed by its name.
   whether a display name is added, Wikidata's precision. Owner:
   `Mapper.dated_event(top, prop, cls, text, display=..., require_end=False)`
   and `Mapper.time_span(text)` on `process/base/mapper.py`. About 200 lines.
-- JSON-LD plumbing: `if type(x) != list: x = [x]` about 70 times (lc, bnf,
+- **[done]** for `LcMapper.graph_root`, which the mapper's `transform` and
+  the index loader's `acquire_record` both call. **The rest is dropped**
+  (Rob, 2026-12-23): the SKOS label blocks are not the same code, the
+  second `reconstitute` goes with 2.4, and the list idiom saves a line a
+  site. No `JsonLdMapper`.
+  JSON-LD plumbing: `if type(x) != list: x = [x]` about 70 times (lc, bnf,
   dnb, bne, getty, ...), while `isni/mapper.py:35-66` has `as_list`,
   `literals`, `uris` privately; SKOS labels to names
   (`bne/mapper.py:33-67`, `bnf/mapper.py:370-395`, `lc/mapper.py:203-252`,
