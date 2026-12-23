@@ -447,6 +447,37 @@ class Mapper(object):
         are applied as the record is mapped (`apply_judgments`)."""
         return None
 
+    def time_span(self, text, display=True, require_end=False):
+        """The TimeSpan of the date in `text`, or None when `make_datetime`
+        reads no date from it. `display` keeps the text as the TimeSpan's
+        display name; `require_end` also refuses a date read without an
+        end. A source whose dates are not text (Wikidata's, which carry a
+        precision) overrides this."""
+        try:
+            begin, end = make_datetime(text)
+        except Exception:
+            begin = None
+        if not begin or (require_end and not end):
+            return None
+        ts = model.TimeSpan()
+        ts.begin_of_the_begin = begin
+        ts.end_of_the_end = end
+        if display:
+            ts.identified_by = vocab.DisplayName(content=text)
+        return ts
+
+    def dated_event(self, top, prop, cls, text, display=True, require_end=False):
+        """Give `top` an event of class `cls` (a Birth, a Formation, ...) as
+        its `prop`, dated by `text` (`time_span`), and return the event;
+        None, and `top` untouched, when the text holds no date."""
+        ts = self.time_span(text, display=display, require_end=require_end)
+        if ts is None:
+            return None
+        dated = cls()
+        dated.timespan = ts
+        setattr(top, prop, dated)
+        return dated
+
     def transform(self, record, rectype, reference=False):
         # No op
         # This almost certainly needs to be overridden

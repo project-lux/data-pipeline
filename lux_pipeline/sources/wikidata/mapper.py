@@ -97,6 +97,27 @@ class WdMapper(Mapper, WdConfigManager):
         if res:
             return res
 
+    def time_span(self, value, display=True, require_end=False):
+        """The TimeSpan of a Wikidata date (a claim's value, with its
+        precision), or None for one that is not mapped. The display name is
+        the date itself, to the day."""
+        date, precision = self.clean_date(value)
+        try:
+            begin, end = self.make_datetime(date, precision)
+        except TypeError:
+            # make_datetime gave None: no date, or a precision not mapped
+            return None
+        if begin is None:
+            return None
+        ts = model.TimeSpan()
+        ts.begin_of_the_begin = begin
+        ts.end_of_the_end = end
+        if display:
+            # FIXME: This should take into account precision
+            # and leading - for BCE
+            ts.identified_by = vocab.DisplayName(content=date[:10])
+        return ts
+
     def guess_type(self, data):
         # using P31 is not possible to determine the class, as the class hierarchy
         # is self-contradictory in wikidata
@@ -469,21 +490,7 @@ class WdMapper(Mapper, WdConfigManager):
 
         bdate = data.get("P569", None)
         if bdate:
-            bdate, precision = self.clean_date(bdate)
-            try:
-                bstart, bend = self.make_datetime(bdate, precision)
-            except TypeError:
-                bstart = None
-            if bstart is not None:
-                birth = model.Birth()
-                ts = model.TimeSpan()
-                birth.timespan = ts
-                ts.begin_of_the_begin = bstart
-                ts.end_of_the_end = bend
-                # FIXME: This should take into account precision
-                # and leading - for BCE
-                ts.identified_by = vocab.DisplayName(content=bdate[:10])
-                top.born = birth
+            self.dated_event(top, "born", model.Birth, bdate)
 
         bplace = data.get("P19", None)
         if bplace:
@@ -499,19 +506,7 @@ class WdMapper(Mapper, WdConfigManager):
 
         ddate = data.get("P570", None)
         if ddate:
-            ddate, precision = self.clean_date(ddate)
-            try:
-                dstart, dend = self.make_datetime(ddate, precision)
-            except TypeError:
-                dstart = None
-            if dstart is not None:
-                death = model.Death()
-                ts = model.TimeSpan()
-                death.timespan = ts
-                ts.begin_of_the_begin = dstart
-                ts.end_of_the_end = dend
-                ts.identified_by = vocab.DisplayName(content=ddate[:10])
-                top.died = death
+            self.dated_event(top, "died", model.Death, ddate)
 
         dplace = data.get("P20", None)
         if dplace:
@@ -563,19 +558,7 @@ class WdMapper(Mapper, WdConfigManager):
 
         bdate = data.get("P571", None)
         if bdate:
-            bdate, precision = self.clean_date(bdate)
-            try:
-                bstart, bend = self.make_datetime(bdate, precision)
-            except TypeError:
-                bstart = None
-            if bstart is not None:
-                birth = model.Formation()
-                ts = model.TimeSpan()
-                birth.timespan = ts
-                ts.begin_of_the_begin = bstart
-                ts.end_of_the_end = bend
-                ts.identified_by = vocab.DisplayName(content=bdate[:10])
-                top.formed_by = birth
+            self.dated_event(top, "formed_by", model.Formation, bdate)
 
         bplace = data.get("P740", None)
         if bplace:
@@ -603,19 +586,7 @@ class WdMapper(Mapper, WdConfigManager):
 
         ddate = data.get("P576", None)
         if ddate:
-            ddate, precision = self.clean_date(ddate)
-            try:
-                dstart, dend = self.make_datetime(ddate, precision)
-            except TypeError:
-                dstart = None
-            if dstart is not None:
-                death = model.Dissolution()
-                ts = model.TimeSpan()
-                death.timespan = ts
-                ts.begin_of_the_begin = dstart
-                ts.end_of_the_end = dend
-                ts.identified_by = vocab.DisplayName(content=ddate[:10])
-                top.dissolved_by = death
+            self.dated_event(top, "dissolved_by", model.Dissolution, ddate)
 
         # headquarters
         # residence = data.get("P159", None)
@@ -814,19 +785,12 @@ class WdMapper(Mapper, WdConfigManager):
         # https://linked.art/model/provenance/promises/#commissions-for-artwork
 
         if bdate or creator or prod_loc:
-            bstart = None
+            ts = None
             prod = model.Production()
             if bdate:
-                bdate, precision = self.clean_date(bdate)
-                try:
-                    bstart, bend = self.make_datetime(bdate, precision)
-                except TypeError:
-                    bstart = None
-                if bstart is not None:
-                    ts = model.TimeSpan()
+                ts = self.time_span(bdate, display=False)
+                if ts is not None:
                     prod.timespan = ts
-                    ts.begin_of_the_begin = bstart
-                    ts.end_of_the_end = bend
             if creator:
                 # Could be a Group
                 for c in creator:
@@ -836,7 +800,7 @@ class WdMapper(Mapper, WdConfigManager):
             if prod_loc:
                 for p in prod_loc:
                     prod.took_place_at = model.Place(ident=self.expand_uri(p))
-            if bstart or creator or prod_loc:
+            if ts is not None or creator or prod_loc:
                 top.produced_by = prod
 
         # curloc = data.get("P276", None) --> collection
@@ -900,15 +864,8 @@ class WdMapper(Mapper, WdConfigManager):
             for el in enc_loc:
                 enc.took_place_at = model.Place(ident=self.expand_uri(el))
         if enc_date:
-            enc_date, precision = self.clean_date(enc_date)
-            try:
-                bstart, bend = self.make_datetime(enc_date, precision)
-            except TypeError:
-                bstart = None
-            if bstart is not None:
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = bstart
-                ts.end_of_the_end = bend
+            ts = self.time_span(enc_date, display=False)
+            if ts is not None:
                 enc.timespan = ts
         if enc_loc or enc_date:
             top.encountered_by = enc
@@ -957,17 +914,9 @@ class WdMapper(Mapper, WdConfigManager):
                 for p in cre_place:
                     cre.took_place_at = model.Place(ident=self.expand_uri(p))
             if cre_date:
-                bdate, precision = self.clean_date(cre_date)
-                try:
-                    bstart, bend = self.make_datetime(bdate, precision)
-                except TypeError:
-                    bstart = None
-                if bstart is not None:
-                    ts = model.TimeSpan()
+                ts = self.time_span(cre_date)
+                if ts is not None:
                     cre.timespan = ts
-                    ts.begin_of_the_begin = bstart
-                    ts.end_of_the_end = bend
-                    ts.identified_by = vocab.DisplayName(content=bdate[:10])
 
         publisher = data.get("P123", [])
         pub_place = data.get("P291", [])
@@ -984,17 +933,9 @@ class WdMapper(Mapper, WdConfigManager):
                 for p in pub_place:
                     pub.took_place_at = model.Place(ident=self.expand_uri(p))
             if pub_date:
-                bdate, precision = self.clean_date(pub_date)
-                try:
-                    bstart, bend = self.make_datetime(bdate, precision)
-                except TypeError:
-                    bstart = None
-                if bstart is not None:
-                    ts = model.TimeSpan()
+                ts = self.time_span(pub_date)
+                if ts is not None:
                     pub.timespan = ts
-                    ts.begin_of_the_begin = bstart
-                    ts.end_of_the_end = bend
-                    ts.identified_by = vocab.DisplayName(content=bdate[:10])
 
     def process_visualitem(self, data, top):
         depicts = data.get("P180", None)

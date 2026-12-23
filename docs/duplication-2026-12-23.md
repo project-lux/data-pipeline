@@ -522,7 +522,14 @@ Facts about a command are in parallel tables keyed by its name.
 
 ### 4.3 Mappers
 
-- A dated event from a date string (try `make_datetime`, then Birth, Death,
+- **[done]** for LC, DNB, BnF (the XML mapper), VIAF and Wikidata:
+  `Mapper.time_span` and `Mapper.dated_event`, `WdMapper.time_span` for
+  Wikidata's dates. Left as they are, each for a reason: spans made of two
+  dates (DNB's and VIAF's active periods, Wikidata's start and end time);
+  bne (always makes the birth, and names the death by another field); isni
+  and japan (their helpers read dates their own way); the unconfigured
+  sources (2.2) and the JSON-LD `BnfMapper` (2.4).
+  A dated event from a date string (try `make_datetime`, then Birth, Death,
   Formation or Dissolution with a TimeSpan and display name) at about 25
   sites: `sources/lc/mapper.py:619-630, 696-707, 920-931, 949-960`;
   `dnb/mapper.py:33-43, 67-77, 106-116, 187-196, 206-215`;

@@ -33,7 +33,7 @@ The sources each contain:
 * fetcher: retrieve a record over the network
 * index_loader: what the source's reconciliation indexes hold, read from its datacache records; the indexes are artifacts `lux artifact` makes (docs/artifacts.md, "Source indexes")
 * loader: load a cache with records from a dataset dump file
-* mapper: transform from raw data into linked art
+* mapper: transform from raw data into linked art; what several sources' mappers do the same way is a method of the base (`time_span` and `dated_event`: a birth, death, formation or dissolution from a date; Wikidata overrides `time_span` for its dates with a precision)
 * reconciler: dataset specific reconciliation details, called from higher level reconciler
 
 There is also at the sources level:

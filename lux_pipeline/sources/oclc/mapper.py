@@ -218,33 +218,11 @@ class ViafMapper(Mapper):
                 if birthdate and birthdate[0]:
                     bd = birthdate[0].strip()
                     if bd != "0":
-                        try:
-                            b, e = make_datetime(bd)
-                        except:
-                            b = None
-                        if b and e:
-                            birth = model.Birth()
-                            ts = model.TimeSpan()
-                            ts.begin_of_the_begin = b
-                            ts.end_of_the_end = e
-                            birth.timespan = ts
-                            rec.born = birth
-                            ts.identified_by = vocab.DisplayName(content=bd)
+                        self.dated_event(rec, "born", model.Birth, bd, require_end=True)
                 if deathdate and deathdate[0]:
                     dd = deathdate[0].strip()
                     if dd not in ["0", "2050", "9800"]:
-                        try:
-                            b, e = make_datetime(dd)
-                        except:
-                            b = None
-                        if b and e:
-                            death = model.Death()
-                            ts = model.TimeSpan()
-                            ts.begin_of_the_begin = b
-                            ts.end_of_the_end = e
-                            death.timespan = ts
-                            rec.died = death
-                            ts.identified_by = vocab.DisplayName(content=dd)
+                        self.dated_event(rec, "died", model.Death, dd, require_end=True)
             elif dateType == "flourished":
                 if birthdate and birthdate[0] and deathdate and deathdate[0]:
                     bd = birthdate[0].strip()
