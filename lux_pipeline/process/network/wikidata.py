@@ -53,6 +53,11 @@ class WikidataApi:
 
     # API errors after which nothing was changed, worth asking again
     AGAIN = ("maxlag", "ratelimited", "readonly")
+    # an edit waits this long, in all, while Wikidata's servers lag behind
+    # (``maxlag``: often the query service, for minutes at a time) before
+    # it gives up; and says it is still waiting this often
+    LAG_WAIT = 3600
+    LAG_NOTE = 600
 
     def __init__(self, url=API, user_agent=USER_AGENT, per_minute=PER_MINUTE):
         self.url = url
@@ -63,6 +68,9 @@ class WikidataApi:
         self._next = 0
         # the edit token, once logged in (`login`)
         self.csrf = None
+        # when a lag was last said (`_lagged`): a lag that comes and goes
+        # is said once in `LAG_NOTE`, not at every edit
+        self._lag_said = None
 
     def _wait_turn(self):
         with self._lock:
@@ -144,27 +152,61 @@ class WikidataApi:
         answer that says nothing was done (`AGAIN`, or 429 / 503, waiting as
         long as it is told to); any other error raises WikidataApiError,
         and a request that got no answer raises as it is, since it may have
-        been done."""
-        for attempt in range(1, self.ATTEMPTS + 1):
-            wait = 5 * 2 ** (attempt - 1)
+        been done.
+
+        ``maxlag`` is no failure: Wikidata asks bots to wait while its
+        servers catch up, so the request waits as ``Retry-After`` says, as
+        often as it takes, up to `LAG_WAIT` in all (`_lagged`), and does
+        not count as an attempt."""
+        attempt, lagged = 1, 0
+        while True:
             self._wait_turn()
             resp = self.session.post(self.url, data={"format": "json", **params}, timeout=60)
             asked = resp.headers.get("Retry-After", "")
-            wait = max(wait, int(asked)) if asked.isdigit() else wait
             try:
                 js = resp.json()
             except ValueError:
                 js = None
             error = js.get("error") if isinstance(js, dict) else None
             if resp.status_code == 200 and isinstance(js, dict) and not error:
+                if lagged >= 60:
+                    logger.info(f"{self.url}: no longer lagged, after {lagged // 60}m "
+                                f"{lagged % 60}s waiting")
                 return js
-            again = resp.status_code in (429, 503) or (error or {}).get("code") in self.AGAIN
-            why = (f"{error.get('code')}: {error.get('info')}" if error
+            code = (error or {}).get("code")
+            if code == "maxlag" and lagged < self.LAG_WAIT:
+                lagged = self._lagged(error, asked, lagged)
+                continue
+            wait = 5 * 2 ** (attempt - 1)
+            wait = max(wait, int(asked)) if asked.isdigit() else wait
+            again = resp.status_code in (429, 503) or code in self.AGAIN
+            why = (f"{code}: {error.get('info')}" if error
                    else f"answered {resp.status_code}: {resp.text[:200]}")
-            if not again or attempt == self.ATTEMPTS:
+            if code == "maxlag":
+                why += f" (lagged for {lagged // 60} minutes)"
+            if not again or code == "maxlag" or attempt == self.ATTEMPTS:
                 raise WikidataApiError(f"{self.url}: {why}", error)
             logger.warning(f"{self.url}: {why}; asking again in {wait}s ({attempt} of {self.ATTEMPTS})")
             time.sleep(wait)
+            attempt += 1
+
+    def _lagged(self, error, asked, lagged):
+        """Wait out one ``maxlag`` answer, as long as ``Retry-After``
+        says (5 seconds if it does not); `lagged` is the seconds waited so
+        far, returned with this wait added. Said once when it starts and
+        every `LAG_NOTE` after, not at every wait."""
+        wait = max(int(asked), 1) if asked.isdigit() else 5
+        now = time.monotonic()
+        if lagged == 0:
+            if self._lag_said is None or now - self._lag_said >= self.LAG_NOTE:
+                self._lag_said = now
+                logger.info(f"{self.url}: lagged ({error.get('info')}): each edit waits until "
+                            f"it is not, up to {self.LAG_WAIT // 60} minutes")
+        elif lagged // self.LAG_NOTE != (lagged + wait) // self.LAG_NOTE:
+            logger.info(f"{self.url}: still lagged after {(lagged + wait) // 60} minutes "
+                        f"({error.get('info')})")
+        time.sleep(wait)
+        return lagged + wait
 
     def edit(self, params):
         """One edit as the bot: `params` with the edit token, ``bot``,
@@ -175,10 +217,12 @@ class WikidataApi:
         return self.post({**params, "token": self.csrf, "bot": 1, "maxlag": 5, "assert": "bot"})
 
 
-# an edit's answer that means the login or the account will not do: every
-# other edit would fail the same way
+# an edit's answer that means the login or the account will not do, or
+# Wikidata has lagged for an hour (`WikidataApi.LAG_WAIT`): every other edit
+# would fail the same way. The rows already made are done when it is sent
+# again
 STOP = ("assertbotfailed", "assertuserfailed", "assertnameduserfailed", "badtoken",
-        "notloggedin", "permissiondenied", "blocked")
+        "notloggedin", "permissiondenied", "blocked", "maxlag")
 
 
 class WikidataTransfer(Transfer):
