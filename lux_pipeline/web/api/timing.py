@@ -16,14 +16,15 @@ import os
 
 from fastapi import APIRouter, HTTPException, Request
 
-from lux_pipeline.process.utils.timing_report import Comparison, TimingReport, func_label
+from lux_pipeline.process.utils.timing_report import (Comparison, PhaseComparison, TimingReport,
+                                                       cpu_grade, func_label)
 from lux_pipeline.web.api.runs import rel_prefix
 from lux_pipeline.web.security import under
 
 router = APIRouter(prefix="/api/timing", tags=["timing"])
 ROOTS = ("base_dir", "data_dir", "log_dir", "exports_dir", "backup_dir")
-# compare: whether a fall is an improvement
-LOWER_IS_BETTER = {"wall minutes": True, "records/s": False, "cpu %": False, "records": None}
+# the page's class for each `cpu_grade`
+CPU_CLASSES = {"good": "ok", "fair": "warn", "poor": "fail"}
 
 
 def timing_dir(state, path=None):
@@ -41,7 +42,7 @@ def timing_dir(state, path=None):
 
 
 def cpu_class(pct):
-    return "ok" if pct >= 80 else "warn" if pct >= 50 else "fail"
+    return CPU_CLASSES[cpu_grade(pct)]
 
 
 def profile_view(p):
@@ -71,13 +72,8 @@ def phase_view(s):
                        "us_per_call": None, "cpu": None})
     nested = []
     for parent, group in s.nested.items():
-        over = s.overrun(parent)
-        ptotal = s.stages[parent].seconds
-        nested.append({"parent": parent,
-                       "rows": [stage_view(st) for st in group],
-                       "overrun": (f"{(ptotal + over) / 3600:.2f} worker-hours against {parent}'s "
-                                   f"{ptotal / 3600:.2f}: {over / 3600:.2f} of it runs inside other "
-                                   f"stages, so this is not a breakdown of {parent}") if over else None})
+        nested.append({"parent": parent, "rows": [stage_view(st) for st in group],
+                       "overrun": s.overrun_text(parent)})
     sr = s.rates
     slow, fast = (sr.slow, sr.fast) if sr else ([], [])
     slices = [{"slice": r.get("slice"), "records": r.get("records"),
@@ -160,13 +156,12 @@ def compare_view(state, before, after, phase=None):
             continue
         metrics = []
         for label, ka, kb, chg in c.metrics:
-            lower = LOWER_IS_BETTER.get(label)
-            better = None if lower is None or abs(chg) < 1 else (chg < 0) == lower
+            better = PhaseComparison.better(chg, c.LOWER_IS_BETTER.get(label))
             fmt = c.FORMATS[label]
             metrics.append({"label": label, "before": fmt.format(ka), "after": fmt.format(kb),
                             "change": chg, "better": better})
         stages = [{"name": n, "before": ha, "after": hb, "change": chg,
-                   "better": None if chg is None or abs(chg) < 1 else chg < 0}
+                   "better": PhaseComparison.better(chg, True)}
                   for n, ha, hb, chg in c.stages]
         out.append({"phase": c.phase, "only_in": None, "metrics": metrics, "stages": stages})
     return {"before": a, "after": b, "phases": out}
