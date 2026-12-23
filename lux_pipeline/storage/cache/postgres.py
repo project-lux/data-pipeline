@@ -1,5 +1,4 @@
 import logging
-import datetime
 import threading
 import time
 from contextlib import contextmanager
@@ -616,45 +615,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             rows["source"] = self.config["name"]
         return rows
 
-    def get_like(self, key, _key_type=None):
-        # Get a record either by YUID or internal identifier,
-        if _key_type is None:
-            _key_type = self.key
-        if _key_type == "yuid" and len(key) != 36:
-            logger.warning(f"{self.name} has UUIDs as keys")
-            return None
-
-        # ORDER BY in case we have multiple copies from different times:
-        # we want the most recent (the comment promised this but the query
-        # had no ORDER BY, so postgres returned an arbitrary matching row)
-        self._read_barrier()
-        qry = f"SELECT * FROM {self.name} WHERE {_key_type} LIKE %s ORDER BY insert_time DESC"
-        params = (key + "%",)
-        with self._cursor(internal=False) as cursor:
-            cursor.execute(qry, params)
-            rows = cursor.fetchone()
-        if rows:
-            rows["source"] = self.config["name"]
-        return rows
-
-    def list(self, timestamp=None):
-
-        raise NotImplementedError("list is not implemented for PostgresCache")
-
-        # List records changed since timestamp
-        # cast timestamp into datetime it not already
-        # FIXME: This should really be an iterator that pages through
-        if timestamp is None:
-            qry = f"SELECT {self.key} FROM {self.name}"
-            params = []
-        else:
-            qry = f"SELECT {self.key} FROM {self.name} WHERE insert_time >= %s"
-            params = (timestamp,)
-        with self._cursor() as cursor:
-            cursor.execute(qry, params)
-            rows = cursor.fetchall()
-        return [x[self.key] for x in rows]
-
     def _slice_predicate(self, mySlice, maxSlice):
         """WHERE clause partitioning the table into maxSlice disjoint parts.
 
@@ -714,20 +674,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             for res in cursor:
                 yield res[self.key]
 
-    def iter_keys_slice_mem(self, mySlice=0, maxSlice=10):
-        # DON'T use row_number() as it's freaking slow
-        if mySlice >= maxSlice:
-            raise ValueError(f"{mySlice} cannot be > {maxSlice}")
-
-        qry = f"""SELECT {self.key} FROM {self.name} ORDER BY {self.key} ASC"""
-        ct = 0
-        with self._cursor(iter=True, size=50000) as cursor:
-            cursor.execute(qry)
-            for res in cursor:
-                if (ct % maxSlice) - mySlice == 0:
-                    yield res[self.key]
-                ct += 1
-
     def iter_keys_since(self, timestamp=None):
         if timestamp is None:
             qry = f"SELECT {self.key} FROM {self.name} ORDER BY insert_time DESC"
@@ -739,18 +685,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             cursor.execute(qry, params)
             for res in cursor:
                 yield res[self.key]
-
-    def iter_records_since(self, timestamp=None):
-        if timestamp is None:
-            qry = f"SELECT * FROM {self.name} ORDER BY insert_time DESC"
-            params = []
-        else:
-            qry = f"SELECT * FROM {self.name} WHERE record_time >= %s ORDER BY insert_time DESC"
-            params = (timestamp,)
-        with self._cursor(iter=True) as cursor:
-            cursor.execute(qry, params)
-            for res in cursor:
-                yield res
 
     def iter_records(self, raw=False):
         self._read_barrier()
@@ -1118,52 +1052,6 @@ class PooledCache(AbstractCache, PostgresStorage):
         for rec in self.iter_records():
             yield str(rec[self.key]), rec
 
-    def start_bulk(self):
-        if self.iterating_conn is None:
-            self.iterating_conn = self.pools.get_conn(self.pool_name, itr=True)
-        self.bulk_cursor = self.iterating_conn.cursor(cursor_factory=RealDictCursor)
-
-    def set_bulk(
-        self,
-        data,
-        identifier=None,
-        yuid=None,
-        format=None,
-        valid=None,
-        record_time=None,
-        refresh_time=None,
-        change=None,
-    ):
-        data = Json(data, dumps=_dumps)
-        insert_time = datetime.datetime.now()
-        if record_time is None:
-            record_time = insert_time
-        if refresh_time is None:
-            refresh_time = "9999-12-31T00:00:00Z"
-        if format is None:
-            format = "JSON-LD"
-
-        qnames = ["data", "identifier", "yuid", "insert_time", "record_time", "refresh_time", "valid", "change"]
-        qvals = (data, identifier, yuid, insert_time, record_time, refresh_time, valid, change)
-        qd = dict(zip(qnames, qvals))
-        qps = [qn for qn in qnames if qd[qn] is not None]
-        qvs = tuple([qv for qv in qvals if qv is not None])
-        pholders = ",".join(["%s"] * len(qps))
-        qpstr = ",".join(qps)
-
-        try:
-            qry = f"INSERT INTO {self.name} ({qpstr}) VALUES ({pholders})"
-            self.bulk_cursor.execute(qry, qvs)
-        except:
-            # Could be a psycopg2.errors.UniqueViolation if we're trying to insert without delete
-            # BUT this will rollback the entire transaction so bail
-            raise
-
-    def end_bulk(self):
-        self.iterating_conn.commit()
-        self.bulk_cursor.close()
-        self.bulk_cursor = None
-
     # VACUUM's index phase can use parallel workers (postgres 13+), and its
     # default 64MB of maintenance_work_mem makes it take repeated index passes
     # on a table of this size. Both are session-level, so they are set here
@@ -1370,7 +1258,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         the same job without the lock where that extension is available.
 
         Key order is the useful order: it is how get() looks rows up and what
-        iter_keys_type_slice() / iter_keys_slice_mem() sort on. iter_records_slice() hashes the key
+        iter_keys_type_slice() sorts on. iter_records_slice() hashes the key
         instead so it gains nothing from the ordering -- but it scans the whole
         table, so it gets the full benefit of a smaller one."""
         idx = self._pk_index()

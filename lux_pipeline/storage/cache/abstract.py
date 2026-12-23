@@ -23,7 +23,6 @@ would make every backend appear to have it:
   falls back to a portable JSONL copy without them);
 * Postgres maintenance: ``optimize``, ``bloat``, ``bloat_line``,
   ``rewrite``, ``drop_time_index``, ``identifier_to_text``;
-* ``get_like(prefix)``;
 * `FsCache`'s operations on records as files (``text``, ``read``,
   ``validate``, ``check``, ``diff``, ``write``, ``write_text``,
   ``create``): what configuration, or any directory of JSON records
@@ -231,20 +230,6 @@ class AbstractCache(object):
         """Remove every record."""
         raise NotImplementedError()
 
-    # --- bulk writes ---
-
-    def start_bulk(self):
-        """Begin a bulk load (plain inserts, no upsert)."""
-
-    def set_bulk(self, data, identifier=None, yuid=None, format=None, valid=None,
-                 record_time=None, refresh_time=None, change=None):
-        """Write one record inside start_bulk() / end_bulk()."""
-        return self.set(data, identifier=identifier, yuid=yuid, format=format, valid=valid,
-                        record_time=record_time, refresh_time=refresh_time, change=change)
-
-    def end_bulk(self):
-        """Land the bulk load."""
-
     # --- iteration ---
     #
     # A slice is one of maxSlice disjoint parts; the same slice must come
@@ -262,19 +247,8 @@ class AbstractCache(object):
     def iter_records_slice(self, mySlice=0, maxSlice=10, raw=False):
         raise NotImplementedError()
 
-    def iter_keys_slice_mem(self, mySlice=0, maxSlice=10):
-        """Every maxSlice-th key in key order, starting at mySlice."""
-        if mySlice >= maxSlice:
-            raise ValueError(f"{mySlice} cannot be > {maxSlice}")
-        for k in sorted(self.iter_keys())[mySlice::maxSlice]:
-            yield k
-
     def iter_keys_since(self, timestamp=None):
         """Keys whose record_time is at least `timestamp` (all when None)."""
-        raise NotImplementedError()
-
-    def iter_records_since(self, timestamp=None):
-        """Rows whose record_time is at least `timestamp` (all when None)."""
         raise NotImplementedError()
 
     def iter_items(self):

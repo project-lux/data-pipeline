@@ -1206,9 +1206,9 @@ imported inside `process`). Rich is used only under `cli/`: `_view.py`, `_timing
 
 item 38: `AbstractCache`, the cache API contract: required methods raise `NotImplementedError`, the
 rest (`get_multi`, `has_multi`, `get_fresh`, `len_estimate`, type iterators, `iter_keys_with_type`
-(`PooledCache`: two columns, the record never read whole), bulk, commit hooks, dict methods) have
+(`PooledCache`: two columns, the record never read whole), commit hooks, dict methods) have
 defaults; `PooledCache` and `FsCache` inherit it. Backend-only capabilities (`backup`/`restore`,
-Postgres maintenance, `get_like`) stay out because callers probe for them with `getattr`. `FsCache`
+Postgres maintenance) stay out because callers probe for them with `getattr`. `FsCache`
 keeps times as file mtimes and `refresh_time`/`valid`/`change` in `<key>.json.meta`
 
 ## A run's directory
