@@ -168,9 +168,9 @@ def test_the_default_cap_is_100():
     assert Reidentifier.MAX_CLUSTER_EQUIVS == 100
 
 
-def test_a_normal_cluster_is_returned_unchanged():
+def test_a_normal_cluster_is_returned_whole_and_sorted():
     got = internals(30) + EXTERNALS
-    assert capper()._cap_equivs(list(got)) == got
+    assert capper()._cap_equivs(list(got)) == sorted(got)
 
 
 def test_internal_members_are_capped():
@@ -207,7 +207,20 @@ def test_the_cut_is_deterministic():
         shuffled = list(base)
         random.Random(seed).shuffle(shuffled)
         got = capper(10)._cap_equivs(shuffled)
-        assert sorted(got) == sorted(first)
+        assert got == first
+
+
+def test_the_order_of_a_normal_cluster_is_deterministic():
+    """An ordinary cluster too, not only one over the cap: 1.8M of 44.2M
+    exported records differed between two builds of the same data, the
+    sampled ones only in the order of `equivalent`."""
+    import random
+    base = internals(4) + EXTERNALS
+    first = capper()._cap_equivs(list(base))
+    for seed in range(5):
+        shuffled = list(base)
+        random.Random(seed).shuffle(shuffled)
+        assert capper()._cap_equivs(shuffled) == first
 
 
 def test_nothing_is_invented():

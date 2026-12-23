@@ -420,7 +420,8 @@ reads them in
 
 `read_update_token`, `select_sources`, `merge_slice`: `run-merge.py`'s body; which worker builds
 which cluster is `ClusterClaims.claim_member` (`process/merger.py`); the loops are moved verbatim,
-never edited
+never edited. The same data must give the same record in every process: a cluster is a set, so what is
+listed from one is sorted first (`equivalent`: `Reidentifier._cap_equivs`)
 
 ## `process/tasks/merge_task.py`, `cli/merge.py`
 
