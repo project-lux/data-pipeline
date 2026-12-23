@@ -489,7 +489,6 @@ and override only what differs. Each hook works with any type:
 | `post_process_other(self, text)` (or `(self, text, identifier)`) | The same for an `other` or `tabtext` record |
 | `index_entries(self, record)` | Yield `(index, key, value)` for each row a stored record gives an index the class lists in `index_rows`: the index is written as the dump is read, not from the datacache afterwards. `process` opens the slice's rows; a slice that fails leaves them incomplete |
 | `record_time(self, record)` | When the source last changed the record, stored as the row's `record_time` (NDL). By default the record's own `record_time`, which a hook may set |
-| `keep_existing = True` | Never load over a record already in the datacache, whatever `--no-overwrite` says |
 | `post_process_marc(self, record)` | The JSON to store for a MARC record (`process/utils/marc.py` `MarcRecord`; NDL's names). Without it the source's mapper reads MARC-in-JSON |
 | `extract_identifier(self, data)` | Work out an identifier no rule can express (DNB, BnF, Pleiades) |
 | `should_process_item(self, child)` | Skip container children, e.g. the files beside the records in an archive (ROR, the Yale library) |

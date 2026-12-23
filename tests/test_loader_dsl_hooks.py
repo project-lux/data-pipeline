@@ -1,6 +1,6 @@
 """What the loader DSL gives a source that used to need its own ``load()``:
 the ``tabtext`` format, index rows written as `process` loads
-(`index_entries`), a record's own time, and `keep_existing`."""
+(`index_entries`), and a record's own time."""
 
 import gzip
 import os
@@ -161,7 +161,7 @@ def test_a_loader_without_index_rows_opens_none(tmp_path):
     assert not os.path.exists(tmp_path / "idx")
 
 
-# --- a record's own time, and keeping what is there --------------------------------
+# --- a record's own time ------------------------------------------------------------
 
 
 def test_a_hook_may_set_the_records_time(tmp_path):
@@ -178,17 +178,6 @@ def test_a_hook_may_set_the_records_time(tmp_path):
     cache = ldr.out_cache
     assert cache.times == {"a1": "2026-12-01T00:00:00"}
     assert cache == {"a1": {"data": "one"}, "a2": {"data": "two"}}
-
-
-def test_keep_existing_never_loads_over_a_record(tmp_path):
-    class Keeping(Loader):
-        keep_existing = True
-
-    ldr, _ = make(tmp_path, ["a1\tnew\n", "a2\tnew\n"], cls=Keeping,
-                  cache=Cache({"a1": {"data": "fetched"}}))
-    ldr.prepare()
-    assert ldr.process(overwrite=True) == 1
-    assert ldr.out_cache == {"a1": {"data": "fetched"}, "a2": {"data": "new"}}
 
 
 # --- side files under their own input_files key --------------------------------------

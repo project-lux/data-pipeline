@@ -259,9 +259,6 @@ class Loader(Sliced):
     # the indexes whose rows the loader writes as it loads, not an index
     # loader from the datacache (sources/wikidata/loader.py: reconcile_id)
     index_rows = ()
-    # True: a record already in the datacache is never loaded over,
-    # whatever --no-overwrite says (GeoNames: the fetched records are richer)
-    keep_existing = False
     # the load run the rows go in, ``{"run", "prefix", "started"}``: set by
     # the load manager, the same for every slice of one ``lux load``
     rows_run = None
@@ -1042,7 +1039,7 @@ class Loader(Sliced):
         to the database per record."""
         if record is None or record.get("data") is None or record.get("identifier") is None:
             return False
-        if (self.keep_existing or not self.overwrite) and record["identifier"] in self.out_cache:
+        if not self.overwrite and record["identifier"] in self.out_cache:
             return False
         return True
 
