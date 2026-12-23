@@ -227,7 +227,7 @@ using.
 build is dead.
 
 **`--force` means more on some commands**, as described under each: it
-lets `clear` delete the idmap, `restore` replace non-empty stores,
+lets `load` read a source that is being downloaded, `clear` delete the idmap, `restore` replace non-empty stores,
 `artifact` replace a file that shrank by more than its `maxShrink`, and
 `build` start despite an unusable artifact.
 
@@ -390,8 +390,9 @@ as high as the server allows: Wikimedia's own limit is 3.
 A download is not a build: what it replaces, no build step reads, so it
 runs beside a build or a load, and nothing that refuses while a build runs
 refuses while a download does. A load of the source being downloaded is
-the exception, and nothing stops it: its workers could read two versions
-of the dump.
+the exception: its workers could read two versions of the dump, so `lux
+load` refuses it (`--force` loads it anyway). A download started after the
+load is not stopped: start the download first, or wait for the load.
 
 | Option | Meaning |
 |---|---|
@@ -455,11 +456,16 @@ artifact as they read the dump (wikidata's and VIAF's `reconcile_id`):
 the index is then made from those rows by `lux artifact`, with no second
 pass over the data.
 
+A source that a `lux download` running on this machine is downloading is
+refused: the load's workers could read two versions of its dump. Another
+source loads beside the download.
+
 | Option | Meaning |
 |---|---|
 | `--type T` | `records` (default): the source's dump; `export`: a LUX export; `lmdb`: an LMDB distribution store (`lux export --format lmdb`). A source with no records files loads its export. |
 | `--no-overwrite` | Keep records already in the datacache. |
 | `--clear` | Empty each source's datacache first (once, before the workers start). |
+| `--force` | Load a source even while it is being downloaded. |
 | `--file PATH` | Load this file or directory instead of the configured one. One `--source` only. |
 | `--file-type T` | The `--file`'s loader-DSL type, e.g. `lines.gz/json` (default: guessed from the content, else the configured file's). |
 
