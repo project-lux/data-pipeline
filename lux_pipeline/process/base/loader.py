@@ -132,6 +132,7 @@ from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
 
 from lux_pipeline.progress import Sliced, null_progress
+from lux_pipeline.process.utils.io import JSON_EXTENSIONS, is_ignored_name, strip_compression
 from lux_pipeline.process.utils.sniff import sniff_spec
 
 logger = logging.getLogger("lux_pipeline")
@@ -146,28 +147,12 @@ SLICES = ("records", "files")
 IDENTIFIER_SOURCES = ("name", "record")
 IDENTIFIER_STEPS = ("namespace", "last", "extension")
 DEFAULT_IDENTIFIER_FORM = ["last", "extension"]
-COMPRESSION_SUFFIXES = (".gz", ".bz2")
 RECORD_EXTENSIONS = (".json", ".jsonld", ".xml", ".rdf", ".ttl", ".nt", ".txt")
 
 # files above this are not read through to count their lines for progress
 COUNT_LINES_BELOW = 100_000_000
 
-
-# files an operating system leaves in a directory or archive, never records:
-# macOS's __MACOSX/ tree and ._<name> AppleDouble files, Finder's .DS_Store,
-# Windows' Thumbs.db and desktop.ini
-OS_METADATA_DIRS = ("__MACOSX",
-                    # rsync's working directory while a transfer is under way
-                    # (lux download with an rsync entry: --delay-updates)
-                    ".~tmp~")
-OS_METADATA_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
 UTF8_BOM = b"\xef\xbb\xbf"
-# the json step reads a file or member found in a container (a zip, tar or
-# directory) only when its name has one of these extensions, or none (after
-# a compression suffix): the .csv or README.txt beside the records in a zip
-# is not a record. A file an entry names itself is read whatever its name.
-JSON_EXTENSIONS = (".json", ".jsonl", ".jsonc", ".jsonld")
-NAME_COMPRESSIONS = (".gz", ".bz2", ".z")
 
 
 def name_extension(name):
@@ -176,24 +161,11 @@ def name_extension(name):
     followed by up to five letters or digits counts, so ``1.2.3`` has
     none."""
     base = str(name).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    lower = base.lower()
-    for suffix in NAME_COMPRESSIONS:
-        if lower.endswith(suffix) and len(lower) > len(suffix):
-            lower = lower[: -len(suffix)]
-            break
+    lower = strip_compression(base)[0].lower()
     stem, dot, ext = lower.rpartition(".")
     if not dot or not stem or not ext[:1].isalpha() or len(ext) > 6 or not ext.isalnum():
         return ""
     return "." + ext
-
-
-def is_os_metadata(name):
-    """Whether a file or member name is an operating system's metadata."""
-    parts = [p for p in str(name).replace("\\", "/").split("/") if p]
-    if not parts:
-        return False
-    return (any(p in OS_METADATA_DIRS for p in parts[:-1])
-            or parts[-1] in OS_METADATA_FILES or parts[-1].startswith("._"))
 
 
 # extract_identifier's answer for a value outside the source's namespace
@@ -368,14 +340,7 @@ class Loader(Sliced):
                                  "set 'type' in input_files")
             logger.info(f"{self.name}: guessed {found.spec} for {path}")
             return self.process_fmt(found.spec)
-        comp = None
-        base = path
-        if base.endswith(".gz"):
-            comp, base = "gz", base[:-3]
-        elif base.endswith(".bz2"):
-            comp, base = "bz2", base[:-4]
-        elif base.endswith(".tgz"):
-            comp, base = "gz", base[:-4] + ".tar"
+        base, comp = strip_compression(path, ignore_case=False)
         step = lambda name: [name, comp] if comp else [name]
         if base.endswith(".jsonl"):
             return [step("lines"), ["json"]]
@@ -427,7 +392,7 @@ class Loader(Sliced):
         return False
 
     def iterate_directory(self, path, comp, remaining):
-        files = [f for f in sorted(os.listdir(path)) if not is_os_metadata(f)]
+        files = [f for f in sorted(os.listdir(path)) if not is_ignored_name(f)]
         if self._include:
             files = [f for f in files if not os.path.isfile(os.path.join(path, f)) or self.included(f)]
         if len(remaining) == 1:
@@ -439,7 +404,7 @@ class Loader(Sliced):
 
     def iterate_directories(self, path, comp, remaining):
         for f in sorted(os.listdir(path)):
-            if f in OS_METADATA_DIRS or is_os_metadata(f):
+            if is_ignored_name(f):
                 continue
             full = os.path.join(path, f)
             if os.path.isfile(full):
@@ -459,7 +424,7 @@ class Loader(Sliced):
         else:
             compression = zipfile.ZIP_STORED
         with zipfile.ZipFile(path, compression=compression) as zh:
-            names = [n for n in zh.namelist() if not n.endswith("/") and not is_os_metadata(n)]
+            names = [n for n in zh.namelist() if not n.endswith("/") and not is_ignored_name(n)]
             if len(remaining) == 1:
                 self._add_total(len(names))
             for n in names:
@@ -476,7 +441,7 @@ class Loader(Sliced):
         with th:
             ti = th.next()
             while ti is not None:
-                if ti.isfile() and not is_os_metadata(ti.name):
+                if ti.isfile() and not is_ignored_name(ti.name):
                     yield TarPointer(th, ti)
                 ti = th.next()
 
@@ -690,6 +655,7 @@ class Loader(Sliced):
                 raise ValueError(f"Could not get an identifier in {self.name} while in {parent}/{path}")
         return {"identifier": ident, "data": data}
 
+    # the .csv or README.txt beside the records in a zip is not a record
     json_extensions = JSON_EXTENSIONS
 
     def json_name(self, path):
@@ -879,10 +845,7 @@ class Loader(Sliced):
             elif step == "last":
                 value = value.rstrip("/").rsplit("/", 1)[-1]
             elif step == "extension":
-                for suffix in COMPRESSION_SUFFIXES:
-                    if value.endswith(suffix):
-                        value = value[: -len(suffix)]
-                        break
+                value = strip_compression(value, ignore_case=False)[0]
                 for ext in RECORD_EXTENSIONS:
                     if value.endswith(ext):
                         value = value[: -len(ext)]
