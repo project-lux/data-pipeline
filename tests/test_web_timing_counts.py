@@ -233,7 +233,8 @@ def test_bloat(web, monkeypatch):
     class PgLike:
         def bloat(self):
             return {"name": "aat_data_cache", "live": 100, "dead": 80, "heap": 2048, "indexes": 1024,
-                    "toast": 10 * 1024 ** 2, "total": 10 * 1024 ** 2 + 3072, "free_percent": 45.0}
+                    "toast": 10 * 1024 ** 2, "total": 10 * 1024 ** 2 + 3072, "free_percent": 45.0,
+                    "dead_share": 44.4, "no_statistics": False, "rewrite": True}
 
         def end_read(self):
             ended.append(1)

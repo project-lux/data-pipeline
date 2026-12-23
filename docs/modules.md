@@ -251,7 +251,9 @@ inside `serve.process`). `web/app.py` `create_app(settings)`; `AREAS` lists each
 `web/api/<area>.py` (data functions + JSON under `/api/<area>`) and `web/routers/<area>.py` (pages
 via `app.page()`, `NAV`); `redirect_with` / `flash` for a message after a POST (kept in the server).
 Areas so far: dashboard, counts / timing / maintenance (W11: shaped from `cli/counts`,
-`process/utils/timing_report`, `storage/postgres/pg_tune` and each cache's `bloat()`; counts and
+`process/utils/timing_report`, `storage/postgres/pg_tune` and each cache's `bloat()`, which also
+says whether a rewrite is worth it (`PooledCache.REWRITE_FREE` / `REWRITE_DEAD`, the rule `lux
+pg-maintain --bloat` reads too); counts and
 bloat stream rows over SSE on request via `static/streamtable.js`; other directories only inside the
 installation, `security.under`), records (W08: `/records/show?q=<any reference>[&source=]` from
 `records.Journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:

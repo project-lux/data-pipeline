@@ -188,6 +188,11 @@ class PooledCache(AbstractCache, PostgresStorage):
     # mutated in place while empty.
     _batch = {}
 
+    # `bloat`'s rule for a table worth rewriting: more than this percent of
+    # it dead or free, or more dead tuples than this share of the live ones
+    REWRITE_FREE = 30
+    REWRITE_DEAD = 0.3
+
     # latest() is the only query that reads insert_time in an order, and it is
     # only ever asked of the data caches (ASHarvester.prepare,
     # checkDataUpdates, populate-timestamps). Everywhere else the index cost
@@ -1137,7 +1142,14 @@ class PooledCache(AbstractCache, PostgresStorage):
         Either way the counts are main-heap tuples, and for these tables the
         documents are nearly all of the size (orcid: 100GB of TOAST behind a
         9GB heap), so treat a dead tuple count as a signal that a rewrite is
-        worth doing rather than as a measure of what it will return."""
+        worth doing rather than as a measure of what it will return.
+
+        Besides the sizes: ``dead_share`` (the dead tuples' percent of all),
+        ``no_statistics`` (it holds something and reads as empty: ANALYZE
+        has never run on it) and ``rewrite``, whether `rewrite` would
+        return space VACUUM will not (over `REWRITE_FREE` percent dead or
+        free, or dead tuples over `REWRITE_DEAD` of the live ones): `lux
+        pg-maintain --bloat` and the web's maintenance page both say so."""
         out = {"name": self.name, "live": 0, "dead": 0, "heap": 0, "indexes": 0,
                "toast": 0, "total": 0, "free_percent": None}
         with self._cursor(internal=False) as cursor:
@@ -1166,6 +1178,12 @@ class PooledCache(AbstractCache, PostgresStorage):
                 )
                 row = cursor.fetchone()
                 out["free_percent"] = float(row["approx_free_percent"]) + float(row["dead_tuple_percent"])
+        out["dead_share"] = out["dead"] / max(out["live"] + out["dead"], 1) * 100
+        # n_live_tup comes from the stats collector, so a table that has
+        # never been analysed reads as empty however much it holds
+        out["no_statistics"] = bool(not out["live"] and out["total"])
+        out["rewrite"] = bool((out["free_percent"] or 0) > self.REWRITE_FREE
+                              or (out["dead"] and out["dead"] > out["live"] * self.REWRITE_DEAD))
         return out
 
     def bloat_line(self):
@@ -1175,16 +1193,13 @@ class PooledCache(AbstractCache, PostgresStorage):
             f"({size_text(b['heap'])} heap + {size_text(b['toast'])} documents "
             f"+ {size_text(b['indexes'])} indexes)"
         ]
-        if not b["live"] and b["total"]:
-            # n_live_tup comes from the stats collector, so a table that has
-            # never been analysed reads as empty however much it holds
+        if b["no_statistics"]:
             parts.append("no statistics -- ANALYZE has never run on it")
         if b["free_percent"] is not None:
             parts.append(f"{b['free_percent']:.0f}% of it dead or free")
         elif b["dead"]:
-            parts.append(f"{b['dead']} dead rows "
-                         f"({b['dead'] / max(b['live'] + b['dead'], 1) * 100:.0f}%)")
-        if (b["free_percent"] or 0) > 30 or (b["dead"] and b["dead"] > b["live"] * 0.3):
+            parts.append(f"{b['dead']} dead rows ({b['dead_share']:.0f}%)")
+        if b["rewrite"]:
             parts.append("rewrite() would return that space; VACUUM will not")
         return " | ".join(parts)
 
