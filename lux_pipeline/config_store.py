@@ -352,7 +352,7 @@ class ConfigRecords:
     def is_disabled(record):
         """Whether `record` is disabled, so never filed (`Config.disabled`): a
         record of a type that cannot be disabled is checked as any other."""
-        return record.get("disabled") is True and record.get("type") in _config.DISABLEABLE
+        return record.get("disabled") is True and record.get("type") in schema.DISABLEABLE
 
     def change_local(self, key, patch):
         """Make `patch` the local override of `key` (a record key, or
