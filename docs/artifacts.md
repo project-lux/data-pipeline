@@ -1991,10 +1991,10 @@ key changes:
   beside `rows.json` (run, prefix, started, slices, source, index, and
   `max_records` for a partial load). A set is complete when every slice
   has its `w<n>.done`; the slice that completes it removes the sets before
-  it (`index.prune_rows`). A load that fails leaves its set
+  it (`LoadedRowSets.prune`). A load that fails leaves its set
   incomplete, and the index keeps being made from the set before.
 * **The index.** `SourceIndex` merges the newest complete set
-  (`merge_rows`, the rows kept); the manifest entry's `from` names the run
+  (`LoadedRows.merge`, the rows kept); the manifest entry's `from` names the run
   (`rows`, `load`, `loaded`, `slices`). `IndexManager` plans it as a merge
   in the driver, with no worker. No complete set is an error naming
   `lux load --source <source>`, and one making it again cannot mend
