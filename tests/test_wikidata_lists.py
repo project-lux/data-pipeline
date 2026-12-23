@@ -3,12 +3,13 @@
 inverse `NAMESPACE_PREFIXES` (a record's canonical equivalent URI looked up
 by the same key), `EQUIVALENT_URIS` / `property_uri` (the equivalent URI
 the mapper writes for a value), and `lux config check`'s
-`config_store.wikidata_problems`, which keeps each source's
+`config_checks.SourceCheck.wikidata_problems`, which keeps each source's
 ``wikidata_property`` in step with them."""
 
 import pytest
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import SourceCheck
+from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline.sources.wikidata.base import (EQUIVALENT_URIS, NAMESPACE_PREFIXES, PREF_MAP,
                                                 property_uri)
 from lux_pipeline.sources.wikidata.mapper import WdMapper
@@ -166,22 +167,22 @@ def source(namespace, props, **extra):
     source("https://data.example.org/", None),
 ])
 def test_a_source_matching_the_lists_has_no_problem(record):
-    assert config_store.wikidata_problems(record) == []
+    assert SourceCheck(None, record).wikidata_problems() == []
 
 
 def test_a_property_not_indexed_is_a_warning():
-    [p] = config_store.wikidata_problems(source("https://data.example.org/", ["P99999"]))
+    [p] = SourceCheck(None, source("https://data.example.org/", ["P99999"])).wikidata_problems()
     assert p.startswith("warning: wikidata_property P99999 is not in PREF_MAP")
 
 
 def test_a_property_whose_prefix_never_reaches_the_source_is_a_warning():
     # tgn's values are indexed, but nothing under this namespace is looked up as tgn:
-    [p] = config_store.wikidata_problems(source("https://data.example.org/", ["P1667"]))
+    [p] = SourceCheck(None, source("https://data.example.org/", ["P1667"])).wikidata_problems()
     assert "indexed as tgn:, but NAMESPACE_PREFIXES" in p and p.startswith("warning:")
 
 
 def test_an_indexed_property_the_source_does_not_list_is_a_warning():
-    [p] = config_store.wikidata_problems(source("http://vocab.getty.edu/tgn/", None))
+    [p] = SourceCheck(None, source("http://vocab.getty.edu/tgn/", None)).wikidata_problems()
     assert p == ("warning: PREF_MAP (lux_pipeline/sources/wikidata/base.py) indexes P1667 for "
                  "URIs in http://vocab.getty.edu/tgn/: add it to wikidata_property")
 
@@ -190,7 +191,7 @@ def test_config_check_warns_with_the_key_set_or_wikidata_configured(tmp_path):
     from webui_fixtures import make_configs
     cfgs = make_configs(tmp_path)
     assert "wikidata" not in (cfgs.external or {})
-    cache = config_store.find(cfgs, "aat")
+    cache = ConfigRecords(cfgs).find("aat")
     aat = cache.read("aat")
     aat.pop("wikidata_property", None)
     # no wikidata source and no wikidata_property: nothing to keep in step

@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline.cli import testinstall
 from lux_pipeline.config import MAX_STORE_NAME, Config, store_name_problem
 from webui_fixtures import make_configs, make_installation, use_installation
@@ -91,8 +91,8 @@ def test_testinstall_fails_on_it(tmp_path, monkeypatch):
 def test_the_validator_refuses_it_before_writing(tmp_path):
     cfgs = make_configs(tmp_path)
     rec = dict(json.loads((Path(tmp_path) / "config_cache" / "aat.json").read_text()))
-    problems = config_store.find(cfgs, "aat").validate("aat", {**rec, "name": "a-at"})
+    problems = ConfigRecords(cfgs).find("aat").validate("aat", {**rec, "name": "a-at"})
     assert any("'a-at' cannot name a Postgres table" in p for p in problems)
-    assert not [p for p in config_store.find(cfgs, "aat").validate("aat", rec) if "Postgres" in p]
-    new = config_store.store_cache(cfgs).validate("my-src", {**rec, "name": "my-src"}, new=True)
+    assert not [p for p in ConfigRecords(cfgs).find("aat").validate("aat", rec) if "Postgres" in p]
+    new = ConfigRecords(cfgs).cache().validate("my-src", {**rec, "name": "my-src"}, new=True)
     assert any("'my-src' cannot name a Postgres table" in p for p in new)

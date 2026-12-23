@@ -111,7 +111,7 @@ class Rule:
     @classmethod
     def record_problems(cls, record):
         """What ``lux config check`` should say of the rule's own keys in
-        `record`: ``[]``, or problems as `config_store.rule_problems`
+        `record`: ``[]``, or problems as `config_checks.RuleCheck`
         gives them."""
         return []
 

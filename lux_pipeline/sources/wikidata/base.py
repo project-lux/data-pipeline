@@ -17,7 +17,7 @@ LUX_ID_PROPERTY = "P13591"
 # prefixes it has no namespace for are listed below it). A configured
 # source's ``wikidata_property`` lists the properties here whose URIs fall
 # in its namespace, and ``lux config check`` warns when they do not match
-# (config_store.wikidata_problems).
+# (config_checks.SourceCheck.wikidata_problems).
 PREF_MAP = {
     "P244": "lc",
     "P2163": "fast",

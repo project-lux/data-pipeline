@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.indexes import LoadRows, latest_load_rows, rows_root
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.config_store import index_problems
+from lux_pipeline.config_checks import SourceCheck
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.tasks.index_task import IndexManager
 from lux_pipeline.process.tasks.load_task import LoadManager
@@ -271,11 +271,11 @@ def test_lux_artifact_makes_it(tmp_path, monkeypatch):
 def test_a_load_fed_index_needs_no_index_loader(tmp_path):
     rec = {"name": "ulan", "loaderClass": f"{__name__}.RowsLoader",
            "indexes": {"reconcile_id": {}}}
-    assert index_problems(rec) == []
-    assert index_problems(dict(rec, indexLoaderClass="x.Y")) == [
+    assert SourceCheck(None, rec).index_problems() == []
+    assert SourceCheck(None, dict(rec, indexLoaderClass="x.Y")).index_problems() == [
         "warning: indexLoaderClass is not used: the loader writes every index's rows as it "
         "loads"]
-    assert index_problems(dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}})) == [
+    assert SourceCheck(None, dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}})).index_problems() == [
         "indexes: no indexLoaderClass to make reconcile_label (the loader does not write its "
         "rows as it loads)"]
 

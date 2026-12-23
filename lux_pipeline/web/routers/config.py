@@ -8,9 +8,8 @@ key cannot start with ``_``, so they can never hide a record.
 from fastapi import APIRouter, Request
 
 from lux_pipeline import config_schema as schema
-from lux_pipeline import config_store as store
+from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, warnings_only
 from lux_pipeline.cli._handler import refuse_while_building
-from lux_pipeline.config_store import ConfigError
 from lux_pipeline.web.api.config import (config_index, data_from_fields, parse_text,
                                          record_data)
 from lux_pipeline.web import actions
@@ -32,8 +31,8 @@ def record_page(request, key, status_code=200, *, text=None, tab="fields", error
     d = record_data(request.app.state.lux, key, text=text)
     if problems is not None:
         d["problems"] = problems
-    d["errors"] = store.errors_only(d["problems"])
-    d["warnings"] = [p[len("warning: "):] for p in store.warnings_only(d["problems"])]
+    d["errors"] = errors_only(d["problems"])
+    d["warnings"] = [p[len("warning: "):] for p in warnings_only(d["problems"])]
     return page(request, "config/record.html", status_code=status_code, r=d, tab=tab,
                 error=error, submitted=dict(form or {}))
 
@@ -59,7 +58,7 @@ def new_page(request, status_code=200, *, record_type=None, key="", store_key=""
     cfgs = request.app.state.lux.configs()
     if record_type and text is None:
         try:
-            text = store.store_cache(cfgs, store_key or None).dumps(schema.template(record_type, key or "newone"))
+            text = ConfigRecords(cfgs).cache(store_key or None).dumps(schema.template(record_type, key or "newone"))
         except ValueError as e:
             error, record_type = str(e), None
     return page(request, "config/new.html", status_code=status_code, record_type=record_type,
@@ -90,7 +89,7 @@ async def create(request: Request):
     if error:
         return new_page(request, 400, error=f"Not JSON: {error}", **again)
     try:
-        path, warnings = store.store_cache(cfgs, store_key or None).create(key, data)
+        path, warnings = ConfigRecords(cfgs).cache(store_key or None).create(key, data)
     except ConfigError as e:
         return new_page(request, 400, error="Not written", problems=e.problems or [str(e)], **again)
     actions.record(request, "config.new", key=key, path=path, store=store_key or None)
@@ -117,19 +116,19 @@ async def save(request: Request, key: str):
         return record_page(request, key, 409, error=str(e), **keep)
     try:
         if mode == "text":
-            if text == store.find(cfgs, key).text(key):
+            if text == ConfigRecords(cfgs).find(key).text(key):
                 return redirect_with(request, f"/config/{key}?tab=text", "No change", "info")
             _, error = parse_text(text)
             if error:
                 return record_page(request, key, 400, error=f"Not JSON: {error}", **keep)
-            path, warnings = store.find(cfgs, key).write_text(key, text)
+            path, warnings = ConfigRecords(cfgs).find(key).write_text(key, text)
         else:
             data, problems = data_from_fields(cfgs, key, form)
             if problems:
                 return record_page(request, key, 400, error="Not saved", problems=problems, **keep)
-            if not store.find(cfgs, key).diff(key, data):
+            if not ConfigRecords(cfgs).find(key).diff(key, data):
                 return redirect_with(request, f"/config/{key}", "No change", "info")
-            path, warnings = store.find(cfgs, key).write(key, data)
+            path, warnings = ConfigRecords(cfgs).find(key).write(key, data)
     except ConfigError as e:
         return record_page(request, key, 400, error="Not saved", problems=e.problems or [str(e)],
                            **keep)
@@ -151,7 +150,7 @@ async def delete(request: Request, key: str):
         refuse_while_building(cfgs, "config", bool(form.get("force")))
     except RuntimeError as e:
         return record_page(request, key, 409, error=str(e))
-    path = store.find(cfgs, key).delete(key)
+    path = ConfigRecords(cfgs).find(key).delete(key)
     actions.record(request, "config.delete", key=key, path=path)
     state.reset()
     return redirect_with(request, "/config", f"Deleted {key} ({path}); the configuration was reloaded")

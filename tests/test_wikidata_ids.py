@@ -14,7 +14,7 @@ import pytest
 
 from lux_pipeline.artifacts import base
 from lux_pipeline.artifacts.wikidata import BotEdits
-from lux_pipeline.config_store import upload_problems
+from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.sources.wikidata.uploader import LuxIdUploader, WikidataItem
 from lux_pipeline.storage.idmap import snapshot
 from test_idmap_snapshot import WD, Configs, make_map
@@ -386,7 +386,7 @@ def test_a_plan_over_the_limit_is_written_and_refused(cfgs, idmap, monkeypatch):
 
 def test_the_record():
     def problems(**kw):
-        return " ".join(upload_problems("wikidata_ids", {**RECORD, **kw}))
+        return " ".join(UploadCheck("wikidata_ids", {**RECORD, **kw}).own_problems())
     assert problems() == problems(maxChange=0.1) == ""
     assert "maxChange" in problems(maxChange=25)
     assert "dest should start https://www.wikidata.org/" in problems(dest="s3://b/x/")

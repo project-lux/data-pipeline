@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.cli import build
 from lux_pipeline.cli.upload import build_check, check_lines
-from lux_pipeline.config_store import upload_problems
+from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as uploader_mod
 from lux_pipeline.process.base.uploader import (IdmapBackupUploader, backup_reminder,
                                                 idmap_backups, make_uploader)
@@ -280,13 +280,13 @@ def test_idmap_backups_and_the_reminder(tmp_path):
 def test_upload_record_checks():
     ok = {"name": "idmap_backup", "type": "upload", "uploaderClass": IDMAP_BACKUP, "dest": DEST,
           "after": "identify", "required": True, "keep": 3}
-    assert upload_problems("idmap_backup", ok) == []
+    assert UploadCheck("idmap_backup", ok).own_problems() == []
     assert "after should be a lux build phase" in " ".join(
-        upload_problems("idmap_backup", {**ok, "after": "identfy"}))
+        UploadCheck("idmap_backup", {**ok, "after": "identfy"}).own_problems())
     assert "required should be true or false" in " ".join(
-        upload_problems("idmap_backup", {**ok, "required": "yes"}))
+        UploadCheck("idmap_backup", {**ok, "required": "yes"}).own_problems())
     assert "keep should be a whole number" in " ".join(
-        upload_problems("idmap_backup", {**ok, "keep": 0}))
+        UploadCheck("idmap_backup", {**ok, "keep": 0}).own_problems())
 
 
 def test_build_phases_are_the_builds():

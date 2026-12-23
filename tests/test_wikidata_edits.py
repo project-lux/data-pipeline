@@ -8,7 +8,7 @@ import pytest
 
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.wikidata import BotEdits
-from lux_pipeline.config_store import artifact_problems
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.sources.wikidata import api as wikidata_api
 from webui_fixtures import make_configs
 
@@ -157,7 +157,7 @@ def test_giving_up_leaves_the_published_file(cfgs, api):
 
 def test_the_record():
     def problems(**kw):
-        return " ".join(artifact_problems(NAME, {**RECORD, **kw}))
+        return " ".join(ArtifactCheck(NAME, {**RECORD, **kw}).own_problems())
     assert problems() == problems(perMinute=200, userAgent="x (https://example.org)") == ""
     assert "perMinute" in problems(perMinute=1000)
     assert "users should be a list" in problems(users="YaleLuxBot")

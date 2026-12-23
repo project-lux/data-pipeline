@@ -17,7 +17,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store, records
+from lux_pipeline import records
+from lux_pipeline.config_checks import ArtifactCheck
+from lux_pipeline.config_store import ConfigRecords, errors_only
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.stores import base as store_base
 from lux_pipeline.artifacts.base import ArtifactError
@@ -147,10 +149,10 @@ def test_pair_file_record_problems(extra, problem):
 def test_lux_config_check_reports_a_pair_files_own_problems(tmp_path):
     root = install(tmp_path, pair_file("recon", "nearly", SAME))
     cfgs = make_configs(root, sources=SOURCES)
-    problems = config_store.find(cfgs, "recon").validate("recon", dict(cfgs.artifacts["recon"]))
+    problems = ConfigRecords(cfgs).find("recon").validate("recon", dict(cfgs.artifacts["recon"]))
     assert any("relation is 'nearly'" in p for p in problems)
     rec = pair_file("ok", "sameAs", "sameAs/other.csv")
-    assert config_store.errors_only(config_store.artifact_problems("ok", rec, cfgs)) == []
+    assert errors_only(ArtifactCheck("ok", rec, cfgs).own_problems()) == []
 
 
 # --- compiling ----------------------------------------------------------------------------------
@@ -487,7 +489,7 @@ def test_a_pair_file_from_the_codebase(tmp_path):
                     **{"from": {"sameAs/yul-wiki-recon.csv": YUL}})
     root = install(tmp_path, rec)
     cfgs = make_configs(root, sources=SOURCES)
-    assert config_store.errors_only(config_store.artifact_problems("yul_wiki_recon", rec, cfgs)) \
+    assert errors_only(ArtifactCheck("yul_wiki_recon", rec, cfgs).own_problems()) \
         == []
     entry = cfgs.artifacts_cache.make("yul_wiki_recon")
     assert entry["files"][0]["rows"] == 11991
@@ -647,7 +649,7 @@ def test_sparql_pairs_record_problems(change, problem):
 def test_sparql_pairs_record_problems_in_config_check(tmp_path):
     root = install(tmp_path, {**SPARQL_RECORD, "relation": "near"})
     cfgs = make_configs(root, sources=SOURCES)
-    problems = config_store.artifact_problems("wd_differents", cfgs.artifacts["wd_differents"], cfgs)
+    problems = ArtifactCheck("wd_differents", cfgs.artifacts["wd_differents"], cfgs).own_problems()
     assert any("relation is 'near'" in p for p in problems)
 
 
@@ -776,7 +778,7 @@ def test_nt_pairs_downloads_and_gives_its_relations_pairs(tmp_path, served, capl
     rec = nt_record(base)
     caplog.set_level(logging.WARNING, logger="lux_pipeline")
     cfgs = made(tmp_path, rec)
-    assert config_store.artifact_problems("dnb_mappings", rec, cfgs) == []
+    assert ArtifactCheck("dnb_mappings", rec, cfgs).own_problems() == []
     entry = cfgs.artifacts_cache.entry("dnb_mappings")
     assert entry["generator"] == "lux_pipeline.artifacts.pairs.NtPairs"
     assert entry["files"][0]["rows"] == len(NT_LINES) and entry["from"] == {"note": "DNB"}
@@ -805,11 +807,11 @@ def test_a_download_with_a_download_generator_is_no_warning(tmp_path):
     rec = nt_record("http://127.0.0.1:1")
     root = install(tmp_path, rec)
     cfgs = make_configs(root, sources=SOURCES)
-    assert config_store.artifact_problems("dnb_mappings", rec, cfgs) == []
+    assert ArtifactCheck("dnb_mappings", rec, cfgs).own_problems() == []
     other = {**rec, "generatorClass": "lux_pipeline.artifacts.pairs.PairFile",
              "relation": "sameAs"}
     assert any("both a generatorClass and something to download" in p
-               for p in config_store.artifact_problems("dnb_mappings", other, cfgs))
+               for p in ArtifactCheck("dnb_mappings", other, cfgs).own_problems())
 
 
 # --- pairs in a downloaded tar of N-Triples (BnF's external references) ----------------------
@@ -850,7 +852,7 @@ def test_nt_pairs_reads_the_included_members_of_a_tar(tmp_path, served, caplog):
     rec = tar_record(base)
     caplog.set_level(logging.WARNING, logger="lux_pipeline")
     cfgs = made(tmp_path, rec)
-    assert config_store.artifact_problems("bnf_links", rec, cfgs) == []
+    assert ArtifactCheck("bnf_links", rec, cfgs).own_problems() == []
     s = read(cfgs)
     # dump_b is not included
     assert s.partners("equivs", [AAT + "1", AAT + "2", AAT + "3", AAT + "4"]) == {

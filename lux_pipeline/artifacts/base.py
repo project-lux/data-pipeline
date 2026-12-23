@@ -177,7 +177,7 @@ class ArtifactGenerator:
     def record_problems(cls, record):
         """What ``lux config check`` should say of this generator's own keys
         in `record` beyond their being there (`required_keys`): ``[]``, or
-        problems as `config_store.artifact_problems` gives them."""
+        problems as `config_checks.ArtifactCheck` gives them."""
         return []
 
 
