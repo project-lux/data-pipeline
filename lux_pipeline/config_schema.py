@@ -656,13 +656,17 @@ UPLOAD = {
                            "was last uploaded."),
     "map": _k("str", "IdmapBackupUploader: the map backed up (default: idmap_name)."),
     "keep": _k("int", "IdmapBackupUploader: backups kept on this machine, in "
-                      "<backup_dir>/offsite/<name>/ (default 2)."),
-    "maxChange": _k("any", "LuxIdUploader: the share of the LUX ids on Wikidata a plan may "
+                      "<backup_dir>/offsite/<name>/ (default 2). LuxIdPlanner: plans kept on "
+                      "this machine, in <data_dir>/wikidata_ids/ (default 7)."),
+    "maxChange": _k("any", "LuxIdPlanner: the share of the LUX ids on Wikidata a plan may "
                              "replace or remove before it is refused (default 0.25)."),
-    "edits": _k("str", "LuxIdUploader: the artifact of the bot's edits (default "
+    "edits": _k("str", "LuxIdPlanner: the artifact of the bot's edits (default "
                        "wikidata_lux_id_edits)."),
     "perMinute": _k("int", "LuxIdUploader: requests to Wikidata a minute when a plan is sent, "
                            "shared by every worker (default 60)."),
+    "plans": _k("url", "LuxIdUploader: the s3://bucket/prefix/ LuxIdPlanner publishes its "
+                       "plans to (its dest, filled in); the latest one there is sent. Without "
+                       "it only --file can name a plan."),
     "from": _k("str", "FileUploader: the directory setting the files are below (exports_dir, "
                       "nt_dir, distribution_dir, ...)."),
     "path": _k("str", "FileUploader: a directory below from (default: from itself)."),

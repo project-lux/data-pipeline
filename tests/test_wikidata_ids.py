@@ -1,12 +1,15 @@
-"""The plan of what Wikidata's Yale LUX IDs should be
-(lux_pipeline/sources/wikidata/uploader.py, `lux upload --type wikidata_ids`). No network and no Postgres: the snapshot
-is built from rows, the query service's answers are written as it gives them.
+"""Wikidata's Yale LUX IDs (lux_pipeline/sources/wikidata/uploader.py): the
+plan (`lux upload --type wikidata_ids_plan`), published to S3, and its edits
+(`lux upload --type wikidata_ids`). No network and no Postgres: the snapshot
+is built from rows, the query service's answers are written as it gives
+them, and S3 is a directory.
 """
 
 import gzip
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +18,11 @@ import pytest
 from lux_pipeline.artifacts import base
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_checks import UploadCheck
-from lux_pipeline.sources.wikidata.uploader import LuxIdUploader, WikidataItem
+from lux_pipeline.process.base import uploader as base_uploader
+from lux_pipeline.process.base.uploader import NothingDue
+from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.sources.wikidata import uploader as wd_uploader
+from lux_pipeline.sources.wikidata.uploader import LuxIdPlanner, LuxIdUploader, WikidataItem
 from lux_pipeline.storage.idmap import snapshot
 from test_idmap_snapshot import WD, Configs, make_map
 from test_uploads import installation, run          # noqa: F401 (a fixture)
@@ -29,8 +36,12 @@ A, B, C, D = (lux(n) for n in range(1, 5))
 K = lux(8, "concept")
 
 
-RECORD = {"name": "wikidata_ids", "type": "upload", "dest": "https://www.wikidata.org/",
-          "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader"}
+PLANS = "s3://yale-lux-data/wikidata/prod/"
+RECORD = {"name": "wikidata_ids_plan", "type": "upload",
+          "dest": "s3://yale-lux-data/wikidata/{machine}/",
+          "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdPlanner"}
+SEND = {"name": "wikidata_ids", "type": "upload", "dest": "https://www.wikidata.org/",
+        "plans": PLANS, "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader"}
 
 
 def settled(live=(A, B, C, K), linked=(A, B, C, K), remove_unlinked=False, shared=(), **groups):
@@ -154,17 +165,24 @@ def cfgs(tmp_path):
     c.machine_alias = "prod"
     c.data_dir = str(tmp_path)
     c.log_dir = str(tmp_path / "log")
-    c.uploads = {"wikidata_ids": RECORD}
+    c.uploads = {"wikidata_ids_plan": RECORD, "wikidata_ids": SEND}
     return c
 
 
 def uploader(cfgs, idmap=None, published=(A, B, C), **record):
-    """The uploader, its idmap `idmap` and `published` in the merged records."""
+    """The planner, its idmap `idmap` and `published` in the merged records."""
     cfgs.get_idmap = lambda: idmap
     cfgs.instantiate = lambda *a: {"recordcache": Cache(*published)}
-    u = LuxIdUploader({**RECORD, **record}, cfgs)
+    u = LuxIdPlanner({**RECORD, **record}, cfgs)
     if idmap is not None:
         u.open_stores()
+    return u
+
+
+def sender(cfgs, record=None, **params):
+    """The sender of `params` (``remove``, ``limit``)."""
+    u = LuxIdUploader({**SEND, **(record or {})}, cfgs)
+    u.params = params
     return u
 
 
@@ -256,8 +274,8 @@ def planned(cfgs, idmap, uploads, **record):
     """The directory of a plan made with `uploads` the bot's edits."""
     edited(cfgs, *((q, "wbcreateclaim-create", v) for q, vals in uploads.items() for v in vals))
     (made,) = uploader(cfgs, idmap, **record).get_uploads()
-    assert made["dest"] == "https://www.wikidata.org/"
-    return Path(made["src"]).parent
+    assert made["dest"] == f"{PLANS}{made['plan']}/" and made["last"] == ["plan.json"]
+    return Path(made["src"])
 
 
 def rows(path):
@@ -285,10 +303,14 @@ def test_an_id_mistyped_in_a_record_is_put_right_or_left_out(cfgs, caplog):
     u.settle()
 
 
-def test_no_plan_from_a_stale_snapshot(cfgs, idmap):
-    idmap.update_token = "__20270101__"
-    with pytest.raises(RuntimeError, match="made under token"):
-        uploader(cfgs, idmap).read_lux()
+def test_a_stale_snapshot_is_made_again_first(cfgs, idmap, caplog):
+    idmap.update_token = "__20270101__"            # an update ran since
+    assert snapshot.problem(cfgs, idmap)
+    u = uploader(cfgs, idmap)
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        u.read_lux()
+    assert "making the idmap snapshot first" in caplog.text
+    assert snapshot.problem(cfgs, idmap) is None and u.items["Q1"].wanted == {A}
 
 
 def test_a_plan(cfgs, idmap, monkeypatch):
@@ -297,7 +319,7 @@ def test_a_plan(cfgs, idmap, monkeypatch):
         merged=[("Q4", "Q40")]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}}, maxChange=0.9)
     # A is Q1's and Q2's record: held, so Q2 is not given it
-    assert rows(out / "plan.tsv") == [LuxIdUploader.PLAN_COLS,
+    assert rows(out / "plan.tsv") == [LuxIdPlanner.PLAN_COLS,
                     ("Q3", "replace", GONE, B, "dead"),
                     ("Q30", "remove", B, "", "other_record"),
                     ("Q40", "replace", GONE, C, "dead")]
@@ -306,6 +328,9 @@ def test_a_plan(cfgs, idmap, monkeypatch):
     assert s["review"] == {"shared_record": 2}
     assert (s["items_unchanged"], s["items_to_edit"], s["over_limit"]) == (0, 3, False)
     assert (s["machine"], s["idmap"]) == ("prod", "idmap")
+    assert s["files"] == {"plan.tsv": {"md5": md5_file(out / "plan.tsv"), "rows": 3,
+                                       "bytes": (out / "plan.tsv").stat().st_size}}
+    # the query service's answers are gone
     assert sorted(os.listdir(out)) == ["plan.json", "plan.tsv", "review.tsv"]
 
 
@@ -318,7 +343,7 @@ def test_a_plan_counts_the_unlinked(cfgs, idmap, monkeypatch, remove):
     u = uploader(cfgs, idmap, published=(A, B, C, lost))
     u.params = {"remove_unlinked": remove}
     (made,) = u.get_uploads()
-    out = Path(made["src"]).parent
+    out = Path(made["src"])
     s = json.loads((out / "plan.json").read_text())
     assert (s["unlinked"], s["items_unchanged"], s["review"]) == (1, 2, {"shared_record": 2})
     assert rows(out / "plan.tsv")[1:] == ([("Q9", "remove", lost, "", "unlinked")] if remove
@@ -329,7 +354,7 @@ def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
     # B was uploaded to Q3; a person moved it to Q8
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}, "Q3": {B}})
-    assert rows(out / "review.tsv") == [LuxIdUploader.REVIEW_COLS,
+    assert rows(out / "review.tsv") == [LuxIdPlanner.REVIEW_COLS,
                     ("Q1", "shared_record", A, A, "Q2", "Q2"),
                     ("Q2", "shared_record", A, A, "Q1", "Q1"),
                     ("Q3", "removed_since_upload", "", B, "", "Q8"),
@@ -396,7 +421,7 @@ def test_it_refuses_elsewhere_before_anything(cfgs):
     cfgs.settings_from_env = {}
     cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
     with pytest.raises(RuntimeError, match="LUX_CANONICAL_IDMAP"):
-        LuxIdUploader(RECORD, cfgs).get_uploads()
+        LuxIdPlanner(RECORD, cfgs).get_uploads()
 
 
 def test_a_plan_over_the_limit_is_written_and_refused(cfgs, idmap, monkeypatch):
@@ -407,84 +432,114 @@ def test_a_plan_over_the_limit_is_written_and_refused(cfgs, idmap, monkeypatch):
     assert json.loads(made.read_text())["over_limit"] is True
 
 
-# --- the record and lux upload ----------------------------------------------
+# --- the records and lux upload --------------------------------------------
 
-def test_the_record():
+def problems_of(record, name, **kw):
+    return " ".join(UploadCheck(name, {**record, **kw}).own_problems())
+
+
+def test_the_planners_record():
     def problems(**kw):
-        return " ".join(UploadCheck("wikidata_ids", {**RECORD, **kw}).own_problems())
-    assert problems() == problems(maxChange=0.1) == ""
+        return problems_of(RECORD, "wikidata_ids_plan", **kw)
+    assert problems() == problems(maxChange=0.1) == problems(after="update") == ""
     assert "maxChange" in problems(maxChange=25)
+    assert "dest should be s3://bucket/prefix/" in problems(dest="https://www.wikidata.org/")
+    for bad in (0, 1.5, True):
+        assert "keep should be a whole number" in problems(keep=bad)
+
+
+def test_the_senders_record():
+    def problems(**kw):
+        return problems_of(SEND, "wikidata_ids", **kw)
+    assert problems() == problems(perMinute=60) == ""
+    for bad in (0, 500, 1.5, True, "60"):
+        assert "perMinute should be a whole number" in problems(perMinute=bad)
     assert "dest should start https://www.wikidata.org/" in problems(dest="s3://b/x/")
-    assert "checked before it is sent" in problems(after="merge")
+    for bad in ("https://b/x/", "s3://b/x", 3):
+        assert "plans should be the s3://bucket/prefix/" in problems(plans=bad)
 
 
 @pytest.fixture
 def machine(installation, monkeypatch, tmp_path):          # noqa: F811
-    """An installation with the record beside another upload."""
+    """An installation with the records beside another upload."""
     from lux_pipeline import runtime
     cfgs = runtime.get_configs(instantiate=False)
-    cfgs.uploads["wikidata_ids"] = RECORD
+    cfgs.uploads["wikidata_ids_plan"] = RECORD
+    cfgs.uploads["wikidata_ids"] = SEND
+    cfgs.machine_alias = "prod"
     return cfgs
 
 
 @pytest.fixture
 def made(tmp_path, monkeypatch):
-    plan = tmp_path / "plan.tsv"
-    plan.write_text("item\n")
-    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: [
-        {"src": str(plan), "dest": self.destination()}])
-    return plan
+    """The planner's work, stood in for: what it asked, sent and finished."""
+    seen = {"asked": [], "sent": [], "finished": []}
+    plan = tmp_path / "plan-1"
+    plan.mkdir()
+
+    def get_uploads(self):
+        seen["asked"].append(self.params)
+        return [{"src": str(plan), "dest": f"{self.destination()}plan-1/", "plan": "plan-1"}]
+    monkeypatch.setattr(LuxIdPlanner, "get_uploads", get_uploads)
+    monkeypatch.setattr(LuxIdPlanner, "check_writable", lambda self: None)
+    monkeypatch.setattr(LuxIdPlanner, "process",
+                        lambda self, u: seen["sent"].append(u["dest"]) or (1, 1))
+    monkeypatch.setattr(LuxIdPlanner, "finish", lambda self, us: seen["finished"].append(us))
+    return seen
 
 
-def test_lux_upload_makes_the_plan_and_sends_nothing(machine, made, caplog):
-    with caplog.at_level(logging.INFO, "lux_pipeline"):
-        assert run("--type", "wikidata_ids") == 0
-    assert f"made {made}; nothing was sent" in caplog.text
+def test_lux_upload_plans_and_publishes(machine, made):
+    assert run("--type", "wikidata_ids_plan") == 0
+    assert made["sent"] == [f"{PLANS}plan-1/"] and len(made["finished"]) == 1
 
 
-def test_remove_unlinked_reaches_the_plan_and_only_it(machine, made, monkeypatch, capsys):
-    asked = []
-    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: asked.append(self.params) or [
-        {"src": str(made), "dest": self.destination()}])
-    assert run("--type", "wikidata_ids") == run("--type", "wikidata_ids", "--remove-unlinked") == 0
-    assert asked == [{}, {"remove_unlinked": True}]
-    assert run("--type", "ml", "--remove-unlinked") != 0
-    assert "does not go with upload ml" in capsys.readouterr().err
-    assert run("--type", "wikidata_ids", "--remove-unlinked", "--list") != 0
+def test_remove_unlinked_reaches_the_plan_and_only_it(machine, made, capsys):
+    assert run("--type", "wikidata_ids_plan") == 0
+    assert run("--type", "wikidata_ids_plan", "--remove-unlinked") == 0
+    assert made["asked"] == [{}, {"remove_unlinked": True}]
+    for name in ("ml", "wikidata_ids"):
+        assert run("--type", name, "--remove-unlinked") != 0
+        assert f"does not go with upload {name}" in capsys.readouterr().err
+    assert run("--type", "wikidata_ids_plan", "--remove-unlinked", "--list") != 0
+    assert run("--type", "wikidata_ids_plan", "--remove") != 0
+    assert "does not go with upload wikidata_ids_plan" in capsys.readouterr().err
 
 
-def test_sending_needs_the_bots_credentials_first(machine, made, tmp_path, monkeypatch, capsys):
+def test_sending_needs_the_bots_credentials_first(machine, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(LuxIdUploader, "uploads_from", lambda self, path: pytest.fail("read"))
-    assert run("--type", "wikidata_ids", "--file", str(made)) != 0
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: pytest.fail("fetched"))
+    assert run("--type", "wikidata_ids") != 0
     assert "no Wikidata credentials" in capsys.readouterr().err
 
 
-def test_remove_and_limit_go_with_a_plan(machine, made, monkeypatch, capsys):
+def test_remove_and_limit_go_to_the_sender(machine, tmp_path, monkeypatch, capsys):
     asked = []
     monkeypatch.setattr(LuxIdUploader, "check_writable", lambda self: None)
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: asked.append(self.params) or [])
     monkeypatch.setattr(LuxIdUploader, "uploads_from",
-                        lambda self, path: asked.append(self.params) or [])
-    run("--type", "wikidata_ids", "--file", str(made), "--remove", "--limit", "30")
-    assert asked == [{"remove": True, "limit": 30}]
-    assert run("--type", "wikidata_ids", "--limit", "30") != 0
-    assert "they go with --file" in capsys.readouterr().err
-    assert run("--type", "wikidata_ids", "--file", str(made), "--limit", "0") != 0
+                        lambda self, path: asked.append((path, self.params)) or [])
+    run("--type", "wikidata_ids", "--remove", "--limit", "30")
+    run("--type", "wikidata_ids", "--file", str(tmp_path), "--limit", "3")
+    assert asked == [{"remove": True, "limit": 30}, (str(tmp_path), {"limit": 3})]
+    assert run("--type", "wikidata_ids", "--limit", "0") != 0
     assert "at least 1" in capsys.readouterr().err
 
 
-def test_all_leaves_it_out(machine, made, capsys):
+def test_all_leaves_the_planner_out(machine, made, capsys):
     assert run("--all", "--list") == 0
     out = capsys.readouterr().out
-    assert "ml:" in out and "wikidata_ids" not in out
+    assert "ml:" in out and "wikidata_ids_plan" not in out and made["asked"] == []
 
 
-def test_it_refuses_while_a_build_runs(machine, made, monkeypatch):
+def test_the_planner_refuses_while_a_build_runs(machine, made, monkeypatch):
     from lux_pipeline.cli import upload
     asked = []
     monkeypatch.setattr(upload, "refuse_while_building", lambda c, cmd, force: asked.append(force))
-    assert run("--type", "wikidata_ids", "--force") == 0
+    assert run("--type", "wikidata_ids_plan", "--force") == 0
     assert run("--type", "ml", "--list") == 0
+    monkeypatch.setattr(LuxIdUploader, "check_writable", lambda self: None)
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: [])
+    run("--type", "wikidata_ids")
     assert asked == [True]
 
 
@@ -493,12 +548,52 @@ def test_its_stores_open_with_no_component_built(tmp_path, monkeypatch):
     from webui_fixtures import make_configs
     c = make_configs(tmp_path)
     monkeypatch.setattr(c, "get_idmap", lambda: make_map(c))
-    u = LuxIdUploader(RECORD, c)
+    u = LuxIdPlanner(RECORD, c)
     u.open_stores()
     assert u.published([A]) == set() and u.is_lux_id(A)
 
 
-# --- sending a plan ----------------------------------------------------------
+# --- publishing a plan -------------------------------------------------------
+
+class Bucket:
+    """S3, as the directory `root`: ``s3://b/k`` is ``root/b/k``."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.sent = []
+
+    def path(self, url):
+        return self.root / url.removeprefix("s3://")
+
+    def upload(self, src, dest, progress, label, last=(), region=None):
+        files = sorted((p for p in Path(src).rglob("*") if p.is_file()),
+                       key=lambda p: (p.name in last, p.name))
+        for p in files:
+            to = self.path(dest) / p.relative_to(src)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(p, to)
+            self.sent.append(p.name)
+        return len(files), sum(p.stat().st_size for p in files)
+
+    def write_object(self, url, body, region=None):
+        self.path(url).parent.mkdir(parents=True, exist_ok=True)
+        self.path(url).write_text(body)
+
+    def read_object(self, url, region=None):
+        return self.path(url).read_bytes() if self.path(url).exists() else None
+
+    def download(self, spec, dest, progress, label, overwrite=True):
+        shutil.copytree(self.path(spec["source"]), dest, dirs_exist_ok=True)
+        return 0, 0
+
+
+@pytest.fixture
+def bucket(tmp_path, monkeypatch):
+    b = Bucket(tmp_path / "s3")
+    for module in (wd_uploader, base_uploader):
+        monkeypatch.setattr(module, "transfer_for", lambda url, cfgs=None: b)
+    return b
+
 
 def a_plan(cfgs, idmap, monkeypatch, **record):
     """A plan of an add (Q2... held: A is shared), a replace, a remove."""
@@ -508,10 +603,172 @@ def a_plan(cfgs, idmap, monkeypatch, **record):
                    maxChange=0.9, **record)
 
 
-def sending(cfgs, idmap, **params):
+def publish(cfgs, idmap, monkeypatch):
+    """A plan made and published as `lux upload` does; its upload."""
+    monkeypatch.setattr(base, "sparql_tsv", answers(
+        [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B)], merged=[("Q4", "Q40")]))
+    edited(cfgs, *((q, "wbcreateclaim-create", v) for q, v in
+                   (("Q1", A), ("Q3", GONE), ("Q4", GONE), ("Q30", B))))
     u = uploader(cfgs, idmap, maxChange=0.9)
-    u.params = params
-    return u
+    (up,) = u.get_uploads()
+    u.process(up)
+    u.finish([up])
+    return up
+
+
+def test_a_plan_is_published_then_pointed_at(cfgs, idmap, monkeypatch, bucket):
+    up = publish(cfgs, idmap, monkeypatch)
+    there = bucket.path(f"{PLANS}{up['plan']}")
+    assert sorted(os.listdir(there)) == ["plan.json", "plan.tsv", "review.tsv"]
+    assert bucket.sent[-1] == "plan.json"          # last: the plan is whole once it is there
+    latest = json.loads(bucket.path(f"{PLANS}latest-plan.json").read_text())
+    assert (latest["plan"], latest["url"], latest["rows"]) == (
+        up["plan"], f"{PLANS}{up['plan']}/", 3)
+    assert (latest["token"], latest["machine"]) == (idmap.update_token, "prod")
+
+
+def test_only_the_newest_plans_are_kept_here(cfgs):
+    top = Path(cfgs.data_dir) / "wikidata_ids"
+    for n in range(4):
+        (top / f"plan-{n}").mkdir(parents=True)
+        (top / f"plan-{n}" / "plan.json").write_text("{}")
+    (top / "plan-9").mkdir()                       # being made: no plan.json yet
+    assert uploader(cfgs, keep=2).prune() == ["plan-0", "plan-1"]
+    assert sorted(os.listdir(top)) == ["plan-2", "plan-3", "plan-9"]
+
+
+def test_a_plan_made_here_is_published_again_only_whole(cfgs, idmap, monkeypatch):
+    out = a_plan(cfgs, idmap, monkeypatch)
+    (up,) = uploader(cfgs, idmap).uploads_from(str(out / "plan.tsv"))
+    assert (up["src"], up["dest"], up["rows"]) == (str(out), f"{PLANS}{out.name}/", 3)
+    with open(out / "plan.tsv", "a") as fh:
+        fh.write("Q9\tremove\tx\t\tdead\n")
+    with pytest.raises(RuntimeError, match="cut short or changed"):
+        uploader(cfgs, idmap).uploads_from(str(out))
+    summary = json.loads((out / "plan.json").read_text())
+    del summary["files"]
+    (out / "plan.json").write_text(json.dumps(summary))
+    with pytest.raises(RuntimeError, match="made before plans were published"):
+        uploader(cfgs, idmap).uploads_from(str(out))
+
+
+# --- sending a plan ----------------------------------------------------------
+
+@pytest.fixture
+def elsewhere(cfgs):
+    """The small machine the sender runs on: no idmap, not the canonical one."""
+    def no_idmap():
+        pytest.fail("opened the idmap")
+    return lambda: (setattr(cfgs, "get_idmap", no_idmap),
+                    setattr(cfgs, "settings_from_env", {}))
+
+
+def test_the_latest_plan_is_fetched_and_sent(cfgs, idmap, monkeypatch, bucket, elsewhere,
+                                             caplog):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        (one,) = sender(cfgs).get_uploads()
+    here = Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"]
+    assert (one["src"], one["dest"], one["plan"]) == (
+        str(here / "plan.tsv"), "https://www.wikidata.org/", up["plan"])
+    assert one["rows"] == [("Q3", "replace", GONE, B, "dead"), ("Q40", "replace", GONE, C, "dead")]
+    assert f"the latest plan is {up['plan']}" in caplog.text
+
+
+@pytest.mark.parametrize("spoil, refusal", [
+    (lambda plan, latest: open(plan / "plan.tsv", "a").write("Q9\tadd\t\tx\tnew\n"),
+     "cut short or changed"),
+    (lambda plan, latest: latest.write_text(json.dumps(
+        {**json.loads(latest.read_text()), "token": "__20270101__"})), "is not the plan"),
+    (lambda plan, latest: (plan / "plan.json").write_text(json.dumps(
+        {**json.loads((plan / "plan.json").read_text()), "over_limit": True,
+         "altered_share": 0.4})), "more than maxChange"),
+])
+def test_a_published_plan_is_sent_only_whole(cfgs, idmap, monkeypatch, bucket, elsewhere,
+                                             spoil, refusal):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    spoil(bucket.path(f"{PLANS}{up['plan']}"), bucket.path(f"{PLANS}latest-plan.json"))
+    with pytest.raises(RuntimeError, match=refusal):
+        sender(cfgs).get_uploads()
+
+
+def test_no_plan_to_send(cfgs, bucket, elsewhere):
+    elsewhere()
+    with pytest.raises(FileNotFoundError, match="no plan in"):
+        sender(cfgs).get_uploads()
+    with pytest.raises(ValueError, match="no plans in the record"):
+        sender(cfgs, {"plans": None}).get_uploads()
+
+
+def test_only_the_last_fetched_plans_are_kept(cfgs, idmap, monkeypatch, bucket, elsewhere):
+    fetched = Path(cfgs.data_dir) / "wikidata_ids" / "fetched"
+    for n in range(3):
+        (fetched / f"plan-0{n}").mkdir(parents=True)
+        (fetched / f"plan-0{n}" / "plan.json").write_text("{}")
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    sender(cfgs).get_uploads()
+    assert sorted(os.listdir(fetched)) == ["plan-02", up["plan"]]
+
+
+def test_a_newer_plan_stops_the_sending(cfgs, idmap, monkeypatch, bucket, elsewhere, caplog):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    u = sender(cfgs)
+    uploads = u.get_uploads()
+    latest = bucket.path(f"{PLANS}latest-plan.json")
+    latest.write_text(json.dumps({**json.loads(latest.read_text()), "plan": "plan-later"}))
+    u.transfer = lambda: pytest.fail("sent")
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        assert [u.process(one) for one in uploads * 2] == [(0, 0), (0, 0)]
+    assert caplog.text.count(f"a newer plan than {up['plan']}") == 1
+
+
+def test_a_plan_all_sent_is_not_sent_again(cfgs, idmap, monkeypatch, bucket, elsewhere):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    sent = Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"] / "sent.json"
+    part = sender(cfgs, limit=1)
+    part.finish(part.get_uploads())
+    assert not sent.exists()                       # only part of it
+    u = sender(cfgs)
+    u.finish(u.get_uploads())
+    assert json.loads(sent.read_text())["remove"] is False
+    with pytest.raises(NothingDue, match=f"the latest plan, {up['plan']}, was sent"):
+        sender(cfgs).get_uploads()
+    # its removals were left out: --remove sends it again
+    assert sender(cfgs, remove=True).get_uploads()
+
+
+def test_a_plan_a_newer_one_replaced_is_not_marked_sent(cfgs, idmap, monkeypatch, bucket,
+                                                         elsewhere):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    u = sender(cfgs)
+    uploads = u.get_uploads()
+    latest = bucket.path(f"{PLANS}latest-plan.json")
+    latest.write_text(json.dumps({**json.loads(latest.read_text()), "plan": "plan-later"}))
+    u.finish(uploads)
+    assert not (Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"] / "sent.json"
+                ).exists()
+
+
+def test_lux_upload_with_nothing_due_succeeds(machine, monkeypatch, caplog):
+    def nothing(self):
+        raise NothingDue("the latest plan, plan-1, was sent by the run of today")
+    monkeypatch.setattr(LuxIdUploader, "check_writable", lambda self: None)
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", nothing)
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        assert run("--type", "wikidata_ids") == 0
+    assert "upload wikidata_ids: nothing to send: the latest plan, plan-1" in caplog.text
+
+
+def sending(cfgs, idmap, **params):
+    """The sender, on the machine that made the plan (``--file``)."""
+    cfgs.get_idmap = lambda: idmap
+    return sender(cfgs, **params)
 
 
 def test_a_plan_is_sent_without_its_removals_unless_told(cfgs, idmap, monkeypatch, caplog):
@@ -520,6 +777,7 @@ def test_a_plan_is_sent_without_its_removals_unless_told(cfgs, idmap, monkeypatc
         (one,) = sending(cfgs, idmap).uploads_from(str(out))
     assert one["rows"] == [("Q3", "replace", GONE, B, "dead"), ("Q40", "replace", GONE, C, "dead")]
     assert (one["src"], one["dest"]) == (str(out / "plan.tsv"), "https://www.wikidata.org/")
+    assert one["plan"] is None                      # not published: never superseded
     assert "1 removal(s) left out (--remove makes them)" in caplog.text
     (one,) = sending(cfgs, idmap, remove=True).uploads_from(str(out / "plan.tsv"))
     assert ("Q30", "remove", B, "", "other_record") in one["rows"] and len(one["rows"]) == 3
@@ -582,7 +840,7 @@ def test_each_worker_has_its_share_of_the_pace_and_a_log(cfgs, idmap, tmp_path):
         def upload(self, *args, **kw):
             sent.append(kw)
             return 2, 0
-    u = uploader(cfgs, idmap, perMinute=60)
+    u = sender(cfgs, {"perMinute": 60})
     u.transfer = lambda: Transfer()
     u.run_prefix = str(tmp_path / "upload-1")
     u.prepare(2, 4)
@@ -601,11 +859,3 @@ def test_what_a_plan_took_off_can_go_back(cfgs, idmap):
     u = uploader(cfgs, idmap)
     u.read_uploads()
     assert {q: i.uploaded for q, i in u.items.items() if i.uploaded} == {"Q2": {B}, "Q3": {C}}
-
-
-def test_the_pace_in_the_record():
-    def problems(**kw):
-        return " ".join(UploadCheck("wikidata_ids", {**RECORD, **kw}).own_problems())
-    assert problems(perMinute=60) == ""
-    for bad in (0, 500, 1.5, True, "60"):
-        assert "perMinute should be a whole number" in problems(perMinute=bad)

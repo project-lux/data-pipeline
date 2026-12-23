@@ -737,7 +737,9 @@ decides which files go (`get_uploads`, in the driver; may make them first), as a
 what a source needs, and the transfer for `dest` (`network.base.transfer_for`: `S3Transfer.upload`, the
 machine's own credentials) moves them; `dest` is `s3://bucket/prefix/` with `{name}` / `{machine}`
 (the machine alias) / `{host}` / `{date}` / `{token}` filled in once (`destination`); `finish` runs
-in the driver once all of an uploader's uploads arrived; `check_writable`; `stale`;
+in the driver once all of an uploader's uploads arrived; `get_uploads` raising `NothingDue` (all
+of it sent already) is logged and succeeds; `check_writable`; `stale`; `reads_build` (refuses while
+a build runs by hand, `--force`; with `needs_review`, left out of `--all`);
 `config_checks.UploadCheck` (`common_problems`: `after` one of `BUILD_PHASES`, `required`).
 `IdmapBackupUploader` (docs/rebuild.md "Backing up the idmap"; pipeline-configs `idmap_backup`,
 `dest` `s3://yale-lux-data/backup/{machine}/idmap/`, `after` identify, `required`): reads the map's
@@ -1163,32 +1165,41 @@ master), in `records.Journey`'s `subsidiary`, `lux show` and the web record page
 
 ## `sources/wikidata/uploader.py`
 
-docs/wikidata-ids.md: `lux upload --type wikidata_ids`, the plan (read-only; nothing here can edit
-Wikidata: `transfer_for` has no transfer for its `dest`) of what the Yale LUX IDs (P13591) should
-be. `LuxIdUploader` (`BaseUploader.needs_review`: `UploadManager` makes its files and sends none,
-only `--file` will; left out of `--all`, `after` refused, refuses while a build runs) reads what the
+docs/wikidata-ids.md: the Yale LUX IDs (P13591) on Wikidata, two uploads sharing `LuxIdPlans`
+(`check_canonical`, `plan_files`, `check_files`: `plan.json`'s `files` entry, `plan.tsv`'s md5 and
+size, not `over_limit`; `read_plan`, `prune_plans`). `LuxIdPlanner` (`wikidata_ids_plan`, `dest`
+`s3://yale-lux-data/wikidata/{machine}/`, `after: update`, `reads_build`) reads what the
 bot uploaded (`read_uploads`, from the `wikidata_lux_id_edits` artifact, required, brought up to
 date first: `artifacts/wikidata.py` `BotEdits`, a bot's edits to one property, as every account it
 ran as (`users`), from Wikidata's contributions API, `<revision, time, item, action, value>` in a
 `.tsv.gz`; the first make reads all, a later one copies the published file and appends the edits
 since its last row; `perMinute` / `userAgent` keep to Wikidata's limits, `Retry-After` obeyed; its
 record is disabled but on production, as no build reads it), the published records' items
-(`read_lux`: `SnapshotIdMap.iter_members("wikidata")`, only YUIDs in the merged recordcache) and
-Wikidata's values and merged items (`read_wikidata`, query-next.wikidata.org) into one
-`WikidataItem` each, whose `settle` decides a class at a time (records of different classes are all
-listed; two of one class, by the ID's first part, are a merge LUX missed: `same_class`, neither
-listed; a record more than one item is in is `shared_record`, and nothing of its class changes on
-those items), and writes `plan.tsv` / `review.tsv` / `plan.json` to
-`<data_dir>/wikidata_ids/plan-<UTC>/`. A live record's id that LUX has neither another item for nor
-another record of that class for the item is `unlinked` (mostly joined through VIAF, no longer a
-source): left alone and counted, removed with `--remove-unlinked` (`BaseUploader.options` /
-`params`). Never re-adds a value gone since the bot uploaded it, never touches a live record's value
-the bot did not upload; over `maxChange` fails. `check_canonical`: only where the machine's own
-environment sets `LUX_CANONICAL_IDMAP` to the idmap in use (the production machine; a development
-build's YUIDs must never reach Wikidata). `uploads_from(plan)` (`--file`): `check_plan` (this
-machine, this idmap, not over `maxChange`, the idmap's update token unchanged), the rows by item
-(`read_plan`), removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
-`ITEMS_PER_UPLOAD` items; `process` gives them to the transfer with `SUMMARIES` (each ends
+(`read_lux`: `SnapshotIdMap.iter_members("wikidata")`, the snapshot made first when stale, only YUIDs
+in the merged recordcache) and Wikidata's values and merged items (`read_wikidata`,
+query-next.wikidata.org, its answers in the plan directory while read) into one `WikidataItem`
+each, whose `settle` decides a class at a time (records of different classes are all listed; two of
+one class, by the ID's first part, are a merge LUX missed: `same_class`, neither listed; a record
+more than one item is in is `shared_record`, and nothing of its class changes on those items), and
+`make_plan` writes `plan.tsv` / `review.tsv` / `plan.json` to `<data_dir>/wikidata_ids/plan-<UTC>/`.
+A live record's id that LUX has neither another item for nor another record of that class for the
+item is `unlinked` (mostly joined through VIAF, no longer a source): left alone and counted,
+removed with `--remove-unlinked` (`BaseUploader.options` / `params`). Never re-adds a value gone
+since the bot uploaded it, never touches a live record's value the bot did not upload; over
+`maxChange` fails, unsent. The directory goes to `<dest>plan-<UTC>/` (`upload_of`, `plan.json`
+last); `finish` writes `<dest>latest-plan.json` (plan, url, token, rows, machine) and keeps `keep`
+(7) plans here; `--file` sends one again (`check_files`). `check_canonical`: only where the
+machine's own environment sets `LUX_CANONICAL_IDMAP` to the idmap in use (the production machine; a
+development build's YUIDs must never reach Wikidata). `LuxIdUploader` (`wikidata_ids`, `dest`
+`https://www.wikidata.org/`, `plans` the planner's filled-in `dest`): no idmap, no Postgres;
+`fetch_latest` reads the pointer, copies the plan to `<data_dir>/wikidata_ids/fetched/<plan>/`
+(`KEEP_FETCHED` 2) and checks it (`check_files`, the pointer's token); `NothingDue` when its
+`sent.json` is there (`finish`: every upload arrived, no `--limit`, still the latest; `--remove`
+needs a mark made with it). `--file` (`uploads_from`, the planning machine): `check_plan` (this
+machine, this idmap, the idmap's update token unchanged) and `check_files`. `uploads_of`: the rows by
+item, removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
+`ITEMS_PER_UPLOAD` items, each naming its published plan; `process` sends nothing once the pointer
+names a newer plan (`superseded`), else gives them to the transfer with `SUMMARIES` (each ends
 `artifacts.wikidata.PLAN_MARK`), the worker's share of `perMinute` and `Run.edits_path`
 (`BaseUploader.run_prefix`). `read_uploads`: a removal a plan made (`BotEdits.planned`) takes the
 value out of what the bot gave, so it can be put back; one by hand stays.

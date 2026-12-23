@@ -1,27 +1,32 @@
-"""LUX's identifiers for Wikidata: an upload whose file is a plan.
+"""LUX's identifiers for Wikidata: a plan, and its edits.
 
 Wikidata items carry the record they are in LUX as `Yale LUX ID` (P13591),
-``<slug>/<uuid>``. `LuxIdUploader` works out what those should be against
-what they are; a `WikidataItem` is one item's side of that, and settles
-what it needs. A plan a person has checked is sent with ``--file``: the
-uploader decides what goes and the transfer (`process.network.wikidata.
-WikidataTransfer`) makes the edits. docs/wikidata-ids.md is the operator's
-guide.
+``<slug>/<uuid>``. Two uploads: `LuxIdPlanner`, on the machine LUX is
+published from, works out what those should be against what they are and
+sends the plan to S3; `LuxIdUploader`, anywhere, takes the latest plan and
+makes its edits (the transfer `process.network.wikidata.WikidataTransfer`).
+A `WikidataItem` is one item's side of a plan, and settles what it needs.
+docs/wikidata-ids.md is the operator's guide.
 """
 
 import csv
 import datetime
+import json
 import logging
 import os
 import re
+import shutil
 from collections import Counter
 
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
 from lux_pipeline.artifacts.wikidata import PLAN_MARK, BotEdits
-from lux_pipeline.process.base.uploader import BaseUploader
+from lux_pipeline.process.base.uploader import BaseUploader, NothingDue
+from lux_pipeline.process.network.base import transfer_for
+from lux_pipeline.process.network.wikidata import WIKIDATA
 from lux_pipeline.process.update.cascade import uuid_of
 from lux_pipeline.process.update.changes import read_json, write_json
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.progress import Run
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap import snapshot
@@ -145,53 +150,135 @@ class WikidataItem:
         self.changes, self.review = changes, sorted(kinds)
 
 
-class LuxIdUploader(BaseUploader):
-    """What Wikidata's Yale LUX IDs should become::
+# the pointer to the latest plan, below the planner's ``dest``
+LATEST_PLAN = "latest-plan.json"
+
+
+class LuxIdPlans(BaseUploader):
+    """What the planner and the sender share: a plan is a directory,
+    ``plan-<UTC time>/``, of ``plan.tsv`` (`PLAN_COLS`), ``review.tsv``
+    and ``plan.json`` (the counts, and ``files``: ``plan.tsv``'s md5,
+    bytes and rows)."""
+
+    PLAN_COLS = ("item", "action", "old", "new", "reason")
+    PLAN = "plan.tsv"
+    SUMMARY = "plan.json"
+
+    def check_canonical(self):
+        """Raise ``RuntimeError`` unless this machine's environment says its
+        idmap is the one LUX publishes. The system record is shared by
+        every machine, so a value from there does not count."""
+        cfgs = self.configs
+        if "canonical_idmap" not in cfgs.settings_from_env:
+            raise RuntimeError(
+                "LUX_CANONICAL_IDMAP is not set in this machine's .env: only the machine whose "
+                "idmap LUX is published from may say what Wikidata's LUX ids should be. There, "
+                "and only there, set it to the map's name")
+        if cfgs.canonical_idmap != cfgs.idmap_name:
+            raise RuntimeError(f"LUX_CANONICAL_IDMAP is {cfgs.canonical_idmap!r}, but the idmap "
+                               f"in use is {cfgs.idmap_name!r}")
+
+    def local_dir(self):
+        return os.path.join(self.configs.data_dir, "wikidata_ids")
+
+    def plan_files(self, path):
+        """``(plan.json's counts, plan.tsv's path)`` for `path`, a plan's
+        directory or its ``plan.tsv``."""
+        path = os.path.abspath(os.path.expanduser(path))
+        top = os.path.dirname(path) if os.path.isfile(path) else path
+        summary, plan = os.path.join(top, self.SUMMARY), os.path.join(top, self.PLAN)
+        if not (os.path.isfile(summary) and os.path.isfile(plan)):
+            raise FileNotFoundError(f"upload {self.name}: {path} is not a plan (a directory with "
+                                    f"plan.json and plan.tsv, which LuxIdPlanner makes)")
+        return read_json(summary), plan
+
+    @staticmethod
+    def plan_file_entry(plan, rows):
+        """plan.json's ``files`` entry for the file `plan` of `rows` rows."""
+        return {"md5": md5_file(plan), "bytes": os.path.getsize(plan), "rows": rows}
+
+    def check_files(self, summary, plan):
+        """Raise ``RuntimeError`` unless `plan` is the file `summary`
+        describes, whole, and the plan is not over ``maxChange``."""
+        entry = (summary.get("files") or {}).get(self.PLAN)
+        if not entry:
+            raise RuntimeError(f"upload {self.name}: {plan}'s plan.json does not describe it "
+                               f"(made before plans were published): make a new plan")
+        if (os.path.getsize(plan), md5_file(plan)) != (entry.get("bytes"), entry.get("md5")):
+            raise RuntimeError(f"upload {self.name}: {plan} is not the file its plan.json "
+                               f"describes (cut short or changed): it is not sent")
+        if summary.get("over_limit"):
+            raise RuntimeError(f"the plan changes {summary.get('altered_share'):.0%} of the "
+                               f"values on Wikidata, more than maxChange: it is not sent")
+
+    def read_plan(self, plan):
+        """``plan.tsv``'s rows, grouped by item in its order."""
+        with open(plan, newline="", encoding="utf-8") as fh:
+            rows = csv.reader(fh, delimiter="\t", lineterminator="\n")
+            if tuple(next(rows, ())) != self.PLAN_COLS:
+                raise ValueError(f"upload {self.name}: {plan} is not a plan "
+                                 f"({', '.join(self.PLAN_COLS)})")
+            items = {}
+            for row in rows:
+                items.setdefault(row[0], []).append(tuple(row))
+        return items
+
+    def prune_plans(self, top, keep):
+        """Remove all but the newest `keep` plans below `top`."""
+        if not os.path.isdir(top):
+            return []
+        made = sorted(d for d in os.listdir(top) if d.startswith("plan-")
+                      and os.path.isfile(os.path.join(top, d, self.SUMMARY)))
+        gone = made[:-keep]
+        for d in gone:
+            shutil.rmtree(os.path.join(top, d), ignore_errors=True)
+            logger.info(f"upload {self.name}: removed the local plan {d}")
+        return gone
+
+    @staticmethod
+    def counts(numbers):
+        return ", ".join(f"{k} {n:,}" for k, n in numbers.items()) or "nothing"
+
+
+class LuxIdPlanner(LuxIdPlans):
+    """What Wikidata's Yale LUX IDs should become, made on the machine LUX
+    is published from and sent to S3, for `LuxIdUploader` to make::
 
         {
-            "name": "wikidata_ids", "type": "upload",
-            "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
-            "dest": "https://www.wikidata.org/"
+            "name": "wikidata_ids_plan", "type": "upload",
+            "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdPlanner",
+            "dest": "s3://yale-lux-data/wikidata/{machine}/",
+            "after": "update"
         }
 
-    ``lux upload --type wikidata_ids`` compares three things:
+    It compares three things:
 
-    * the records each item is in (`read_lux`): the idmap's snapshot, only
-      YUIDs the merged recordcache holds (what LUX publishes);
+    * the records each item is in (`read_lux`): the idmap's snapshot
+      (made first when it is out of date), only YUIDs the merged
+      recordcache holds (what LUX publishes);
     * the ids on Wikidata now and the items merged there (`read_wikidata`);
     * the bot's edits (`read_uploads`), which tell a value a person removed
       or moved from one never added: the artifact ``edits`` names
       (`artifacts.wikidata.BotEdits`), brought up to date first.
 
     and writes ``plan.tsv``, ``review.tsv`` and ``plan.json`` to
-    ``<data_dir>/wikidata_ids/plan-<UTC time>/``. That is all it does:
-    a plan is for a person to check (`needs_review`), then ``lux upload
-    --type wikidata_ids --file <plan>`` sends it (`uploads_from`): its
-    edits, but its removals only with ``--remove``, only the first
-    ``--limit`` edits, at most ``perMinute`` requests a minute over all the
-    workers (default 60). ``maxChange`` is the
-    share of the values on Wikidata a plan may replace or remove before it
-    is refused: a merged cache half built, or another map, looks like that.
+    ``<data_dir>/wikidata_ids/plan-<UTC time>/``. The directory goes to
+    ``<dest>plan-<time>/``, ``plan.json`` last, and `finish` points
+    ``<dest>latest-plan.json`` at it, then keeps the newest ``keep`` (7)
+    plans here. ``maxChange`` is the share of the values on Wikidata a
+    plan may replace or remove before it is refused, and not sent: a
+    merged cache half built, or another map, looks like that.
     ``--remove-unlinked`` removes the ids LUX no longer has a link for too.
 
     The idmap must be the published one: YUIDs are random, so another
     machine's (a development build's) mean nothing on Wikidata.
-    `check_canonical` refuses unless the machine's own ``.env`` says so."""
+    `check_canonical` refuses unless the machine's own ``.env`` says so,
+    and the record is disabled but where that is (a local override). It
+    reads what a build writes, so by hand it refuses while one runs."""
 
-    needs_review = True
-    options = ("remove_unlinked", "remove", "limit")
-    dest_prefix = "https://www.wikidata.org/"
-    optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits", "perMinute": 60}
-
-    # each edit's summary; `PLAN_MARK` lets `BotEdits` tell an edit a plan
-    # made from one a person made as the bot
-    SUMMARIES = {"add": f"the Yale LUX record of this item {PLAN_MARK}",
-                 "replace": f"the Yale LUX record of this item now: the old one is gone, or "
-                            f"another item's {PLAN_MARK}",
-                 "remove": f"not this item's Yale LUX record: gone, or another item's "
-                           f"{PLAN_MARK}"}
-    # the items of a plan one upload (a worker's turn) takes
-    ITEMS_PER_UPLOAD = 500
+    reads_build = True
+    options = ("remove_unlinked",)
+    optional_keys = {"maxChange": 0.25, "edits": "wikidata_lux_id_edits", "keep": 7}
 
     STATEMENTS = f"""PREFIX p: <http://www.wikidata.org/prop/>
 PREFIX ps: <http://www.wikidata.org/prop/statement/>
@@ -202,7 +289,6 @@ SELECT ?item ?lux ?rank WHERE {{
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY} ?st }}"""
 
-    PLAN_COLS = ("item", "action", "old", "new", "reason")
     REVIEW_COLS = ("item", "kind", "on_item", "in_lux", "uploaded_to", "now_on")
     # keys asked of the merged recordcache at once
     BATCH = 5000
@@ -222,29 +308,10 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
                                   or not 0 < share <= 1):
             problems.append(f"maxChange should be a share, over 0 and at most 1, not {share!r}")
-        rate = record.get("perMinute")
-        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int)
-                                 or not 0 < rate <= 200):
-            problems.append(f"perMinute should be a whole number of requests, 1 to 200, "
-                            f"not {rate!r}")
+        keep = record.get("keep")
+        if keep is not None and (isinstance(keep, bool) or not isinstance(keep, int) or keep < 1):
+            problems.append(f"keep should be a whole number of plans, at least 1, not {keep!r}")
         return problems
-
-    def check_canonical(self):
-        """Raise ``RuntimeError`` unless this machine's environment says its
-        idmap is the one LUX publishes. The system record is shared by
-        every machine, so a value from there does not count."""
-        cfgs = self.configs
-        if "canonical_idmap" not in cfgs.settings_from_env:
-            raise RuntimeError(
-                "LUX_CANONICAL_IDMAP is not set in this machine's .env: only the machine whose "
-                "idmap LUX is published from may say what Wikidata's LUX ids should be. There, "
-                "and only there, set it to the map's name")
-        if cfgs.canonical_idmap != cfgs.idmap_name:
-            raise RuntimeError(f"LUX_CANONICAL_IDMAP is {cfgs.canonical_idmap!r}, but the idmap "
-                               f"in use is {cfgs.idmap_name!r}")
-
-    def local_dir(self):
-        return os.path.join(self.configs.data_dir, "wikidata_ids")
 
     def open_stores(self):
         """The idmap and the merged recordcache: `lux upload` builds no
@@ -297,13 +364,14 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         return out
 
     def read_lux(self):
-        """The Wikidata items in every published record's cluster. Needs
-        the idmap's snapshot: read from Postgres this would be a scan of
-        the whole map."""
+        """The Wikidata items in every published record's cluster, from the
+        idmap's snapshot (read from Postgres this would be a scan of the
+        whole map), made first when it is not the map as it is now (an
+        update writes the map after its merge made it)."""
         why = snapshot.problem(self.configs, self.idmap)
         if why is not None:
-            raise RuntimeError(f"no usable idmap snapshot: {why} (lux identify and lux merge "
-                               f"make it)")
+            logger.info(f"upload {self.name}: making the idmap snapshot first: {why}")
+            snapshot.build(self.configs, self.idmap, snapshot.snapshot_path(self.configs))
         reader = snapshot.SnapshotIdMap(snapshot.snapshot_path(self.configs), self.idmap)
         broken = set()
         try:
@@ -426,9 +494,9 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
             w.writerow(cols)
             w.writerows(rows)
 
-    def get_uploads(self):
-        """Make the plan. Raises, having written it, when it is over
-        ``maxChange``."""
+    def make_plan(self):
+        """Write a plan (the class docstring); its directory. Raises, having
+        written it, when it is over ``maxChange``."""
         self.check_canonical()
         self.open_stores()
         self.items = {}
@@ -440,13 +508,20 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         now = datetime.datetime.now(datetime.timezone.utc)
         out = os.path.join(self.local_dir(), f"plan-{now:%Y%m%dT%H%M%SZ}")
         os.makedirs(out)
-        self.read_wikidata(os.path.join(out, "wikidata.tsv"))
+        # where the query service's answers are kept while they are read
+        answers = os.path.join(out, ".wikidata.tsv")
+        try:
+            self.read_wikidata(answers)
+        finally:
+            if os.path.exists(answers):
+                os.remove(answers)
         items = self.settle()
-        plan = os.path.join(out, "plan.tsv")
-        self.write_tsv(plan, self.PLAN_COLS, (c for i in items for c in i.changes))
+        plan = os.path.join(out, self.PLAN)
+        changes = [c for i in items for c in i.changes]
+        self.write_tsv(plan, self.PLAN_COLS, changes)
         self.write_tsv(os.path.join(out, "review.tsv"), self.REVIEW_COLS, self.review_rows(items))
-        s = self.summary(items)
-        write_json(os.path.join(out, "plan.json"), s)
+        s = {**self.summary(items), "files": {self.PLAN: self.plan_file_entry(plan, len(changes))}}
+        write_json(os.path.join(out, self.SUMMARY), s)
         logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
                     f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
                     f"{s['unlinked']:,} unlinked ids "
@@ -455,26 +530,200 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         if s["over_limit"]:
             raise RuntimeError(
                 f"the plan changes {s['altered_share']:.0%} of the values on Wikidata, more than "
-                f"maxChange ({s['max_change']:.0%}): check the build and the idmap, and {out}")
-        return [{"src": plan, "dest": self.destination(), "label": f"{self.name}/plan.tsv"}]
+                f"maxChange ({s['max_change']:.0%}): it is not sent; check the build and the "
+                f"idmap, and {out}")
+        return out
 
-    # ----------------------------------------------------------- sending one
+    def get_uploads(self):
+        return [self.upload_of(self.make_plan())]
 
-    def plan_files(self, path):
-        """``(plan.json's counts, plan.tsv's path)`` for `path`, a plan's
-        directory or its ``plan.tsv``."""
-        path = os.path.abspath(os.path.expanduser(path))
-        top = os.path.dirname(path) if os.path.isfile(path) else path
-        summary, plan = os.path.join(top, "plan.json"), os.path.join(top, "plan.tsv")
-        if not (os.path.isfile(summary) and os.path.isfile(plan)):
-            raise FileNotFoundError(f"upload {self.name}: {path} is not a plan (a directory with "
-                                    f"plan.json and plan.tsv, which lux upload --type {self.name} "
-                                    f"makes)")
-        return read_json(summary), plan
+    def uploads_from(self, path):
+        """A plan made here whose upload failed, sent as it is."""
+        self.check_canonical()
+        summary, plan = self.plan_files(path)
+        self.check_files(summary, plan)
+        return [self.upload_of(os.path.dirname(plan))]
+
+    def upload_of(self, out):
+        """The upload that sends the plan directory `out`."""
+        summary, plan = self.plan_files(out)
+        label = os.path.basename(out)
+        return {"src": out, "dest": f"{self.destination()}{label}/", "last": [self.SUMMARY],
+                "label": f"{self.name}/{label}", "plan": label, "token": summary.get("token"),
+                "made_at": summary.get("made_at"), "rows": summary["files"][self.PLAN]["rows"]}
+
+    def latest_url(self):
+        return self.destination() + LATEST_PLAN
+
+    def finish(self, uploads):
+        """The pointer, then the local plans pruned."""
+        for u in uploads:
+            pointer = {"plan": u["plan"], "url": u["dest"], "made_at": u["made_at"],
+                       "token": u["token"], "rows": u["rows"],
+                       "machine": getattr(self.configs, "machine_alias", None),
+                       "uploaded": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                           timespec="seconds")}
+            self.transfer().write_object(self.latest_url(), json.dumps(pointer, indent=2) + "\n",
+                                         region=self.region)
+            logger.info(f"upload {self.name}: {u['dest']} is the latest plan, {u['rows']:,} "
+                        f"edit(s) ({self.latest_url()})")
+        self.prune()
+
+    def prune(self):
+        return self.prune_plans(self.local_dir(), self.record.get("keep")
+                                or self.optional_keys["keep"])
+
+
+class LuxIdUploader(LuxIdPlans):
+    """The edits of a plan `LuxIdPlanner` made, on Wikidata
+    (`process.network.wikidata.WikidataTransfer`)::
+
+        {
+            "name": "wikidata_ids", "type": "upload",
+            "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
+            "dest": "https://www.wikidata.org/",
+            "plans": "s3://yale-lux-data/wikidata/prod/"
+        }
+
+    ``lux upload --type wikidata_ids`` takes the latest plan in ``plans``
+    (its ``latest-plan.json``; `fetch_latest`) and makes its edits. It
+    needs no idmap and no Postgres: a small machine of its own can run it,
+    the record disabled but there. Only the machine LUX is published from
+    can write below ``plans``, which is what makes a plan its: a plan made
+    from another idmap never lands there. Before each upload it reads the
+    pointer again, and when a newer plan is there it stops (`superseded`):
+    the next run takes that one, and what was made is ``done`` in it.
+
+    ``--file <plan>`` sends a plan on the machine that made it instead
+    (`uploads_from`: this machine, this idmap, its token unchanged). Either
+    way its removals are left out but with ``--remove``, ``--limit N``
+    sends its first N edits, and ``perMinute`` (60) is every request the
+    workers make, shared between them."""
+
+    options = ("remove", "limit")
+    dest_prefix = WIKIDATA
+    optional_keys = {"perMinute": 60, "plans": None}
+
+    # each edit's summary; `PLAN_MARK` lets `BotEdits` tell an edit a plan
+    # made from one a person made as the bot
+    SUMMARIES = {"add": f"the Yale LUX record of this item {PLAN_MARK}",
+                 "replace": f"the Yale LUX record of this item now: the old one is gone, or "
+                            f"another item's {PLAN_MARK}",
+                 "remove": f"not this item's Yale LUX record: gone, or another item's "
+                           f"{PLAN_MARK}"}
+    # the items of a plan one upload (a worker's turn) takes
+    ITEMS_PER_UPLOAD = 500
+    # the published plans kept here, in <data_dir>/wikidata_ids/fetched/
+    KEEP_FETCHED = 2
+    # beside a fetched plan once all of it has been sent (`finish`)
+    SENT = "sent.json"
+
+    def __init__(self, record, cfgs):
+        super().__init__(record, cfgs)
+        # the fetched plan's directory, for `finish`
+        self.fetched = None
+
+    @classmethod
+    def record_problems(cls, record):
+        problems = []
+        rate = record.get("perMinute")
+        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int)
+                                 or not 0 < rate <= 200):
+            problems.append(f"perMinute should be a whole number of requests, 1 to 200, "
+                            f"not {rate!r}")
+        plans = record.get("plans")
+        if plans is not None and not (isinstance(plans, str) and plans.startswith("s3://")
+                                      and plans.endswith("/")):
+            problems.append(f"plans should be the s3://bucket/prefix/ the planner sends its "
+                            f"plans to, not {plans!r}")
+        return problems
+
+    # ----------------------------------------------------------- which plan
+
+    def plans_url(self):
+        plans = self.record.get("plans")
+        if not plans:
+            raise ValueError(f"upload {self.name}: no plans in the record, so only --file "
+                             f"<plan> can say what to send")
+        return plans
+
+    def latest(self):
+        """The pointer to the latest plan, or None."""
+        url = self.plans_url() + LATEST_PLAN
+        body = transfer_for(url, self.configs).read_object(url)
+        return json.loads(body) if body else None
+
+    def fetch_latest(self):
+        """``(pointer, plan directory here)``: the latest plan, copied to
+        `local_dir` and checked whole (`check_files`)."""
+        latest = self.latest()
+        if not latest:
+            raise FileNotFoundError(f"upload {self.name}: no plan in {self.plans_url()} yet "
+                                    f"(the planner's latest-plan.json)")
+        fetched = os.path.join(self.local_dir(), "fetched")
+        here = os.path.join(fetched, latest["plan"])
+        transfer_for(latest["url"], self.configs).download(
+            {"source": latest["url"]}, here, self.progress, f"{self.name}/{latest['plan']}")
+        self.prune_plans(fetched, self.KEEP_FETCHED)
+        summary, plan = self.plan_files(here)
+        self.check_files(summary, plan)
+        if summary.get("token") != latest.get("token"):
+            raise RuntimeError(f"upload {self.name}: {latest['url']} is not the plan "
+                               f"{LATEST_PLAN} names (token {summary.get('token')}, not "
+                               f"{latest.get('token')})")
+        return latest, here
+
+    def superseded(self, plan):
+        """Whether a newer plan than `plan` has been published."""
+        latest = self.latest()
+        return bool(latest) and latest.get("plan") != plan
+
+    # ----------------------------------------------------------- what to send
+
+    def get_uploads(self):
+        """The latest plan's edits; `NothingDue` once it has all been
+        sent (`finish`), so a timer that runs this often reads only the
+        pointer: sending it again would read every item again."""
+        latest, here = self.fetch_latest()
+        sent = self.sent(here)
+        if sent:
+            raise NothingDue(f"the latest plan, {latest['plan']}, was sent by the run of "
+                             f"{sent.get('sent_at')}")
+        logger.info(f"upload {self.name}: the latest plan is {latest['plan']} "
+                    f"({latest.get('rows', 0):,} edit(s), made {latest.get('made_at')})")
+        self.fetched = here
+        return self.uploads_of(os.path.join(here, self.PLAN), latest["plan"])
+
+    def sent(self, here):
+        """What `finish` wrote when the plan in `here` was all sent, as
+        this run would send it (its removals too, when ``--remove``), or
+        None."""
+        path = os.path.join(here, self.SENT)
+        sent = read_json(path) if os.path.isfile(path) else None
+        if not sent or (self.params.get("remove") and not sent.get("remove")):
+            return None
+        return sent
+
+    def finish(self, uploads):
+        """Once every upload of a published plan has arrived, and it is
+        still the latest, mark it sent (`sent`). Not after ``--limit``,
+        which sends only part of it."""
+        plans = {u.get("plan") for u in uploads}
+        if (self.fetched is None or self.params.get("limit") or len(plans) != 1
+                or None in plans):
+            return
+        (plan,) = plans
+        if self.superseded(plan):
+            return
+        write_json(os.path.join(self.fetched, self.SENT), {
+            "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "remove": bool(self.params.get("remove")),
+            "rows": sum(len(u["rows"]) for u in uploads)})
+        logger.info(f"upload {self.name}: {plan} sent; the next run waits for a newer plan")
 
     def check_plan(self, summary):
         """Raise ``RuntimeError`` unless the plan was made here, from this
-        idmap as it is now, and is not over ``maxChange``."""
+        idmap as it is now."""
         machine = getattr(self.configs, "machine_alias", None)
         if summary.get("machine") != machine:
             raise RuntimeError(f"the plan was made on {summary.get('machine')!r}, and this is "
@@ -482,35 +731,26 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         if summary.get("idmap") != self.configs.idmap_name:
             raise RuntimeError(f"the plan was made from idmap {summary.get('idmap')!r}, not "
                                f"{self.configs.idmap_name!r}")
-        if summary.get("over_limit"):
-            raise RuntimeError(f"the plan changes {summary.get('altered_share'):.0%} of the "
-                               f"values on Wikidata, more than maxChange: it is not sent")
         token = self.configs.get_idmap().update_token
         if summary.get("token") != token:
             raise RuntimeError(f"the plan was made at update token {summary.get('token')}, and "
                                f"the idmap is at {token} now: a build has run since, so make a "
-                               f"new plan (lux upload --type {self.name})")
-
-    def read_plan(self, plan):
-        """``plan.tsv``'s rows, grouped by item in its order."""
-        with open(plan, newline="", encoding="utf-8") as fh:
-            rows = csv.reader(fh, delimiter="\t", lineterminator="\n")
-            if tuple(next(rows, ())) != self.PLAN_COLS:
-                raise ValueError(f"upload {self.name}: {plan} is not a plan "
-                                 f"({', '.join(self.PLAN_COLS)})")
-            items = {}
-            for row in rows:
-                items.setdefault(row[0], []).append(tuple(row))
-        return items
+                               f"new plan")
 
     def uploads_from(self, path):
-        """The edits of a plan a person has checked (`check_plan`), its
-        items in turns of `ITEMS_PER_UPLOAD`: each item in one upload, so
-        one worker. Its removals are left out but with ``--remove``; with
-        ``--limit N``, only its first N edits, whole items."""
+        """A plan on the machine that made it (`check_plan`), whole
+        (`check_files`)."""
         self.check_canonical()
         summary, plan = self.plan_files(path)
         self.check_plan(summary)
+        self.check_files(summary, plan)
+        return self.uploads_of(plan)
+
+    def uploads_of(self, plan, published=None):
+        """The edits of `plan`, its items in turns of `ITEMS_PER_UPLOAD`:
+        each item in one upload, so one worker. Its removals are left out
+        but with ``--remove``; with ``--limit N``, only its first N edits,
+        whole items. `published`: the plan's name in ``plans``."""
         items = self.read_plan(plan)
         left_out = 0
         if not self.params.get("remove"):
@@ -542,7 +782,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         for start in range(0, len(qids), self.ITEMS_PER_UPLOAD):
             part = qids[start:start + self.ITEMS_PER_UPLOAD]
             out.append({"src": plan, "dest": dest, "label": f"{self.name}/{part[0]}-{part[-1]}",
-                        "rows": [r for q in part for r in items[q]]})
+                        "rows": [r for q in part for r in items[q]], "plan": published})
         return out
 
     def per_minute(self):
@@ -552,7 +792,14 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
 
     def process(self, upload):
         """Make one upload's edits (`WikidataTransfer.upload`), logged in
-        once per worker; each row a line of ``w<n>.edits``."""
+        once per worker; each row a line of ``w<n>.edits``. A published
+        plan a newer one has replaced sends nothing more."""
+        if upload.get("plan") and self.superseded(upload["plan"]):
+            if not getattr(self, "_said_superseded", False):
+                self._said_superseded = True
+                logger.info(f"upload {self.name}: a newer plan than {upload['plan']} has been "
+                            f"published; the next run sends it")
+            return 0, 0
         if getattr(self, "_wikidata", None) is None:
             self._wikidata = self.transfer()
         log = Run(self.run_prefix).edits_path(max(self.my_slice, 0)) if self.run_prefix else None
@@ -560,7 +807,3 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
             upload["src"], upload["dest"], self.progress, upload["label"], rows=upload["rows"],
             prop=LUX_ID_PROPERTY, summaries=self.SUMMARIES, kind=WikidataItem.class_of,
             per_minute=self.per_minute(), log_path=log)
-
-    @staticmethod
-    def counts(numbers):
-        return ", ".join(f"{k} {n:,}" for k, n in numbers.items()) or "nothing"

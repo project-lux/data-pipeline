@@ -3,30 +3,45 @@
 Wikidata items carry the LUX record they are as *Yale LUX ID*
 ([P13591](https://www.wikidata.org/wiki/Property:P13591)), `<slug>/<uuid>`.
 The first upload, in 2025, added 1.24 million and nothing has updated them
-since, so some name records LUX no longer has. `lux upload --type
-wikidata_ids` works out what should change, and makes nothing: a person
-checks the plan, and `--file` sends it ([Sending a plan](#sending-a-plan)).
+since, so some name records LUX no longer has. Two uploads keep them right
+(`lux_pipeline/sources/wikidata/uploader.py`):
 
-It is an upload like the others (`LuxIdUploader`,
-`lux_pipeline/sources/wikidata/uploader.py`), whose file is the plan: the
-uploader decides what goes, and a transfer (`WikidataTransfer`,
-`lux_pipeline/process/network/wikidata.py`) makes the edits. A person
-checks a plan before it goes, so the command stops once it is made, and
-`lux build` and `lux upload --all` never run it. The record, in
-pipeline-configs `subs/uploads_cache/`:
+* `wikidata_ids_plan` (`LuxIdPlanner`), on the production machine: works
+  out what should change, writes the plan, and publishes it to S3. It runs
+  after each `lux update` (`after: update`), or by hand.
+* `wikidata_ids` (`LuxIdUploader`), anywhere with the bot's credentials (a
+  small machine of its own): takes the latest published plan and makes its
+  edits, through a transfer (`WikidataTransfer`,
+  `lux_pipeline/process/network/wikidata.py`). It needs no idmap, no
+  Postgres and no build, so production can shut down while it runs.
+
+Nobody reviews a daily plan before it goes; `maxChange` refuses one that
+changes too much, and `review.tsv` lists what a person should look at.
+Both records are in pipeline-configs `subs/uploads_cache/`, disabled, and
+each is switched on only on its own machine (a local override):
 
 ```json
+{
+    "name": "wikidata_ids_plan",
+    "type": "upload",
+    "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdPlanner",
+    "dest": "s3://yale-lux-data/wikidata/{machine}/",
+    "after": "update",
+    "maxChange": 0.25,
+    "disabled": true
+}
 {
     "name": "wikidata_ids",
     "type": "upload",
     "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader",
     "dest": "https://www.wikidata.org/",
-    "maxChange": 0.25,
-    "perMinute": 60
+    "plans": "s3://yale-lux-data/wikidata/prod/",
+    "perMinute": 60,
+    "disabled": true
 }
 ```
 
-## Running it
+## Making a plan
 
 Only on the production machine: YUIDs are random, so another machine's idmap
 gives identifiers that exist nowhere else. The command refuses unless that
@@ -61,15 +76,20 @@ only needed once anywhere: a file made on another machine is published with
 `lux artifact --type wikidata_lux_id_edits --from-file PATH`. After that
 only newer edits are asked for, which each plan does before it starts.
 
-Then, when a build is finished and is what LUX serves:
+Then switch the planner on here; each `lux update` runs it after its
+export step (`<update>/upload-export`). By hand, when a build is finished
+and is what LUX serves:
 
 ```
-lux upload --type wikidata_ids
+lux config set wikidata_ids_plan disabled false --local
+lux upload --type wikidata_ids_plan
 ```
 
-It reads the idmap's snapshot, asks the merged recordcache which records
-exist, and asks Wikidata's query service for every P13591 statement (two
-queries, seconds each). It refuses while a build is running (`--force`).
+It reads the idmap's snapshot (made again first when an update has changed
+the map since), asks the merged recordcache which records exist, and asks
+Wikidata's query service for every P13591 statement (two queries, seconds
+each). By hand it refuses while a build is running (`--force`), and
+`lux upload --all` leaves it out.
 
 ## What it writes
 
@@ -100,9 +120,17 @@ In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
   | `shared_record` | Another item is in the item's LUX record too: LUX merged several things into one (Lorraine, Alsace and Champagne in one concept), or Wikidata has one thing twice (a town and its settlement). Nothing of that record's class changes on any of those items until that is decided; the rows of one record (`in_lux`) are its group. |
   | `malformed` | It has a value that is not a LUX ID. |
 
-* `plan.json`: the counts, `unlinked` among them (below). `over_limit` is true, and the command fails, when
-  more than the record's `maxChange` (0.25) of the values on Wikidata would
-  be replaced or removed.
+* `plan.json`: the counts, `unlinked` among them (below), and `files`:
+  `plan.tsv`'s md5, size and rows. `over_limit` is true, and the command
+  fails without publishing it, when more than the record's `maxChange`
+  (0.25) of the values on Wikidata would be replaced or removed.
+
+The directory is then sent to `<dest>plan-<time>/`, `plan.json` last, and
+`<dest>latest-plan.json` is pointed at it: the plan's name and URL, when it
+was made, the idmap's update token and its rows. The newest `keep` (7)
+plans are kept here, the older ones removed. A plan whose sending failed is
+sent again, as it is, with `lux upload --type wikidata_ids_plan --file
+<data_dir>/wikidata_ids/plan-<time>`.
 
 An ID the bot uploaded is *wrong* when its record is gone, when LUX has
 another item for that record, or when LUX has another record of that class
@@ -114,7 +142,7 @@ so some are wrong and nothing here can say which. The first plan
 counted; to remove them all:
 
 ```
-lux upload --type wikidata_ids --remove-unlinked
+lux upload --type wikidata_ids_plan --remove-unlinked
 ```
 
 An item merged into another on Wikidata is followed to the one it is now,
@@ -129,12 +157,22 @@ the first part of the ID, so a Type and a Material are both `concept`.
 
 ## Sending a plan
 
-On the production machine, after checking the plan (`review.tsv` and the
-counts in `plan.json`):
+```
+lux upload --type wikidata_ids --limit 30
+```
 
-```
-lux upload --type wikidata_ids --file <data_dir>/wikidata_ids/plan-<time> --limit 30
-```
+reads `latest-plan.json` in `plans`, copies that plan to
+`<data_dir>/wikidata_ids/fetched/<plan>/` (the last two are kept), and
+sends it only whole: `plan.tsv` must be the file `plan.json` describes, the
+pointer's token the plan's, and the plan not over `maxChange`. Only the
+production machine can write below `plans`, which is what makes a plan its:
+one made from another idmap never lands there. Before each turn of 500
+items the pointer is read again, and once a newer plan is there the run
+stops: the next run takes that one, and what this one made is `done` in it.
+A plan all sent (every upload arrived, without `--limit`) gets `sent.json`
+beside its copy, and a run that finds the latest plan sent says so and
+does nothing more; with `--remove` it sends one whose removals were left
+out.
 
 The bot logs in with a bot password (Special:BotPasswords, the "Edit
 existing pages" grant), kept in `~/.lux/wikidata-bot.json` and readable by
@@ -145,20 +183,18 @@ its owner alone; the command refuses if others can read it:
 chmod 600 ~/.lux/wikidata-bot.json
 ```
 
-Before reading the plan it logs in and checks the account has the `bot` and
-`edit` rights. It refuses a plan made on another machine, from another
-idmap, over `maxChange`, or before the last build (the idmap's update token
-has changed since: make a new plan).
+Before fetching the plan it logs in and checks the account has the `bot`
+and `edit` rights.
 
 * `--limit N` makes only the first N edits, whole items: a small run to
   look at on Wikidata before the rest.
 * The plan's removals are left out, and counted, unless `--remove`.
 * `perMinute` (60) is every request the workers make, reads and edits,
-  shared between them.
+  shared between them: run it with `--max-workers 1`.
 * While Wikidata's servers lag (`maxlag`, often the query service for
   minutes at a time) each edit waits, as long as Wikidata says, and the log
   says so once in ten minutes, not at every wait. After an hour of lag the
-  run stops; sending the plan again carries on.
+  run stops; the next run carries on.
 
 Each item is read again before it is edited, and an edit is made only if
 the item is still as the plan found it: a row already made is `done`, so a
@@ -169,3 +205,31 @@ run at once. Each row is a line of `w<n>.edits` in the run's directory
 `done`, `skipped` or `failed` and why. Each edit's summary ends `#luxplan`,
 which the edits artifact keeps, so a value a plan took off can be put back
 by a later plan, and one a person took off cannot.
+
+On the production machine a plan can also be sent from where it was made,
+without S3: `lux upload --type wikidata_ids --file
+<data_dir>/wikidata_ids/plan-<time>`. That refuses a plan made on another
+machine, from another idmap, or before the last build (the idmap's update
+token has changed since: make a new plan).
+
+## The sending machine
+
+A small machine of its own, which runs while production sleeps:
+
+1. Install the package (`pip install -e '.[s3]'`) and check out
+   pipeline-configs beside it.
+2. Its `.env` (`env.template`): `LUX_BASEPATH` (pipeline-configs
+   `system/`), `LUX_MACHINE_ALIAS`, `LUX_DATA_DIR` and `LUX_LOG_DIR`, and a
+   way to read `s3://yale-lux-data/wikidata/prod/`: an instance role, or
+   the `~/.aws` profile `LUX_AWS_PROFILE` names. Never
+   `LUX_CANONICAL_IDMAP`: it has no idmap.
+3. The bot's credentials in `~/.lux/wikidata-bot.json`, mode 0600.
+4. `lux config set wikidata_ids disabled false --local`, then
+   `lux upload --type wikidata_ids --check` (logs in, sends nothing).
+5. A timer runs `lux upload --type wikidata_ids --max-workers 1` every
+   hour or so, one run at a time (`flock -n`): a run with nothing new reads
+   only the pointer; one that stopped carries on, reading again the items
+   the last one reached.
+
+The plan is made from the build of the day before, so an item edited on
+Wikidata since is skipped, and settled by the next plan.

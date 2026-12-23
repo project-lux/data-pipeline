@@ -7,8 +7,8 @@
     lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
     lux upload --type idmap_backup --file <backup_dir>/offsite/idmap_backup/idmap-<time>
                                                 # send a backup whose upload failed, as it is
-    lux upload --type wikidata_ids --file <data_dir>/wikidata_ids/plan-<time> --limit 30
-                                                # make a checked plan's first 30 edits
+    lux upload --type wikidata_ids_plan         # plan Wikidata's LUX ids, send the plan to S3
+    lux upload --type wikidata_ids --limit 30   # make the latest plan's first 30 edits
 
 An upload record (``"type": "upload"``) names an uploader, which decides
 which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
@@ -21,10 +21,11 @@ to its destination, before it makes anything.
 ``--file PATH`` sends what an upload made before instead of making it
 again (`BaseUploader.uploads_from`): the idmap backup directory a failed
 upload left in ``<backup_dir>/offsite/<name>/``. One ``--type`` only. It is also the only
-way to send what must be checked first (`BaseUploader.needs_review`: the
-plan of Wikidata's LUX ids): without ``--file`` such an upload makes its
-files and stops. ``--all`` leaves it out, and it refuses while a build runs
-(``--force``).
+way to send what must be checked first (`BaseUploader.needs_review`):
+without ``--file`` such an upload makes its files and stops. It, and an
+upload that reads what a build writes (`BaseUploader.reads_build`: the
+Wikidata plan), refuse while a build runs (``--force``), and ``--all``
+leaves them out: ``--type`` names them.
 
 ``--check`` also says whether what an upload sends has changed since it
 was last sent (`BaseUploader.stale`: the idmap backup's). ``--build-check
@@ -47,20 +48,23 @@ from ._handler import BaseHandler, CommandHandler as CH, refuse_while_building
 logger = logging.getLogger("lux_pipeline")
 
 
-def needs_review(cfgs, name):
-    """Whether a person checks what upload `name` makes before it is sent."""
-    return getattr(uploader_class(cfgs.uploads[name])[0], "needs_review", False)
+def reads_build(cfgs, name):
+    """Whether upload `name` reads what a build writes, or what it makes is
+    checked first: either refuses while a build runs."""
+    cls = uploader_class(cfgs.uploads[name])[0]
+    return getattr(cls, "needs_review", False) or getattr(cls, "reads_build", False)
 
 
 def upload_names(cfgs, args):
     """The upload records `--type` names (comma-separated) or, with
-    ``--all``, every one but those a person must check; ValueError for an unknown or disabled name, or
+    ``--all``, every one but those a person must check and those that read
+    what a build writes (`reads_build`: name them); ValueError for an unknown or disabled name, or
     neither option."""
     uploads = getattr(cfgs, "uploads", None) or {}
     if getattr(args, "all", False):
         if not uploads:
             raise ValueError("no upload record is configured")
-        return [n for n in sorted(uploads) if not needs_review(cfgs, n)]
+        return [n for n in sorted(uploads) if not reads_build(cfgs, n)]
     names = [n.strip() for n in (getattr(args, "type", None) or "").split(",") if n.strip()]
     if not names:
         raise ValueError("name the uploads: --type NAME[,NAME...] or --all")
@@ -186,16 +190,16 @@ class CommandHandler(CH):
         ap.add_argument("--phases", default="",
                         help="With --build-check: the build's phases, separated by commas")
         ap.add_argument("--force", action="store_true",
-                        help="Make what is checked before it is sent (the Wikidata LUX ids) "
-                             "even though a build looks to be running")
+                        help="Run an upload that reads what a build writes (the Wikidata "
+                             "plan) even though a build looks to be running")
         ap.add_argument("--remove", action="store_true",
-                        help="With --type wikidata_ids --file: also make the plan's removals "
+                        help="With --type wikidata_ids: also make the plan's removals "
                              "(otherwise left out, and counted)")
         ap.add_argument("--limit", type=int, metavar="N",
-                        help="With --type wikidata_ids --file: send only the first N edits of "
+                        help="With --type wikidata_ids: send only the first N edits of "
                              "the plan, whole items")
         ap.add_argument("--remove-unlinked", dest="remove_unlinked", action="store_true",
-                        help="With --type wikidata_ids: also remove the ids whose record LUX "
+                        help="With --type wikidata_ids_plan: also remove the ids whose record LUX "
                              "still has but no longer links to any Wikidata item (otherwise "
                              "left alone, and counted)")
         self.extra_args = {}
@@ -221,9 +225,6 @@ class CommandHandler(CH):
                                                         or args.file):
             raise ValueError("--remove-unlinked is for making a plan; it does not go with "
                              "--list, --check, --build-check or --file")
-        if (getattr(args, "remove", False) or getattr(args, "limit", None) is not None) \
-                and not args.file:
-            raise ValueError("--remove and --limit are for sending a plan: they go with --file")
         if getattr(args, "limit", None) is not None and args.limit < 1:
             raise ValueError("--limit is a number of edits, at least 1")
         if args.build_check:
@@ -241,7 +242,7 @@ class CommandHandler(CH):
                 raise SystemExit(1)
             logger.info("uploads: ready for the build")
             return None
-        if not args.check and any(needs_review(self.configs, n)
+        if not args.check and any(reads_build(self.configs, n)
                                   for n in upload_names(self.configs, args)):
             # it reads what a build is writing
             refuse_while_building(self.configs, "upload", args.force)
