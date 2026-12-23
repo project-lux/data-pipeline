@@ -16,8 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from lux_pipeline.cli._handler import BaseHandler
-from lux_pipeline.config import INDEX_LABELS
-from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.config_schema import SOURCE_TYPES, Index
 
 # Classes that are interesting enough to display (in priority order)
 _CLASS_KEYS = [
@@ -140,7 +139,7 @@ def index_rows(cfgs, which):
             if names is not None and name not in names:
                 continue
             for idx_name in cfgs.source_index_names(name):
-                rows.append((group, name, INDEX_LABELS.get(idx_name, idx_name),
+                rows.append((group, name, Index.of(idx_name).label,
                              cfgs.index_path(name, idx_name)))
     return rows
 

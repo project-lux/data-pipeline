@@ -248,8 +248,8 @@ class SourceCheck(RecordCheck):
     def index_problems(self):
         """What a source record's ``indexes`` block's checks find
         (docs/artifacts.md, "Source indexes"): an object whose keys are index
-        names (`config.INDEX_NAMES`) and whose entries are objects of the keys
-        `config.INDEX_ENTRY_KEYS`, ages not negative; the retired ``path`` and
+        names (`config_schema.INDEX`) and whose entries are objects of the keys
+        `Index.ENTRY_KEYS`, ages not negative; the retired ``path`` and
         ``indexClass`` (the index is an artifact now) an error; an
         ``indexLoaderClass`` to make those the source's loader does not write
         as it loads (its ``index_rows``)."""
@@ -261,29 +261,29 @@ class SourceCheck(RecordCheck):
             return [f"indexes should be an object of index name -> settings, not {block!r}"]
         problems = []
         for name, entry in block.items():
-            if name not in _config.INDEX_NAMES:
+            if name not in schema.INDEX:
                 problems.append(f"indexes: {name} is not an index name "
-                                f"({', '.join(_config.INDEX_NAMES)})")
+                                f"({', '.join(schema.INDEX)})")
                 continue
             if entry is None or entry is False:
                 continue
             if not isinstance(entry, dict):
                 problems.append(f"indexes.{name} should be an object, not {entry!r}")
                 continue
-            artifact = _config.index_artifact_name(data.get("name"), name)
+            artifact = schema.INDEX[name].artifact_name(data.get("name"))
             for k, v in entry.items():
                 if k in ("path", "indexClass"):
                     problems.append(f"indexes.{name}.{k} is retired: the index is the artifact "
                                     f"{artifact} (<indexes_dir>/artifacts/{artifact}.lmdb)")
-                elif k not in _config.INDEX_ENTRY_KEYS:
+                elif k not in schema.Index.ENTRY_KEYS:
                     problems.append(f"warning: indexes.{name}.{k} is not an index setting "
-                                    f"({', '.join(_config.INDEX_ENTRY_KEYS)})")
+                                    f"({', '.join(schema.Index.ENTRY_KEYS)})")
                 elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
                                         or v < 0):
                     problems.append(f"indexes.{name}.{k} should be a number not below 0, not {v!r}")
         from lux_pipeline.artifacts.indexes import load_fed
         configured = [n for n, v in block.items() if v is not None and v is not False
-                      and n in _config.INDEX_NAMES]
+                      and n in schema.INDEX]
         need = [n for n in configured if not load_fed(data, n)]
         if need and not data.get("indexLoaderClass"):
             problems.append(f"indexes: no indexLoaderClass to make {', '.join(need)} (the "

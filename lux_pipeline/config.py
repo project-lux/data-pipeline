@@ -5,7 +5,7 @@ import re
 import logging
 import importlib
 import multiprocessing
-from .config_schema import COMPONENT, COMPONENTS, SOURCE_TYPES
+from .config_schema import COMPONENT, COMPONENTS, INDEX, Index, SOURCE_TYPES
 from .log import warn_once
 from .process.utils.uricache import URICache, _MISSING
 
@@ -84,71 +84,6 @@ def importObject(objectType):
             logger.critical(f"Could not import {objectType}: {exc}")
         raise exc
     return obj
-
-
-# --- source indexes ------------------------------------------------------------
-#
-# A source's reconciliation indexes are named in its ``indexes`` block:
-#
-#     "indexes": {"reconcile_label": {}, "reconcile_id": {"maxAgeDays": 60}}
-#
-# Each entry is an artifact derived from the source's record when the
-# configuration is read (`Config.derive_index_artifacts`, docs/artifacts.md
-# "Source indexes"): ``<source>.<index>``, one single-file LMDB,
-# ``<source>.<index>.lmdb`` under ``<indexes_dir>/artifacts``, made by
-# `lux_pipeline.artifacts.indexes.SourceIndex`.
-
-INDEX_NAMES = ("reconcile_label", "reconcile_id")
-# the short words `lux counts` / `lux list` print for each index
-INDEX_LABELS = {"reconcile_label": "name", "reconcile_id": "id"}
-INDEX_GENERATOR = "lux_pipeline.artifacts.indexes.SourceIndex"
-# an index entry's keys, with their defaults (mapExponent: the source's
-# mapSizeExponent, else 30)
-INDEX_ENTRY_KEYS = {"maxAgeDays": 90, "errorAgeDays": None, "maxShrink": None,
-                    "mapExponent": None}
-# the source's keys that decide what its index holds: a change to one makes
-# the index stale (the derived record's SHA-256 changes)
-INDEX_BASIS_KEYS = ("indexLoaderClass", "reconcilerClass", "mapperClass", "namespace")
-
-
-def index_artifact_name(source, index):
-    """The artifact `index` of source `source` is: ``<source>.<index>``."""
-    return f"{source}.{index}"
-
-
-def index_record(cfg, index, entry):
-    """The artifact record derived from source record `cfg`'s index
-    `index` (its ``indexes`` entry `entry`, a dict)."""
-    source = cfg["name"]
-    name = index_artifact_name(source, index)
-    exp = entry.get("mapExponent") or cfg.get("mapSizeExponent") or 30
-    rec = {"type": "artifact", "name": name, "derived_from": source, "index": index,
-           "generatorClass": INDEX_GENERATOR, "files": [f"{name}.lmdb"], "sources": [source],
-           "mapExponent": int(exp),
-           # what decides the index's contents, so the record's SHA-256 changes
-           # with any of them
-           "basis": {"index": entry, **{k: cfg.get(k) for k in INDEX_BASIS_KEYS}}}
-    for key in ("maxAgeDays", "errorAgeDays", "maxShrink"):
-        value = entry.get(key, INDEX_ENTRY_KEYS[key])
-        if value is not None:
-            rec[key] = value
-    return rec
-
-
-def source_index_entries(cfg):
-    """``{index: entry}`` of source record `cfg`'s ``indexes`` block, the
-    canonical names only, in `INDEX_NAMES` order; an entry that is not a
-    dict but is set counts as ``{}``."""
-    block = cfg.get("indexes") or {}
-    if not isinstance(block, dict):
-        return {}
-    out = {}
-    for name in INDEX_NAMES:
-        entry = block.get(name)
-        if entry is None or entry is False:
-            continue
-        out[name] = dict(entry) if isinstance(entry, dict) else {}
-    return out
 
 
 def record_origin(cache, key, store=None):
@@ -1218,15 +1153,15 @@ class Config(object):
 
     def derive_index_artifacts(self):
         """Add an artifact record to ``artifacts`` for each index a source's
-        ``indexes`` block names (`index_record`); ``derived_artifacts`` is
+        ``indexes`` block names (`config_schema.Index.record`); ``derived_artifacts`` is
         ``{artifact: source}``. A record of ``artifacts_cache`` with a
         derived artifact's name is replaced (``lux config check`` says so:
         `config_checks.SourceCheck.index_problems`)."""
         self.derived_artifacts = {}
         for group in SOURCE_TYPES:
             for source, cfg in getattr(self, group).items():
-                for index, entry in source_index_entries(cfg).items():
-                    rec = index_record(cfg, index, entry)
+                for index, entry in Index.entries(cfg).items():
+                    rec = INDEX[index].record(cfg, entry)
                     if rec["name"] in self.artifacts:
                         logger.error(f"artifact record {rec['name']} has the name of {source}'s "
                                      f"{index} index; the index replaces it")
@@ -1255,7 +1190,7 @@ class Config(object):
         file, `ArtifactCache.file_path`, made or not), ``""`` when the
         source does not configure it. With `warn`, a stale index is logged
         once per process (as `artifact_path` does), when it exists."""
-        name = index_artifact_name(source, index)
+        name = Index.of(index).artifact_name(source)
         rec = self.artifacts.get(name)
         if not rec or rec.get("derived_from") != source:
             return ""

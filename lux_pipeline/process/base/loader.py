@@ -1024,8 +1024,8 @@ class Loader(Sliced):
 
     def loaded_indexes(self):
         """The indexes of `index_rows` the source configures."""
-        from lux_pipeline.config import source_index_entries
-        configured = source_index_entries(self.config)
+        from lux_pipeline.config_schema import Index
+        configured = Index.entries(self.config)
         return [index for index in self.index_rows if index in configured]
 
     def index_row_writers(self, slicen=None, maxSlice=None):
