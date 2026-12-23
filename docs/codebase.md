@@ -40,6 +40,8 @@ There is also at the sources level:
 * mapper_utils: utility functions that mappers use
 
 
+[modules.md](modules.md) is the reference, a section per module: what it holds and the behaviour that is not obvious.
+
 ### Where new code goes
 
 New code extends the class whose job it is; it is not a stand-alone module of functions. Most are named by a configuration record (a `*Class` key), so a new one needs a record in pipeline-configs, not a new command.
