@@ -86,7 +86,7 @@ Keys every artifact has:
 |---|---|
 | `name` | required; the record's key, as for sources |
 | `type` | `"artifact"` |
-| `generatorClass` | the generator, resolved with `importObject` like every `*Class`. Optional when the record has a download key (`input_files`, `remoteDumpFile`, `downloaderClass`): it then defaults to `lux_pipeline.artifacts.download.Download` ("Downloaded or generated"); with neither, `lux config check` says nothing makes it |
+| `generatorClass` | the generator, resolved with `importObject` (`process/utils/objects.py`) like every `*Class`. Optional when the record has a download key (`input_files`, `remoteDumpFile`, `downloaderClass`): it then defaults to `lux_pipeline.artifacts.download.Download` ("Downloaded or generated"); with neither, `lux config check` says nothing makes it |
 | `files` | required; the files the artifact is, relative to `artifacts_dir`, unique across artifacts, no `..` |
 | `sources` | optional: the sources the artifact is derived from, by name (`["wikidata"]`). Each must be configured and loaded before the artifact is made ("Sources an artifact needs") |
 | `maxAgeDays` | optional; older than this is stale, a warning. Absent or `null`: never stale by age |

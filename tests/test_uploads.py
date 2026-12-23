@@ -160,7 +160,7 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
                      b={"dest": "s3://b/b/", "from": "exports_dir", "uploaderClass": path,
                         "path": "nt"})
     monkeypatch.setattr(uploader_mod, "resolve_object", None, raising=False)
-    import lux_pipeline.config as config_mod
+    import lux_pipeline.process.utils.objects as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
                         lambda p: (Finishing, None) if p == path else real(p))

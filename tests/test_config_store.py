@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_checks import SourceCheck
 from lux_pipeline.config_store import ConfigCache, ConfigError, ConfigRecords, parse_value, set_key, unset_key
 from lux_pipeline.config import Config

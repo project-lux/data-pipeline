@@ -35,7 +35,7 @@ are refused until an artifact needs them.
 import logging
 import os
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.config_schema import COMPONENT
 
 from .base import ArtifactError, ArtifactGenerator, file_rows

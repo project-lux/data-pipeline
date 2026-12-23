@@ -1,7 +1,7 @@
 import logging
 from lux_pipeline.process.utils.mapper_utils import get_year_from_timespan
 from lux_pipeline.storage.lmdb.index import open_index
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_schema import INDEXES, Index
 import re
 import time

@@ -96,7 +96,8 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import Config, LocalOverrides, patch_between
+from lux_pipeline.config import Config, LocalOverrides
+from lux_pipeline.process.utils.merge_patch import patch_between
 from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING
 from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names

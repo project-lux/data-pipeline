@@ -81,7 +81,7 @@ machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-
 `LUX_GOOGLE_SHEET_ID=` to fill in; tests run with none set and no `.env` but their own
 (`conftest._no_machine_settings`). This machine's changes to records are local overrides
 (`LocalOverrides`, `LUX_LOCAL_CONFIG`, `lux initialize` makes `<dir>/local`): `<key>.json` a JSON
-merge patch (`merge_patch`, RFC 7386; `patch_between` makes one) over that record in whichever
+merge patch (`process/utils/merge_patch.py`: `merge_patch`, RFC 7386; `patch_between` makes one) over that record in whichever
 store, `@<type>.json` over every record of a type, `null` removes a key or (the whole file) the
 record (`local_removed`); a record with `"disabled": true` (`config_schema.DISABLEABLE`: sources, maps, stores,
 artifacts, rules) is read but not filed, treated as not there (`Config.disabled`,
@@ -89,7 +89,7 @@ artifacts, rules) is read but not filed, treated as not there (`Config.disabled`
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
 only these (`initialize.change_record`), and `lux config set|unset --local`, `revert`, `show
---effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (a class by
+--effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (`process/utils/objects.py`; a class by
 its dotted path, with or without the leading `lux_pipeline.`; a path from before the package was
 renamed names no module: nothing rewrites it); `resolve_object` is the same resolution as data,
 `(object, error)`, no logging or raising, for checks;
