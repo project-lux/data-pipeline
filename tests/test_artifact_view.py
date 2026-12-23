@@ -1,8 +1,8 @@
 """What ``lux artifact`` shows an operator: each stale artifact's step (what
 mends it: `ArtifactCache.stale_step`, `cannot_make_steps`, the status rows'
 ``do`` and ``blocked``), the listing as a tree of stores and what they are
-made from (`cli/artifact.status_sections`, plain and Rich), and the summary
-after making (`make_summary`). On the W00 installation with the generators
+made from (`cli/_artifact_listing.Listing`, plain and Rich), and the summary
+after making (`Summary`). On the W00 installation with the generators
 of tests/artifact_fixtures.py; no database."""
 
 import io
@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.cli.artifact import remakes_only, row_steps, status_lines
+from lux_pipeline.cli._artifact_listing import BLOCKED, Listing, Result, Row, Summary
 from webui_fixtures import make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -77,18 +77,18 @@ def test_status_rows_say_the_step_and_what_blocks_a_store(tmp_path):
     # the store's reason comes from its member: said once, under the member
     assert rows["pairs"]["blocked"] == [{"why": "member lines: source aat's datacache is empty",
                                          "do": "lux load --source aat", "via": "lines"}]
-    assert row_steps(rows["pairs"]) == [("waits for lines, which needs a step first", None)]
-    assert row_steps(rows["lines"]) == [("source aat's datacache is empty",
+    assert Row(rows["pairs"]).steps == [("waits for lines, which needs a step first", None)]
+    assert Row(rows["lines"]).steps == [("source aat's datacache is empty",
                                          "lux load --source aat")]
 
 
 def test_making_it_again_is_not_said_twice():
     row = {"name": "a", "level": "warning", "do": "lux artifact --type a"}
-    assert remakes_only(row) and row_steps(row) == []
-    assert remakes_only({**row, "do": "lux artifact --type a, once its generator can run"})
+    assert Row(row).only_remake and Row(row).steps == []
+    assert Row({**row, "do": "lux artifact --type a, once its generator can run"}).only_remake
     # another artifact's name starting with this one's is not this one
-    assert not remakes_only({**row, "do": "lux artifact --type ab"})
-    assert row_steps({**row, "do": "mend them, then lux artifact --type a"}) == \
+    assert not Row({**row, "do": "lux artifact --type ab"}).only_remake
+    assert Row({**row, "do": "mend them, then lux artifact --type a"}).steps == \
         [(None, "mend them, then lux artifact --type a")]
 
 
@@ -102,7 +102,7 @@ def test_the_listing_is_a_tree_of_stores_and_what_they_are_made_from(tmp_path):
     cache = make_configs(tmp_path).artifacts_cache
     cache.make("other")
     cache.make("alone")
-    lines = status_lines(cache.status())
+    lines = Listing(cache.status()).lines()
     text = "\n".join(lines)
     assert lines[0] == "✗ 2 need a step first   ↻ 1 to make again   ✓ 2 current"
     stores = lines.index("Stores, and what they are made from")
@@ -132,15 +132,13 @@ def test_lux_artifact_lists_the_tree(tmp_path, monkeypatch, capsys):
 def test_the_rich_view_draws_the_same(tmp_path):
     from lux_pipeline.cli._artifact_view import render_status, render_summary
     from lux_pipeline.cli._view import make_console
-    from lux_pipeline.cli.artifact import failed_result, make_summary
     install(tmp_path, record(sources=["aat"]), store("pairs", ["lines"]), record("other"))
     rows = make_configs(tmp_path).artifacts_cache.status()
     out = io.StringIO()
     console = make_console(out)
     console.width = 140
-    render_status(console, rows)
-    render_summary(console, make_summary([failed_result("other", "RuntimeError: no", "fix it")],
-                                         rows))
+    render_status(console, Listing(rows))
+    render_summary(console, Summary([Result.failed("other", "RuntimeError: no", "fix it")], rows))
     text = out.getvalue()
     for said in ("✗ pairs", "└── ✗ lines", "→ lux load --source aat", "↻ other",
                  "waits for lines", "0 made   1 failed   0 left as they were", "→ fix it",
@@ -156,22 +154,21 @@ def test_a_step_first_is_red_only_for_an_error(tmp_path):
     from rich.console import Console
     from lux_pipeline.cli._artifact_view import (BLOCKED_WARNING, MARK_STYLE, blocked_style,
                                                  mark_style, render_status)
-    from lux_pipeline.cli.artifact import BLOCKED, left_result
     assert mark_style(BLOCKED, "warning") == BLOCKED_WARNING
     assert mark_style(BLOCKED, "error") == MARK_STYLE[BLOCKED] == "bold red"
     install(tmp_path, record(sources=["aat"]))
     rows = make_configs(tmp_path).artifacts_cache.status()
     (row,) = rows
     assert row["blocked"] and row["level"] == "error"
-    assert blocked_style(rows) == "bold red"
+    assert blocked_style(Listing(rows)) == "bold red"
     warned = [{**row, "level": "warning"}]
-    assert blocked_style(warned) == BLOCKED_WARNING
-    assert left_result(warned[0])["level"] == "warning"
+    assert blocked_style(Listing(warned)) == BLOCKED_WARNING
+    assert Result.left(warned[0]).level == "warning"
 
     def drawn(rows):
         out = io.StringIO()
         render_status(Console(file=out, force_terminal=True, color_system="standard",
-                              width=140, highlight=False), rows)
+                              width=140, highlight=False), Listing(rows))
         return out.getvalue()
 
     red, yellow = "\x1b[1;31m", "\x1b[1;33m"

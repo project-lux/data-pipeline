@@ -317,13 +317,13 @@ def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
 
 
 def test_lux_artifact_lists_the_rows_size(tmp_path):
-    from lux_pipeline.cli.artifact import status_lines
+    from lux_pipeline.cli._artifact_listing import Listing
     cfgs = configs(tmp_path)
     load(cfgs, "load-1")
     row = {r["name"]: r for r in cfgs.artifacts_cache.status()}[IDS]
     assert row["load_rows"]["run"] == "load-1" and row["load_rows"]["bytes"] > 0
     assert row["load_rows"]["slices"] == 2
-    assert any("[rows of load-1: " in line for line in status_lines([row]))
+    assert any("[rows of load-1: " in line for line in Listing([row]).lines())
 
 
 def test_a_stand_in_with_no_rows_is_left_by_stale(tmp_path, monkeypatch, caplog):
