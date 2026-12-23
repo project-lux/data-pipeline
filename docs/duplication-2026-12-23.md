@@ -31,6 +31,59 @@ path is kept working.
 4. Section 4: loaders, reconcilers and mappers, only when a databox_dev
    build (or load) can compare their output before and after.
 
+## Who does each item
+
+Which model writes each item, and which need a review by the stronger one.
+The line drawn: **Fable writes** where a new base class has to be designed
+across code that every record passes through; **Fable reviews** where the
+change is mechanical but a slip would alter records, ordering, or something
+destructive; the rest is covered by the tests. For section 4 the model
+matters less than the check: none of it merges until a databox_dev load or
+build has compared the output, whoever writes it.
+
+### Fable writes
+
+| Item | Why |
+|---|---|
+| 3.2, 3.3 HTTP and SPARQL clients | The base `Fetcher` is split into hooks that five sources' fallbacks must fit, keeping Wikidata's rate limiting and the transfer resume. |
+| 3.9 the component table on `Config` | Every source is built through it; construction order and the fetcher's networkmap must come out the same. |
+| 4.1 legacy loaders onto the DSL | Needs a new hook for index rows, and the Wikidata and VIAF loads can only be compared at full size. |
+| 4.3 mapper helpers | About 25 call sites each keep a slightly different guard: the helper's design and the before-and-after comparison of mapped records are the real work. |
+| 3.11 the portal part only | After Rob answers whether it should use the reference graph. |
+
+### Opus writes, Fable reviews
+
+| Item | Why it is reviewed |
+|---|---|
+| 1.1 the subsidiary idmap `get` | Small, but it changes what identify and merge are handed. |
+| 1.3 VIAF tables; 1.4 `pref_order`; 1.5 with 2.5, the harvest's second store path | Reconcile lookups; merge set-up; the `record_time` stored changes. |
+| 1.9 the cache subclasses | Backups name their class paths. |
+| 3.4 source selection | The copies disagree on what "all" means. |
+| 3.6 store-target commands | `clear` and `restore` are destructive, and have the idmap `--force` rule. |
+| 3.8 detached runs only | Process handling differs subtly between the CLI and the web. |
+| 3.9 namespace and class tables only | The reidentifier and merger must get the same tuples in the same order. |
+| 3.11 the reconcile and merge manager base; `UpdateWork` | Source order decides processing order; an update must build the same record as a build. |
+| 3.12 the cache iterators; the shared VACUUM and `clear` | Every phase reads through the first; the second truncates tables. |
+| 4.2 the reconcilers | A verbatim move of reconcile logic, with tests pinning both written first. |
+| 4.4 the update export | Output must be byte-identical. |
+
+### Opus writes, no review beyond the tests
+
+- Section 1: 1.2, 1.7, 1.8, 1.10; and 1.6 once Rob has said which
+  `primary_name` is right.
+- Section 2: everything except 2.5, once Rob has decided between deleting
+  and `old/`.
+- 3.1 atomic writes; 3.5 opening files by compression.
+- 3.7 command metadata.
+- 3.8: moving library logic out of `cli/`, the web streaming helper, the
+  artifact rows.
+- 3.9: the settings table and the record-kind registry (configuration
+  loading only; `lux config check` covers them).
+- 3.10 artifacts, apart from the sheets question, which waits for Rob.
+- 3.11: the small `TaskManager` helpers.
+- 3.12: reading the distribution store through its class; the shared sort
+  helper.
+
 ## 1. Copies that have drifted
 
 | # | What | Where | Fix |
