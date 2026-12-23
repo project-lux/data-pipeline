@@ -581,22 +581,12 @@ class IdMap(postgres.IdMap):
 
     # ------------------------------------------------------------------ reads
 
-    def get(self, key, typ=""):
-        key = self._check_qua(key, typ)
-        ikey = self._manage_key_in(key)
-
-        if self.memory_cache_enabled:
-            maybe = self.memory_cache[ikey]
-            if maybe is not self.memory_cache.missing:
-                return maybe
-
+    def _resolve(self, key, ikey):
+        """The parent's `get` looks here: the local table's answer, and on a
+        miss the master's class copied in (`_hydrate`) and read again."""
         out = self._db_get(ikey)
         if out is None and self._hydrate(key, ikey):
             out = self._db_get(ikey)
-        if out is None:
-            return None
-        if self.memory_cache_enabled:
-            self.memory_cache[ikey] = out
         return out
 
     def get_cluster(self, key, typ=""):
