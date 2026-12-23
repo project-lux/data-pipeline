@@ -17,25 +17,13 @@ URI, `artifacts.places`), knows a piece.
 
 import re
 
+from lux_pipeline.process.utils.mapper_utils import primary_name
+
 from .base import Rule
 
-PRIMARY_NAME = "http://vocab.getty.edu/aat/300404670"
 # a name ending in one parenthesis: ``Name (Parent)``, any full stop, comma,
 # semicolon or colon after it ignored (``Quebec (Province).``)
 PARENS = re.compile(r"^(.+) \((.+)\)[\s.,;:]*$")
-
-
-def primary_name(data):
-    """The record's first primary name (a name classified as
-    aat:300404670), else its ``_label``; ``""`` for neither."""
-    for name in data.get("identified_by") or []:
-        if not isinstance(name, dict) or name.get("type") not in (None, "Name"):
-            continue
-        cxns = [c.get("id") for c in name.get("classified_as") or [] if isinstance(c, dict)]
-        if PRIMARY_NAME in cxns and isinstance(name.get("content"), str):
-            return name["content"].strip()
-    label = data.get("_label")
-    return label.strip() if isinstance(label, str) else ""
 
 
 def parenthetical(name):
