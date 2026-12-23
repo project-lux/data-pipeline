@@ -621,7 +621,8 @@ lux upload --type marklogic_export --list   # what would go where; nothing sent
 lux upload --all --check                    # can this machine write to each destination?
 lux upload --type idmap_backup              # back up the idmap, send it, point latest at it
 lux upload --type idmap_backup --file <backup_dir>/offsite/idmap_backup/idmap-<time>
-lux upload --type wikidata_ids              # plan the changes to Wikidata's LUX IDs; nothing sent
+lux upload --type wikidata_ids_plan         # plan the changes to Wikidata's LUX IDs, publish the plan
+lux upload --type wikidata_ids --limit 30   # make the latest plan's first 30 edits
 ```
 
 Each record names an uploader, which decides which files go (and may
@@ -637,25 +638,25 @@ still go, and the command exits non-zero at the end.
 is done (the idmap backup after identify), and checks before it starts
 that the idmap is backed up (`--build-check`).
 
-Some uploads are checked by a person first (Wikidata's LUX IDs,
-[wikidata-ids.md](wikidata-ids.md)): the command makes the files, says
-where they are and stops, and only `--file` sends them. `--all` leaves
-these out, no build runs them, and they refuse to start while one is
-running.
+An upload that reads what a build writes (the plan of Wikidata's LUX
+IDs, [wikidata-ids.md](wikidata-ids.md)) refuses to start by hand while
+a build is running (`--force`), and `--all` leaves it out. One with
+nothing new to send (the latest Wikidata plan, sent already) says so and
+succeeds.
 
 | Option | Meaning |
 |---|---|
 | `--type NAMES` | The upload records to run, separated by commas. |
-| `--all` | Every upload record, but those checked before they are sent. |
+| `--all` | Every upload record, but those that read what a build writes. |
 | `--list` | Say what would be sent where, and send nothing. |
 | `--check` | Write one small object at each destination to check this machine can, and say whether what each upload sends has changed since it was last sent (the idmap backup's; the others cannot tell). Exit 1 if not writable or stale. |
 | `--build-check` | What `lux build` checks before starting: an upload backs up the idmap, and each `required` upload can write and is not stale. Others that `--phases` run are warnings. Exit 1 on an error. |
 | `--phases P,...` | With `--build-check`: the build's phases. |
 | `--file PATH` | With one `--type`: send what that upload made before (the backup directory a failed upload left) instead of making it again. |
-| `--remove-unlinked` | With `--type wikidata_ids`: also remove the IDs whose record LUX still has but no longer links to any Wikidata item ([wikidata-ids.md](wikidata-ids.md)). |
-| `--remove` | With `--type wikidata_ids --file`: also make the plan's removals (left out and counted otherwise). |
-| `--limit N` | With `--type wikidata_ids --file`: make only the plan's first N edits, whole items. |
-| `--force` | Make what is checked before it is sent even though a build looks to be running. |
+| `--remove-unlinked` | With `--type wikidata_ids_plan`: also remove the IDs whose record LUX still has but no longer links to any Wikidata item ([wikidata-ids.md](wikidata-ids.md)). |
+| `--remove` | With `--type wikidata_ids`: also make the plan's removals (left out and counted otherwise). |
+| `--limit N` | With `--type wikidata_ids`: make only the plan's first N edits, whole items. |
+| `--force` | Run an upload that reads what a build writes even though a build looks to be running. |
 
 ### lux build
 
@@ -1677,7 +1678,7 @@ record, which wins over the code's defaults.
 | `LUX_MAX_WORKERS` | Default worker count. |
 | `LUX_IDMAP_NAME` | The map record that is the identity map. |
 | `LUX_MACHINE_ALIAS` | This machine's short name, used in upload destinations. |
-| `LUX_CANONICAL_IDMAP` | On the production machine only: the idmap LUX is published from (`lux upload --type wikidata_ids`). |
+| `LUX_CANONICAL_IDMAP` | On the production machine only: the idmap LUX is published from (`lux upload --type wikidata_ids_plan`). |
 | `LUX_AWS_PROFILE` | The `~/.aws` profile for S3 reads and writes. |
 | `LUX_PG_HOST`, `LUX_PG_PORT`, `LUX_PG_USER`, `LUX_PG_PASSWORD`, `LUX_PG_DBNAME` | The Postgres connection. |
 | `LUX_LOCAL_CONFIG` | The local override directory (`lux config --local`). |

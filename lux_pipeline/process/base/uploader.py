@@ -61,7 +61,8 @@ uploads apart from another's.
 `lux upload --type NAME` (or ``--all``) runs them: the driver asks each
 uploader for its uploads (`get_uploads`: it may make files first), the
 workers send them, one upload each in turn, and the driver calls
-`finish` for each uploader all of whose uploads arrived. ``--list`` says
+`finish` for each uploader all of whose uploads arrived. An uploader with
+nothing new to send says so (`NothingDue`), which is not a failure. ``--list`` says
 what would go where; ``--check`` puts one small object at each
 destination (`check_writable`).
 """
@@ -105,6 +106,12 @@ PLACEHOLDERS = {
 # the directory settings a FileUploader's `from` may name
 DIRECTORIES = ("data_dir", "exports_dir", "nt_dir", "distribution_dir", "indexes_dir",
                "artifacts_dir", "backup_dir", "dumps_dir", "log_dir")
+
+
+class NothingDue(Exception):
+    """Raised by `get_uploads` when what it would send has been sent
+    already (the Wikidata sender's latest plan): `lux upload` says so and
+    succeeds, sending nothing."""
 
 
 def short_host():
@@ -176,6 +183,10 @@ class BaseUploader(Sliced):
     # it is made, only by ``lux upload --type NAME --file PATH``; ``--all``
     # and ``after`` leave it out
     needs_review = False
+    # it reads what a build writes (the idmap, the merged records): by hand,
+    # ``lux upload`` refuses it while a build runs (``--force``); as a step
+    # of a build or update it runs after what it reads
+    reads_build = False
     # the ``lux upload`` options it takes, by name; their values for one run
     # are its ``params``
     options = ()
@@ -269,7 +280,8 @@ class BaseUploader(Sliced):
         "last": [names sent after the rest], "label": ...}]``, run in the
         driver before any worker starts. A directory's files keep their
         paths below ``dest``, a file its name. May make the files first
-        (a backup); raises when it cannot say what to send."""
+        (a backup); raises when it cannot say what to send, and
+        `NothingDue` when it has sent it all already."""
         raise NotImplementedError(f"{type(self).__name__}.get_uploads")
 
     def uploads_from(self, path):
