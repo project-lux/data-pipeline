@@ -72,7 +72,8 @@ winning over the system record, which wins over the code's defaults; `base_dir`,
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
 `.env` (`ENV_LAYOUT`), which is `~/.lux/default.env` with `~/.lux/.env` a symlink to it on a
 machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-home-dotenv`
-(`initialize.choose_env_file`; a rerun reuses its file), each mode 0600 (`write_private`) with
+(`initialize.choose_env_file`; a rerun reuses its file), each mode 0600 (`cli/_env_file.py`:
+`EnvFile`, one .env read and changed; `EnvHome`, `~/.lux`) with
 `LUX_GOOGLE_SHEET_ID=` to fill in; tests run with none set and no `.env` but their own
 (`conftest._no_machine_settings`). This machine's changes to records are local overrides
 (`LocalOverrides`, `LUX_LOCAL_CONFIG`, `lux initialize` makes `<dir>/local`): `<key>.json` a JSON

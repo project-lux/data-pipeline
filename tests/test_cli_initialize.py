@@ -1034,16 +1034,31 @@ def test_every_dotenv_written_is_mode_0600(tmp_path, monkeypatch, capsys):
         os.umask(old)
 
 
-def test_set_env_values_makes_the_file_private(tmp_path):
-    from lux_pipeline.cli.initialize import set_env_values, write_private
+def test_setting_a_value_makes_the_file_private(tmp_path):
+    from lux_pipeline.cli._env_file import EnvFile
     env = tmp_path / ".env"
     env.write_text("LUX_BASEPATH=/x\n")
     env.chmod(0o664)
-    assert set_env_values(env, {"LUX_PG_PASSWORD": "secret"}) == ["LUX_PG_PASSWORD"]
+    assert EnvFile(env).set({"LUX_PG_PASSWORD": "secret"}) == ["LUX_PG_PASSWORD"]
     assert mode(env) == 0o600
     assert env.read_text() == "LUX_BASEPATH=/x\nLUX_PG_PASSWORD=secret\n"
-    write_private(tmp_path / "new", "x\n")
+    EnvFile(tmp_path / "new").write("x\n")
     assert mode(tmp_path / "new") == 0o600
+
+
+def test_an_env_file_read_and_what_it_says(tmp_path):
+    from lux_pipeline.cli._env_file import EnvFile, EnvHome
+    env = EnvFile(tmp_path / ".env")
+    assert (env.values, env.basepath, env.is_of(tmp_path)) == ({}, "", False)
+    env.write(f"# mine\nLUX_BASEPATH='{tmp_path}/inst/system'\nOTHER=1\nLUX_LOG_DIR=here\nLUX_DATA_DIR=\n")
+    assert env.basepath == f"{tmp_path}/inst/system"
+    assert env.is_of(tmp_path / "inst") and not env.is_of(tmp_path / "ins")
+    assert set(env.values) == {"LUX_BASEPATH", "LUX_LOG_DIR", "LUX_DATA_DIR"}
+    # an empty one leaves the record's
+    assert env.settings({"data_dir": "d", "log_dir": "l"}) == {"data_dir": "d", "log_dir": "here"}
+    assert env.set({"LUX_LOG_DIR": "there", "LUX_TEMP_DIR": "t"}) == ["LUX_TEMP_DIR"]
+    assert env.set({"LUX_LOG_DIR": "there"}, replace=True) == ["LUX_LOG_DIR"]
+    assert str(env) == ".env" and str(EnvFile(EnvHome().path / "a.env")) == "~/.lux/a.env"
 
 
 # --- the machine alias ---------------------------------------------------------------
