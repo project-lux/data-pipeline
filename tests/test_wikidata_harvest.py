@@ -276,13 +276,13 @@ def test_the_loader_stores_when_wikidata_changed_it(tmp_path, monkeypatch):
                  + json.dumps(bare, separators=(",", ":")) + "\n]\n")
     cache = FsCache({"name": "wd", "base_dir": str(tmp_path), "tabletype": "datacache"})
     loader = WdLoader.__new__(WdLoader)
-    loader.in_path, loader.out_cache = str(dump), cache
-    loader.progress = lambda **kw: None
-    monkeypatch.setattr(WdLoader, "start_progress", lambda self, **kw: None)
+    loader.config = {"name": "wikidata", "datacache": cache, "dumpFilePath": str(dump),
+                     "dumpFileType": "arraylines.gz/json"}
     monkeypatch.setattr(WdLoader, "process_equivs", lambda self, rec: ([], []))
     monkeypatch.setattr(WdLoader, "index_row_writers",
                         lambda self, *a: contextlib.nullcontext())
-    loader.load(0, 1)
+    loader.prepare(0, 1)
+    assert loader.process() == 2
     held = cache.metadata_multi(["Q1", "Q2", "Q3"], "record_time")
     assert held["Q1"] == datetime.datetime.fromisoformat(DUMP)
     assert set(held) == {"Q1", "Q2"} and held["Q2"] != held["Q1"]

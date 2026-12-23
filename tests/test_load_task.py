@@ -359,10 +359,10 @@ def test_command_is_listed_by_help():
 
 
 def test_real_loader_signatures():
-    """The sliced legacy loaders on main are recognised; ror's is not."""
+    """A sliced legacy loader is recognised; ror's (the base load) is not."""
+    from lux_pipeline.sources.mds.loader import IdTabJsonLoader
     from lux_pipeline.sources.ror.loader import RorLoader
-    from lux_pipeline.sources.wikidata.loader import WdLoader
-    assert accepts_slices(WdLoader.__new__(WdLoader).load)
+    assert accepts_slices(IdTabJsonLoader.__new__(IdTabJsonLoader).load)
     assert not accepts_slices(RorLoader.__new__(RorLoader).load)
 
 
