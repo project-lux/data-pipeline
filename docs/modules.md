@@ -261,7 +261,7 @@ minute-by-minute rates, cpu and stage shares and the finishing table, go to the
 `attach_worker_log_handler` and `ensure_driver_log`), so the log `lux watch` and the web UI show
 gets one `<phase> finished: N records in M min` line; with no prefix it propagates; a `stream=` gets
 them instead; its JSON carries `started_at` / `updated_at` clock times, and `host_cpu` start / now
-readings from `process/utils/host_cpu.py`: postgres's cpu and the machine's busy / iowait split,
+readings (`HostCpu`, `process/utils/host.py`): postgres's cpu and the machine's busy / iowait split,
 from `/proc` on Linux, psutil on macOS). Item 41: `profile=` / `LUX_PROFILE=1` (set by `--profile`
 on reconcile, merge, export) runs cProfile and writes `profile-<phase>-<slice>.prof` beside the
 timing JSON. The JSON and profiles go to the run's directory (`timing_out_dir`: the directory of the
@@ -964,9 +964,18 @@ type alone, `iter_keys_with_type`); references walked to distance 5; the tags (s
 `portal_tags` beside their fixed unit list; spawn process pools whose workers use
 `runtime.get_configs()`
 
+## `process/utils/host.py`
+
+the machine a run is on, two classes over `/proc`, `/sys`, sysctl and psutil: `Machine` is what may
+be used (cpus and memory, capped by a container's cgroup; the storage under a path), for sizing to
+it (`lux pg-tune`); `HostCpu` is one reading of the cumulative cpu counters (`read`, `since` an
+earlier one, `window`; `as_dict` / `from_dict` for the timing JSON's `host_cpu`), whose `cpus` is
+every cpu of the host, capped or not
+
 ## `storage/postgres/pg_tune.py`, `cli/pg_tune.py`
 
-`lux pg-tune` (formerly pg-tune.py): `Tuning.measure` makes a `Tuning` from a `Machine` (detected)
+`lux pg-tune` (formerly pg-tune.py): `Tuning.measure` makes a `Tuning` from a `Machine` (detected:
+`process/utils/host.py`)
 and a `Server` (the one the cache defaults point at, read; None when it cannot be); its
 recommendations (`Rec`) are a method per group; `report` (the SQL as lines, a `Report`), `pending`
 (what `lux testinstall`'s last step warns about; `--skip-pg-tune`); `--sql DIR` writes the

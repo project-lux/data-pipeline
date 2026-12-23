@@ -7,7 +7,7 @@
     lux pg-tune --no-db            # machine only, don't connect
     lux pg-tune --sql DIR          # and the SQL as files to run, with how to run them
 
-A `Machine` (measured) and a `Server` (its settings, read) make a `Tuning`:
+A `Machine` (`process/utils/host`, measured) and a `Server` (its settings, read) make a `Tuning`:
 the recommendations (`Rec`) for a number of workers. `Tuning.report` is what
 `lux pg-tune` prints, `Tuning.pending` the short form `lux testinstall`
 checks, and `Tuning.scripts` the ``--sql`` files.
@@ -51,12 +51,12 @@ import platform
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import time
 
 import psycopg2
 
+from lux_pipeline.process.utils.host import Machine
 from lux_pipeline.storage.postgres.base import PostgresStorage
 
 KB = 1024
@@ -105,161 +105,6 @@ def floor_gb(n):
     checks what they cannot read."""
     step = GB if n >= GB else 128 * MB
     return max(step, (n // step) * step)
-
-
-# ---------------------------------------------------------------- the machine
-
-def _cgroup_limit(*paths):
-    """A container's limit, if one is set and lower than the host's."""
-    for p in paths:
-        try:
-            with open(p) as fh:
-                raw = fh.read().strip().split()[0]
-        except OSError:
-            continue
-        if raw in ("max", "-1"):
-            return None
-        try:
-            v = int(raw)
-        except ValueError:
-            continue
-        # cgroup v1 writes a sentinel rather than "max"
-        if v > 0 and v < (1 << 62):
-            return v
-    return None
-
-
-def _sysctl_int(name):
-    try:
-        out = subprocess.run(["sysctl", "-n", name], capture_output=True,
-                             text=True, timeout=5)
-        return int(out.stdout.strip())
-    except Exception:
-        return None
-
-
-class Machine:
-    """What the settings are sized to: `cpus` (logical) and `physical` cores,
-    `ram` in bytes (None when it could not be read), with what capped each
-    (a container's cgroup), and the `storage` of the data directory
-    (``nvme``, ``ssd``, ``rotational``, ``unknown``) with `storage_why`."""
-
-    def __init__(self, cpus, ram, storage="unknown", physical=None, storage_why="could not tell",
-                 cpus_limited_by=None, ram_limited_by=None):
-        self.cpus, self.physical, self.cpus_limited_by = cpus, physical, cpus_limited_by
-        self.ram, self.ram_limited_by = ram, ram_limited_by
-        self.storage, self.storage_why = storage, storage_why
-
-    @classmethod
-    def detect(cls, path):
-        """This machine, with the storage that holds `path`."""
-        cpus, physical, cpus_by = cls._detect_cpus()
-        ram, ram_by = cls._detect_ram()
-        storage, why = cls._detect_storage(path)
-        return cls(cpus, ram, storage, physical=physical, storage_why=why,
-                   cpus_limited_by=cpus_by, ram_limited_by=ram_by)
-
-    @staticmethod
-    def _detect_cpus():
-        """``(logical, physical or None, what capped them or None)``."""
-        logical = os.cpu_count() or 1
-        physical = None
-        limited_by = None
-
-        if sys.platform == "linux":
-            try:
-                with open("/proc/cpuinfo") as fh:
-                    cores = set()
-                    phys = core = None
-                    for line in fh:
-                        if line.startswith("physical id"):
-                            phys = line.split(":")[1].strip()
-                        elif line.startswith("core id"):
-                            core = line.split(":")[1].strip()
-                            cores.add((phys, core))
-                    if cores:
-                        physical = len(cores)
-            except OSError:
-                pass
-            # cgroup v2 "quota period", v1 quota/period
-            quota = None
-            try:
-                with open("/sys/fs/cgroup/cpu.max") as fh:
-                    parts = fh.read().split()
-                    if parts[0] != "max":
-                        quota = int(parts[0]) / int(parts[1])
-            except (OSError, ValueError, IndexError):
-                q = _cgroup_limit("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
-                p = _cgroup_limit("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
-                if q and p:
-                    quota = q / p
-            if quota and quota < logical:
-                limited_by = "cgroup"
-                logical = max(1, int(quota))
-        elif sys.platform == "darwin":
-            physical = _sysctl_int("hw.physicalcpu")
-            logical = _sysctl_int("hw.logicalcpu") or logical
-
-        return logical, physical, limited_by
-
-    @staticmethod
-    def _detect_ram():
-        """``(bytes or None, what capped them or None)``."""
-        total = None
-        limited_by = None
-        if sys.platform == "linux":
-            try:
-                with open("/proc/meminfo") as fh:
-                    for line in fh:
-                        if line.startswith("MemTotal:"):
-                            total = int(line.split()[1]) * KB
-                            break
-            except OSError:
-                pass
-            cg = _cgroup_limit("/sys/fs/cgroup/memory.max",
-                               "/sys/fs/cgroup/memory/memory.limit_in_bytes")
-            if cg and total and cg < total:
-                total, limited_by = cg, "cgroup"
-        elif sys.platform == "darwin":
-            total = _sysctl_int("hw.memsize")
-        if total is None:
-            try:
-                total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-            except (ValueError, OSError):
-                pass
-        return total, limited_by
-
-    @staticmethod
-    def _detect_storage(path):
-        """``(kind, why)``: rotational or solid state, for random_page_cost
-        and io_concurrency."""
-        unknown = "unknown", "could not tell"
-        if sys.platform == "darwin":
-            return "ssd", "assumed: apple silicon and recent intel macs are all flash"
-        if sys.platform != "linux":
-            return unknown
-        try:
-            dev = os.stat(path).st_dev
-            major, minor = os.major(dev), os.minor(dev)
-            name = os.path.basename(os.path.realpath(f"/sys/dev/block/{major}:{minor}"))
-        except OSError:
-            return unknown
-        # a partition (nvme0n1p1, sda3) hangs off its parent disk
-        for candidate in (name, re.sub(r"p?\d+$", "", name)):
-            rot = f"/sys/block/{candidate}/queue/rotational"
-            if os.path.exists(rot):
-                try:
-                    with open(rot) as fh:
-                        spinning = fh.read().strip() == "1"
-                except OSError:
-                    break
-                if spinning:
-                    return "rotational", f"{candidate} reports rotational=1"
-                if candidate.startswith("nvme"):
-                    return "nvme", f"{candidate} is nvme, rotational=0"
-                return "ssd", f"{candidate} reports rotational=0"
-        # device-mapper, LVM, md: the flag lives on the members, not the mapping
-        return "unknown", f"{name} is a virtual device; check the underlying disks"
 
 
 # ------------------------------------------------------------------ the probe
