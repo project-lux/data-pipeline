@@ -196,6 +196,7 @@ compressed LMDB values.
 | `zip/json` | A zip of one JSON file per record | YUAG |
 | `zip.bz2/json` | An older LUX datacache export | None configured now |
 | `zip/arraylines/json` | A zip of JSON arrays written one record per line | BNE |
+| `arraylines.gz/json` | One gzipped JSON array, a record per line | Wikidata's entity dump |
 | `zip/array/raw` | A zip of one big JSON array | ROR, BNE materia |
 | `graph.gz/raw` | A gzipped JSON-LD `@graph` | Pleiades places |
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
