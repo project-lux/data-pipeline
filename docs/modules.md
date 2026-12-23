@@ -86,9 +86,9 @@ artifacts, rules) is read but not filed, treated as not there (`Config.disabled`
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
 only these (`initialize.change_record`), and `lux config set|unset --local`, `revert`, `show
---effective` (`config_store.effective`, `local_change`, `local_problems`). `importObject` with
+--effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` with
 legacy-path shim (`modern_object_path`; `resolve_object` is the same resolution as data, `(object,
-error, modern path)`, no logging or raising, for checks: `config_store.resolve_class` is it);
+error, modern path)`, no logging or raising, for checks: `config.resolve_object`);
 `Config` reading `system`/`base` and `default` records; `max_workers`, `temp_dir`, `indexes_dir`;
 optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup_dir`;
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
@@ -98,7 +98,7 @@ kinds in different stores (`check_key_clash`, `record_kind`: a source and an art
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
 
-## `config_store.py`, `config_schema.py`, `cli/config.py`
+## `config_store.py`, `config_checks.py`, `config_schema.py`, `cli/config.py`
 
 web UI item W04: configuration records read, checked and written in the caches they came from.
 `FsCache` (`storage/cache/filesystem.py`) does the generic part for any directory of JSON records:
@@ -110,18 +110,22 @@ key = ujson defaults, as data caches), `json_schema` (object or file;
 starting `warning:` do not block), `delete` (returns the path). `config_store.ConfigCache(FsCache)`
 is every configuration directory and sub-config store (`Config` uses it when a `config` record names
 plain FsCache or no class): normalized and `config_schema.json_schema()` (the catalogue as JSON
-Schema) by default, `ConfigError`, catalogue wording (`schema_problem`), and the checks that need
-the `Config` (`all_configs`): every `*Class` importable (a pre-rename path is a warning), source
-name = key, unique map names, indexes resolve, a source's `wikidata_property` agreeing with the
-wikidata source's lists (`wikidata_problems`, warnings: `sources/wikidata/base.py` `PREF_MAP`, its
-inverse `NAMESPACE_PREFIXES` the reconciler looks equivalents up by, `EQUIVALENT_URIS` /
-`property_uri` the mapper's equivalent URIs), a source's first `matches` entry found in its
-namespace ending where the namespace does (and none inside its path: `split_uri` never matches
-there) (`matches_problems`: one that stops short leaves the rest in every identifier, so
-`canonicalize` writes references as `…//x` that never meet the records; a warning when the mapper
-has its own `fix_identifier`), a new key free in every store, a record shadowing one in an earlier
-store (warning). Across stores: `stores`, `store_cache`, `find` (the cache the record Config uses is
-in), `locations`, `records`, `unknown` (a derived index's name says which source's `indexes` block
+Schema, `config_schema.validator`) by default, `ConfigError`, catalogue wording, then the record's
+own checks and what the other records say: a map or store name another record has, a new key free
+in every store, a record shadowing one in an earlier store (warning). The checks a schema cannot
+make are `config_checks.py`: `check_for(key, data, cfgs).problems()` is a `RecordCheck` (every
+`*Class` importable, a pre-rename path a warning) or its subclass for the type: `SourceCheck` (name
+= key, indexes resolve, `wikidata_property` agreeing with the wikidata source's lists
+(`wikidata_problems`, warnings: `sources/wikidata/base.py` `PREF_MAP`, its inverse
+`NAMESPACE_PREFIXES` the reconciler looks equivalents up by, `EQUIVALENT_URIS` / `property_uri` the
+mapper's equivalent URIs), and the first `matches` entry found in the namespace ending where the
+namespace does (and none inside its path: `split_uri` never matches there) (`matches_problems`: one
+that stops short leaves the rest in every identifier, so `canonicalize` writes references as
+`…//x` that never meet the records; a warning when the mapper has its own `fix_identifier`)),
+`ArtifactCheck`, `RuleCheck`, `UploadCheck` (each ends with the named class's own
+`record_problems`), `MapCheck`, `SystemCheck`, `GlobalsCheck`. A new type of record adds its class
+to `CHECKS`. `ConfigRecords(cfgs)` finds records across the stores: `stores`, `cache`, `find` (the
+cache the record Config uses is in), `locations`, `rows`, `unknown` (a derived index's name says which source's `indexes` block
 it comes from); `derived_from` / `derived_record` are a source's index as a record (`lux config show
 aat.reconcile_label`, `--effective` from the source as read here; `check` on the name checks the
 source); `Config.subconfig_order` is the reading order. `config_schema` lists every key in use with
@@ -195,7 +199,7 @@ is on (`run_data["current"]`, `RunDescription.current_step`) with that step's lo
 stream sends `phase` when the step changes and the step's lines in `log` (`?child=&child_offsets=`
 continue the step the page rendered); test streams with `tests/web_client.LiveServer`, a real
 uvicorn server, since `TestClient` holds a stream until it ends), config (W07: Fields form saved
-with `config_store.write_record`, JSON tab with `write_text`; actions at `/config/_new`,
+with `ConfigCache.write`, JSON tab with `write_text`; actions at `/config/_new`,
 `/config/_reload`), health, commands (W10: `web/runner.py` `Runner` starts `python -m
 lux_pipeline.cli._entry <cmd> ... --no-ui --prefix P` in its own session, output in `P/stdout.log`,
 a provisional `P/run.json` at once; `LUX_RUN_EXTRA` (JSON, `_handler.run_extra`) puts `web`/`stdout`
@@ -328,7 +332,7 @@ under `<indexes_dir>/artifacts`, `sources: [source]`, `derived_from`, `index`, `
 `maxAgeDays` default 90, and `basis` (the entry plus `indexLoaderClass`, `reconcilerClass`,
 `mapperClass`, `namespace`: a change to one changes the record's SHA-256, a warning); an entry's
 keys are `INDEX_ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
-`differentDbPath` / `reconcileDumpPath` are retired: `config_store.index_problems`; an
+`differentDbPath` / `reconcileDumpPath` are retired: `config_checks.SourceCheck.index_problems`; an
 artifacts_cache record with a derived name is replaced and an error). Newer datacache records do not
 make an index stale (`ArtifactCache.note`, shown by `lux artifact`); `Config.index_path(source,
 index, warn=)` is where a reconciler reads it (an artifact names it in `inputs`) (`LazyIndexes` logs
@@ -513,7 +517,7 @@ process), else `<data_dir>/<file>` with a warning (once per process: `log.warn_o
 (`type_overrides`: Wikidata items with an ISO 639 code (a property path, never a VALUES list:
 Blazegraph ignores it) and their AAT (kept only under aat:300389739, a replaced id with its
 replacement), LCSH `sh` and LC `languages/` ids); both read only as members of `entity_judgments`
-(`post_reconcile` is a no-op: nothing stored its changes). `config_store.artifact_problems`; `lux
+(`post_reconcile` is a no-op: nothing stored its changes). `config_checks.ArtifactCheck`; `lux
 artifact [--type|--stale|--all] [--list] [--check] [--force] [--json]` (no database unless an
 artifact has `sources`; making refuses while building; members before their stores, and a member's
 stores made again after it: `ArtifactCache.make_order`, but not a store `--stale` left). It lists a
@@ -536,13 +540,13 @@ is one module of `artifacts/stores/` holding how it is compiled, read and applie
 member not configured or an error (a disabled member is left out of its stores:
 `ArtifactCache.members`; one compiled with it is stale; a disabled input an error) and hands it
 `members` {name: (generator, {rel: path})}; the store's entry keeps each member's generated_at and
-md5s (`member_versions`), a changed member is a warning; `config_store.store_problems`. An
+md5s (`member_versions`), a changed member is a warning; `config_checks.ArtifactCheck.member_problems`. An
 artifact's `inputs` are artifacts its generator reads but is not compiled from
 (`place_parentheticals` reads `lcnaf.reconcile_label` / `lcsh.reconcile_label`): handed over as
 `self.inputs` {name: {rel: path}}, refused when one is never made or an error (`input_problems`),
 kept in the entry's `inputs` (`input_versions`), one changed since a warning (`inputs_made_since`),
 ordered and added like members (`needed_names`: `make_order`, `cannot_make`);
-`config_store.input_problems`; a generator's own `changed` is `ArtifactCache.made_from_changed`.
+`config_checks.ArtifactCheck.input_problems`; a generator's own `changed` is `ArtifactCache.made_from_changed`.
 `EntityJudgments` / `JudgmentStore`: canonical URI -> `{id (replacement or null), type, replaces,
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members
 `getty_replacement_uris`, `type_overrides`. Applied as every record is mapped:
@@ -591,7 +595,7 @@ two IRIs left out with a warning, a query with no pair an error; `wikidata_merge
 (`relation` sameAs): every Wikidata redirect (`owl:sameAs`, 5M), which reconcile follows from a
 merged item to the current one, the collector dropping the merged one when its record is gone;
 `dnb_mappings`: `artifacts/pairs.py` `NtPairs`, a `Download` (so `lux config check` takes its
-download keys, `config_store._downloads`) whose `relations` {predicate URI: sameAs|differentFrom}
+download keys, `config_checks.ArtifactCheck.downloads`) whose `relations` {predicate URI: sameAs|differentFrom}
 make its N-Triples links pairs (`nt_triples`; an IRI with whitespace left out with a warning): DNB's
 GND to LCSH / RAMEAU (MACS) and GND to BNE mappings; the DNB mapper no longer reads `macs.nt`;
 `bnf_links`: `NtPairs` over a tar of N-Triples (`tar_triples`, read in place; `include` globs pick
@@ -620,7 +624,7 @@ what a source needs, and the transfer for `dest` (`transfers.transfer_for`: `S3T
 machine's own credentials) moves them; `dest` is `s3://bucket/prefix/` with `{name}` / `{machine}`
 (the machine alias) / `{host}` / `{date}` / `{token}` filled in once (`destination`); `finish` runs
 in the driver once all of an uploader's uploads arrived; `check_writable`; `stale`;
-`config_store.upload_problems` (`common_problems`: `after` one of `BUILD_PHASES`, `required`).
+`config_checks.UploadCheck` (`common_problems`: `after` one of `BUILD_PHASES`, `required`).
 `IdmapBackupUploader` (docs/rebuild.md "Backing up the idmap"; pipeline-configs `idmap_backup`,
 `dest` `s3://yale-lux-data/backup/{machine}/idmap/`, `after` identify, `required`): reads the map's
 `change_marker` (postgres `IdMap.change_marker`: `pg_stat_all_tables` ins/upd/del and the tables'
@@ -875,7 +879,7 @@ docs/artifacts.md "Record rules": `"type": "rule"` records (`cfgs.rules`; pipeli
 `subs/rules_cache/`): `ruleClass` (`artifacts/rules/base.py` `Rule`: `classes`, `value_kind`,
 `keys(data)`, `apply(data, found)`, `table_row` checks a table row when the store is compiled),
 `table`, `sources` (required), `classes`, `mode` (`replace` / `add_if_none`);
-`config_store.rule_problems`. Tables are the `rule_tables` store (`artifacts/stores/rule_tables.py`
+`config_checks.RuleCheck`. Tables are the `rule_tables` store (`artifacts/stores/rule_tables.py`
 `RuleTables` from members' `table_rows` `(table, key, value[, origin])`, keyed `<table>:<key>`;
 `TableStore.lookup`). `Mapper.apply_rules` in `post_mapping` after the judgments, before the record
 fixes (`RuleSet` per source and class, one `get_many`). `artifacts/rules/places.py`

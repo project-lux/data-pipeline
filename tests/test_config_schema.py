@@ -9,7 +9,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_schema as schema
-from lux_pipeline import config_store as store
+from lux_pipeline.config import resolve_object
+from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline.config import Config
 from webui_fixtures import make_installation
 
@@ -26,7 +27,7 @@ def test_every_record_type_has_a_catalogue_and_every_key_a_known_type():
 @pytest.mark.parametrize("typ", ["internal", "external", "results", "map", "config"])
 def test_every_default_class_imports(typ):
     for key, path in schema.class_defaults(typ).items():
-        cls, error, legacy = store.resolve_class(path)
+        cls, error, legacy = resolve_object(path)
         assert error is None and legacy is None, (typ, key, error)
 
 
@@ -69,7 +70,7 @@ def test_templates_ask_only_for_what_a_person_must_fill_in(typ, tmp_path):
     name = {"default": "cache"}.get(typ, "newone")
     data = schema.template(typ, name)
     assert data["type"] == typ
-    problems = store.store_cache(cfgs).validate("newone", data, new=True)
+    problems = ConfigRecords(cfgs).cache().validate("newone", data, new=True)
     # a warning does not block (a new rule in an installation with no
     # rule_tables store says it will change nothing)
     assert all(("is empty" in p or "is missing" in p or p.startswith("warning:"))
@@ -85,7 +86,7 @@ def test_the_catalogue_as_a_json_schema(tmp_path):
     v = Draft202012Validator(js)
     cfgs = Config(basepath=str(make_installation(tmp_path / "inst")))
     for key in cfgs.record_origins:
-        assert list(v.iter_errors(store.find(cfgs, key).read(key))) == [], key
+        assert list(v.iter_errors(ConfigRecords(cfgs).find(key).read(key))) == [], key
     errors = lambda r: sorted((list(e.path), e.validator) for e in v.iter_errors(r))
     assert errors({"type": "map", "name": "m", "storeClass": None}) == [(["storeClass"], "not")]
     assert errors({"type": "external", "name": "x", "merge_order": "1", "extra": 1}) == [
@@ -108,10 +109,24 @@ def test_a_null_fetch_is_a_source_with_no_fetcher(tmp_path):
     rec["fetch"] = None
     path.write_text(json.dumps(rec))
     cfgs = make_configs(root, instantiate=True)
-    cache = store.find(cfgs, "aat")
+    cache = ConfigRecords(cfgs).find("aat")
     assert not [p for p in cache.validate("aat", rec) if not p.startswith("warning:")]
     aat = cfgs.external["aat"]
     assert aat.get("fetcher") is None and aat["acquirer"].fetcher is None
     # not held, nothing to fetch it with: no record, nothing raised
     assert aat["acquirer"].do_fetch("300000000") is None
     assert cfgs.internal["ycba"]["fetcher"] is not None      # a template still gives one
+
+
+def test_each_type_of_record_has_a_check():
+    from lux_pipeline import config_checks as checks
+    assert set(checks.CHECKS) <= set(schema.RECORD_TYPES)
+    check = checks.check_for("thing", {"type": "rule", "name": "other"})
+    assert isinstance(check, checks.RuleCheck)
+    assert "name is 'other': a rule's name must be its key 'thing'" in check.problems()
+    # a type with none of its own: only its classes
+    other = checks.check_for("c", {"type": "caches", "storeClass": "no.such.Thing"})
+    assert type(other) is checks.RecordCheck
+    assert [p.split(":")[0] for p in other.problems()] == ["storeClass"]
+    # globals' values are terms, one of them a rank called Class
+    assert checks.check_for("globals", {"type": "globals", "rankClass": "no.such.Thing"}).problems() == []

@@ -254,12 +254,12 @@ def test_the_shipped_samples_check_clean(tmp_path):
     """Every sample record passes lux config check: the base record names the
     idmap (it was in globals.json, so Config had no idmap_name and creating
     the database failed), classes resolve, matches end at the namespace."""
-    from lux_pipeline import config_store as store
+    from lux_pipeline.config_store import ConfigRecords
     root = tmp_path / "inst"
     init([str(root)])
     cfgs = Config(basepath=str(root))
     assert cfgs.idmap_name == "idmap"
-    problems = {k: store.find(cfgs, k).check(k) for k in cfgs.record_origins}
+    problems = {k: ConfigRecords(cfgs).find(k).check(k) for k in cfgs.record_origins}
     assert {k: p for k, p in problems.items() if p} == {}
 
 

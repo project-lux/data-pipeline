@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.copied import CopiedFile, UriJudgments, uri_lines
 from lux_pipeline.artifacts.pairs import PairFile
@@ -104,10 +104,10 @@ def test_uri_judgments_record_problems(change, problem):
 
 def test_a_good_record_has_no_config_check_problems(tmp_path):
     cfgs = installed(tmp_path, listed())
-    assert config_store.artifact_problems("unidentified", listed(), cfgs) == []
+    assert ArtifactCheck("unidentified", listed(), cfgs).own_problems() == []
     missing = {k: v for k, v in listed().items() if k != "judgment"}
     assert any("judgment" in p for p in
-               config_store.artifact_problems("unidentified", missing, cfgs))
+               ArtifactCheck("unidentified", missing, cfgs).own_problems())
 
 
 def test_pair_files_copy_as_copied_files():
@@ -210,7 +210,7 @@ def test_a_saved_answer_is_a_stand_in_until_the_endpoint_answers(tmp_path, monke
 def test_sparql_uri_judgments_record_problems(tmp_path, change, problem):
     assert any(problem in p for p in SparqlUriJudgments.record_problems(asked(**change)))
     cfgs = installed(tmp_path, asked(), text=None)
-    assert config_store.artifact_problems("unidentified", asked(), cfgs) == []
+    assert ArtifactCheck("unidentified", asked(), cfgs).own_problems() == []
 
 
 # --- the Getty answers kept in the codebase (Getty's endpoint no longer gives them) ------------
@@ -263,7 +263,7 @@ def test_kept_getty_files_are_copied_judged_and_compiled(tmp_path):
     assert cache.stale("unidentified_people_ulan") is None
     for name, rec in (("getty_replacement_uris", kept_replacements()),
                       ("unidentified_people_ulan", kept_unidentified())):
-        assert config_store.artifact_problems(name, rec, cfgs) == []
+        assert ArtifactCheck(name, rec, cfgs).own_problems() == []
 
 
 def test_a_kept_replacements_file_that_is_not_a_sparql_result_makes_nothing(tmp_path):

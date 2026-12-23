@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
 from lux_pipeline.cli.artifact import status_sections
@@ -134,7 +134,7 @@ def test_config_check_passes_a_disabled_member_and_warns_of_a_disabled_input(tmp
     root = make_installation(tmp_path, sources=SOURCES)
     write(root, M, {**N, "disabled": True}, lines("b", disabled=True))
     cfgs = make_configs(tmp_path, sources=SOURCES)
-    assert config_store.artifact_problems("entity_judgments", store(["m", "n"]), cfgs) == []
-    assert config_store.artifact_problems("reader", reader(["b"]), cfgs) == [
+    assert ArtifactCheck("entity_judgments", store(["m", "n"]), cfgs).own_problems() == []
+    assert ArtifactCheck("reader", reader(["b"]), cfgs).own_problems() == [
         "warning: inputs: b is disabled, and this artifact's generator reads it: it cannot "
         "be made until b is enabled"]

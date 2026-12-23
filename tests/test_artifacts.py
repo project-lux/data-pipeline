@@ -17,7 +17,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_schema, config_store
+from lux_pipeline import config_schema
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import getty
@@ -500,12 +501,12 @@ def test_a_bad_answer_from_getty_makes_nothing(tmp_path, monkeypatch, text, stat
 
 def problems(tmp_path, key, data, others=()):
     install(tmp_path, *others)
-    return config_store.artifact_problems(key, data, make_configs(tmp_path))
+    return ArtifactCheck(key, data, make_configs(tmp_path)).own_problems()
 
 
 def test_a_good_record_has_no_problems(tmp_path):
     assert problems(tmp_path, "lines", lines_record()) == []
-    assert config_store.artifact_problems("getty_replacement_uris", getty_record()) == []
+    assert ArtifactCheck("getty_replacement_uris", getty_record()).own_problems() == []
 
 
 def test_record_problems(tmp_path):

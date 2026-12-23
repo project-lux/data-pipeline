@@ -18,7 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError, file_rows
 from lux_pipeline.artifacts.download import GENERATOR, download_problems, is_download
 from webui_fixtures import make_configs, make_installation
@@ -66,7 +66,7 @@ def test_a_download_is_made_like_any_artifact(tmp_path, served):
     rec = download_record(f"{base}/macs.nt")
     rec["input_files"]["records"][0]["checksum"] = f"sha256:{sha}"
     cfgs = configs(tmp_path, rec)
-    assert config_store.artifact_problems("macs", cfgs.artifacts["macs"], cfgs) == []
+    assert ArtifactCheck("macs", cfgs.artifacts["macs"], cfgs).own_problems() == []
     entry = cfgs.artifacts_cache.make("macs")
     assert entry["generator"] == GENERATOR
     assert entry["files"][0]["rows"] == 10
@@ -113,7 +113,7 @@ def test_remote_dump_file_and_a_subdirectory(tmp_path, served):
     rec = {"name": "lcsh_links", "type": "artifact", "files": ["lcsh/external_links.nt"],
            "remoteDumpFile": f"{base}/links.nt", "dumpFilePath": "lcsh/external_links.nt"}
     cfgs = configs(tmp_path, rec)
-    assert config_store.artifact_problems("lcsh_links", rec, cfgs) == []
+    assert ArtifactCheck("lcsh_links", rec, cfgs).own_problems() == []
     cfgs.artifacts_cache.make("lcsh_links")
     assert cfgs.artifact_path("lcsh_links") == \
         os.path.join(cfgs.artifacts_dir, "lcsh", "external_links.nt")
@@ -151,16 +151,16 @@ def test_download_problems():
 def test_record_checks_for_downloads(tmp_path):
     cfgs = configs(tmp_path)
     rec = {"name": "x", "type": "artifact", "files": ["x.csv"]}
-    assert config_store.artifact_problems("x", rec, cfgs) == [
+    assert ArtifactCheck("x", rec, cfgs).own_problems() == [
         "generatorClass is missing, and there is nothing to download (input_files, "
         "remoteDumpFile or downloaderClass): nothing makes it"]
     both = download_record("https://example.org/x.csv", name="x", files=["x.csv"],
                            generatorClass="artifact_fixtures.Lines", rows=1)
-    assert config_store.artifact_problems("x", both, cfgs)[0].startswith(
+    assert ArtifactCheck("x", both, cfgs).own_problems()[0].startswith(
         "warning: both a generatorClass and something to download")
     rsync = {"name": "x", "type": "artifact", "files": ["x.csv"], "rsync": "host::m/x.csv"}
     assert any("rsync is not supported" in p
-               for p in config_store.artifact_problems("x", rsync, cfgs))
+               for p in ArtifactCheck("x", rsync, cfgs).own_problems())
     with pytest.raises(ArtifactError, match="rsync is not supported"):
         configs(tmp_path / "b", rsync).artifacts_cache.make("x")
 

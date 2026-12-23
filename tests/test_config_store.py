@@ -13,9 +13,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store as store
+from lux_pipeline.config import resolve_object
+from lux_pipeline.config_checks import SourceCheck
+from lux_pipeline.config_store import ConfigCache, ConfigError, ConfigRecords, parse_value, set_key, unset_key
 from lux_pipeline.config import Config
-from lux_pipeline.config_store import ConfigError
 from webui_fixtures import add_subconfig_store, make_installation
 
 HAND = ('{\n    "name": "_caches",\n    "type": "caches",\n\n    "host": "",\n    "port": 5432,\n\n'
@@ -60,15 +61,15 @@ def test_config_remembers_each_records_file_and_store(root, cfgs):
 
 
 def test_read_record_is_the_file_not_the_live_dict(root, cfgs):
-    data = store.find(cfgs, "aat").read("aat")
+    data = ConfigRecords(cfgs).find("aat").read("aat")
     assert data == json.loads((root / "subs" / "sources_cache" / "aat.json").read_text())
     assert data is not cfgs.external["aat"] and "all_configs" not in data
     with pytest.raises(ConfigError, match="no configuration record 'aatt'.*did you mean aat"):
-        store.find(cfgs, "aatt").read("aatt")
+        ConfigRecords(cfgs).find("aatt").read("aatt")
 
 
 def test_all_records_lists_type_name_and_store(cfgs):
-    rows = {r["key"]: r for r in store.records(cfgs)}
+    rows = {r["key"]: r for r in ConfigRecords(cfgs).rows()}
     assert (rows["aat"]["type"], rows["aat"]["name"], rows["aat"]["store"]) == ("external", "aat", "sources")
     assert (rows["map_idmap"]["type"], rows["map_idmap"]["name"]) == ("map", "idmap")
     assert rows["caches"]["store"] is None and rows["caches"]["error"] is None
@@ -79,13 +80,13 @@ def test_all_records_lists_type_name_and_store(cfgs):
 
 def test_the_installation_has_no_problems(cfgs):
     for key in cfgs.record_origins:
-        assert store.find(cfgs, key).check(key) == [], key
+        assert ConfigRecords(cfgs).find(key).check(key) == [], key
 
 
 def with_(cfgs, key, **changes):
-    data = store.find(cfgs, key).read(key)
+    data = ConfigRecords(cfgs).find(key).read(key)
     data.update(changes)
-    return store.find(cfgs, key).validate(key, data)
+    return ConfigRecords(cfgs).find(key).validate(key, data)
 
 
 @pytest.mark.parametrize("key,changes,expect", [
@@ -115,14 +116,14 @@ def test_validate_reports(cfgs, key, changes, expect):
 def test_path_types_may_name_a_directory_the_dotenv_sets(cfgs, monkeypatch):
     """The live system record names no directories: this machine's .env
     (LUX_*) does, or the code defaults them."""
-    base = store.find(cfgs, "base").read("base")
+    base = ConfigRecords(cfgs).find("base").read("base")
     base.pop("dumps_dir")
     base["path_types"] = {"dumpFilePath": "dumps_dir", "x": "temp_dir"}
-    problems = store.find(cfgs, "base").validate("base", base)
+    problems = ConfigRecords(cfgs).find("base").validate("base", base)
     assert any("maps dumpFilePath to dumps_dir, which this record does not set, nor "
                "LUX_DUMPS_DIR in the .env" in p for p in problems), problems
     monkeypatch.setenv("LUX_DUMPS_DIR", "/dumps")
-    assert not any("path_types" in p for p in store.find(cfgs, "base").validate("base", base))
+    assert not any("path_types" in p for p in ConfigRecords(cfgs).find("base").validate("base", base))
 
 
 SAM = {"name": "sam", "type": "internal", "namespace": "https://data.example.org/datasets/source-records/"}
@@ -139,7 +140,7 @@ SAM = {"name": "sam", "type": "internal", "namespace": "https://data.example.org
     (["data.example.org/datasets"], False),
 ])
 def test_matches_must_end_where_the_namespace_does(matches, ok):
-    problems = store.matches_problems({**SAM, "matches": matches})
+    problems = SourceCheck(None, {**SAM, "matches": matches}).matches_problems()
     assert (problems == []) == ok, problems
     if not ok:
         assert len(problems) == 1 and not problems[0].startswith("warning:")
@@ -147,15 +148,15 @@ def test_matches_must_end_where_the_namespace_does(matches, ok):
 
 def test_a_match_inside_the_namespaces_path_is_a_problem():
     # split_uri names a URI only where its host starts (config.match_at_start)
-    [p] = store.matches_problems({**SAM, "matches": ["datasets/source-records/"]})
+    [p] = SourceCheck(None, {**SAM, "matches": ["datasets/source-records/"]}).matches_problems()
     assert "is inside the path of the namespace" in p and not p.startswith("warning:")
-    problems = store.matches_problems({**SAM, "matches": ["datasets/source-records/",
-                                                          "data.example.org/datasets/source-records/"]})
+    problems = SourceCheck(None, {**SAM, "matches": ["datasets/source-records/",
+                                                          "data.example.org/datasets/source-records/"]}).matches_problems()
     assert len(problems) == 1 and "is inside the path" in problems[0]
 
 
 def test_a_short_match_says_what_happens_and_what_to_write():
-    [p] = store.matches_problems({**SAM, "matches": ["data.example.org/datasets/source-records"]})
+    [p] = SourceCheck(None, {**SAM, "matches": ["data.example.org/datasets/source-records"]}).matches_problems()
     assert "splits to the identifier '/ID'" in p
     assert "canonicalizes to https://data.example.org/datasets/source-records//ID" in p
     assert p.endswith("write 'data.example.org/datasets/source-records/'")
@@ -172,8 +173,8 @@ def test_a_short_match_says_what_happens_and_what_to_write():
 
 def test_a_mapper_with_its_own_fix_identifier_makes_it_a_warning():
     rec = {**SAM, "matches": ["data.example.org/datasets/source-records"]}
-    assert not store.matches_problems({**rec, "mapperClass": "lux_pipeline.process.base.mapper.Mapper"})[0].startswith("warning:")
-    [p] = store.matches_problems({**rec, "mapperClass": "lux_pipeline.sources.getty.mapper.UlanMapper"})
+    assert not SourceCheck(None, {**rec, "mapperClass": "lux_pipeline.process.base.mapper.Mapper"}).matches_problems()[0].startswith("warning:")
+    [p] = SourceCheck(None, {**rec, "mapperClass": "lux_pipeline.sources.getty.mapper.UlanMapper"}).matches_problems()
     assert p.startswith("warning:") and "UlanMapper.fix_identifier removes '/'" in p
 
 
@@ -199,11 +200,11 @@ def test_globals_values_are_terms_even_one_called_class(cfgs):
 
 
 def test_default_records_and_new_keys(cfgs):
-    here = store.store_cache(cfgs)
+    here = ConfigRecords(cfgs).cache()
     assert "a default record's name is one of" in here.validate(
         "default_x", {"type": "default", "name": "caches"})[0]
     assert here.validate("default_cache", {"type": "default", "name": "cache", "port": 5432}) == []
-    aat = store.find(cfgs, "aat").read("aat")
+    aat = ConfigRecords(cfgs).find("aat").read("aat")
     assert any("already exists in store sources" in p for p in here.validate("aat", aat, new=True))
     assert any("not a usable record key" in p for p in here.validate("a/b", {"type": "globals"}))
 
@@ -211,7 +212,7 @@ def test_default_records_and_new_keys(cfgs):
 def test_a_key_written_twice_is_a_warning_from_the_file(root, cfgs):
     path = Path(cfgs.record_origins["globals"]["path"])
     path.write_text('{\n    "type": "globals",\n    "Subgenus": "Q3238261",\n    "Subgenus": "Q3238261"\n}\n')
-    assert store.find(cfgs, "globals").check("globals") == [
+    assert ConfigRecords(cfgs).find("globals").check("globals") == [
         "warning: Subgenus appears twice in the file; only the last value counts"]
 
 
@@ -225,7 +226,7 @@ def test_a_key_written_twice_is_a_warning_from_the_file(root, cfgs):
     ("NoDots", False, None),
 ])
 def test_resolve_class(path, ok, modern):
-    cls, error, new = store.resolve_class(path)
+    cls, error, new = resolve_object(path)
     assert (cls is not None, error is None, new) == (ok, ok, modern)
 
 
@@ -239,9 +240,9 @@ def normalized(data):
 def test_write_normalizes_the_file_and_config_sees_it(root, cfgs):
     path = Path(cfgs.record_origins["caches"]["path"])
     assert path.read_text().startswith('{\n    "name"')            # hand-formatted, 4-space
-    data = store.find(cfgs, "caches").read("caches")
+    data = ConfigRecords(cfgs).find("caches").read("caches")
     data["port"] = 5433
-    assert store.find(cfgs, "caches").write("caches", data) == (str(path), [])
+    assert ConfigRecords(cfgs).find("caches").write("caches", data) == (str(path), [])
     assert path.read_text() == normalized(data)
     assert sorted(p.name for p in path.parent.iterdir() if p.name.startswith("caches")) == ["caches.json"]
     assert Config(basepath=str(root)).caches["port"] == 5433
@@ -250,9 +251,9 @@ def test_write_normalizes_the_file_and_config_sees_it(root, cfgs):
 def test_a_store_record_keeps_its_slashes_and_is_one_line_changed(root, cfgs):
     path = Path(cfgs.record_origins["aat"]["path"])
     before = path.read_text()
-    data = store.find(cfgs, "aat").read("aat")
+    data = ConfigRecords(cfgs).find("aat").read("aat")
     data["merge_order"] = 11
-    store.find(cfgs, "aat").write("aat", data)
+    ConfigRecords(cfgs).find("aat").write("aat", data)
     after = path.read_text()
     assert "\\/" not in after and "http://vocab.getty.edu/aat/" in after
     assert changed_lines(before, after) == ['-  "merge_order": 10,', '+  "merge_order": 11,']
@@ -265,34 +266,34 @@ def changed_lines(a, b):
 
 
 def test_a_no_op_write_leaves_the_file_alone(cfgs):
-    data = store.find(cfgs, "aat").read("aat")
+    data = ConfigRecords(cfgs).find("aat").read("aat")
     path = Path(cfgs.record_origins["aat"]["path"])
     os.utime(path, (1, 1))
-    store.find(cfgs, "aat").write("aat", data)
+    ConfigRecords(cfgs).find("aat").write("aat", data)
     assert path.stat().st_mtime == 1
-    assert store.find(cfgs, "aat").diff("aat", data) == ""
+    assert ConfigRecords(cfgs).find("aat").diff("aat", data) == ""
 
 
 def test_an_invalid_record_is_not_written(cfgs):
     path = Path(cfgs.record_origins["base"]["path"])
     before = path.read_text()
-    data = store.find(cfgs, "base").read("base")
+    data = ConfigRecords(cfgs).find("base").read("base")
     data["max_workers"] = "lots"
     with pytest.raises(ConfigError, match="not writing base: max_workers should be int") as e:
-        store.find(cfgs, "base").write("base", data)
+        ConfigRecords(cfgs).find("base").write("base", data)
     assert e.value.problems and path.read_text() == before
 
 
 def test_warnings_are_returned_and_do_not_block(cfgs):
-    data = store.find(cfgs, "aat").read("aat")
+    data = ConfigRecords(cfgs).find("aat").read("aat")
     data["mapperClass"] = "pipeline.sources.authorities.getty.mapper.AatMapper"
-    path, warnings = store.find(cfgs, "aat").write("aat", data)
+    path, warnings = ConfigRecords(cfgs).find("aat").write("aat", data)
     assert warnings and warnings[0].startswith("warning: mapperClass uses the old path")
 
 
 def test_diff_is_against_what_would_be_written(cfgs):
-    data = store.find(cfgs, "caches").read("caches")
-    diff = store.find(cfgs, "caches").diff("caches", data)
+    data = ConfigRecords(cfgs).find("caches").read("caches")
+    diff = ConfigRecords(cfgs).find("caches").diff("caches", data)
     path = cfgs.record_origins["caches"]["path"]
     assert diff.startswith(f"--- {path}\n+++ {path}\n")
     # the hand-formatted file would be normalized even with no value changed
@@ -301,22 +302,22 @@ def test_diff_is_against_what_would_be_written(cfgs):
 
 def test_write_text_is_stored_normalized(cfgs):
     text = '{"name":"aat","type":"external","namespace":"http://vocab.getty.edu/aat/","merge_order":3}'
-    path, warnings = store.find(cfgs, "aat").write_text("aat", text)
+    path, warnings = ConfigRecords(cfgs).find("aat").write_text("aat", text)
     assert Path(path).read_text() == normalized(json.loads(text)) and warnings == []
-    path, warnings = store.find(cfgs, "aat").write_text("aat", text[:-1] + ',"merge_order":4}')
+    path, warnings = ConfigRecords(cfgs).find("aat").write_text("aat", text[:-1] + ',"merge_order":4}')
     assert json.loads(Path(path).read_text())["merge_order"] == 4
     assert warnings == ["warning: merge_order appears twice in the file; only the last value counts"]
     with pytest.raises(ConfigError, match="not JSON"):
-        store.find(cfgs, "aat").write_text("aat", "{nope")
+        ConfigRecords(cfgs).find("aat").write_text("aat", "{nope")
 
 
 def test_create_in_the_directory_and_in_a_store(root, cfgs):
     ulan = {"name": "ulan", "type": "external", "namespace": "http://vocab.getty.edu/ulan/",
             "matches": ["vocab.getty.edu/ulan/"]}
-    path, _ = store.store_cache(cfgs, "sources").create("ulan", ulan)
+    path, _ = ConfigRecords(cfgs).cache("sources").create("ulan", ulan)
     assert path == str(root / "subs" / "sources_cache" / "ulan.json")
     assert Path(path).read_text() == normalized(ulan)
-    path2, _ = store.store_cache(cfgs).create("map_extra", {"name": "extra", "type": "map",
+    path2, _ = ConfigRecords(cfgs).cache().create("map_extra", {"name": "extra", "type": "map",
                                                            "storeClass": "storage.idmap.filesystem.FsMap",
                                                            "base_dir": str(root / "data" / "files")})
     assert path2 == str(root / "config_cache" / "map_extra.json")
@@ -324,13 +325,13 @@ def test_create_in_the_directory_and_in_a_store(root, cfgs):
     assert "ulan" in rebuilt.external and "extra" in rebuilt.map_stores
     assert rebuilt.record_origins["ulan"]["store"] == "sources"
     with pytest.raises(ConfigError, match="already exists"):
-        store.store_cache(cfgs, "sources").create("ycba", store.find(cfgs, "ycba").read("ycba"))
+        ConfigRecords(cfgs).cache("sources").create("ycba", ConfigRecords(cfgs).find("ycba").read("ycba"))
     with pytest.raises(ConfigError, match="no sub-config store 'nope'"):
-        store.store_cache(cfgs, "nope").create("x", {"type": "globals"})
+        ConfigRecords(cfgs).cache("nope").create("x", {"type": "globals"})
 
 
 def test_delete(root, cfgs):
-    path = store.find(cfgs, "aat").delete("aat")
+    path = ConfigRecords(cfgs).find("aat").delete("aat")
     assert not os.path.exists(path)
     assert "aat" not in Config(basepath=str(root)).external
 
@@ -339,17 +340,17 @@ def test_delete(root, cfgs):
 
 
 def test_stores_and_locations(root, cfgs):
-    assert store.stores(cfgs) == [None, "sources"]
-    assert store.locations(cfgs, "aat") == ["sources"]
-    assert store.find(cfgs, "aat") is store.store_cache(cfgs, "sources")
-    assert store.locations(cfgs, "ycba") == [None] and store.find(cfgs, "ycba") is cfgs.configcache
+    assert ConfigRecords(cfgs).stores() == [None, "sources"]
+    assert ConfigRecords(cfgs).locations("aat") == ["sources"]
+    assert ConfigRecords(cfgs).find("aat") is ConfigRecords(cfgs).cache("sources")
+    assert ConfigRecords(cfgs).locations("ycba") == [None] and ConfigRecords(cfgs).find("ycba") is cfgs.configcache
     # a copy left in the configuration directory is replaced by the store's
     shadow = root / "config_cache" / "aat.json"
     shadow.write_text((root / "subs" / "sources_cache" / "aat.json").read_text())
     cfgs = Config(basepath=str(root))
-    assert store.locations(cfgs, "aat") == [None, "sources"]
+    assert ConfigRecords(cfgs).locations("aat") == [None, "sources"]
     assert cfgs.record_origins["aat"]["store"] == "sources"
-    assert store.find(cfgs, "aat").check("aat") == [
+    assert ConfigRecords(cfgs).find("aat").check("aat") == [
         "warning: aat in store sources replaces the record of the same key in the "
         "configuration directory"]
 
@@ -359,8 +360,8 @@ def test_stores_and_locations(root, cfgs):
 
 def test_config_caches_carry_the_catalogue_schema_and_warn_on_set(cfgs, caplog):
     from lux_pipeline import config_schema
-    for cache in (cfgs.configcache, store.store_cache(cfgs, "sources")):
-        assert isinstance(cache, store.ConfigCache)
+    for cache in (cfgs.configcache, ConfigRecords(cfgs).cache("sources")):
+        assert isinstance(cache, ConfigCache)
         assert cache.config["json_schema"] is config_schema.json_schema()
         assert cache.config["json_format"] == "normalized"
     with caplog.at_level("WARNING", logger="lux_pipeline"):
@@ -376,25 +377,25 @@ def test_a_store_record_can_name_its_own_format_and_schema(root):
     rec.update(json_format="compact", json_schema="only-names.json")
     sources.write_text(json.dumps(rec))
     cfgs = Config(basepath=str(root))
-    cache = store.store_cache(cfgs, "sources")
+    cache = ConfigRecords(cfgs).cache("sources")
     assert cache.dumps({"a": "http://x/"}) == '{"a":"http://x/"}'
     assert cache.record_problems({"type": "external"}) == ["record: 'name' is a required property"]
     # the store's schema adds to the catalogue's, it does not replace it
-    data = store.find(cfgs, "aat").read("aat")
+    data = ConfigRecords(cfgs).find("aat").read("aat")
     data["namespace"] = ""
-    assert any("namespace is empty" in p for p in store.find(cfgs, "aat").validate("aat", data))
+    assert any("namespace is empty" in p for p in ConfigRecords(cfgs).find("aat").validate("aat", data))
 
 
 def test_set_unset_and_parse_value():
     data = {"a": 1}
-    assert store.set_key(data, "indexes.reconcile_label.path", "x") == \
+    assert set_key(data, "indexes.reconcile_label.path", "x") == \
         {"a": 1, "indexes": {"reconcile_label": {"path": "x"}}}
-    assert store.unset_key(data, "indexes.reconcile_label") == {"a": 1, "indexes": {}}
+    assert unset_key(data, "indexes.reconcile_label") == {"a": 1, "indexes": {}}
     with pytest.raises(ConfigError, match="no b in the record"):
-        store.unset_key(data, "b")
+        unset_key(data, "b")
     with pytest.raises(ConfigError, match="a in a.b is a int"):
-        store.set_key(data, "a.b", 1)
-    assert [store.parse_value(v) for v in ("12", "true", "null", '["a"]', '"12"', "plain text")] == \
+        set_key(data, "a.b", 1)
+    assert [parse_value(v) for v in ("12", "true", "null", '["a"]', '"12"', "plain text")] == \
         [12, True, None, ["a"], "12", "plain text"]
 
 

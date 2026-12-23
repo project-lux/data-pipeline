@@ -537,7 +537,7 @@ class Config(object):
         # main directory, in key order; see load_subconfig_store()
         self.subconfig_stores = {}
         # the order they were read in: a later store's record replaces an
-        # earlier one with the same key (config_store.locations)
+        # earlier one with the same key (config_store.ConfigRecords.locations)
         self.subconfig_order = []
         # {record key: {"store": None | sub-config store key, "path": file or
         # None}}: where each record was read from, so it can be written back
@@ -1262,7 +1262,7 @@ class Config(object):
         ``indexes`` block names (`index_record`); ``derived_artifacts`` is
         ``{artifact: source}``. A record of ``artifacts_cache`` with a
         derived artifact's name is replaced (``lux config check`` says so:
-        `config_store.index_problems`)."""
+        `config_checks.SourceCheck.index_problems`)."""
         self.derived_artifacts = {}
         for group in SOURCE_TYPES:
             for source, cfg in getattr(self, group).items():

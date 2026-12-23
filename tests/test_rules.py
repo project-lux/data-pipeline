@@ -15,7 +15,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import RuleCheck
+from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.rule_tables import TableStore
 from lux_pipeline.process import sheets
@@ -310,7 +311,7 @@ def test_no_tab_keeps_the_previous_file(tmp_path):
 def problems(tmp_path, data, *others, key=PLACES):
     root = install(tmp_path, *others)
     cfgs = make_configs(root, sources=SOURCES)
-    return config_store.rule_problems(key, data, cfgs)
+    return RuleCheck(key, data, cfgs).own_problems()
 
 
 def test_rule_records_are_filed_and_the_class_resolves(tmp_path):
@@ -356,5 +357,5 @@ def test_no_store_and_two_classes_for_one_table_are_warnings(tmp_path):
 def test_lux_config_check_reads_rule_records(tmp_path):
     root = install(tmp_path, rule_record(mode="sometimes"), store_record([]))
     cfgs = make_configs(root, sources=SOURCES)
-    found = config_store.find(cfgs, PLACES).validate(PLACES, dict(cfgs.rules[PLACES]))
+    found = ConfigRecords(cfgs).find(PLACES).validate(PLACES, dict(cfgs.rules[PLACES]))
     assert any("mode should be one of" in p for p in found), found

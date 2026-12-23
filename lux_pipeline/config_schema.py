@@ -12,6 +12,7 @@ code reads is marked ``unused``; one the code will read once a planned
 item lands is marked ``planned``.
 """
 
+import functools
 from dataclasses import dataclass, field
 
 # What Config.handle_config_record accepts.
@@ -512,37 +513,39 @@ def _when(**consts):
     return {"properties": {k: {"const": v} for k, v in consts.items()}, "required": list(consts)}
 
 
-_json_schema = None
-
-
+@functools.cache
 def json_schema():
     """The catalogue as one JSON Schema (draft 2020-12) for any
     configuration record: ``type`` one of `RECORD_TYPES`, then each
     type's keys (a default record's by its ``name``). Like the catalogue
     it describes and never forbids: a key it does not list is allowed.
     Configuration stores check every record written against it."""
-    global _json_schema
-    if _json_schema is None:
-        defs, branches = {}, []
-        for typ in RECORD_TYPES:
-            if typ == "default":
-                continue
-            defs[typ] = _record_schema(keys_for(typ))
-            branches.append({"if": _when(type=typ), "then": {"$ref": f"#/$defs/{typ}"}})
-        branches.append({"if": _when(type="default"),
-                         "then": {"properties": {"name": {"enum": list(DEFAULT_KINDS)}},
-                                  "required": ["name"]}})
-        for name in DEFAULT_KINDS:
-            defs[f"default-{name}"] = _record_schema(keys_for({"type": "default", "name": name}))
-            branches.append({"if": _when(type="default", name=name),
-                             "then": {"$ref": f"#/$defs/default-{name}"}})
-        _json_schema = {
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "title": "LUX pipeline configuration record",
-            "type": "object",
-            "required": ["type"],
-            "properties": {"type": {"enum": list(RECORD_TYPES)}},
-            "allOf": branches,
-            "$defs": defs,
-        }
-    return _json_schema
+    defs, branches = {}, []
+    for typ in RECORD_TYPES:
+        if typ == "default":
+            continue
+        defs[typ] = _record_schema(keys_for(typ))
+        branches.append({"if": _when(type=typ), "then": {"$ref": f"#/$defs/{typ}"}})
+    branches.append({"if": _when(type="default"),
+                     "then": {"properties": {"name": {"enum": list(DEFAULT_KINDS)}},
+                              "required": ["name"]}})
+    for name in DEFAULT_KINDS:
+        defs[f"default-{name}"] = _record_schema(keys_for({"type": "default", "name": name}))
+        branches.append({"if": _when(type="default", name=name),
+                         "then": {"$ref": f"#/$defs/default-{name}"}})
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "LUX pipeline configuration record",
+        "type": "object",
+        "required": ["type"],
+        "properties": {"type": {"enum": list(RECORD_TYPES)}},
+        "allOf": branches,
+        "$defs": defs,
+    }
+
+
+@functools.cache
+def validator():
+    """The validator for `json_schema`."""
+    from jsonschema import Draft202012Validator
+    return Draft202012Validator(json_schema())

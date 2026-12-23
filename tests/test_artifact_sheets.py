@@ -18,7 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_store import ConfigRecords, errors_only
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build as build_cli
@@ -213,9 +213,9 @@ def test_a_record_listing_some_files_keeps_only_those_tabs(tmp_path, caplog):
 
 def test_the_record_checks_clean(tmp_path):
     cfgs = make_configs(install(tmp_path))
-    problems = config_store.find(cfgs, "google_sheets").validate(
+    problems = ConfigRecords(cfgs).find("google_sheets").validate(
         "google_sheets", dict(cfgs.artifacts["google_sheets"]))
-    assert config_store.errors_only(problems) == [], problems
+    assert errors_only(problems) == [], problems
 
 
 # --- the command: lux artifact --type google_sheets [--read PATH] -----------------------------

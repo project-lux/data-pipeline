@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts import ai
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.ai import AiResults, AiStore
@@ -374,10 +374,10 @@ def test_the_records_own_checks():
 
 def test_lux_config_check_is_clean_for_an_ai_record(tmp_path, chai):
     cfgs = install(tmp_path, record(processorClass="artifact_fixtures.SameAsLinks"))
-    assert config_store.artifact_problems("ai_links", cfgs.artifacts["ai_links"], cfgs) == []
+    assert ArtifactCheck("ai_links", cfgs.artifacts["ai_links"], cfgs).own_problems() == []
     rec = record()
     del rec["task"]
-    assert "task is required by AiResults" in config_store.artifact_problems("ai_links", rec, cfgs)
+    assert "task is required by AiResults" in ArtifactCheck("ai_links", rec, cfgs).own_problems()
 
 
 # --- lux artifact --full ------------------------------------------------------------------------
@@ -519,14 +519,14 @@ def test_links_combine_by_confidence_and_once_per_relation_and_record():
 def test_links_record_checks(tmp_path, chai):
     from lux_pipeline.artifacts.ai_links import Links
     cfgs = install(tmp_path, links_record(minConfidence=0.7))
-    assert config_store.artifact_problems("ai_links", cfgs.artifacts["ai_links"], cfgs) == []
+    assert ArtifactCheck("ai_links", cfgs.artifacts["ai_links"], cfgs).own_problems() == []
     assert Links.record_problems({"minConfidence": "high"}) == ["minConfidence 'high': a number"]
     assert AiResults.record_problems(links_record(minConfidence=True)) == [
         "minConfidence True: a number"]
     # without a processor naming it, minConfidence is a typo
     rec = record(minConfidence=0.7)
     assert any("minConfidence is not a key" in p
-               for p in config_store.artifact_problems("ai_links", rec, cfgs))
+               for p in ArtifactCheck("ai_links", rec, cfgs).own_problems())
 
 
 # --- made from a dump ---------------------------------------------------------------------------------
@@ -717,7 +717,7 @@ def test_class_overrides_take_the_newest_confident_value():
 def test_class_override_record_checks(tmp_path, chai):
     from lux_pipeline.artifacts.ai_classes import ClassOverride
     cfgs = install(tmp_path, classes_record(minConfidence=0.7))
-    assert config_store.artifact_problems("ai_classes", cfgs.artifacts["ai_classes"], cfgs) == []
+    assert ArtifactCheck("ai_classes", cfgs.artifacts["ai_classes"], cfgs).own_problems() == []
     assert ClassOverride.record_problems({"minConfidence": "high"}) == [
         "minConfidence 'high': a number"]
     assert ClassOverride.record_problems({"minConfidence": 0.5}) == []

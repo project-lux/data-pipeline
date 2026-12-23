@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store as store
+from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.config import Config, LocalOverrides, merge_patch, patch_between
@@ -173,7 +173,7 @@ def test_set_and_unset_local_write_patches_not_the_record(root, capsys):
 def broken_aat(root):
     """aat's own file given an error (`activitystreams` not a list), as a
     record in the live configuration may have."""
-    path = Path(store.find(configs(root), "aat").path("aat"))
+    path = Path(ConfigRecords(configs(root)).find("aat").path("aat"))
     rec = json.loads(path.read_text())
     rec["activitystreams"] = 5
     path.write_text(json.dumps(rec))
@@ -251,7 +251,7 @@ def test_local_overrides_write_removes_an_empty_patch(tmp_path):
     assert not (tmp_path / "aat.json").exists() and local.get("aat") == {}
     local.write("@external", {"b": 2})
     assert local.type_patches["external"][1] == {"b": 2}
-    assert store.local_overrides(type("C", (), {"local": local})()) is local
+    assert ConfigRecords(type("C", (), {"local": local})()).local_overrides() is local
 
 
 # --- "disabled": true: read, then treated as not there --------------------------

@@ -269,11 +269,11 @@ def test_the_store_is_opened_once_per_process(built):
 
 
 def test_the_record_checks_clean(tmp_path):
-    from lux_pipeline import config_store
+    from lux_pipeline.config_checks import ArtifactCheck
     cfgs = install(tmp_path)
-    assert config_store.artifact_problems("type_overrides", RECORD, cfgs) == []
-    assert config_store.artifact_problems(
-        "type_overrides", {**RECORD, "aatroot": "1"}, cfgs) == [
+    assert ArtifactCheck("type_overrides", RECORD, cfgs).own_problems() == []
+    assert ArtifactCheck(
+        "type_overrides", {**RECORD, "aatroot": "1"}, cfgs).own_problems() == [
         "warning: aatroot is not a key of LanguageTypes or of every artifact: a typo is ignored"]
 
 

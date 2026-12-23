@@ -60,6 +60,7 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | keeps anything in Postgres | that, and a Postgres storage: a second base class | `storage/postgres/base.py` `PostgresStorage` |
 | keeps triples in a QLever index of its own | a QLever storage | `storage/qlever/base.py` `QleverStorage` |
 | spreads work over the workers | a manager, with its command | `process/tasks/_task_manager.py` `TaskManager`, `cli/_handler.py` `CommandHandler` |
+| checks a type of configuration record | that type's check | `config_checks.py` `RecordCheck` |
 | is one step in one process | a command | `cli/_handler.py` `BaseHandler` |
 | runs other `lux` commands in turn | a command | `cli/_steps.py` `StepsHandler` |
 | is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |
