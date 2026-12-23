@@ -726,8 +726,9 @@ SOURCE = {
                        "process/network/rsync.py (RsyncTransfer)."),
     "s3": _k("any", "What lux download copies from Amazon S3, as aws s3 sync would: "
                     "s3://bucket/prefix/ (or one object) or {source, path, include, exclude, "
-                    "delete, unsigned, region, type}, or a list of them; see "
-                    "process/network/s3.py (S3Transfer; boto3, the .[s3] extra)."),
+                    "delete, unsigned, profile, region, type, settleMinutes, maxShrink, skipPrefixes}, or a list of "
+                    "them; a glob in the prefix's last directory takes the newest matching "
+                    "prefix; see process/network/s3.py (S3Transfer; boto3, the .[s3] extra)."),
     "input_files": _k("dict", "Dump files by load type: [{url, path, type, slice, identifier, include, "
                               "checksum, decompress}] "
                               "(the loader DSL; decompress: bz2 or gz, lux download saves the "

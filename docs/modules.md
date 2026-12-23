@@ -693,7 +693,8 @@ uploader which go where; a transfer is how one moves.
 
 - `base.py`: `Transfer`, the base of the three (a source key naming its
   entries, `specs` to read and check them, `download`, `upload`,
-  `for_configs` for the machine's settings); `transfer_for(dest, cfgs)`, the
+  `for_configs` for the machine's settings, `newest_first` for an entry that
+  names the newest of a set of dated directories); `transfer_for(dest, cfgs)`, the
   transfer that can write to a URL (`s3://`, `https://www.wikidata.org/`); `entry_transfers()`, the
   transfers a source names entries for, in the downloader's order. The last
   two import their classes when called, since `rsync.py` and `s3.py` import
@@ -702,7 +703,15 @@ uploader which go where; a transfer is how one moves.
   decompression as it arrives with `Decompressor`, a big file over several
   connections by byte range) and `DECOMPRESS`.
 - `rsync.py`: `RsyncTransfer`, with `RsyncProgress` reading rsync's output.
-- `s3.py`: `S3Transfer`, down and up; boto3 is imported only when used.
+- `s3.py`: `S3Transfer`, down and up; boto3 is imported only when used. A
+  glob in a source's last directory (`s3://lux-prod/yul-ils-????-??-??/`, the
+  ILS and ArchivesSpace exports, a new prefix each month) is the newest matching
+  prefix (`choose`), but those `skipPrefixes` names (an export LUX does not
+  want): one whose newest file is younger than `settleMinutes`
+  (60) is still arriving and passed over; one with more than `maxShrink`
+  (0.5) fewer files than the one before is refused, so `delete` never puts a
+  cut-short export in place of a whole one. The one taken is `chosen`, and
+  the downloader's `chosen` reaches the download's `run.json`.
 - `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
   by its threads, `Retry-After`, `entities`; `login` with a bot password,
   `post` asking again only when nothing was done, `edit` with `assert=bot`),

@@ -182,14 +182,14 @@ def test_process_uses_no_more_workers_than_files_and_keeps_the_results(stub_runt
         results = m.process("null")
     assert m.max_workers == 1
     assert results == m.results == [{"downloaded": 1, "kept": 0, "failed": 0}]
-    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0}
+    assert m.summary() == {"downloaded": 1, "kept": 0, "failed": 0, "chosen": {}}
     assert "1 file(s) to download: using 1 of 4 workers" in caplog.text
 
 
 def test_summary_sums_over_workers():
     m = DownloadManager(StubConfigs(), 2)
     m.results = [{"downloaded": 2, "kept": 1, "failed": 0}, None, {"downloaded": 0, "kept": 0, "failed": 3}]
-    assert m.summary() == {"downloaded": 2, "kept": 1, "failed": 3}
+    assert m.summary() == {"downloaded": 2, "kept": 1, "failed": 3, "chosen": {}}
 
 
 def test_defaults_without_args():
@@ -215,7 +215,7 @@ def test_command_downloads_and_logs_a_summary(tmp_path, stub_runtime, caplog):
         m = run_command(cfgs, ["--no-overwrite"], tmp_path, workers=1)
     assert isinstance(m, DownloadManager)
     assert (m.download_type, m.overwrite) == ("all", False)
-    assert m.summary() == {"downloaded": 1, "kept": 1, "failed": 0}
+    assert m.summary() == {"downloaded": 1, "kept": 1, "failed": 0, "chosen": {}}
     assert "downloaded 1, kept 1, failed 0" in caplog.text
     assert (tmp_path / "download" / "w0.status").exists()
 
