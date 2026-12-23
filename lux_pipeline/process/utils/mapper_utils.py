@@ -59,6 +59,26 @@ time_rectype = {
 timestamp_props = ["begin_of_the_begin", "end_of_the_begin", "begin_of_the_end", "end_of_the_end"]
 
 
+# the AAT term a Linked Art name is classified as when it is the primary one
+PRIMARY_NAME = "http://vocab.getty.edu/aat/300404670"
+
+
+def primary_name(record):
+    """A Linked Art record's first primary name (a Name, or a name with no
+    type, classified as `PRIMARY_NAME`) whose content is not blank, else
+    its ``_label``; stripped, ``""`` for neither."""
+    for name in record.get("identified_by") or []:
+        if not isinstance(name, dict) or name.get("type") not in (None, "Name"):
+            continue
+        if any(isinstance(c, dict) and c.get("id") == PRIMARY_NAME
+               for c in name.get("classified_as") or []):
+            content = name.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    label = record.get("_label")
+    return label.strip() if isinstance(label, str) else ""
+
+
 def get_wikidata_qid(wikipedia_url):
     """
     Given a Wikipedia URL, this function uses Wikidata sitelinks to retrieve the corresponding Wikidata QID.

@@ -39,6 +39,7 @@ import csv
 import json
 import logging
 
+from lux_pipeline.process.utils.mapper_utils import primary_name
 from lux_pipeline.process.utils.period_spans import name_key, show
 from lux_pipeline.artifacts.rules.periods import period_key
 
@@ -47,23 +48,7 @@ from .pairs import file_pairs
 
 logger = logging.getLogger("lux_pipeline")
 
-# the AAT term a Linked Art name is classified as when it is the primary one
-PRIMARY_NAME = "http://vocab.getty.edu/aat/300404670"
 TEMPORAL = "madsrdf:Temporal"
-
-
-def primary_name(record):
-    """A Linked Art record's primary name, else its ``_label``, else ''."""
-    for name in record.get("identified_by") or []:
-        if not isinstance(name, dict) or name.get("type") != "Name":
-            continue
-        if any(isinstance(c, dict) and c.get("id") == PRIMARY_NAME
-               for c in name.get("classified_as") or []):
-            content = name.get("content")
-            if isinstance(content, str) and content.strip():
-                return content
-    label = record.get("_label")
-    return label if isinstance(label, str) else ""
 
 
 def mads_label(node):
