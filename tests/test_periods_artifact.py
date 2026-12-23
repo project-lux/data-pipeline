@@ -15,8 +15,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts.periods import PeriodsByName, lcsh_periods, primary_name
 from lux_pipeline.artifacts.stores.pairs import PairsStore
-from lux_pipeline.artifacts.stores import pairs
-from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.process.utils.period_spans import name_key, show, span_key
 from webui_fixtures import make_configs, make_installation
 
@@ -99,12 +97,6 @@ LCSH = {
     "sh6": heading("sh6", "10th century", own_type="madsrdf:Temporal"),
     "sh7": heading("sh7", "England--New York", ("madsrdf:Geographic", "New York")),
 }
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(rule_tables, "_stores", {})
-    monkeypatch.setattr(pairs, "_stores", {})
 
 
 def install(tmp_path, records=(GENERATOR, RULE_TABLES, PAIRS, RULE)):

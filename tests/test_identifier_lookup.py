@@ -18,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import config_store
 from lux_pipeline.artifacts.copied import TableDownload, TableFile, table_file_rows
 from lux_pipeline.artifacts.stores.rule_tables import TableStore
-from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.identifiers import IdentifierLookup
 from webui_fixtures import make_configs, make_installation
 
@@ -28,11 +27,6 @@ OBJ1, OBJ2 = YCBA + "object/90/90b2.json", YCBA + "object/a7/a77f.json"
 EXH = YCBA + "activity/3e/3e10.json"
 NODE = "https://linked-art.library.yale.edu/node/"
 CLASSES = ["LinguisticObject", "VisualItem", "Set"]
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def rule(table, cls, **extra):

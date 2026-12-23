@@ -106,11 +106,6 @@ SH_LABELS = {"africa": ["sh1", "Place"]}
 WIKIDATA = {"Q1439": {"id": "Q1439", "P1667": ["7007826"]}, "Q176": {"id": "Q176", "P31": ["Q11828004"]}}
 
 
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(rule_tables, "_stores", {})
-
-
 def library_record(n, typ, name):
     return {"id": lib(n), "type": typ, "_label": name,
             "identified_by": [{"type": "Name", "content": name,
@@ -253,11 +248,11 @@ def test_the_rules_use_them(tmp_path):
     root, cfgs = made(tmp_path)
     assert not cfgs.artifacts_cache.entry("rule_tables").get("left_out")
     rules = rule_tables.RuleSet(cfgs, "ils").for_class("Place")
-    store = rule_tables.tables_store(cfgs)
+    store = rule_tables.TableStore.opened(cfgs)
 
     def apply(n):
         data = library_record(*LIBRARY[n - 1])
-        done = dict(rule_tables.apply(rules, data, store))
+        done = dict(store.apply(rules, data))
         return data, done
 
     data, done = apply(7)       # Bologna (Italy : Province)

@@ -20,7 +20,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.periods import PeriodComponents, drop_unresolved, placeholders
 from webui_fixtures import make_configs, make_installation
 
@@ -40,11 +39,6 @@ FILE = {"name": TABLE, "type": "artifact",
 STORE = {"name": "rule_tables", "type": "artifact",
          "generatorClass": "lux_pipeline.artifacts.stores.rule_tables.RuleTables",
          "files": ["rule_tables.lmdb"], "artifacts": [TABLE]}
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 def heading(*labels, subject=None, blanks=()):

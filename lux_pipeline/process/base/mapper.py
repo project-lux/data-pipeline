@@ -341,7 +341,7 @@ class Mapper(object):
         """Apply the record fixes (docs/artifacts.md, "Record edits") for
         this source's record: those filed under its identifier, and under
         its own URI and its equivalents' for this source or ``*``, of its
-        class (`record_fixes.rows_for`), in order. None when a ``DELETE /``
+        class (`FixesStore.rows_for`), in order. None when a ``DELETE /``
         drops it. The store is read on first use in the process, never in
         ``__init__``; without one nothing is changed."""
         if not record:
@@ -349,10 +349,10 @@ class Mapper(object):
         data = record.get("data")
         if not isinstance(data, dict):
             return record
-        store = record_fixes.fixes_store(self.configs)
+        store = record_fixes.FixesStore.opened(self.configs)
         if store is None:
             return record
-        rows = record_fixes.rows_for(store, self.name, self.record_fixes_identifier(record), data)
+        rows = store.rows_for(self.name, self.record_fixes_identifier(record), data)
         if not rows:
             return record
         resolve = self.resolve_yuid if type(self).resolve_yuid is not Mapper.resolve_yuid else None
@@ -401,10 +401,10 @@ class Mapper(object):
         mine = rule_set.for_class(data.get("type"))
         if not mine:
             return record
-        store = rule_tables.tables_store(self.configs)
+        store = rule_tables.TableStore.opened(self.configs)
         if store is None:
             return record
-        done = rule_tables.apply(mine, data, store)
+        done = store.apply(mine, data)
         if self.debug:
             for name, what in done:
                 logger.debug(f"{self.name}: {data.get('id')}: rule {name}: {what}")
@@ -423,7 +423,7 @@ class Mapper(object):
         data = record.get("data")
         if not isinstance(data, dict):
             return record
-        store = entity_judgments.judgment_store(self.configs)
+        store = entity_judgments.JudgmentStore.opened(self.configs)
         if store is None:
             return record
         found = store.get_many(entity_judgments.record_ids(data))

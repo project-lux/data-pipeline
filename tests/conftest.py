@@ -36,9 +36,11 @@ def _umask():
 
 
 @pytest.fixture(autouse=True)
-def _nothing_warned(monkeypatch):
-    """`log.warn_once` warns again in each test."""
+def _a_new_process(monkeypatch):
+    """What is remembered for a process is forgotten between tests:
+    `log.warn_once` warns again, and no store is open."""
     monkeypatch.setattr("lux_pipeline.log._warned", set())
+    monkeypatch.setattr("lux_pipeline.artifacts.stores.base.OpenStores.readers", {})
 
 
 from pathlib import Path
