@@ -65,6 +65,7 @@ import logging
 import os
 
 from lux_pipeline import runtime
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import RunRecord
 
 from ._handler import (PARENT_RUN_ENV, add_profile_arg, command_argv, default_prefix,
@@ -77,18 +78,6 @@ STEPS = ("changes", "reconcile", "identify", "merge", "cascade", "export")
 # the steps `lux update --step` runs in its own process (reconcile is `lux
 # reconcile --work-dir`, merge `lux merge --work-dir`)
 OWN_STEPS = ("changes", "identify", "cascade", "export")
-
-WORK = "work"
-CHANGE_LOG_NOTE = ("the taken change-log files stay in <data_dir>/changes/ until the "
-                   "update's export step, its last, has written its files and moves them "
-                   "to done/; an update that stops before then leaves them for the next "
-                   "to take up again")
-
-
-def work_dir(prefix):
-    """``<prefix>/work``: every file an update writes."""
-    return os.path.join(prefix, WORK)
-
 
 # `ReferenceGraph.check`'s error when the qlever executable is missing:
 # needed to build or start the graph, not to query one that answers
@@ -175,7 +164,7 @@ class CommandHandler(StepsHandler):
 
     def steps(self, args, prefix):
         """``[(step, argv)]`` for the run, the upload steps included."""
-        work = work_dir(prefix)
+        work = WorkDir.of(prefix).path
         out = []
         for step in self.step_names(args):
             here = os.path.join(prefix, step)
@@ -196,68 +185,32 @@ class CommandHandler(StepsHandler):
 
     # --- running -----------------------------------------------------------
 
+    @staticmethod
+    def step_class(step):
+        """The `UpdateStep` of `step`, None for reconcile, which has none."""
+        from lux_pipeline.process.update.steps import STEPS as classes
+        return classes.get(step)
+
     def after_step(self, step, prefix):
         """What a finished step left for the record; True when the update
         has nothing more to do."""
-        work = work_dir(prefix)
-        from lux_pipeline.process.update.cascade import CASCADE_FILE
-        from lux_pipeline.process.update.changes import CHANGES_FILE, DELETED_FILE, read_json
-        from lux_pipeline.process.update.identify import IDENTITY_FILE
-        from lux_pipeline.process.update.merge import read_merge_list
+        step_class = self.step_class(step)
+        if step_class is None:
+            return False
+        work = WorkDir.of(prefix)
         rec = self.run_record
-        if step == "changes":
-            data = read_json(os.path.join(work, CHANGES_FILE))
-            deleted = read_json(os.path.join(work, DELETED_FILE))
-            sizes = {src: {"changed": len(data["changed"].get(src) or ()),
-                           "deleted": len(data["deleted"].get(src) or ())}
-                     for src in sorted(set(data["changed"]) | set(data["deleted"]))}
-            counts = dict(rec.data.get("counts") or {})
-            counts.update(changed=sum(s["changed"] for s in sizes.values()),
-                          deleted=sum(s["deleted"] for s in sizes.values()),
-                          deleted_members=len(deleted))
-            rec.update(changes=sizes, external_changes=data.get("external") or {},
-                       counts=counts, change_logs={"taken": data.get("taken") or [],
-                                                   "note": CHANGE_LOG_NOTE})
-            if not data["changed"] and not deleted:
-                rec.update(result="nothing to do", current=None)
-                logger.info("nothing to do: the change logs hold no change to act on")
-                print("Nothing to do")
-                return True
-        elif step == "identify":
-            ident = read_json(os.path.join(work, IDENTITY_FILE))
-            counts = dict(rec.data.get("counts") or {})
-            counts.update(clusters=len(ident.get("changed_clusters") or {}),
-                          touched=ident.get("touched", 0),
-                          new_yuids=len(ident.get("new_yuids") or ()),
-                          absorbed=len(ident.get("absorbed") or {}),
-                          refused=ident.get("refused", 0))
-            rec.update(counts=counts)
-        elif step == "merge":
-            counts = dict(rec.data.get("counts") or {})
-            counts.update(clusters_built=len(read_merge_list(work)))
-            rec.update(counts=counts)
-        elif step == "cascade":
-            casc = read_json(os.path.join(work, CASCADE_FILE))
-            counts = dict(rec.data.get("counts") or {})
-            counts.update(cascade_deleted=len(casc.get("deleted") or ()),
-                          cascade_kept=casc.get("kept", 0),
-                          cascade_iterations=casc.get("iterations", 0))
-            rec.update(counts=counts)
-        elif step == "export":
-            from lux_pipeline.process.update.export import EXPORT_FILE
-            exp = read_json(os.path.join(work, EXPORT_FILE))
-            files = exp.get("files") or {}
-            counts = dict(rec.data.get("counts") or {})
-            counts.update(exported=exp.get("exported", 0),
-                          export_failures=exp.get("export_failures", 0),
-                          discovery_failures=exp.get("discovery_failures", 0),
-                          export_missing=exp.get("missing", 0),
-                          files=len(files))
-            change_logs = dict(rec.data.get("change_logs") or {})
-            change_logs.update(done=exp.get("change_logs_done") or [],
-                               note="moved to done/ by the export step")
-            rec.update(counts=counts, exports=files, change_logs=change_logs)
-        return False
+        fields = step_class.update_record(work)
+        for key in ("counts", "change_logs"):
+            if key in fields:
+                fields[key] = {**(rec.data.get(key) or {}), **fields[key]}
+        if fields:
+            rec.update(**fields)
+        if not step_class.nothing_more(work):
+            return False
+        rec.update(result="nothing to do", current=None)
+        logger.info("nothing to do: the change logs hold no change to act on")
+        print("Nothing to do")
+        return True
 
     def process(self, args, rest):
         super().process(args, rest)
@@ -269,20 +222,20 @@ class CommandHandler(StepsHandler):
             raise ValueError("lux update runs every step itself; --my-worker does not apply")
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         prefix = args.prefix or default_prefix(cfgs, "update")
-        work = work_dir(prefix)
+        work = WorkDir.of(prefix)
         steps = self.steps(args, prefix)
         if args.dry_run:
             self.print_steps(args, prefix, steps)
             return steps
-        if steps[0][0] != "changes" and not os.path.exists(os.path.join(work, "changes.json")):
-            raise ValueError(f"--from {steps[0][0]}: {work} has no changes.json; give the "
+        if steps[0][0] != "changes" and not work.has(work.CHANGES):
+            raise ValueError(f"--from {steps[0][0]}: {work.path} has no {work.CHANGES}; give the "
                              f"--prefix of the update to take up")
 
         refuse_while_building(cfgs, "update", args.force)
         check_ready(cfgs)
         self.check_uploads(args, prefix)
-        self.start(args, prefix, steps, ["internal"], work_dir=work, changes=None, counts={},
-                   change_logs={"taken": [], "note": CHANGE_LOG_NOTE})
+        self.start(args, prefix, steps, ["internal"], work_dir=work.path, changes=None,
+                   counts={}, change_logs={"taken": [], "note": self.step_class("changes").TAKEN_NOTE})
         return self.run_steps(args, prefix, steps)
 
     # --- one step, in this process ----------------------------------------------
@@ -307,48 +260,10 @@ class CommandHandler(StepsHandler):
         return result
 
     def run_own_step(self, step, work):
-        cfgs = self.configs or runtime.get_configs()
-        if step == "changes":
-            from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
-            from lux_pipeline.process.update.changes import collect_changes
-            queues = ReconcileManager(cfgs, 1)
-            result = collect_changes(cfgs, cfgs.get_idmap(), work,
-                                     clear_queues=queues.clear_reference_queues)
-            if self.run_record is not None:
-                self.run_record.update(counts=result["counts"], external=result["external"],
-                                       nothing_to_do=result["nothing_to_do"])
-            return result
-        if step == "identify":
-            from lux_pipeline.process.update.changes import DELETED_FILE, read_json
-            from lux_pipeline.process.update.identify import apply_assertions, report_lines
-            path = os.path.join(work, DELETED_FILE)
-            deleted = read_json(path) if os.path.exists(path) else []
-            result = apply_assertions(cfgs, cfgs.get_idmap(), work, deleted)
-            for line in report_lines(result):
-                logger.info(line)
-            # where a build's tail merges the metatypes: the update's
-            # slices folded into the build's file, its entries kept
-            from lux_pipeline.process.reference_manager import ReferenceManager
-            ReferenceManager(cfgs, cfgs.get_idmap(), work_dir=work).merge_metatypes(
-                into_existing=True)
-            return result
-        if step == "cascade":
-            from lux_pipeline.process.update.cascade import run_cascade
-            from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
-            result = run_cascade(cfgs, ReferenceGraph(cfgs), cfgs.get_idmap(), work)
-            if self.run_record is not None:
-                self.run_record.update(counts={"deleted": len(result["deleted"]),
-                                               "kept": result["kept"],
-                                               "iterations": result["iterations"]})
-            return result
-        if step == "export":
-            from lux_pipeline.process.update.export import export_update
-            result = export_update(cfgs, work)
-            if self.run_record is not None:
-                self.run_record.update(exports=result["files"],
-                                       counts={k: result[k] for k in
-                                               ("exported", "export_failures",
-                                                "discovery_failures", "deleted", "missing")},
-                                       change_logs_done=result["change_logs_done"])
-            return result
-        raise ValueError(f"unknown update step {step}")
+        """Run `step` on the work directory `work`; returns its result."""
+        doing = self.step_class(step)(self.configs or runtime.get_configs(), work)
+        result = doing.run()
+        fields = doing.own_record(result)
+        if fields and self.run_record is not None:
+            self.run_record.update(**fields)
+        return result

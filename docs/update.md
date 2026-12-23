@@ -41,7 +41,7 @@ written.
 
 ## The identify step
 
-The incremental identify (`process/update/identify.py`,
+The incremental identify (`process/update/identify.py` `IdentifyStep`,
 `IdentityResolver.apply_incremental`) is not `lux identify`: that
 resolves the whole map from a complete assertion set and records
 presence; this applies a partial set to the live map, presence off. Its
@@ -84,7 +84,7 @@ unchanged. No snapshot is made: every write to the map discards it.
 
 ## The merge step
 
-`lux merge --work-dir P/work` (`process/update/merge.py` `plan_merge`, in
+`lux merge --work-dir P/work` (`process/update/merge.py` `MergeStep`, in
 the merge driver before any worker starts) lists the clusters to build
 again, each once:
 
@@ -116,7 +116,7 @@ are written to the merged recordcache as a build writes them; nothing in
 
 ## The cascade step
 
-`lux update --step cascade` (`process/update/cascade.py`) applies the
+`lux update --step cascade` (`process/update/cascade.py` `CascadeStep`) applies the
 orphan rule (incremental.md) to what the update changed:
 
 1. **Gone at once**: the clusters a deletion emptied (no member left in
@@ -161,7 +161,7 @@ drops the YUID.
 
 ## The export step
 
-`lux update --step export` (`process/update/export.py` `export_update`)
+`lux update --step export` (`process/update/export.py` `ExportStep`)
 turns what merge built and the cascade deleted into patch files for the
 published dataset. *Built* is every YUID in `to_merge.txt` that the
 cascade did not delete and whose merged record exists (one listed with no

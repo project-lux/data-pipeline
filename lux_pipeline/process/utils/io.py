@@ -1,8 +1,10 @@
-"""Small file helpers shared by components that read line-oriented files."""
+"""Small file helpers shared by the components that read and write files."""
 
 import gzip
 import hashlib
 import os
+
+import ujson as json
 
 COUNT_LINES_BELOW = 100_000_000
 
@@ -56,3 +58,24 @@ def md5_file(path):
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def write_lines(path, lines):
+    """`lines` at `path`, a newline after each, written whole and then
+    renamed into place."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as fh:
+        for line in lines:
+            fh.write(line + "\n")
+    os.replace(tmp, path)
+
+
+def write_json(path, data):
+    """`data` as JSON at `path`, written whole and then renamed into place."""
+    write_lines(path, [json.dumps(data, indent=1, escape_forward_slashes=False)])
+
+
+def read_json(path):
+    with open(path) as fh:
+        return json.load(fh)

@@ -42,7 +42,7 @@ class ClusterClaims(object):
     in its recordcache.
 
     One per `merge_slice` call, so the answers it keeps are that call's own;
-    an update's `plan_merge` asks it which record to build each cluster from.
+    an update's `MergeStep` asks it which record to build each cluster from.
     """
 
     # Candidates per existence query. Small because the walk almost always

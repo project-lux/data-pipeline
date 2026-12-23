@@ -86,8 +86,9 @@ walked again, to `max_distance`.
 
 ## Step 1: `changes`
 
-`lux_pipeline/process/update/changes.py` (a new package
-`lux_pipeline/process/update/` holds the update's own code; nothing
+`lux_pipeline/process/update/changes.py`, `ChangesStep` (a new package
+`lux_pipeline/process/update/` holds the update's own code, an
+`UpdateStep` a step and `WorkDir` for `P/work`; nothing
 under `process/phases/` is edited beyond the `work_dir` parameters).
 
 1. For every internal source, `ChangeLog.take(source, label)` with the
@@ -152,8 +153,7 @@ are untouched.
 
 ## Step 3: `identify` (incremental)
 
-`lux_pipeline/process/update/identify.py`, `apply_assertions(cfgs,
-idmap, work_dir, deleted)`. Builds on `IdentityResolver` but is not
+`lux_pipeline/process/update/identify.py`, `IdentifyStep`. Builds on `IdentityResolver` but is not
 `resolve_identity`: that resolves the whole map from a complete
 assertion set and then diffs presence; this applies a partial set to a
 live map. The pieces reused unchanged: `_sort`, `_aggregate_edges`,
@@ -251,7 +251,7 @@ Postgres-shaped fake in `tests/test_identity_streaming.py`:
 
 ## Step 4: `merge` (affected clusters)
 
-`lux_pipeline/process/update/merge.py`. The clusters to build:
+`lux_pipeline/process/update/merge.py`, `MergeStep`. The clusters to build:
 
 - every cluster in `identity.json`'s `changed_clusters` (membership
   changed: new records' clusters, clusters joined, the winners of
@@ -275,7 +275,7 @@ deletes its record). Every idmap read is strict.
 
 Then `lux merge --work-dir P/work --live-idmap`: no `--yuids` option and
 no refactor of `merge_slice`'s loops. The driver (`MergeManager.plan`,
-`process/update/merge.py` `plan_merge`) writes the list and feeds the two
+`process/update/merge.py` `MergeStep`) writes the list and feeds the two
 existing loops through their own inputs: the internally based YUIDs as
 each source's explicit record list (the `--recid` path; `merge_slice`
 takes one source's list a call, so a worker calls it once per source with
@@ -302,9 +302,9 @@ of `merge_slice` is unchanged.
 
 ## Step 5: `cascade`
 
-`lux_pipeline/process/update/cascade.py`, `cascade(cfgs, graph, idmap,
-identity, to_merge, deleted, merged_cache, work_dir=)`; pure given the
-graph and the cache, so it is tested against the fake SPARQL server from
+`lux_pipeline/process/update/cascade.py`, `CascadeStep(cfgs, work,
+idmap=, graph=)`; it depends on nothing but the work directory, the map,
+the graph and the merged cache, so it is tested against the fake SPARQL server from
 `tests/test_refgraph.py`.
 
 1. **Gone at once**: `D0` = clusters emptied by deletion (a deleted
@@ -378,7 +378,7 @@ distance `max_distance` kept, its target one further deleted.
 
 ## Step 6: `export` (5c)
 
-`lux_pipeline/process/update/export.py` `export_update(cfgs, work_dir,
+`lux_pipeline/process/update/export.py` `ExportStep(cfgs, work,
 batch_size=1000, out_dir=None)`, run by `lux update --step export
 --work-dir P/work`, one process (an update builds thousands of records).
 Inputs: `to_merge.txt` (the YUIDs merge built), `cascade.json` (`deleted`)
@@ -421,7 +421,7 @@ otherwise):
   very requests the cascade sent, built by the methods
   `ReferenceGraph.remove` / `replace` use (`storage/qlever/base.py`
   `QleverStorage`: `delete_operation`, `remove_updates`, `replace_updates`), each with its
-  `PREFIX`, over `cascade.built_lines`; to replay on a graph rebuilt from
+  `PREFIX`, over `UpdateStep.graph_lines`; to replay on a graph rebuilt from
   the last full export.
 - `update_<label>.json`: the manifest, `{"label", "created" (UTC ISO
   8601), "files": {what: basename}, "sizes": {what: bytes}, "records", "exported",

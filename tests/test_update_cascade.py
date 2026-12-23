@@ -14,8 +14,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.process.update import cascade as casc
-from lux_pipeline.process.update.cascade import CASCADE_LOG, PLAN_FILE, cascade
+from lux_pipeline.process.update import base
+from lux_pipeline.process.update.cascade import CascadeStep
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.sources.lux.marklogic.mapper import MlMapper
 from lux_pipeline.storage.idmap.memory import IdMap
 from lux_pipeline.storage.qlever.base import QleverError
@@ -140,8 +141,12 @@ class Scenario:
         deleted += [{"qua": f"{YCBA}{n}-gone##quaType", "yuid": y(n),
                      "members_left": [f"{YCBA}{n}##quaType"]} for n in self.left]
         to_merge = [y(n) for n in self.rebuilt]
-        return cascade(self.cfgs, graph, self.idmap, identity, to_merge, deleted,
-                       self.merged, work_dir=str(self.work))
+        self.cfgs.results["merged"]["recordcache"] = self.merged
+        step = CascadeStep(self.cfgs, self.work, idmap=self.idmap, graph=graph)
+        step.work.write(WorkDir.IDENTITY, identity)
+        step.work.write(WorkDir.DELETED, deleted)
+        step.work.write_merge_list((u, None) for u in to_merge)
+        return step.run()
 
 
 def names(result):
@@ -247,7 +252,7 @@ def test_insertion_before_removal(server, tmp_path):
     result = s.run()
     assert result["deleted"] == []
     assert server.subjects(REFS, y("t")) == [y("r")]
-    log = [json.loads(line) for line in (s.work / CASCADE_LOG).read_text().splitlines()]
+    log = [json.loads(line) for line in (s.work / WorkDir.CASCADE_LOG).read_text().splitlines()]
     assert log == [{"yuid": y("t"), "decision": "kept", "reason": "kept: reachable"}]
 
 
@@ -259,7 +264,7 @@ def test_decisions_are_logged_with_their_reasons(server, tmp_path, caplog):
                  emptied=["obj"], globals=["g"])
     with caplog.at_level("INFO", logger="lux_pipeline"):
         result = s.run()
-    log = {e["yuid"]: e for e in map(json.loads, (s.work / CASCADE_LOG).read_text().splitlines())}
+    log = {e["yuid"]: e for e in map(json.loads, (s.work / WorkDir.CASCADE_LOG).read_text().splitlines())}
     assert {u: e["reason"] for u, e in log.items()} == {
         y("obj"): "deleted: no members left", y("work"): "deleted: unreachable",
         y("kept"): "kept: reachable", y("g"): "kept: never-delete", y("int"): "kept: reachable"}
@@ -289,7 +294,7 @@ def test_the_never_delete_set_is_read_without_building_a_mapper(tmp_path, monkey
     idmap.set(GLOBAL_KEY, y("g"))
     idmap._add(y("heavy"))
     idmap.set(MlMapper.NON_GLOBAL_EXTERNALS[-1], y("heavy"))
-    assert casc.never_delete(cfgs, idmap) == {y("g"), y("heavy"), y("cached")}
+    assert CascadeStep(cfgs, tmp_path, idmap=idmap).never_delete() == {y("g"), y("heavy"), y("cached")}
     assert built == []
 
 
@@ -298,7 +303,7 @@ def test_no_marklogic_record_protects_only_the_globals(tmp_path):
     idmap = IdMap()
     idmap._add(y("heavy"))
     idmap.set(MlMapper.NON_GLOBAL_EXTERNALS[0], y("heavy"))
-    assert casc.never_delete(cfgs, idmap) == set()
+    assert CascadeStep(cfgs, tmp_path, idmap=idmap).never_delete() == set()
 
 
 def test_the_lookups_are_strict(server, tmp_path, monkeypatch):
@@ -308,9 +313,7 @@ def test_the_lookups_are_strict(server, tmp_path, monkeypatch):
         seen.append(list(keys))
         return idmap.get_multi(keys)
 
-    monkeypatch.setattr(casc, "strict_get_multi", strict)
-    import lux_pipeline.process.update.merge as update_merge
-    monkeypatch.setattr(update_merge, "strict_get_multi", strict)
+    monkeypatch.setattr(base, "strict_get_multi", strict)
     s = Scenario(server, tmp_path, before={"obj": ([], INT)}, emptied=["obj"])
     s.run()
     asked = [k for batch in seen for k in batch]
@@ -376,6 +379,6 @@ def test_the_plan_is_written_before_the_graph_changes(server, tmp_path):
     with pytest.raises(QleverError):
         # request 1 reads obj's targets; 2 is the first update
         s.run(Flaky(s.cfgs, 2))
-    plan = json.loads((s.work / PLAN_FILE).read_text())
+    plan = json.loads((s.work / WorkDir.CASCADE_PLAN).read_text())
     assert plan == {"d0": [y("obj")], "candidates": [y("work")]}
     assert (y("obj"), INTERNAL, TRUE) in server.triples        # not yet removed

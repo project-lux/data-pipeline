@@ -18,8 +18,8 @@ from collections import Counter
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader
-from lux_pipeline.process.update.cascade import uuid_of
-from lux_pipeline.process.update.changes import write_json
+from lux_pipeline.process.update.base import uuid_of
+from lux_pipeline.process.utils.io import write_json
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap import snapshot

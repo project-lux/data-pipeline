@@ -2,7 +2,7 @@
 (docs/incremental-update-spec.md, "Step 5"; docs/incremental.md, "The
 orphan rule").
 
-`cascade` works on the reference graph (`storage/qlever/refgraph.ReferenceGraph`)
+`CascadeStep` works on the reference graph (`storage/qlever/refgraph.ReferenceGraph`)
 and the merged recordcache, after the update's merge has built the
 affected clusters:
 
@@ -57,66 +57,12 @@ any URI with a YUID, merged record or not, until ``lux pg-maintain
 import collections
 import json
 import logging
-import os
 
 from lux_pipeline.config import importObject
-from lux_pipeline.process.reference_manager import INTERNAL, REFS, RecordGraph
-from lux_pipeline.process.update.changes import read_json, write_json
-from lux_pipeline.process.update.merge import CHUNK, members_of, read_merge_list
-from lux_pipeline.process.utils.batches import in_batches
-from lux_pipeline.storage.idmap.strict import strict_get_multi
+from lux_pipeline.process.reference_manager import INTERNAL, REFS
+from lux_pipeline.process.update.base import UpdateStep, uuid_of
 
 logger = logging.getLogger("lux_pipeline")
-
-CASCADE_FILE = "cascade.json"
-CASCADE_LOG = "cascade.jsonl"
-PLAN_FILE = "cascade-plan.json"
-
-
-
-def uuid_of(yuid):
-    """The merged recordcache's key for `yuid`: its last path segment."""
-    return yuid.rsplit("/", 1)[-1]
-
-
-def ml_mapper_class(cfgs):
-    """The class the ``marklogic`` results record names (``mapperClass``),
-    imported, not built; None when there is no such record or class."""
-    rec = (getattr(cfgs, "results", None) or {}).get("marklogic")
-    if not rec:
-        return None
-    path = rec.get("mapperClass")
-    if not path:
-        return None
-    try:
-        return importObject(path)
-    except Exception as e:
-        logger.warning(f"cascade: the marklogic mapper class {path} cannot be imported "
-                       f"({type(e).__name__}: {e}): its excluded records are not protected")
-        return None
-
-
-def never_delete(cfgs, idmap):
-    """The YUIDs the cascade never deletes, whatever the graph says: the
-    globals' and the MarkLogic mapper's ``NON_GLOBAL_EXTERNALS``, each
-    looked up in the live map strictly, and the YUIDs ``cfgs.globals``
-    already holds."""
-    keys = []
-    global_keys = getattr(cfgs, "global_keys", None)
-    if global_keys is not None:
-        keys.extend(global_keys().values())
-    cls = ml_mapper_class(cfgs)
-    if cls is not None:
-        keys.extend(getattr(cls, "NON_GLOBAL_EXTERNALS", ()) or ())
-    out = {v for v in (getattr(cfgs, "globals", None) or {}).values()
-           if isinstance(v, str) and v}
-    for chunk in in_batches(dict.fromkeys(keys), CHUNK):
-        got = strict_get_multi(idmap, chunk)
-        for k in chunk:
-            y = got.get(k)
-            if isinstance(y, str) and y:
-                out.add(y)
-    return out
 
 
 def ref_targets(lines):
@@ -136,189 +82,227 @@ def is_internal_record(lines):
     return any(line.split(" ", 2)[1:2] == [INTERNAL] for line in lines)
 
 
-def built_lines(cfgs, merged_cache, yuids):
-    """``{yuid: lines}``: the reference-graph lines of each built record,
-    read back from the merged recordcache (`RecordGraph`); a YUID with
-    no merged record, or one whose ``id`` is another YUID, is left out."""
-    graph = RecordGraph(cfgs)
-    out = {}
-    for chunk in in_batches(yuids, 500):
-        got = merged_cache.get_multi([uuid_of(y) for y in chunk])
-        for y in chunk:
-            rec = got.get(uuid_of(y))
-            data = rec.get("data") if isinstance(rec, dict) else None
-            if not isinstance(data, dict):
-                continue
-            if data.get("id") != y:
-                logger.warning(f"cascade: the merged record under {uuid_of(y)} is "
-                               f"{data.get('id')}, not {y}: left as the graph has it")
-                continue
-            lines, _skipped = graph.triples(data)
-            out[y] = lines
-    return out
+class EarlierAttempt:
+    """What an earlier attempt at the cascade left in the work directory:
+    its plan (``d0`` and ``candidates``) and the ``targets`` of each record
+    its log says it deleted, ``{yuid: targets}``. Empty on a first one."""
 
-
-def read_previous(work_dir):
-    """What an earlier attempt left: ``(plan, targets)``, its plan file and
-    ``{yuid: targets}`` of the deletions its ``cascade.jsonl`` lists."""
-    plan, targets = {}, {}
-    if not work_dir:
-        return plan, targets
-    path = os.path.join(work_dir, PLAN_FILE)
-    if os.path.exists(path):
+    def __init__(self, work):
+        plan = {}
         try:
-            plan = read_json(path)
+            plan = work.read(work.CASCADE_PLAN, missing={})
         except (OSError, ValueError) as e:
-            logger.warning(f"{path} could not be read ({e}): not used")
-    path = os.path.join(work_dir, CASCADE_LOG)
-    if os.path.exists(path):
-        with open(path) as fh:
-            for line in fh:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if entry.get("decision") == "deleted" and entry.get("targets"):
-                    targets.setdefault(entry["yuid"], set()).update(entry["targets"])
-    return plan, targets
+            logger.warning(f"{work.file(work.CASCADE_PLAN)} could not be read ({e}): not used")
+        self.d0 = set(plan.get("d0") or ())
+        self.targets = {}
+        if work.has(work.CASCADE_LOG):
+            with open(work.file(work.CASCADE_LOG)) as fh:
+                for line in fh:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if entry.get("decision") == "deleted" and entry.get("targets"):
+                        self.targets.setdefault(entry["yuid"], set()).update(entry["targets"])
+        # its candidates and what its deletions queued: the graph no
+        # longer has the edges that named them
+        self.candidates = set(plan.get("candidates") or ()).union(self.targets,
+                                                                  *self.targets.values())
 
 
-def cascade(cfgs, graph, idmap, identity, to_merge, deleted, merged_cache, work_dir=None,
-            max_distance=None):
-    """Steps 1 to 6 of the module's docstring. `identity` is
-    ``identity.json``, `to_merge` the YUIDs built (``to_merge.txt``),
-    `deleted` ``deleted.json``; `work_dir`, when given, holds the plan and
-    ``cascade.jsonl`` (and an earlier attempt's, which this one takes up).
-    Returns ``{"deleted": [...], "kept": n, "iterations": n, "candidates":
-    n, "absorbed": n, "emptied": n, "built": n, "not_built": [...]}``."""
-    if max_distance is None:
-        max_distance = getattr(cfgs, "max_distance", None)
-    plan_before, targets_before = read_previous(work_dir)
+class DecisionLog:
+    """``cascade.jsonl``: each decision a line, written as it is made, so a
+    failed attempt leaves what it decided. Starting one replaces an earlier
+    attempt's, which `EarlierAttempt` has read."""
 
-    # 1. gone at once
-    absorbed = dict(identity.get("absorbed") or {})
-    gone = identity.get("deleted_members") or {}
-    left = {}
-    for d in deleted or ():
-        y = gone.get(d.get("qua")) or d.get("yuid")
-        if y and y not in absorbed:
-            left[y] = None
-    members = members_of(idmap, left)
-    emptied = {y for y in left if not members.get(y)}
-    d0 = set(absorbed) | emptied | set(plan_before.get("d0") or ())
-    reason0 = {y: (f"deleted: absorbed into {absorbed[y]}" if y in absorbed
-                   else "deleted: no members left") for y in d0}
+    def __init__(self, path):
+        self.fh = open(path, "w", buffering=1)
 
-    # 2. the edge diff
-    rebuilt = [y for y in dict.fromkeys(to_merge) if y not in d0]
-    lines = built_lines(cfgs, merged_cache, rebuilt)
-    earlier = set(plan_before.get("candidates") or ()) | set(targets_before)
-    for ts in targets_before.values():
-        earlier.update(ts)
-    not_built = [y for y in rebuilt if y not in lines]
-    for y in not_built:
-        if y in earlier:
-            logger.info(f"cascade: {y} has no merged record: deleted by an earlier attempt")
-        else:
-            logger.warning(f"cascade: {y} has no merged record: its graph entry is left as "
-                           f"it is")
-    removed = set()
-    for y in rebuilt:
-        if y in lines:
-            removed.update(set(graph.outbound(y)) - ref_targets(lines[y]))
-            if not is_internal_record(lines[y]):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fh.close()
+
+    def _write(self, yuid, decision, why, **more):
+        reason = f"{decision}: {why}"
+        logger.info(f"cascade: {yuid}: {reason}")
+        self.fh.write(json.dumps({"yuid": yuid, "decision": decision, "reason": reason,
+                                  **more}) + "\n")
+
+    def kept(self, yuid, why):
+        self._write(yuid, "kept", why)
+
+    def deleted(self, yuid, why, targets):
+        """`targets`: what the record referenced."""
+        self._write(yuid, "deleted", why, targets=sorted(targets))
+
+
+class CascadeStep(UpdateStep):
+    """Steps 1 to 6 of the module's docstring, from ``identity.json``,
+    ``deleted.json`` and ``to_merge.txt``, on the graph and the merged
+    recordcache."""
+
+    name = "cascade"
+
+    def __init__(self, cfgs, work, **kw):
+        super().__init__(cfgs, work, **kw)
+        self.earlier = None
+        # {old: new} of identify
+        self.absorbed = {}
+        # gone at once, and what each referenced
+        self.d0 = set()
+        self.d0_targets = {}
+        # {yuid: graph lines} of the records built, and those with no record
+        self.built = {}
+        self.not_built = []
+
+    def run(self):
+        """Do it, and write and return ``cascade.json``: ``{"deleted":
+        [...], "kept": n, "iterations": n, "candidates": n, "absorbed": n,
+        "emptied": n, "built": n, "not_built": [...]}``."""
+        work = self.work
+        self.earlier = EarlierAttempt(work)
+        self.gone_at_once()
+        self.read_built()
+        candidates = self.candidates()
+        work.write(work.CASCADE_PLAN, {"d0": sorted(self.d0), "candidates": sorted(candidates)})
+
+        # the new state into the graph first
+        self.graph.remove(sorted(self.d0))
+        self.graph.replace(list(self.built.items()))
+
+        unreachable, kept, iterations = self.decide(candidates, self.never_delete())
+
+        # the merged records of everything deleted
+        deleted = sorted(self.d0 | unreachable)
+        for y in deleted:
+            self.merged.delete(uuid_of(y))
+
+        result = {"deleted": deleted, "kept": kept, "iterations": iterations,
+                  "candidates": len(candidates), "absorbed": len(set(self.absorbed) & self.d0),
+                  "emptied": len(self.d0 - set(self.absorbed)), "built": len(self.built),
+                  "not_built": self.not_built}
+        logger.info(f"cascade: {len(deleted)} record(s) deleted ({result['absorbed']} absorbed, "
+                    f"{result['emptied']} emptied, {len(unreachable)} unreachable), {kept} kept, "
+                    f"{iterations} candidate(s) checked; {len(self.built)} built record(s) in "
+                    f"the graph")
+        work.write(work.CASCADE, result)
+        return result
+
+    def gone_at_once(self):
+        """``D0``: the absorbed YUIDs and the clusters a deletion emptied,
+        with an earlier attempt's."""
+        identity = self.work.read(self.work.IDENTITY)
+        self.absorbed = dict(identity.get("absorbed") or {})
+        left = self.work.clusters_left(identity)
+        members = self.members_of(left)
+        emptied = {y for y in left if not members.get(y)}
+        self.d0 = set(self.absorbed) | emptied | self.earlier.d0
+
+    def read_built(self):
+        """The graph lines of the records merge built, from the merged
+        recordcache."""
+        rebuilt = [y for y in self.work.built() if y not in self.d0]
+        self.built = self.graph_lines(rebuilt)
+        self.not_built = [y for y in rebuilt if y not in self.built]
+        for y in self.not_built:
+            if y in self.earlier.candidates:
+                logger.info(f"cascade: {y} has no merged record: deleted by an earlier attempt")
+            else:
+                logger.warning(f"cascade: {y} has no merged record: its graph entry is left as "
+                               f"it is")
+
+    def targets(self, yuid):
+        """What `yuid` references in the graph now, and what it did when an
+        earlier attempt deleted it."""
+        return set(self.graph.outbound(yuid)) | self.earlier.targets.get(yuid, set())
+
+    def candidates(self):
+        """The edge diff: the records that lost a referrer, those built
+        with no internal member, and an earlier attempt's."""
+        out = set(self.earlier.candidates)
+        for y, lines in self.built.items():
+            out.update(set(self.graph.outbound(y)) - ref_targets(lines))
+            if not is_internal_record(lines):
                 # built with no internal member (the only one was deleted,
                 # say): it is kept only if something still reaches it
-                removed.add(y)
-    d0_targets = {}
-    for y in sorted(d0):
-        d0_targets[y] = set(graph.outbound(y)) | targets_before.get(y, set())
-        removed.update(d0_targets[y])
-    # an earlier attempt's candidates and what its deletions queued: the
-    # graph no longer has the edges that named them
-    candidates = (removed | earlier) - d0
-    if work_dir:
-        write_json(os.path.join(work_dir, PLAN_FILE),
-                   {"d0": sorted(d0), "candidates": sorted(candidates)})
+                out.add(y)
+        for y in sorted(self.d0):
+            self.d0_targets[y] = self.targets(y)
+            out.update(self.d0_targets[y])
+        return out - self.d0
 
-    # 3. the new state into the graph first
-    graph.remove(sorted(d0))
-    graph.replace([(y, lines[y]) for y in rebuilt if y in lines])
+    def decide(self, candidates, protected):
+        """The worklist over the `candidates`: ``(deleted, kept,
+        iterations)``, the YUIDs found unreachable (taken out of the graph
+        here), and how many were kept and looked at. `protected` are never
+        deleted."""
+        max_distance = getattr(self.cfgs, "max_distance", None)
+        deleted = set()
+        kept = iterations = 0
+        with DecisionLog(self.work.file(self.work.CASCADE_LOG)) as log:
+            for y in sorted(self.d0):
+                why = f"absorbed into {self.absorbed[y]}" if y in self.absorbed \
+                    else "no members left"
+                log.deleted(y, why, self.d0_targets[y])
+            decided = set(self.d0)
+            queue = collections.deque(sorted(candidates))
+            while queue:
+                y = queue.popleft()
+                if y in decided:
+                    continue
+                decided.add(y)
+                iterations += 1
+                if y in protected:
+                    kept += 1
+                    log.kept(y, "never-delete")
+                elif self.graph.reachable(y, max_distance):
+                    # reachable's first query asks whether it is internal itself
+                    # too: one reason for both, no query more
+                    kept += 1
+                    log.kept(y, "reachable")
+                else:
+                    targets = self.targets(y)
+                    self.graph.remove([y])
+                    deleted.add(y)
+                    log.deleted(y, "unreachable", targets)
+                    queue.extend(sorted(t for t in targets if t not in decided))
+        return deleted, kept, iterations
 
-    # 4. never deleted
-    protected = never_delete(cfgs, idmap)
+    def never_delete(self):
+        """The YUIDs never deleted, whatever the graph says: the globals'
+        and the MarkLogic mapper's ``NON_GLOBAL_EXTERNALS``, each looked up
+        in the live map, and the YUIDs ``cfgs.globals`` already holds."""
+        keys = list(self.cfgs.global_keys().values())
+        keys.extend(getattr(self.marklogic_mapper(), "NON_GLOBAL_EXTERNALS", None) or ())
+        out = {v for v in self.cfgs.globals.values() if isinstance(v, str) and v}
+        out.update(y for _k, y in self.yuids_of(dict.fromkeys(keys)))
+        return out
 
-    # 5. the worklist
-    out_log = None
-    if work_dir:
-        # a line at a time, so a failed attempt leaves what it decided
-        out_log = open(os.path.join(work_dir, CASCADE_LOG), "w", buffering=1)
+    def marklogic_mapper(self):
+        """The class the ``marklogic`` results record names
+        (``mapperClass``), imported, not built; None when there is no such
+        record or class."""
+        path = (self.cfgs.results.get("marklogic") or {}).get("mapperClass")
+        if not path:
+            return None
+        try:
+            return importObject(path)
+        except Exception as e:
+            logger.warning(f"cascade: the marklogic mapper class {path} cannot be imported "
+                           f"({type(e).__name__}: {e}): its excluded records are not protected")
+            return None
 
-    def decide(y, decision, reason, targets=None):
-        logger.info(f"cascade: {y}: {reason}")
-        if out_log is not None:
-            entry = {"yuid": y, "decision": decision, "reason": reason}
-            if targets is not None:
-                entry["targets"] = sorted(targets)
-            out_log.write(json.dumps(entry) + "\n")
+    # --- the records ---------------------------------------------------------
 
-    deleted_now = set()
-    kept = iterations = 0
-    try:
-        for y in sorted(d0):
-            decide(y, "deleted", reason0[y], d0_targets[y])
-        decided = set(d0)
-        queue = collections.deque(sorted(candidates))
-        while queue:
-            y = queue.popleft()
-            if y in decided:
-                continue
-            decided.add(y)
-            iterations += 1
-            if y in protected:
-                kept += 1
-                decide(y, "kept", "kept: never-delete")
-            elif graph.reachable(y, max_distance):
-                # reachable's first query asks whether it is internal itself
-                # too: one reason for both, no query more
-                kept += 1
-                decide(y, "kept", "kept: reachable")
-            else:
-                targets = set(graph.outbound(y)) | targets_before.get(y, set())
-                graph.remove([y])
-                deleted_now.add(y)
-                decide(y, "deleted", "deleted: unreachable", targets)
-                queue.extend(sorted(t for t in targets if t not in decided))
-    finally:
-        if out_log is not None:
-            out_log.close()
+    def own_record(self, result):
+        return {"counts": {"deleted": len(result["deleted"]), "kept": result["kept"],
+                           "iterations": result["iterations"]}}
 
-    # 6. the merged records of everything deleted
-    gone_all = sorted(d0 | deleted_now)
-    for y in gone_all:
-        merged_cache.delete(uuid_of(y))
-
-    result = {"deleted": gone_all, "kept": kept, "iterations": iterations,
-              "candidates": len(candidates), "absorbed": len(set(absorbed) & d0),
-              "emptied": len(d0 - set(absorbed)), "built": len(lines), "not_built": not_built}
-    logger.info(f"cascade: {len(gone_all)} record(s) deleted ({result['absorbed']} absorbed, "
-                f"{result['emptied']} emptied, {len(deleted_now)} unreachable), {kept} kept, "
-                f"{iterations} candidate(s) checked; {len(lines)} built record(s) in the graph")
-    return result
-
-
-def run_cascade(cfgs, graph, idmap, work_dir):
-    """The update's cascade step on its work directory: reads
-    ``identity.json``, ``deleted.json`` and ``to_merge.txt``, runs
-    `cascade` on the merged recordcache, writes and returns
-    ``cascade.json``."""
-    from lux_pipeline.process.update.changes import DELETED_FILE
-    from lux_pipeline.process.update.identify import IDENTITY_FILE
-    identity = read_json(os.path.join(work_dir, IDENTITY_FILE))
-    path = os.path.join(work_dir, DELETED_FILE)
-    deleted = read_json(path) if os.path.exists(path) else []
-    to_merge = [y for y, _base in read_merge_list(work_dir)]
-    result = cascade(cfgs, graph, idmap, identity, to_merge, deleted,
-                     cfgs.results["merged"]["recordcache"], work_dir=work_dir)
-    write_json(os.path.join(work_dir, CASCADE_FILE), result)
-    return result
+    @classmethod
+    def update_record(cls, work):
+        casc = work.read(work.CASCADE)
+        return {"counts": {"cascade_deleted": len(casc.get("deleted") or ()),
+                           "cascade_kept": casc.get("kept", 0),
+                           "cascade_iterations": casc.get("iterations", 0)}}

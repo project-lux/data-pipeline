@@ -199,12 +199,11 @@ class MergeManager(TaskManager):
 
     def plan(self):
         """An update's merge: work out the clusters to build from the work
-        directory (`plan_merge`, which writes ``to_merge.txt`` and
+        directory (`MergeStep`, which writes ``to_merge.txt`` and
         ``reference_uris.txt`` there) and note each source's records to
         build from (`recids_by_source`). Returns the plan."""
-        from lux_pipeline.process.update.merge import plan_merge
-        cfgs = self.configs
-        self.plan_result = plan_merge(cfgs, cfgs.get_idmap(), self.work_dir)
+        from lux_pipeline.process.update.merge import MergeStep
+        self.plan_result = MergeStep(self.configs, self.work_dir).run()
         self.recids_by_source = dict(self.plan_result["internal"])
         return self.plan_result
 

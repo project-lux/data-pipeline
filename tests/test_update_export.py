@@ -1,5 +1,5 @@
 """`lux update`'s export (docs/incremental-update-spec.md, "Step 6";
-docs/update.md, "The export files"): `export_update` on the W00
+docs/update.md, "The export files"): `ExportStep` on the W00
 installation with a ``marklogic`` results record (the real MlMapper) and
 merged records seeded as merge writes them. The six files in
 ``<exports_dir>/updates/`` with the run's label; the JSONL the MarkLogic
@@ -28,9 +28,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.process.change_log import ChangeLog
-from lux_pipeline.process.update import export as upd_export
-from lux_pipeline.process.update.cascade import built_lines
-from lux_pipeline.process.update.export import EXPORT_FILE, export_update
+from lux_pipeline.process.phases.export import dumps
+from lux_pipeline.process.update.export import ExportStep, PatchFile, PatchFiles
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import Run
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
 from lux_pipeline.storage.qlever.refgraph import PREFIX, ReferenceGraph
@@ -124,7 +124,7 @@ class World:
         self.out = Path(cfgs.exports_dir) / "updates"
 
     def export(self, **kw):
-        return export_update(self.cfgs, str(self.work), **kw)
+        return ExportStep(self.cfgs, self.work, **kw).run()
 
     def path(self, suffix):
         return self.out / f"update_{LABEL}{suffix}"
@@ -177,7 +177,7 @@ def test_the_records_file_is_the_built_records_as_they_are(world):
     assert text == "".join(f"{line}\n" for line in lines)
     rows = world.merged.get_multi([uu(y) for y in world.built])
     # the text the merged export and the LMDB store hold, record by record
-    assert lines == [upd_export.dumps(rows[uu(y)]["data"]) for y in world.built]
+    assert lines == [dumps(rows[uu(y)]["data"]) for y in world.built]
     records = [json.loads(line) for line in lines]
     assert records == [rows[uu(y)]["data"] for y in world.built]
     # not the MarkLogic mapper's documents
@@ -192,13 +192,13 @@ def test_the_records_file_is_the_built_records_as_they_are(world):
 
 def test_the_manifest_is_written_last_and_describes_the_files(world, monkeypatch):
     committed = []
-    plain = upd_export._Replacing.commit
+    plain = PatchFile.commit
 
     def commit(self):
         committed.append(os.path.basename(self.path))
         plain(self)
 
-    monkeypatch.setattr(upd_export._Replacing, "commit", commit)
+    monkeypatch.setattr(PatchFile, "commit", commit)
     result = world.export()
     assert committed[-1] == f"update_{LABEL}.json" and len(committed) == 6
     man = json.loads(world.path(".json").read_text())
@@ -218,7 +218,7 @@ def test_the_change_logs_wait_for_the_manifest(world, monkeypatch):
     def broken(*a, **kw):
         raise RuntimeError("no manifest")
 
-    monkeypatch.setattr(upd_export, "manifest", broken)
+    monkeypatch.setattr(PatchFiles, "manifest", broken)
     with pytest.raises(RuntimeError, match="no manifest"):
         world.export()
     assert all(os.path.exists(p) for p in world.taken)
@@ -280,7 +280,7 @@ def test_the_refs_patch_is_what_the_reference_graph_is_sent(world):
     graph = ReferenceGraph(world.cfgs)
     graph.batch_size = 2
     graph.client.update = lambda text, timeout=None: sent.append(text)
-    lines = built_lines(world.cfgs, world.merged, world.built)
+    lines = ExportStep(world.cfgs, world.work).graph_lines(world.built)
     assert sorted(lines) == sorted(world.built)
     graph.remove(sorted(world.deleted))
     graph.replace([(y, lines[y]) for y in world.built])
@@ -354,11 +354,11 @@ def test_a_failure_midway_moves_no_change_log_and_leaves_no_file(world, monkeypa
     def broken(*a, **kw):
         raise RuntimeError("the merged cache went away")
 
-    monkeypatch.setattr(upd_export, "built_lines", broken)
+    monkeypatch.setattr(ExportStep, "graph_lines", broken)
     with pytest.raises(RuntimeError, match="went away"):
         world.export()
     assert all(os.path.exists(p) for p in world.taken)
-    assert not (world.work / EXPORT_FILE).exists()
+    assert not (world.work / WorkDir.EXPORT).exists()
     assert list(world.out.iterdir()) == []
 
 
@@ -384,7 +384,7 @@ def test_a_rerun_rewrites_the_files(world):
 
 def test_export_json_holds_the_counts(world):
     result = world.export()
-    on_disk = json.loads((world.work / EXPORT_FILE).read_text())
+    on_disk = json.loads((world.work / WorkDir.EXPORT).read_text())
     assert on_disk == result
     assert on_disk["files"]["records"] == str(world.path("_records.jsonl.gz"))
     assert on_disk["files"]["manifest"] == str(world.path(".json"))
@@ -399,7 +399,7 @@ def test_a_work_dir_not_under_an_update_prefix_is_labelled_with_the_time(world):
     other.mkdir(parents=True)
     for name in ("to_merge.txt", "cascade.json", "changes.json"):
         (other / name).write_text((world.work / name).read_text())
-    result = export_update(world.cfgs, str(other))
+    result = ExportStep(world.cfgs, other).run()
     name = os.path.basename(result["files"]["refs"])
     assert name.startswith("update_") and name.endswith("_refs.ru.gz")
     assert LABEL not in name
@@ -433,4 +433,4 @@ def test_lux_update_step_export(world, monkeypatch):
     assert rec["exports"]["refs"] == str(world.path("_refs.ru.gz"))
     assert rec["exports"]["records"] == str(world.path("_records.jsonl.gz"))
     assert rec["exports"]["manifest"] == str(world.path(".json"))
-    assert (world.work / EXPORT_FILE).exists()
+    assert (world.work / WorkDir.EXPORT).exists()
