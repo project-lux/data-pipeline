@@ -84,7 +84,7 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     # every stale artifact and the sheet, whether or not it is stale, in one
     # lux artifact: a store compiled from both is compiled once
     assert hdlr.ran[0][5:] == ["--stale", "--type", "google_sheets", "--prefix",
-                               os.path.join(hdlr.build_prefix, "artifacts")]
+                               os.path.join(hdlr.own_prefix, "artifacts")]
     reconcile = next(a for a in hdlr.ran if name_of(a) == "reconcile")
     assert reconcile[5:7] == ["--source", "all"]
     # identify, metatypes and write-refs are the identify phase's, not
@@ -98,14 +98,14 @@ def test_default_plan_is_run_all_order(tmp_path, monkeypatch):
     refs = [a for a in hdlr.ran if name_of(a) == "export"][1]
     assert "--source" not in refs
     assert refs[5:7] == ["--type", "refs,nt"]
-    assert refs[refs.index("--prefix") + 1] == os.path.join(hdlr.build_prefix, "export-triples")
+    assert refs[refs.index("--prefix") + 1] == os.path.join(hdlr.own_prefix, "export-triples")
 
 
 def test_clear_runs_first(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     run(hdlr, ["--clear", "--to", "reconcile", "--skip", "artifacts"])
-    base = hdlr.build_prefix
+    base = hdlr.own_prefix
     assert [a[4:] for a in hdlr.ran[:3]] == [
         ["clear", "--source", "all", "--force", "--prefix", os.path.join(base, "clear")],
         ["clear", "--refs", "--force", "--prefix", os.path.join(base, "clear-refs")],
@@ -308,7 +308,7 @@ def test_every_worker_phase_gets_a_prefix_without_one_given(tmp_path, monkeypatc
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     run(hdlr, ["--clear"])
-    base = hdlr.build_prefix
+    base = hdlr.own_prefix
     assert base.startswith(os.path.join(hdlr.configs.log_dir, "build-"))
     assert read_run(base)["exit"] == 0
     by = {}
@@ -523,7 +523,7 @@ def test_the_artifacts_phase_changing_a_store(tmp_path, monkeypatch, now_reads):
         run(hdlr, ["--status-file", str(status)])
     assert [name_of(a) for a in hdlr.ran] == ["artifact"]
     assert "[Error] Stores changed since the last build mapped the records" in status.read_text()
-    assert read_run(hdlr.build_prefix)["exit"] not in (None, 0)
+    assert read_run(hdlr.own_prefix)["exit"] not in (None, 0)
 
 
 NO_CONTENT = {n: {k: v for k, v in e.items() if k != "content"} for n, e in V1.items()}
@@ -553,7 +553,7 @@ def test_the_last_build_that_reconciled_is_compared(tmp_path, monkeypatch, now_r
     now_reads.set(V1)
     hdlr = make(tmp_path)
     run(hdlr, ["--to", "reconcile"])
-    prev = build.previous_build(str(tmp_path / "logs"), exclude=hdlr.build_prefix)
+    prev = build.previous_build(str(tmp_path / "logs"), exclude=hdlr.own_prefix)
     assert prev[0].endswith("build-new")
 
 
@@ -655,4 +655,15 @@ def test_no_timing_to_report_is_only_a_warning(tmp_path, caplog):
     hdlr = make(tmp_path)
     run(hdlr, [])
     assert "could not write the timing report" in caplog.text
-    assert read_run(hdlr.build_prefix)["exit"] == 0
+    assert read_run(hdlr.own_prefix)["exit"] == 0
+
+
+def test_an_upload_after_the_artifacts_that_fails_is_a_failed_upload(tmp_path, monkeypatch):
+    """Not mistaken for artifacts that could not be made, which the build
+    may carry on without."""
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path, {"upload": 1})
+    hdlr.configs.uploads = {"a": {"name": "a", "type": "upload", "after": "artifacts"}}
+    with pytest.raises(RuntimeError, match="uploads after artifacts failed"):
+        run(hdlr, [])
+    assert name_of(hdlr.ran[-1]) == "export"
