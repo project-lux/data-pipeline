@@ -66,8 +66,8 @@ def setup(tmp_path, links=None, idents=("sh1", "sh2")):
     return LcLoader(cfg)
 
 
-def close_authorities(rec):
-    return [a["@id"] for a in rec["@graph"][0].get("madsrdf:hasCloseExternalAuthority", [])]
+def authorities(rec, kind="Close"):
+    return [a["@id"] for a in rec["@graph"][0].get(f"madsrdf:has{kind}ExternalAuthority", [])]
 
 
 @pytest.mark.parametrize("links", ["nt", "zip"])
@@ -79,10 +79,10 @@ def test_the_links_are_merged_from_the_nt_or_the_zip(tmp_path, links):
     assert ldr.process() == 2
     cache = ldr.out_cache
     assert sorted(cache) == ["sh1", "sh2"]
-    # close and exact, not broader
-    assert close_authorities(cache["sh1"]) == ["http://www.wikidata.org/entity/Q1",
-                                               "http://id.worldcat.org/fast/9"]
-    assert close_authorities(cache["sh2"]) == []
+    # close and exact, each as what it is; not broader
+    assert authorities(cache["sh1"]) == ["http://www.wikidata.org/entity/Q1"]
+    assert authorities(cache["sh1"], "Exact") == ["http://id.worldcat.org/fast/9"]
+    assert authorities(cache["sh2"]) == []
 
 
 def test_without_the_links_the_records_still_load(tmp_path, caplog):
@@ -91,7 +91,7 @@ def test_without_the_links_the_records_still_load(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="lux_pipeline"):
         ldr.process()
     assert sorted(ldr.out_cache) == ["sh1", "sh2"]
-    assert close_authorities(ldr.out_cache["sh1"]) == []
+    assert authorities(ldr.out_cache["sh1"]) == []
     assert "external links file is not there" in caplog.text
     assert "lux download --source lcsh" in caplog.text
 
@@ -113,8 +113,21 @@ def test_the_slices_share_the_records_and_each_reads_only_its_links(tmp_path):
         merged.update(ldr.out_cache)
     assert sorted(merged) == sorted(idents)
     # sh1 got its links in whichever slice had it
-    assert close_authorities(merged["sh1"]) == ["http://www.wikidata.org/entity/Q1",
-                                                "http://id.worldcat.org/fast/9"]
+    assert authorities(merged["sh1"]) == ["http://www.wikidata.org/entity/Q1"]
+    assert authorities(merged["sh1"], "Exact") == ["http://id.worldcat.org/fast/9"]
+
+
+@pytest.mark.parametrize("own", ["http://d-nb.info/gnd/1", {"@id": "http://d-nb.info/gnd/1"},
+                                 [{"@id": "http://d-nb.info/gnd/1"}]])
+def test_the_links_are_added_to_the_records_own(tmp_path, own):
+    ldr = setup(tmp_path)
+    prop = "madsrdf:hasExactExternalAuthority"
+    ldr.extAuths = {"sh1": {prop: ["http://d-nb.info/gnd/1", "http://d-nb.info/gnd/2"]}}
+    rec = record("sh1")
+    rec["@graph"][0][prop] = own
+    got = ldr.post_process_json(rec)["@graph"][0][prop]
+    assert [v if isinstance(v, str) else v["@id"] for v in got] == ["http://d-nb.info/gnd/1",
+                                                                    "http://d-nb.info/gnd/2"]
 
 
 def test_line_identifier():

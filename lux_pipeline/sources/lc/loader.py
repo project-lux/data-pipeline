@@ -22,6 +22,7 @@ and the memory the links take is shared out with the records.
 import io
 import logging
 import os
+import sys
 import zipfile
 import zlib
 
@@ -96,6 +97,8 @@ class LcLoader(Loader):
     # filled by process(); empty until then (another entry point maps
     # records without the links rather than failing)
     extAuths = {}
+    # the links read: lc/equivalents.py says what each is worth
+    EXTERNAL = ("hasExactExternalAuthority", "hasCloseExternalAuthority")
 
     # 2024-04: Data is still missing from dump files
     # but present in the individual records from LC
@@ -131,7 +134,8 @@ class LcLoader(Loader):
         return self.mine(ident)
 
     def read_external_links(self):
-        """``extAuths``, identifier -> external authority URIs, from LC's
+        """``extAuths``, identifier -> ``{property: [external authority
+        URIs]}`` for the exact and the close ones (`EXTERNAL`), from LC's
         external links file: this source's records only (its
         ``namespace``), and of those this slice's; empty, with a warning,
         when there is none."""
@@ -148,18 +152,16 @@ class LcLoader(Loader):
         logger.info(f"{self.name}: reading LC's external links from {elp}")
         with open_links(elp) as fh:
             for line in fh:
-                if line.startswith(prefix) and \
-                    ("CloseExternalAuthority" in line or "ExactExternalAuthority" in line):
+                if line.startswith(prefix) and any(p in line for p in self.EXTERNAL):
                     # Split into triples
                     (s,p,o) = line[:-2].split(' ', 2)
                     identifier = s.rsplit('/', 1)[1][:-1]
                     if not self.mine(identifier):
                         continue
+                    # one string for the millions of records that have it
+                    prop = sys.intern("madsrdf:" + p.rsplit('#', 1)[-1].rstrip('>'))
                     tgt = o.strip()[1:-1]
-                    try:
-                        self.extAuths[identifier].append(tgt)
-                    except:
-                        self.extAuths[identifier] = [tgt]
+                    self.extAuths.setdefault(identifier, {}).setdefault(prop, []).append(tgt)
         which = f" in slice {self.my_slice} of {self.max_slice}" if self.sliced() else ""
         logger.info(f"{self.name}: external authorities for {len(self.extAuths):,} records{which}")
 
@@ -187,15 +189,18 @@ class LcLoader(Loader):
         if ident.endswith('-781'):
             return None
 
-        # Add in madsrdf:hasCloseExternalAuthority to the record from extAuths
+        # Add the external authorities of extAuths to the record's own
         if ident in self.extAuths:
-            closeAuths = self.extAuths[ident]
             graph = js['@graph']
             if type(graph) != list:
                 graph = [graph]
             for chunk in graph:                
                 if '@id' in chunk and chunk['@id'].endswith(ident):
-                    chunk['madsrdf:hasCloseExternalAuthority'] = [{"@id": x} for x in closeAuths]
+                    for prop, uris in self.extAuths[ident].items():
+                        own = chunk.get(prop) or []
+                        own = list(own) if isinstance(own, list) else [own]
+                        have = {v if isinstance(v, str) else v.get("@id") for v in own}
+                        chunk[prop] = own + [{"@id": x} for x in uris if x not in have]
 
         #Don't process undifferentiated records
         for chunk in js['@graph']:
