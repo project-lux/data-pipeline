@@ -99,6 +99,38 @@ kinds in different stores (`check_key_clash`, `record_kind`: a source and an art
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
 
+### A source's components
+
+`config_schema.COMPONENTS` is the one statement of what a source is built
+from: a `Component` per part, in build order (datacache, fetcher,
+reconciler, indexLoader, harvester, recordcache, mapper, loader, downloader,
+acquirer, tester), with its default class (one path, or one per source type)
+and what is particular to it. It lives in `config_schema.py` because
+`config.py` imports that module; the catalogue's class keys, and so the web
+UI and the templates, take their defaults from it.
+
+`Config.instantiate(name, group)` loops over it into the source's
+configuration. `Config.component_path(cfg, name)` and
+`component_class(cfg, name)` say what a source would use without building
+anything (`class_fix_identifier`); `build_component(cfg, name)` builds one
+part and does not store it (`ArtifactCache.datacache`). The rules a row
+carries, each relied on:
+
+- `cache`: the two caches are given the configuration over the cache
+  defaults (a copy), the rest the configuration itself.
+- `needs="fetch"`: no fetcher, and no `fetcher` key at all, when `fetch` is
+  null or absent (an empty string still builds one). `after`: a fetcher is
+  given its network map (`give_networkmap`) before the next part is built.
+- `types`: a results record has no harvester whatever it names; an internal
+  source defaults to `ASHarvester`, an external one has one only if named.
+- `required_for`: null is refused for a datacache, and for the recordcache
+  of an internal or external source (a results record may have none).
+- Any other class set to null is no component (`None`).
+
+A new component is a row; a new default is an edit to a row. Maps
+(`instantiate_map`) and configuration stores (`instantiate_config`) are not
+in the table.
+
 ## `config_store.py`, `config_checks.py`, `config_schema.py`, `cli/config.py`
 
 web UI item W04: configuration records read, checked and written in the caches they came from.

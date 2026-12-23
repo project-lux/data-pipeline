@@ -246,9 +246,7 @@ class ArtifactCache:
         if cfg.get("datacache") is not None:
             return cfg["datacache"]
         if source not in self._datacaches:
-            cls = importObject(cfg.get("datacacheClass", "storage.cache.postgres.DataCache"))
-            defaults = (getattr(self.configs, "defaults", {}) or {}).get("cache", {})
-            self._datacaches[source] = cls(self.configs.merge_configs(cfg, defaults))
+            self._datacaches[source] = self.configs.build_component(cfg, "datacache")
         return self._datacaches[source]
 
     def close(self):

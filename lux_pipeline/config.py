@@ -5,7 +5,7 @@ import re
 import logging
 import importlib
 import multiprocessing
-from .config_schema import SOURCE_TYPES
+from .config_schema import COMPONENT, COMPONENTS, SOURCE_TYPES
 from .log import warn_once
 from .process.utils.uricache import URICache, _MISSING
 
@@ -996,7 +996,7 @@ class Config(object):
         name = source.get("name")
         if name not in fixers:
             fixers[name] = None
-            path = source.get("mapperClass", "process.base.mapper.Mapper")
+            path = self.component_path(source, "mapper")
             try:
                 cls = importObject(path) if path else None
             except Exception as e:
@@ -1310,6 +1310,58 @@ class Config(object):
                           f"makes it again", level=level)
         return path
 
+    # --- a source's components ---------------------------------------------------
+    #
+    # What a source is built from, the class each is by default and what is
+    # particular to one are `config_schema.COMPONENTS`; nothing else states
+    # a default class.
+
+    def component_path(self, cfg, name):
+        """The class path of component `name` (``"mapper"``,
+        ``"datacache"``, ...) of source configuration `cfg`: what its record
+        names, else the default for its type; None for none."""
+        comp = COMPONENT[name]
+        return cfg.get(comp.key, comp.default_for(cfg.get("type")))
+
+    def component_class(self, cfg, name):
+        """The class of component `name` of source configuration `cfg`,
+        imported and not built; None for none. Raises as `importObject`
+        does."""
+        path = self.component_path(cfg, name)
+        return importObject(path) if path else None
+
+    def build_component(self, cfg, name):
+        """Component `name` of source configuration `cfg`, built and not
+        stored: None when its type has none or its record names none
+        (ValueError where it must have one). `instantiate` builds them all,
+        in order, into `cfg`; this is for the one part something needs of a
+        source that is not built (an artifact's generator reading a
+        datacache)."""
+        comp = COMPONENT[name]
+        typ = cfg.get("type")
+        if comp.types and typ not in comp.types:
+            return None
+        cls = self.component_class(cfg, name)
+        if cls is None:
+            if typ in comp.required_for:
+                raise ValueError(f"{cfg.get('name')}: {comp.why.format(type=typ)}")
+            return None
+        if comp.cache:
+            return cls(self.merge_configs(cfg, (self.defaults or {}).get("cache", {})))
+        return cls(cfg)
+
+    def give_networkmap(self, cfg):
+        """Give source `cfg`'s fetcher its network map (``networkmap_name``,
+        default ``networkmap``), built if it is not."""
+        nmap_name = cfg.get("networkmap_name", "networkmap")
+        if nmap_name not in self.map_stores:
+            raise ValueError(f"{cfg['name']} references network map store that does not exist: "
+                             f"{nmap_name}")
+        nmap_c = self.map_stores[nmap_name]
+        if nmap_c.get("store") is None:
+            nmap_c = self.instantiate_map(nmap_name)
+        cfg["fetcher"].networkmap = nmap_c["store"]
+
     def instantiate(self, key, which=None):
         # build the set of components for a configured source
 
@@ -1341,118 +1393,13 @@ class Config(object):
         cfg["all_configs"] = self
 
         try:
-            # Harvester needs the datacache to be in config
-            dcc = cfg.get("datacacheClass", "storage.cache.postgres.DataCache")
-            cls3 = importObject(dcc)
-            tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-            cfg["datacache"] = cls3(tmp_cfg)
-
-            # a fetcher for a source with a fetch template; null, as left
-            # out, says it has none
-            if cfg.get("fetch") is not None:
-                cls1 = importObject(cfg.get("fetcherClass", "process.base.fetcher.Fetcher"))
-                cfg["fetcher"] = cls1(cfg)
-
-                nmap_name = cfg.get("networkmap_name", "networkmap")
-                if nmap_name in self.map_stores:
-                    nmap_c = self.map_stores[nmap_name]
-                    if "store" in nmap_c and nmap_c["store"] is not None:
-                        nmap = nmap_c["store"]
-                    else:
-                        nmap = self.instantiate_map(nmap_name)["store"]
-                else:
-                    raise ValueError(f"{cfg['name']} references network map store that does not exist: {nmap_name}")
-                cfg["fetcher"].networkmap = nmap
-
-            rcl = cfg.get("reconcilerClass", None)
-            if rcl:
-                rclcls = importObject(rcl)
-                cfg["reconciler"] = rclcls(cfg)
-            else:
-                cfg["reconciler"] = None
-
-            idx = cfg.get("indexLoaderClass", None)
-            if idx:
-                idxcls = importObject(idx)
-                cfg["indexLoader"] = idxcls(cfg)
-            else:
-                cfg["indexLoader"] = None
-
-            if cfg["type"] == "external":
-                hclsName = cfg.get("harvesterClass", None)
-                if hclsName:
-                    hcls = importObject(hclsName)
-                    cfg["harvester"] = hcls(cfg)
-                else:
-                    cfg["harvester"] = None
-
-                rcc = cfg.get("recordcacheClass", "storage.cache.postgres.ExternalRecordCache")
-            else:
-                rcc = cfg.get("recordcacheClass", "storage.cache.postgres.InternalRecordCache")
-
-                if cfg["type"] == "internal":
-                    cls1 = importObject(cfg.get("harvesterClass", "process.base.harvester.ASHarvester"))
-                    cfg["harvester"] = cls1(cfg)
-                else:
-                    cfg["harvester"] = None
-
-            # Different default classes for record caches based on internal/external
-            cls4 = importObject(rcc)
-            if cls4 is None:
-                # "recordcacheClass": null: a results record with no records
-                # of its own (marklogic: the MarkLogic mapper's
-                # configuration; its documents are made as they are exported)
-                if cfg["type"] != "results":
-                    raise ValueError(f"{cfg['name']}: only a results record can have no "
-                                     f"recordcacheClass; a {cfg['type']} source keeps its records")
-                cfg["recordcache"] = None
-            else:
-                tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-                cfg["recordcache"] = cls4(tmp_cfg)
-
-            # Everything needs a mapper to get from data to record
-            cls2 = importObject(cfg.get("mapperClass", "process.base.mapper.Mapper"))
-            if cls2:
-                cfg["mapper"] = cls2(cfg)
-            else:
-                cfg["mapper"] = None
-
-            ldr = cfg.get("loaderClass", "process.base.loader.Loader")
-            if ldr:
-                ldrcls = importObject(ldr)
-                cfg["loader"] = ldrcls(cfg)
-            else:
-                cfg["loader"] = None
-
-            # Every source gets a downloader; the base class answers
-            # get_urls() from remoteDumpFile / input_files and returns []
-            # when neither is configured. Set downloaderClass to null to
-            # opt out
-            dldr = cfg.get("downloaderClass", "process.base.downloader.BaseDownloader")
-            if dldr:
-                dldrcls = importObject(dldr)
-                cfg["downloader"] = dldrcls(cfg)
-            else:
-                cfg["downloader"] = None
-
-            acq = importObject(cfg.get("acquirerClass", "process.base.acquirer.Acquirer"))
-            if acq:
-                try:
-                    cfg["acquirer"] = acq(cfg)
-                except:
-                    # maybe a config that doesn't need one? e.g. marklogic and merged
-                    # then should be null in the config
-                    raise
-            else:
-                cfg["acquirer"] = None
-
-            tstr = cfg.get("testerClass", None)
-            if tstr:
-                cls6 = importObject(tstr)
-                cfg["tester"] = cls6(cfg)
-            else:
-                cfg["tester"] = None
-        except Exception as e:
+            for comp in COMPONENTS:
+                if comp.needs and cfg.get(comp.needs) is None:
+                    continue
+                cfg[comp.name] = self.build_component(cfg, comp.name)
+                if comp.after and cfg[comp.name] is not None:
+                    getattr(self, comp.after)(cfg)
+        except Exception:
             logger.error(f"Failed to build component for {cfg['name']}")
             raise
 

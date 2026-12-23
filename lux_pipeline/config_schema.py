@@ -44,6 +44,79 @@ class Key:
         return self.default
 
 
+@dataclass(frozen=True)
+class Component:
+    """One of the parts `Config.instantiate` builds for a source, stored in
+    its configuration under `name`; its class is the record's
+    ``<name>Class`` (`key`), else `default`.
+
+    `default`: a class path, or ``{source type: path}``; a type with none
+    has the component only when its record names a class. `cache`: the
+    class is given the source's configuration over the cache defaults, not
+    the configuration itself. `needs`: a key of the record that must not be
+    null for the component to be built at all (nothing is stored under
+    `name` otherwise). `types`: the source types that have one (empty:
+    all); for another type it is None whatever the record names.
+    `required_for`: the source types whose record may not say null, and
+    `why`, the end of the error that says so. `after`: a `Config` method
+    called with the configuration once the component is built."""
+
+    name: str
+    default: object = None
+    cache: bool = False
+    needs: str = ""
+    types: tuple = ()
+    required_for: tuple = ()
+    why: str = ""
+    after: str = ""
+
+    @property
+    def key(self):
+        return f"{self.name}Class"
+
+    def default_for(self, record_type):
+        if isinstance(self.default, dict):
+            return self.default.get(record_type)
+        return self.default
+
+
+# A source's components, in the order they are built: a harvester reads the
+# datacache, an acquirer everything before it. The one statement of the
+# default classes: the catalogue below, the web UI and `Config` read it.
+COMPONENTS = (
+    Component("datacache", "storage.cache.postgres.DataCache", cache=True,
+              required_for=SOURCE_TYPES, why="every source has a datacache"),
+    # only null (or no key) says a source has no fetch template
+    Component("fetcher", "process.base.fetcher.Fetcher", needs="fetch", after="give_networkmap"),
+    Component("reconciler"),
+    Component("indexLoader"),
+    Component("harvester", {"internal": "process.base.harvester.ASHarvester"},
+              types=("internal", "external")),
+    # a results record may have no records of its own (marklogic: the
+    # MarkLogic mapper's configuration; its documents are made as they are
+    # exported)
+    Component("recordcache", {"internal": "storage.cache.postgres.InternalRecordCache",
+                              "external": "storage.cache.postgres.ExternalRecordCache",
+                              "results": "storage.cache.postgres.InternalRecordCache"},
+              cache=True, required_for=("internal", "external"),
+              why="only a results record can have no recordcacheClass; "
+                  "a {type} source keeps its records"),
+    Component("mapper", "process.base.mapper.Mapper"),
+    Component("loader", "process.base.loader.Loader"),
+    # every source gets a downloader: the base class answers get_urls()
+    # from remoteDumpFile / input_files, and [] with neither
+    Component("downloader", "process.base.downloader.BaseDownloader"),
+    Component("acquirer", "process.base.acquirer.Acquirer"),
+    Component("tester"),
+)
+COMPONENT = {c.name: c for c in COMPONENTS}
+
+
+def _c(name, help_):
+    """The catalogue entry of component `name`'s class key."""
+    return _k("class", help_, default=COMPONENT[name].default)
+
+
 def _k(type_, help_, **kw):
     if type_ == "class":
         kw.setdefault("nullable", True)
@@ -321,31 +394,21 @@ SOURCE = {
                           "process.base.file_feed.FileHarvester), relative to data_dir; "
                           "default <data_dir>/feeds/<name>."),
     "wikidata_property": _k("list", "Wikidata properties holding this source's identifiers."),
-    "harvesterClass": _k("class", "The harvester.",
-                         default={"internal": "process.base.harvester.ASHarvester"}),
+    "harvesterClass": _c("harvester", "The harvester."),
     "harvestProtocolClass": _k("class", "The harvester's protocol (how pages are read)."),
-    "mapperClass": _k("class", "The mapper (raw data to Linked Art).",
-                      default="process.base.mapper.Mapper"),
-    "loaderClass": _k("class", "The loader (dump files to the datacache).",
-                      default="process.base.loader.Loader"),
-    "downloaderClass": _k("class", "The downloader (dump files from the web).",
-                          default="process.base.downloader.BaseDownloader"),
-    "fetcherClass": _k("class", "The fetcher (one record from the web), when fetch is set.",
-                       default="process.base.fetcher.Fetcher"),
-    "acquirerClass": _k("class", "The acquirer (a record from the caches, fetching and "
-                                 "mapping as needed).",
-                        default="process.base.acquirer.Acquirer"),
-    "reconcilerClass": _k("class", "The source's reconciler."),
-    "indexLoaderClass": _k("class", "Builds the source's reconcile indexes."),
-    "testerClass": _k("class", "A tester."),
-    "datacacheClass": _k("class", "The raw-record cache.",
-                         default="storage.cache.postgres.DataCache"),
-    "recordcacheClass": _k("class", "The mapped-record cache. null on a results record "
-                                    "for none (marklogic: its documents are made as they "
-                                    "are exported); a source must have one.",
-                           default={"internal": "storage.cache.postgres.InternalRecordCache",
-                                    "external": "storage.cache.postgres.ExternalRecordCache",
-                                    "results": "storage.cache.postgres.InternalRecordCache"}),
+    "mapperClass": _c("mapper", "The mapper (raw data to Linked Art)."),
+    "loaderClass": _c("loader", "The loader (dump files to the datacache)."),
+    "downloaderClass": _c("downloader", "The downloader (dump files from the web)."),
+    "fetcherClass": _c("fetcher", "The fetcher (one record from the web), when fetch is set."),
+    "acquirerClass": _c("acquirer", "The acquirer (a record from the caches, fetching and "
+                                    "mapping as needed)."),
+    "reconcilerClass": _c("reconciler", "The source's reconciler."),
+    "indexLoaderClass": _c("indexLoader", "Builds the source's reconcile indexes."),
+    "testerClass": _c("tester", "A tester."),
+    "datacacheClass": _c("datacache", "The raw-record cache."),
+    "recordcacheClass": _c("recordcache", "The mapped-record cache. null on a results record "
+                                          "for none (marklogic: its documents are made as they "
+                                          "are exported); a source must have one."),
     "indexes": _k("dict", "The source's reconcile indexes, each an artifact <source>.<index> "
                           "(reconcile_label, reconcile_id) -> {maxAgeDays (default 90), "
                           "errorAgeDays, maxShrink, mapExponent}; made by lux artifact."),
