@@ -97,15 +97,15 @@ class GlobalsCheck(RecordCheck):
 
 
 class MapCheck(RecordCheck):
-    """A map: Postgres can name its table (`config.store_name_problem`:
+    """A map: Postgres can name its table (`config_schema.StoreName`:
     Config refuses to load a record it cannot)."""
 
     def own_problems(self):
         found = []
         if self.data.get("name"):
-            found.append(_config.store_name_problem(self.data["name"]))
+            found.append(schema.StoreName.problem(self.data["name"]))
         if "tableName" in self.data:
-            found.append(_config.store_name_problem(self.data["tableName"], "tableName"))
+            found.append(schema.StoreName.problem(self.data["tableName"], "tableName"))
         return [p for p in found if p]
 
 
@@ -115,8 +115,7 @@ class SystemCheck(RecordCheck):
 
     # path_types may name these even when base does not set them: Config
     # gives them defaults
-    DEFAULTED_DIRS = ("temp_dir", "indexes_dir", "nt_dir", "distribution_dir", "backup_dir",
-                      "artifacts_dir")
+    DEFAULTED_DIRS = tuple(s.key for s in schema.SETTINGS if s.directory and s.default is not None)
 
     def own_problems(self):
         problems = []
@@ -125,7 +124,7 @@ class SystemCheck(RecordCheck):
         if isinstance(workers, int) and not isinstance(workers, bool) and workers < 1:
             problems.append(f"max_workers should be at least 1, not {workers}")
         if self.data.get("machine_alias") is not None:
-            problem = _config.machine_alias_problem(self.data["machine_alias"])
+            problem = schema.SETTING["machine_alias"].problem(self.data["machine_alias"])
             if problem:
                 problems.append(problem)
         return problems + self.directory_problems()
@@ -133,14 +132,14 @@ class SystemCheck(RecordCheck):
     def directory_problems(self):
         """Every directory ``path_types`` names is set: here, by default,
         or in this machine's .env (``LUX_*``)."""
-        from_env = _config.env_values(_config.ENV_SETTINGS)
-        env_var = {key: var for var, key in _config.ENV_SETTINGS.items()}
+        from_env = schema.Setting.from_env(schema.SETTINGS)
         problems = []
         for kind, name in (self.data.get("path_types") or {}).items():
             if name in self.data or name in self.DEFAULTED_DIRS or name in from_env:
                 continue
             problems.append(f"path_types maps {kind} to {name}, which this record does not set"
-                            + (f", nor {env_var[name]} in the .env" if name in env_var else ""))
+                            + (f", nor {schema.SETTING[name].variable} in the .env" if name in schema.SETTING
+                               else ""))
         return problems
 
 
@@ -153,7 +152,7 @@ class SourceCheck(RecordCheck):
         external = getattr(self.cfgs, "external", None) or {}
         if "wikidata_property" in self.data or "wikidata" in external:
             problems.extend(self.wikidata_problems())
-        problem = _config.store_name_problem(self.data.get("name"))
+        problem = schema.StoreName.problem(self.data.get("name"))
         if problem:
             problems.append(problem)
         return problems + self.index_problems()

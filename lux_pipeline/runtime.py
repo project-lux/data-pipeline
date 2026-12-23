@@ -118,11 +118,11 @@ def use_env(value):
 
 
 def machine_variables():
-    """The variables of the machine settings (`config.ENV_SETTINGS`,
-    `config.ENV_POSTGRES`): the directories, workers, idmap and Postgres
+    """The variables of the machine settings (`config_schema.SETTINGS`,
+    `POSTGRES_SETTINGS`): the directories, workers, idmap and Postgres
     connection of one installation."""
-    from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
-    return (*ENV_SETTINGS, *ENV_POSTGRES)
+    from lux_pipeline.config_schema import MACHINE_VARIABLES
+    return tuple(MACHINE_VARIABLES)
 
 
 def _same_path(a, b):

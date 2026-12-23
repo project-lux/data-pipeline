@@ -209,10 +209,10 @@ class CommandHandler(BaseHandler):
         """This machine's alias (``LUX_MACHINE_ALIAS``): a failure when it
         is not an alias, or when it is not set and an upload's ``dest``
         names ``{machine}`` (it could go nowhere)."""
-        from lux_pipeline.config import machine_alias_problem
+        from lux_pipeline.config_schema import SETTING
         alias = getattr(self.cfgs, "machine_alias", None)
         if alias:
-            problem = machine_alias_problem(alias)
+            problem = SETTING["machine_alias"].problem(alias)
             if problem:
                 raise ValueError(f"{problem}: fix LUX_MACHINE_ALIAS in the .env")
             return alias

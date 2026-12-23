@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry, refgraph as refgraph_cli
 from lux_pipeline.cli._introspect import GROUPS, command_spec, confirm_needed
-from lux_pipeline.config import Config, ENV_SETTINGS
+from lux_pipeline.config import Config
+from lux_pipeline.config_schema import SETTING
 from lux_pipeline.storage.qlever import refgraph
 from lux_pipeline.storage.qlever.base import QleverError, QleverStorage, SparqlClient
 from lux_pipeline.storage.qlever.refgraph import NS, ReferenceGraph
@@ -511,8 +512,8 @@ def installation(tmp_path):
 
 
 def test_settings_fall_back_and_come_from_the_environment(tmp_path, monkeypatch):
-    assert ENV_SETTINGS["LUX_REFGRAPH_DIR"] == "refgraph_dir"
-    assert ENV_SETTINGS["LUX_REFGRAPH_URL"] == "refgraph_url"
+    assert SETTING["refgraph_dir"].variable == "LUX_REFGRAPH_DIR"
+    assert SETTING["refgraph_url"].variable == "LUX_REFGRAPH_URL"
     root = installation(tmp_path)
     cfgs = Config(basepath=str(root))
     assert cfgs.refgraph_dir == os.path.join(cfgs.indexes_dir, "refgraph")

@@ -325,7 +325,9 @@ Facts about a command are in parallel tables keyed by its name.
   copies: `records.instantiate_source` (a build-once guard),
   `artifacts/indexes.py` (no default, on purpose) and `cli/initialize.py`
   (the idmap's store class: a map, not a source component).
-- Machine directories: `ENV_SETTINGS` (`config.py:242`), eleven "unset:
+- **[done]** (`config_schema.SETTINGS`, `Config.settle_settings`; the
+  catalogue's help text still says each default in words.)
+  Machine directories: `ENV_SETTINGS` (`config.py:242`), eleven "unset:
   default; relative: under base_dir" blocks (`config.py:632-693`),
   `SystemCheck.DEFAULTED_DIRS` (`config_checks.py:122`), `config_schema.BASE`
   (`config_schema.py:69-110`). Owner: one table of settings (key, variable,

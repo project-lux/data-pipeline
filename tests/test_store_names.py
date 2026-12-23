@@ -16,7 +16,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.config_store import ConfigRecords
 from lux_pipeline.cli import testinstall
-from lux_pipeline.config import MAX_STORE_NAME, Config, store_name_problem
+from lux_pipeline.config import Config
+from lux_pipeline.config_schema import StoreName
+
+MAX_STORE_NAME = StoreName.MAX
+store_name_problem = StoreName.problem
 from webui_fixtures import make_configs, make_installation, use_installation
 
 

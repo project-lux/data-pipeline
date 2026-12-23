@@ -4,8 +4,8 @@ import os
 import re
 import logging
 import importlib
-import multiprocessing
-from .config_schema import COMPONENT, COMPONENTS, INDEX, Index, SOURCE_TYPES
+from .config_schema import (COMPONENT, COMPONENTS, INDEX, POSTGRES_SETTINGS, SETTING, SETTINGS,
+                            SOURCE_TYPES, Index, Setting, StoreName)
 from .log import warn_once
 from .process.utils.uricache import URICache, _MISSING
 
@@ -95,132 +95,11 @@ def record_origin(cache, key, store=None):
     return {"store": store, "path": path}
 
 
-# A source's name starts each of its Postgres tables (<name>_data_cache,
-# <name>_ext_record_cache, ...), and a map without a tableName is a table of
-# its name; both go into SQL unquoted. So only what Postgres reads unquoted,
-# in lower case (it folds the rest, and the table is then not found again by
-# its name), and short enough to leave room for the suffixes within its
-# 63-byte names.
-STORE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]*")
-MAX_STORE_NAME = 40
-
-
-def store_name_problem(name, what="name"):
-    """Why `name` cannot name a source or a map's table, as a sentence; None
-    when it can."""
-    if not isinstance(name, str) or not name:
-        return f"{what} is missing: it names the source's tables"
-    if not STORE_NAME_RE.fullmatch(name):
-        bad = sorted({c for c in name if not (c.isascii() and (c.islower() or c.isdigit() or c == "_"))})
-        why = (f"it has {', '.join(repr(c) for c in bad)}" if bad
-               else "it starts with a digit")
-        return (f"{what} {name!r} cannot name a Postgres table: {why}; use lower case letters, "
-                f"digits and _, starting with a letter or _")
-    if len(name) > MAX_STORE_NAME:
-        return f"{what} {name!r} is {len(name)} characters; at most {MAX_STORE_NAME}"
-    return None
-
-
 # The class a configuration directory or sub-config store is read with
 # (lux_pipeline.config_store.ConfigCache: an FsCache writing normalized JSON
 # checked against the catalogue's schema). A "config" record naming plain
 # FsCache, or no class, gets it.
 CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
-# Machine settings from the environment (env.template): what differs from
-# one machine to the next, kept out of the configuration records so one
-# configuration (pipeline-configs) serves every machine. `runtime` loads
-# ./.env and ~/.lux/.env into the environment before the Config is built,
-# and every worker, child lux and Ray task gets the same environment. A
-# value here wins over the system record's; with neither, the code's
-# default (temp_dir, indexes_dir, nt_dir, ... below) as before.
-ENV_SETTINGS = {
-    "LUX_BASE_DIR": "base_dir",
-    "LUX_DATA_DIR": "data_dir",
-    "LUX_EXPORTS_DIR": "exports_dir",
-    "LUX_DUMPS_DIR": "dumps_dir",
-    "LUX_INDEXES_DIR": "indexes_dir",
-    "LUX_TEMP_DIR": "temp_dir",
-    "LUX_LOG_DIR": "log_dir",
-    "LUX_NT_DIR": "nt_dir",
-    "LUX_DISTRIBUTION_DIR": "distribution_dir",
-    "LUX_BACKUP_DIR": "backup_dir",
-    "LUX_ARTIFACTS_DIR": "artifacts_dir",
-    # the reference graph (storage/qlever/refgraph.py, docs/refgraph.md): its
-    # QLever index, Qleverfile and access token; and the server's URL
-    "LUX_REFGRAPH_DIR": "refgraph_dir",
-    "LUX_REFGRAPH_URL": "refgraph_url",
-    "LUX_MAX_WORKERS": "max_workers",
-    "LUX_IDMAP_NAME": "idmap_name",
-    # this machine's name where machines share a place: an upload's
-    # {machine} (backups under backup/<alias>/); lux initialize asks for it
-    "LUX_MACHINE_ALIAS": "machine_alias",
-    # on the production machine only: the name of the idmap LUX is published
-    # from (sources/wikidata/uploader.py, which reads it from the environment
-    # alone: the system record is every machine's)
-    "LUX_CANONICAL_IDMAP": "canonical_idmap",
-    # the curators' Google Sheet (the google_sheets artifact): not in the
-    # configuration, which is public
-    "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
-    # ... and the key file of a Google service account to read it as, instead
-    # of the OAuth token (process/sheets.py GoogleSheetImport)
-    "LUX_GOOGLE_SERVICE_ACCOUNT": "google_service_account",
-    # chai's Postgres, where the AI artifacts are pulled from (a libpq
-    # connection string or postgresql:// URL; artifacts/ai.py): a secret
-    "LUX_CHAI_DSN": "chai_dsn",
-    # the ~/.aws profile S3 reads and writes use (S3Transfer.for_configs):
-    # boto3's own chain otherwise (AWS_* variables, AWS_PROFILE, the
-    # instance role), which a .env cannot set (only LUX_ variables)
-    "LUX_AWS_PROFILE": "aws_profile",
-    # this machine's changes to the configuration's records (LocalOverrides)
-    "LUX_LOCAL_CONFIG": "local_config_dir",
-}
-# ... and the Postgres connection, over the cache defaults (every Postgres
-# cache and map reads them unless its own record says otherwise)
-ENV_POSTGRES = {
-    "LUX_PG_HOST": "host",
-    "LUX_PG_PORT": "port",
-    "LUX_PG_USER": "user",
-    "LUX_PG_PASSWORD": "password",
-    "LUX_PG_DBNAME": "dbname",
-}
-ENV_INTS = {"max_workers", "port"}
-# the reference graph's server when LUX_REFGRAPH_URL does not say
-DEFAULT_REFGRAPH_URL = "http://localhost:7019"
-# with no default in the code: the environment or the system record says
-REQUIRED_SETTINGS = ("base_dir", "data_dir", "exports_dir")
-
-
-# a machine alias: one segment of a path or an S3 key
-MACHINE_ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
-
-
-def machine_alias_problem(alias):
-    """Why `alias` cannot be a machine alias, or None: lower-case letters,
-    digits, ``-`` and ``_``, starting with a letter or digit, at most 40."""
-    if not isinstance(alias, str) or not MACHINE_ALIAS.fullmatch(alias):
-        return (f"machine_alias {alias!r} should be lower-case letters, digits, - and _ "
-                f"(at most 40, starting with a letter or digit)")
-    return None
-
-
-def env_values(names, environ=None):
-    """``{key: value}`` for the variables of `names` (``{variable: key}``)
-    set and not empty in `environ` (default ``os.environ``); a number where
-    the key wants one. Raises ``ValueError`` naming a variable that is not."""
-    environ = os.environ if environ is None else environ
-    out = {}
-    for var, key in names.items():
-        value = environ.get(var)
-        if value is None or not value.strip():
-            continue
-        value = value.strip()
-        if key in ENV_INTS:
-            try:
-                value = int(value)
-            except ValueError:
-                raise ValueError(f"{var}={value!r}: a whole number is wanted")
-        out[key] = value
-    return out
 
 
 # The record types a "disabled": true takes out of the configuration: the
@@ -451,8 +330,8 @@ class Config(object):
         # {key: type} of every record filed or disabled: a later record of
         # the same key must be of the same kind (record_kind)
         self.record_types = {}
-        # {key: variable} of the settings the environment gave (ENV_SETTINGS,
-        # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
+        # {key: variable} of the settings the environment gave (SETTINGS,
+        # and "cache.<key>" for POSTGRES_SETTINGS): what `lux config show` reports
         self.settings_from_env = {}
         # Flattened (match, source) pairs; built lazily on first split_uri()
         self._match_pairs = None
@@ -502,10 +381,9 @@ class Config(object):
                 f"Could not find the base configuration (system.json or base.json) in {basepath}"
             )
         # the environment's first: process_base keeps what is already set
-        by_key = {key: var for var, key in ENV_SETTINGS.items()}
-        for key, value in env_values(ENV_SETTINGS).items():
+        for key, value in Setting.from_env(SETTINGS).items():
             setattr(self, key, value)
-            self.settings_from_env[key] = by_key[key]
+            self.settings_from_env[key] = SETTING[key].variable
         base_data = base["data"]
         self.local = self.read_local_overrides(base_data)
         if self.local is not None:
@@ -514,69 +392,13 @@ class Config(object):
                 raise ValueError(f"local override {self.local.path(self.base_record_key)} removes "
                                  f"the {self.base_record_key} record")
         self.process_base(base_data)
-        missing = [k for k in REQUIRED_SETTINGS if not getattr(self, k, None)]
+        missing = [s.key for s in SETTINGS if s.required and not getattr(self, s.key, None)]
         if missing:
             raise ValueError(
-                "not set: " + ", ".join(f"{k} ({by_key[k]})" for k in missing)
+                "not set: " + ", ".join(f"{k} ({SETTING[k].variable})" for k in missing)
                 + f": set them in the .env (env.template) or in {self.base_record_key}.json")
 
-        if not self.data_dir.startswith("/"):
-            self.data_dir = os.path.join(self.base_dir, self.data_dir)
-        if not self.exports_dir.startswith("/"):
-            self.exports_dir = os.path.join(self.base_dir, self.exports_dir)
-        # Where the N-Triples go (`lux export --type nt`). Optional:
-        # on the build machine they have always gone to a sibling of
-        # exports_dir, elsewhere exports_dir itself will do.
-        if not getattr(self, "nt_dir", None):
-            self.nt_dir = self.exports_dir
-        elif not self.nt_dir.startswith("/"):
-            self.nt_dir = os.path.join(self.base_dir, self.nt_dir)
-        # Where the LMDB distribution stores go (`lux export --format lmdb`).
-        # Optional: falls back to exports_dir.
-        if not getattr(self, "distribution_dir", None):
-            self.distribution_dir = self.exports_dir
-        elif not self.distribution_dir.startswith("/"):
-            self.distribution_dir = os.path.join(self.base_dir, self.distribution_dir)
-        # Where `lux backup` writes (`--dest` overrides). Optional; set it on
-        # a machine whose data_dir is on a small disk.
-        if not getattr(self, "backup_dir", None):
-            self.backup_dir = os.path.join(self.data_dir, "backups")
-        elif not self.backup_dir.startswith("/"):
-            self.backup_dir = os.path.join(self.base_dir, self.backup_dir)
-        # Where artifacts and their manifest.json live (docs/artifacts.md).
-        # Optional: falls back to <data_dir>/artifacts.
-        if not getattr(self, "artifacts_dir", None):
-            self.artifacts_dir = os.path.join(self.data_dir, "artifacts")
-        elif not self.artifacts_dir.startswith("/"):
-            self.artifacts_dir = os.path.join(self.base_dir, self.artifacts_dir)
-        if hasattr(self, "log_dir") and not self.log_dir.startswith("/"):
-            self.log_dir = os.path.join(self.base_dir, self.log_dir)
-        if hasattr(self, "temp_dir") and not self.temp_dir.startswith("/"):
-            self.temp_dir = os.path.join(self.base_dir, self.temp_dir)
-        if hasattr(self, "dumps_dir") and not self.dumps_dir.startswith("/"):
-            self.dumps_dir = os.path.join(self.base_dir, self.dumps_dir)
-        if hasattr(self, "indexes_dir") and not self.indexes_dir.startswith("/"):
-            self.indexes_dir = os.path.join(self.base_dir, self.indexes_dir)
-
-        # How many workers a parallel phase may start by default: three less
-        # than the cores (postgres and the controlling process need
-        # some), never fewer than one. The base record may set it explicitly.
-        if not hasattr(self, "max_workers"):
-            self.max_workers = max(1, multiprocessing.cpu_count() - 3)
-        if not hasattr(self, "temp_dir"):
-            self.temp_dir = os.path.join(self.base_dir, "tmp")
-        if not hasattr(self, "indexes_dir"):
-            self.indexes_dir = self.data_dir
-        # The reference graph's directory (its QLever index, a build
-        # intermediate like the idmap snapshot) and its server's URL
-        # (storage/qlever/refgraph.py). Optional: <indexes_dir>/refgraph, and a
-        # server on this machine.
-        if not getattr(self, "refgraph_dir", None):
-            self.refgraph_dir = os.path.join(self.indexes_dir, "refgraph")
-        elif not self.refgraph_dir.startswith("/"):
-            self.refgraph_dir = os.path.join(self.base_dir, self.refgraph_dir)
-        if not getattr(self, "refgraph_url", None):
-            self.refgraph_url = DEFAULT_REFGRAPH_URL
+        self.settle_settings()
 
         if hasattr(self, "validatorClass"):
             vcls = importObject(self.validatorClass)
@@ -609,14 +431,28 @@ class Config(object):
             self.defaults["cache"] = self.caches
         # the environment's Postgres connection over the cache defaults (a
         # copy: the record stays as it was read)
-        pg = env_values(ENV_POSTGRES)
+        pg = Setting.from_env(POSTGRES_SETTINGS)
         if pg:
             self.defaults["cache"] = {**self.defaults["cache"], **pg}
-            by_key = {key: var for var, key in ENV_POSTGRES.items()}
-            self.settings_from_env.update({f"cache.{k}": by_key[k] for k in pg})
+            self.settings_from_env.update({f"cache.{s.key}": s.variable
+                                           for s in POSTGRES_SETTINGS if s.key in pg})
 
         # every source read: its indexes are artifacts too
         self.derive_index_artifacts()
+
+    def settle_settings(self):
+        """Give each machine setting (`config_schema.SETTINGS`, in its
+        order) its final value: one not set (or empty) its default, when it
+        has one; a directory that is relative put under ``base_dir``."""
+        for setting in SETTINGS:
+            value = getattr(self, setting.key, None)
+            if value is None or value == "":
+                if setting.default is None:
+                    continue
+                value = setting.default_for(self)
+            elif setting.directory and not value.startswith("/"):
+                value = os.path.join(self.base_dir, value)
+            setattr(self, setting.key, value)
 
     def read_local_overrides(self, base_data):
         """The `LocalOverrides` of ``LUX_LOCAL_CONFIG`` (relative to
@@ -667,9 +503,9 @@ class Config(object):
             return
         self.disabled.pop(k, None)
         if typ in (*SOURCE_TYPES, "map"):
-            problems = [store_name_problem(rec.get("name", k))]
+            problems = [StoreName.problem(rec.get("name", k))]
             if typ == "map" and "tableName" in rec:
-                problems.append(store_name_problem(rec["tableName"], "tableName"))
+                problems.append(StoreName.problem(rec["tableName"], "tableName"))
             problems = [p for p in problems if p]
             if problems:
                 where = f" ({origin['path']})" if origin and origin.get("path") else ""

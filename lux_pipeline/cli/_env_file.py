@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
+from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTINGS
 
 # the settings of the first installation in ~/.lux, and the name of the
 # symlink to it lux reads from anywhere (runtime.dotenv_paths)
@@ -21,7 +21,7 @@ class EnvFile:
     # (LUX_PG_PASSWORD), and runtime.dotenv_problem refuses one others can write
     MODE = 0o600
     # every variable that says something of the machine
-    MACHINE_VARS = {**ENV_SETTINGS, **ENV_POSTGRES}
+    MACHINE_VARS = tuple(MACHINE_VARIABLES)
 
     def __init__(self, path):
         self.path = Path(path)
@@ -65,9 +65,9 @@ class EnvFile:
     def settings(self, base):
         """The installation's settings as `Config` will read them: the base
         record `base`'s, with those this file sets over them
-        (`config.ENV_SETTINGS`)."""
-        return {**base, **{ENV_SETTINGS[var]: value.strip() for var, value in self.values.items()
-                           if var in ENV_SETTINGS and value.strip()}}
+        (`config_schema.SETTINGS`)."""
+        values = {var: (value or "").strip() for var, value in self.values.items()}
+        return {**base, **{s.key: values[s.variable] for s in SETTINGS if values.get(s.variable)}}
 
     def use(self):
         """Make this process read the installation's machine settings, as a

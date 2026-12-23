@@ -96,8 +96,8 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import ENV_SETTINGS, Config, LocalOverrides, machine_alias_problem, \
-    patch_between
+from lux_pipeline.config import Config, LocalOverrides, patch_between
+from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING
 from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
@@ -256,7 +256,7 @@ def suggest_machine_alias(host=None):
     ``_`` made ``-``; ``lux`` when nothing is left."""
     host = (host if host is not None else socket.gethostname()).split(".", 1)[0].lower()
     alias = re.sub(r"[^a-z0-9_-]+", "-", host).strip("-_")[:40]
-    return alias if alias and not machine_alias_problem(alias) else "lux"
+    return alias if alias and not SETTING["machine_alias"].problem(alias) else "lux"
 
 
 def ask(question, assume=None):
@@ -644,7 +644,7 @@ class CommandHandler(BaseHandler):
             return (env.values.get("LUX_MACHINE_ALIAS") or "").strip() or None
         given = getattr(args, "machine_alias", None)
         if given:
-            problem = machine_alias_problem(given)
+            problem = SETTING["machine_alias"].problem(given)
             if problem:
                 raise ValueError(f"--machine-alias: {problem}")
             if env.set({"LUX_MACHINE_ALIAS": given}, replace=True):
@@ -654,16 +654,16 @@ class CommandHandler(BaseHandler):
             return given
         current = (env.values.get("LUX_MACHINE_ALIAS") or "").strip() \
             or base.get("machine_alias") or ""
-        if current and not machine_alias_problem(current):
+        if current and not SETTING["machine_alias"].problem(current):
             out(f"  machine alias: {current} (kept)")
             return current
         if current:
-            out(f"  machine alias: {machine_alias_problem(current)}")
+            out(f"  machine alias: {SETTING["machine_alias"].problem(current)}")
         suggested = suggest_machine_alias()
         while True:
             alias = ask_name("A short name for this machine, where its uploads go "
                              "(backups under backup/<alias>/)", suggested)
-            problem = machine_alias_problem(alias)
+            problem = SETTING["machine_alias"].problem(alias)
             if not problem:
                 break
             out(f"  {problem}")
@@ -684,7 +684,7 @@ class CommandHandler(BaseHandler):
         if getattr(self, "checkout", False):
             wanted = {"LUX_BASE_DIR": str(root)}
             wanted.update({var: rel for var, rel in ENV_LAYOUT.items()
-                           if not base.get(ENV_SETTINGS[var])})
+                           if not base.get(MACHINE_VARIABLES[var].key)})
             added = env.set(wanted)
             out(f"  {env}: " + (f"machine settings added: {', '.join(added)}" if added
                                        else "machine settings kept"))

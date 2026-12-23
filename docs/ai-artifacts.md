@@ -205,7 +205,7 @@ a missing `LUX_CHAI_DSN` while the dump is there.
   `postgresql://` URL: a "data source name", hence DSN). It is a secret,
   so it goes in the `.env`, never in pipeline-configs, and must start
   `LUX_` (only those are read from a `.env`). It defaults to
-  `LUX_CHAI_DSN`, a machine setting (`config.ENV_SETTINGS`,
+  `LUX_CHAI_DSN`, a machine setting (`config_schema.SETTINGS`,
   `env.template`). LUX's user should be read-only on chai's database;
   every query runs in a read-only transaction.
 * **`task`:** the task name in the contract's `lux` block. One artifact
