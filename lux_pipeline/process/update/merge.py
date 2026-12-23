@@ -42,6 +42,7 @@ from lux_pipeline.process.update.changes import (CHANGES_FILE, DELETED_FILE, mem
                                                  read_json)
 from lux_pipeline.process.update.identify import IDENTITY_FILE
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
@@ -228,8 +229,10 @@ def plan_merge(cfgs, idmap, work_dir, graph=None):
         logger.info(f"merge: {y} from {base or '(no base record)'}: {'; '.join(wanted[y])}")
 
     os.makedirs(work_dir, exist_ok=True)
-    _write_lines(os.path.join(work_dir, MERGE_FILE), lines)
-    _write_lines(references_path(cfgs, work_dir), refs)
+    for path, rows in ((os.path.join(work_dir, MERGE_FILE), lines), (references_path(cfgs, work_dir), refs)):
+        with Replacing(path) as fh:
+            for line in rows:
+                fh.write(line + "\n")
     ordered = {name: sorted(set(internal[name])) for name in cfgs.internal if name in internal}
     n_int = sum(len(v) for v in ordered.values())
     logger.info(f"merge: {len(lines)} cluster(s) to build, {n_int} from an internal record "
@@ -238,10 +241,3 @@ def plan_merge(cfgs, idmap, work_dir, graph=None):
     return {"internal": ordered, "external": len(refs), "yuids": [ln.split("\t")[0] for ln in lines],
             "no_base": no_base, "skipped": skipped}
 
-
-def _write_lines(path, lines):
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as fh:
-        for line in lines:
-            fh.write(line + "\n")
-    os.replace(tmp, path)

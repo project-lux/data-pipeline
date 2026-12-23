@@ -57,6 +57,8 @@ import time
 from datetime import datetime
 from typing import Callable
 
+from lux_pipeline.process.utils.io import write_json
+
 __all__ = [
     "Progress",
     "null_progress",
@@ -208,17 +210,11 @@ class StatusWriter:
 
     def _write(self, now):
         self._last_write = now
-        tmp = f"{self.path}.{os.getpid()}.tmp"
         try:
-            with open(tmp, "w") as fh:
-                json.dump(self.state(), fh)
-            os.replace(tmp, self.path)
+            write_json(self.path, self.state())
         except OSError:
             # status must never be the thing that kills a worker
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            pass
 
 
 def read_status(path):
@@ -330,18 +326,11 @@ class RunProgress:
 
 def _write_json_atomic(path, data):
     ensure_run_dir(path)
-    tmp = f"{path}.{os.getpid()}.tmp"
     try:
-        with open(tmp, "w") as fh:
-            json.dump(data, fh)
-        os.replace(tmp, path)
+        write_json(path, data)
     except (OSError, TypeError, ValueError) as e:
         # a record must never be the thing that fails a command
         logger.debug(f"could not write {path}: {e}")
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
 
 
 class RunRecord:

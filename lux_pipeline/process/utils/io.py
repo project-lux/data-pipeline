@@ -1,9 +1,11 @@
-"""Small file helpers shared by components that read line-oriented files,
-and the tables of file names that the loader and the sniffer both read: a
-name either places it the same way."""
+"""Small file helpers: the tables of file names that the loader and the
+sniffer both read (a name either places it the same way), files written
+whole or not at all (`Replacing`, `write_json`) or for their owner alone
+(`write_private`), and counts and checksums of files that are there."""
 
 import gzip
 import hashlib
+import json
 import os
 
 COUNT_LINES_BELOW = 100_000_000
@@ -102,3 +104,95 @@ def md5_file(path):
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+# --- writing ----------------------------------------------------------------
+
+
+class Replacing:
+    """A file written whole or not at all: `path` is written as
+    ``<path>.<pid>.tmp`` (two processes never share one), renamed onto
+    `path` by `commit` and removed by `discard`, so a reader of `path` sees
+    the last whole file, never half of one. As a context manager it is the
+    open file, committed when the block ends and discarded if it raises.
+
+    `mode` is ``"w"`` (text, UTF-8) or ``"wb"``; `gz` writes it gzipped at
+    `compresslevel`. With `mode` None nothing is opened, and the caller
+    writes the file at `tmp` itself (a copy, a profile's ``dump_stats``).
+    `tmp` names the file written in place of the usual (a download's
+    ``.part``)."""
+
+    def __init__(self, path, mode="w", gz=False, compresslevel=9, encoding="utf-8", tmp=None):
+        self.path = os.fspath(path)
+        self.tmp = os.fspath(tmp) if tmp is not None else f"{self.path}.{os.getpid()}.tmp"
+        self.fh = None
+        if mode is None:
+            return
+        binary = "b" in mode
+        if gz:
+            self.fh = gzip.open(self.tmp, mode if binary or "t" in mode else mode + "t",
+                                compresslevel=compresslevel,
+                                encoding=None if binary else encoding)
+        else:
+            self.fh = open(self.tmp, mode, encoding=None if binary else encoding)
+
+    def write(self, data):
+        return self.fh.write(data)
+
+    def close(self):
+        if self.fh is not None and not self.fh.closed:
+            self.fh.close()
+
+    def commit(self):
+        """Close the file and rename it onto `path`."""
+        try:
+            self.close()
+            os.replace(self.tmp, self.path)
+        except BaseException:
+            self.discard()
+            raise
+
+    def discard(self):
+        """Close the file and remove it: `path` is as it was."""
+        try:
+            self.close()
+        finally:
+            try:
+                os.remove(self.tmp)
+            except FileNotFoundError:
+                pass
+
+    def __enter__(self):
+        return self.fh if self.fh is not None else self
+
+    def __exit__(self, kind, *exc):
+        if kind is None:
+            self.commit()
+        else:
+            self.discard()
+        return False
+
+
+def write_json(path, data, dumps=json.dumps, newline=False, **dumps_args):
+    """`data` as ``dumps(data, **dumps_args)`` at `path`, whole or not at all
+    (`Replacing`), ending in a newline when `newline`. The text is made
+    before the file is opened: data that cannot be written leaves `path`
+    as it was."""
+    text = dumps(data, **dumps_args)
+    with Replacing(path) as fh:
+        fh.write(text + "\n" if newline else text)
+
+
+def write_private(path, text, mode=0o600):
+    """Write `text` to `path`, readable by its owner alone (`mode`): a new
+    file is created so, an existing one is made so before anything is
+    written to it. Written in place, not renamed onto `path`: a symbolic
+    link there (``.env`` to ``~/.lux/default.env``) stays one."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.fchmod(fd, mode)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)

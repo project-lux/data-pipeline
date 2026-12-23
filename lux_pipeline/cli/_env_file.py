@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTINGS
+from lux_pipeline.process.utils.io import write_private
 
 # the settings of the first installation in ~/.lux, and the name of the
 # symlink to it lux reads from anywhere (runtime.dotenv_paths)
@@ -80,15 +81,8 @@ class EnvFile:
     def write(self, text):
         """Make `text` its content, readable and writable by its owner only
         (`MODE`): a new file is created so, an existing one is made so
-        before anything is written to it."""
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, self.MODE)
-        try:
-            os.fchmod(fd, self.MODE)
-        except BaseException:
-            os.close(fd)
-            raise
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
+        before anything is written to it (`write_private`)."""
+        write_private(self.path, text, self.MODE)
 
     def set(self, values, replace=False):
         """Write `values` (``{variable: value}``) into it: a variable it does

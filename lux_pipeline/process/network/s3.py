@@ -76,6 +76,7 @@ import threading
 from pathlib import Path
 
 from lux_pipeline.process.network.base import PART, Transfer
+from lux_pipeline.process.utils.io import Replacing
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -272,19 +273,12 @@ class S3Transfer(Transfer):
             part = path + PART
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             progress(description=f"{label}: {rel}")
-            try:
+            with Replacing(path, mode=None, tmp=part):
                 client.download_file(bucket, key, part, Callback=advance)
                 got = os.path.getsize(part)
                 if got != size:
                     raise IOError(f"{label}: short download of {key}, {got:,} of {size:,} bytes")
                 os.utime(part, (mtime, mtime))
-                os.replace(part, path)
-            except BaseException:
-                try:
-                    os.remove(part)
-                except FileNotFoundError:
-                    pass
-                raise
             done += size
         logger.info(f"Finished s3 copy of {label}: {len(fetch):,} file(s), {done:,} bytes")
         return len(fetch), done

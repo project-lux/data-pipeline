@@ -851,7 +851,7 @@ the UUID of `id`), `_deletes.txt` (YUID URIs: MarkLogic's documents and the reco
 delete), `.ru.gz` (SPARQL Update for the discovery QLever, gzipped: DELETE of each subject, `INSERT
 DATA` of `QleverMapper.transform`'s triples, `batch_size` records a pair), `_refs.ru.gz` (the
 reference graph's, gzipped, the text `ReferenceGraph.remove` / `replace` send, both through
-`QleverStorage.remove_updates` / `replace_updates`), each `<name>.tmp` renamed once all are written,
+`QleverStorage.remove_updates` / `replace_updates`), each a `Replacing` (`<name>.<pid>.tmp`) renamed once all are written,
 then `update_<label>.json` (`manifest`: label, created, each other file's basename and size, the
 counts; renamed last, an earlier one removed first); `export.json`, read into the record's `counts`,
 `exports` and `change_logs.done`. Refuses before the first step while a build runs, when the
@@ -1050,6 +1050,24 @@ type alone, `iter_keys_with_type`); references walked to distance 5; the tags (s
 `|`) set as `change` in the merged recordcache metadata; the MarkLogic and QLever mappers accept
 `portal_tags` beside their fixed unit list; spawn process pools whose workers use
 `runtime.get_configs()`
+
+## `process/utils/io.py`
+
+small file helpers. The tables of file names the loader and the sniffer both read
+(`COMPRESSION_SUFFIXES`, `JSON_EXTENSIONS`, `LINES_EXTENSIONS`, the OS metadata names;
+`strip_compression`, `is_ignored_name`: a name starting with "." is never a record). Every file the
+pipeline writes whole goes through `Replacing`: written as `<path>.<pid>.tmp` (two processes never
+share one; still ends `.tmp`, which the uploader skips), renamed onto `path` by `commit`, removed by
+`discard`; as a context manager it is the open file (text UTF-8, `"wb"`, `gz=True` at
+`compresslevel`), committed when the block ends and discarded if it raises; `mode=None` opens
+nothing (the caller writes `tmp`: a copy, a profile's `dump_stats`); `tmp=` names another (a
+download's `.part`). `write_json(path, data, dumps=json.dumps, newline=False, **dumps_args)` makes
+the text before it opens the file, so data that cannot be written leaves the file as it was; each
+caller keeps its own `dumps` and arguments (ujson with `escape_forward_slashes` for an update's work
+files, `process/update/changes.write_json`). `write_private` writes a file its owner's alone (0600,
+an existing file made so before anything is written) in place, not renamed: the machine's `.env`
+may be a link to `~/.lux/default.env`. Also `count_lines`, `count_gzip_lines`, `md5_file`,
+`size_text`, `BACKUP_GZIP_LEVEL`.
 
 ## `process/utils/host.py`
 

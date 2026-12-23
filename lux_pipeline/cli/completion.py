@@ -37,6 +37,7 @@ from pathlib import Path
 
 from lux_pipeline.cli._handler import BaseHandler
 from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.process.utils.io import Replacing
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -265,9 +266,8 @@ def write_home_script():
         return None
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     text = script()
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    with Replacing(path) as fh:
+        fh.write(text)
     return path
 
 

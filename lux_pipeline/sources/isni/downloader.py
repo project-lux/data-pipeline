@@ -44,13 +44,13 @@ challenge, so these downloads fail until it is reached another way.
 """
 
 import codecs
-import gzip
 import json
 import logging
 import os
 import re
 
 from lux_pipeline.process.base.downloader import BaseDownloader
+from lux_pipeline.process.utils.io import Replacing
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -120,35 +120,26 @@ def flatten(src, dest, level=GZIP_LEVEL, progress=None):
     ``{"documents", "records", "skipped"}``: skipped nodes have no ISNI
     ``@id``."""
     stats = {"documents": 0, "records": 0, "skipped": 0}
-    part = dest + ".part"
-    try:
-        with open(src, "rb") as fh, gzip.open(part, "wt", compresslevel=level,
-                                              encoding="utf-8") as out:
-            for doc in iter_documents(fh, progress=progress):
-                stats["documents"] += 1
-                nodes = doc.get("@graph")
-                if not isinstance(nodes, list):
-                    nodes = [doc] if isinstance(doc.get("@type"), (str, list)) else []
-                for node in nodes:
-                    num = isni_number(node.get("@id")) if isinstance(node, dict) else None
-                    if num is None:
-                        stats["skipped"] += 1
-                        continue
-                    out.write(num)
-                    out.write("\t")
-                    out.write(json.dumps(node, ensure_ascii=False, separators=(",", ":")))
-                    out.write("\n")
-                    stats["records"] += 1
-                if not stats["documents"] % 1000000:
-                    logger.info(f"{stats['documents']:,} ISNI documents, "
-                                f"{stats['records']:,} records")
-    except BaseException:
-        try:
-            os.remove(part)
-        except FileNotFoundError:
-            pass
-        raise
-    os.replace(part, dest)
+    with open(src, "rb") as fh, Replacing(dest, gz=True, compresslevel=level,
+                                          tmp=dest + ".part") as out:
+        for doc in iter_documents(fh, progress=progress):
+            stats["documents"] += 1
+            nodes = doc.get("@graph")
+            if not isinstance(nodes, list):
+                nodes = [doc] if isinstance(doc.get("@type"), (str, list)) else []
+            for node in nodes:
+                num = isni_number(node.get("@id")) if isinstance(node, dict) else None
+                if num is None:
+                    stats["skipped"] += 1
+                    continue
+                out.write(num)
+                out.write("\t")
+                out.write(json.dumps(node, ensure_ascii=False, separators=(",", ":")))
+                out.write("\n")
+                stats["records"] += 1
+            if not stats["documents"] % 1000000:
+                logger.info(f"{stats['documents']:,} ISNI documents, "
+                            f"{stats['records']:,} records")
     return stats
 
 

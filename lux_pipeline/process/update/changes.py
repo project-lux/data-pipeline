@@ -36,6 +36,7 @@ import ujson as json
 from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.identity_resolver import live_cluster
+from lux_pipeline.process.utils import io
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
@@ -45,13 +46,11 @@ DELETED_FILE = "deleted.json"
 
 
 def write_json(path, data):
-    """`data` as JSON at `path`, written whole then renamed into place."""
+    """`data` as an update's work file at `path` (its directory made),
+    written whole then renamed into place (`io.write_json`)."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as fh:
-        fh.write(json.dumps(data, indent=1, escape_forward_slashes=False))
-        fh.write("\n")
-    os.replace(tmp, path)
+    io.write_json(path, data, dumps=json.dumps, newline=True, indent=1,
+                  escape_forward_slashes=False)
 
 
 def read_json(path):

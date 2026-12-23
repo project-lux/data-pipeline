@@ -8,6 +8,8 @@ import os
 
 import ujson as json
 
+from lux_pipeline.process.utils.io import write_json
+
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap, AbstractMap
 
 logger = logging.getLogger("lux_pipeline")
@@ -37,10 +39,7 @@ class FsMap(AbstractMap):
     def _persist(self):
         # write to disk atomically (temp + rename): a crash mid-write used
         # to truncate and corrupt the whole map
-        tmp = self.filename + ".tmp"
-        with open(tmp, "w") as fh:
-            fh.write(json.dumps(self.data))
-        os.replace(tmp, self.filename)
+        write_json(self.filename, self.data, dumps=json.dumps)
 
     def clear(self):
         self.data = {}
