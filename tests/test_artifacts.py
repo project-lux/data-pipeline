@@ -38,7 +38,6 @@ ROWS = [("http://vocab.getty.edu/aat/300281837", "http://vocab.getty.edu/aat/300
 def _fresh(monkeypatch):
     """Each test starts with no warning already given and the logger as
     it was, and a SPARQL endpoint asked again is asked at once."""
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield

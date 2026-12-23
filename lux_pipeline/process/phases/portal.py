@@ -27,6 +27,7 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from lux_pipeline import runtime
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.storage.lmdb.pinned import pinned
@@ -45,7 +46,7 @@ def portal_sources(cfgs):
     internal sources' records start a walk (an external record is only
     ever reached); the key on any other source is reported and ignored."""
     out = {}
-    for kind in ("internal", "external", "results"):
+    for kind in SOURCE_TYPES:
         for name, src in (getattr(cfgs, kind, None) or {}).items():
             value = src.get(PORTAL_KEY) if hasattr(src, "get") else None
             if not value:

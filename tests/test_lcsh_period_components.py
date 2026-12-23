@@ -20,7 +20,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.stores import rule_tables
 from lux_pipeline.artifacts.rules.periods import PeriodComponents, drop_unresolved, placeholders
 from webui_fixtures import make_configs, make_installation
@@ -45,7 +44,6 @@ STORE = {"name": "rule_tables", "type": "artifact",
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(rule_tables, "_stores", {})
 
 

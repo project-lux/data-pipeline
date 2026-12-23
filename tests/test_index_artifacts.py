@@ -282,11 +282,9 @@ def test_skipping_turns_off_only_the_unusable_index(tmp_path):
 
 
 def test_a_stale_index_is_logged_once_as_it_is_opened(tmp_path, caplog):
-    from lux_pipeline.artifacts import cache as cache_mod
     cfgs = seeded(tmp_path)
     cfgs.artifacts_cache.make(LABEL)
     age(cfgs, LABEL, 100)
-    cache_mod._warned.clear()
     r = LmdbReconciler(dict(cfgs.external["aat"]))
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert r.name_index.get("gold") == ["300011021", "Material"]

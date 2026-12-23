@@ -6,6 +6,7 @@ import os
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli._services import describe_postgres, postgres_settings
+from lux_pipeline.config_schema import SOURCE_TYPES
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -57,7 +58,7 @@ def dashboard_data(state):
     runs = state.runs()
     return {
         "installation": installation(state),
-        "sources": {g: list(getattr(cfgs, g)) for g in ("internal", "external", "results")},
+        "sources": {g: list(getattr(cfgs, g)) for g in SOURCE_TYPES},
         "running": [linked(state, r) for r in runs if r["state"] == "running"],
         "recent": [linked(state, r) for r in runs[:10]],
         "last_build": last_build(state),

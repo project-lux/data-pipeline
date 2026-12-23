@@ -5,6 +5,8 @@ import re
 import logging
 import importlib
 import multiprocessing
+from .config_schema import SOURCE_TYPES
+from .log import warn_once
 from .process.utils.uricache import URICache, _MISSING
 
 
@@ -36,13 +38,10 @@ _LEGACY_PACKAGE_PREFIX = "pipeline."
 _LEGACY_SOURCE_CATEGORY = re.compile(
     r"^((?:lux_pipeline\.)?sources\.)(?:archives|authorities|general|libraries|museums)\.(.+)$"
 )
-_warned_legacy_paths = set()
 
 
 def _warn_legacy_once(old, new):
-    if old not in _warned_legacy_paths:
-        _warned_legacy_paths.add(old)
-        logger.warning(f"Config refers to '{old}'; update it to '{new}'")
+    warn_once(f"Config refers to '{old}'; update it to '{new}'", key=("legacy path", old))
 
 
 def modern_object_path(path):
@@ -334,7 +333,7 @@ def env_values(names, environ=None):
 # record is read but treated as not there (Config.handle_config_record),
 # so ``lux config set <key> disabled true`` (or a local override) switches
 # a source, map, store, artifact, rule or upload off and ``unset`` brings it back.
-DISABLEABLE = ("internal", "external", "results", "map", "config", "artifact", "rule", "upload")
+DISABLEABLE = (*SOURCE_TYPES, "map", "config", "artifact", "rule", "upload")
 
 # A record's key is shared by every store: one in a later store replaces
 # one of the same key read before, but only a record of the same kind (a
@@ -342,9 +341,6 @@ DISABLEABLE = ("internal", "external", "results", "map", "config", "artifact", "
 # stop the configuration loading (`Config.handle_config_record`): both
 # would be filed, `lux config` would find only one, and disabling either
 # would take out both.
-SOURCE_TYPES = ("internal", "external", "results")
-
-
 def record_kind(typ):
     """The kind a record of type `typ` is: ``source`` for the three source
     types (a source may move from one to another in a later store), else
@@ -775,7 +771,7 @@ class Config(object):
                 self.record_origins[k] = {**origin, "disabled": True}
             return
         self.disabled.pop(k, None)
-        if typ in ("internal", "external", "results", "map"):
+        if typ in (*SOURCE_TYPES, "map"):
             problems = [store_name_problem(rec.get("name", k))]
             if typ == "map" and "tableName" in rec:
                 problems.append(store_name_problem(rec["tableName"], "tableName"))
@@ -873,7 +869,7 @@ class Config(object):
         or when the configuration has no record for `name`, ``<data_dir>/
         <file>`` is read, with a warning, so nothing breaks before the
         configuration and the artifacts catch up."""
-        from .artifacts.cache import ArtifactError, warn_once
+        from .artifacts.cache import ArtifactError
         cache = self.artifacts_cache
         if name in self.artifacts:
             try:
@@ -1258,7 +1254,7 @@ class Config(object):
         derived artifact's name is replaced (``lux config check`` says so:
         `config_store.index_problems`)."""
         self.derived_artifacts = {}
-        for group in ("internal", "external", "results"):
+        for group in SOURCE_TYPES:
             for source, cfg in getattr(self, group).items():
                 for index, entry in source_index_entries(cfg).items():
                     rec = index_record(cfg, index, entry)
@@ -1286,7 +1282,6 @@ class Config(object):
         cache = self.artifacts_cache
         path = cache.file_path(cache.files(name)[0])
         if warn and os.path.isfile(path):
-            from .artifacts.cache import warn_once
             state = cache.stale(name, check_sources=False)
             if state:
                 level, why = state
@@ -1297,7 +1292,7 @@ class Config(object):
     def instantiate(self, key, which=None):
         # build the set of components for a configured source
 
-        if which and not which in ["internal", "external", "results"]:
+        if which and not which in SOURCE_TYPES:
             raise ValueError(f"Which should be internal or external, got {which}")
         elif which and not key in getattr(self, which):
             raise ValueError(f"{key} not a valid key in {which}")

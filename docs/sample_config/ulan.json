@@ -8,7 +8,7 @@
     "wikidata_property": ["P245"],
     "merge_order": 11,
     
-    "harvesterClass": "sources.getty.harvester.GettyHarvester2",
+    "harvesterClass": "sources.getty.harvester.GettyHarvester",
     "fetcherClass": "sources.getty.fetcher.GettyFetcher",
     "mapperClass": "sources.getty.mapper.UlanMapper",
     "indexLoaderClass": "process.base.index_loader.IndexLoader",

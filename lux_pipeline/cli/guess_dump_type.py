@@ -19,9 +19,9 @@ import os
 import sys
 
 from lux_pipeline.cli._handler import BaseHandler
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.utils.sniff import discover_input_files
 
-GROUPS = ("internal", "external", "results")
 
 
 def _err(msg):
@@ -40,7 +40,7 @@ class CommandHandler(BaseHandler):
                         help="Print the evidence behind each guess on stderr")
 
     def source_config(self, name):
-        for group in GROUPS:
+        for group in SOURCE_TYPES:
             cfg = getattr(self.configs, group).get(name)
             if cfg is not None:
                 return cfg

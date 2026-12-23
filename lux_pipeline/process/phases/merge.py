@@ -24,7 +24,7 @@ from lux_pipeline.process.merger import ClusterClaims, MergeHandler
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
-from lux_pipeline.progress import null_progress
+from lux_pipeline.progress import estimated_records, null_progress
 from lux_pipeline.storage.cache.postgres import PoolManager
 from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
@@ -176,7 +176,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     for src_name, src in to_do:
         timer.mark(src["name"])
         rcache = src["recordcache"]
-        running_total += len(recids) if recids else _estimate(rcache) // max(max_slice, 1)
+        running_total += len(recids) if recids else estimated_records(rcache) // max(max_slice, 1)
         progress(total=running_total)
 
         # Iterate whole records rather than keys-then-fetch-each-key: the rows
@@ -449,11 +449,3 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
         idmap.shutdown()
 
     return {"records": records_summary, "references": references_summary}
-
-
-def _estimate(cache):
-    """How many records `cache` holds, for the progress total; ``0`` for a
-    backend without the Postgres estimate (progress is advisory, and a
-    filesystem cache would have to scan to answer)."""
-    est = getattr(cache, "len_estimate", None)
-    return est() if est is not None else 0

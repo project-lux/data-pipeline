@@ -33,7 +33,6 @@ from lux_pipeline.artifacts.stores import entity_judgments, pairs, record_fixes
 
 from ._handler import BaseHandler
 
-STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
 SAMPLE_CACHES = {"datacache": "datacache", "recordcache": "recordcache"}
 
 
@@ -56,7 +55,7 @@ def summary_lines(j):
         head = (f"{ref['text']}: {ref['source']} ({ref['group']}) {ref['identifier']}  {ref['uri']}"
                 + (f"  as {ref['rectype']}" if ref.get("rectype") else ""))
     lines = [head]
-    for stage in STAGES:
+    for stage in records.STAGES:
         entry = j.get(stage)
         if stage == "mapped":
             if entry is not None:
@@ -149,7 +148,7 @@ class CommandHandler(BaseHandler):
         ap.add_argument("ref", nargs="?",
                         help="A URI, a curie (source:identifier), a YUID, or an identifier with "
                              "--source")
-        ap.add_argument("--cache", choices=STAGES,
+        ap.add_argument("--cache", choices=records.STAGES,
                         help="Print this stage's record (with --sample: the cache to list)")
         ap.add_argument("--map", dest="mapped", action="store_true",
                         help="Also map the stored raw record with the source's mapper (stores "

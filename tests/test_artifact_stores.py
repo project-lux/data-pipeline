@@ -34,7 +34,6 @@ SOURCES = ("ycba", "aat", "ulan")
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield

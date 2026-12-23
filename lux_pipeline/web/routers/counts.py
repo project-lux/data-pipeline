@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli.counts import DEFAULT_CACHES
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.web.api.counts import counts_data
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.app import page
@@ -32,4 +33,4 @@ def counts(request: Request, source: str = "", cache: str = "", map: str = "", i
     cfgs = state.configs()
     return page(request, "counts/index.html", status_code=status, result=result,
                 asked=asked, error=error, caches=DEFAULT_CACHES, maps=list(cfgs.map_stores),
-                groups={g: list(getattr(cfgs, g)) for g in ("internal", "external", "results")})
+                groups={g: list(getattr(cfgs, g)) for g in SOURCE_TYPES})

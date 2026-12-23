@@ -13,7 +13,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.periods import PeriodsByName, lcsh_periods, primary_name
 from lux_pipeline.artifacts.stores.pairs import PairsStore
 from lux_pipeline.artifacts.stores import pairs
@@ -104,7 +103,6 @@ LCSH = {
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(rule_tables, "_stores", {})
     monkeypatch.setattr(pairs, "_stores", {})
 

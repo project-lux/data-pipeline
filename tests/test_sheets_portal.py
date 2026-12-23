@@ -318,7 +318,6 @@ def lux_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(sheets, "_moved_warned", set())
     return home / ".lux"
 
 

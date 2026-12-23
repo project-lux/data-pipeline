@@ -297,7 +297,7 @@ class CommandHandler(BaseHandler):
             raise ValueError("--namespace goes with --expire-yuids")
         if args.rewrite:
             which = getattr(args, "source", None)
-            if not which or which in ("all", *targets.GROUPS):
+            if not which or which in ("all", *targets.SOURCE_TYPES):
                 raise ValueError("--rewrite locks each table and needs its size again in free "
                                  "disk: name the sources (--source a,b) and caches (--cache)")
             if not getattr(args, "cache", None):

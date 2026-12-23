@@ -98,6 +98,7 @@ import requests
 
 from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, \
     machine_alias_problem, patch_between
+from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
@@ -105,7 +106,6 @@ from . import _services
 from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
-USER_AGENT = "lux-pipeline/0.1 (+https://github.com/project-lux/data-pipeline)"
 
 SAMPLES = Path(__file__).resolve().parent.parent.parent / "docs" / "sample_config"
 PIPELINE_CONFIGS_URL = "https://github.com/project-lux/pipeline-configs.git"

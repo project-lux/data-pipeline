@@ -71,7 +71,8 @@ class CommandHandler(BaseHandler):
             if plain:
                 return self._print(timing_report.compare_lines(before, after, args.phase))
             data = timing_report.compare_data(before, after, args.phase)
-            from ._timing_view import make_console, render_compare
+            from ._timing_view import render_compare
+            from ._view import make_console
             render_compare(make_console(), before, after, data)
             return data
 
@@ -83,7 +84,8 @@ class CommandHandler(BaseHandler):
             return self._print(timing_report.directory_report(directory, args.phase,
                                                               args.profile))
         phases, no_profiles = timing_report.directory_data(directory, args.phase, args.profile)
-        from ._timing_view import make_console, render_directory
+        from ._timing_view import render_directory
+        from ._view import make_console
         render_directory(make_console(), directory, phases, no_profiles)
         return phases
 

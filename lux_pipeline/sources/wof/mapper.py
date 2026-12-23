@@ -8,18 +8,6 @@ import numpy as np
 logger = logging.getLogger("lux_pipeline")
 
 
-def _vec2d_dist(p1, p2):
-    return (p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2
-
-
-def _vec2d_sub(p1, p2):
-    return (p1[0] - p2[0], p1[1] - p2[1])
-
-
-def _vec2d_mult(p1, p2):
-    return p1[0] * p2[0] + p1[1] * p2[1]
-
-
 def ramerdouglas(line, dist):
     """Ramer-Douglas-Peucker simplification.
 

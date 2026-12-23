@@ -15,7 +15,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline import config_store
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
 from lux_pipeline.cli.artifact import status_sections
@@ -28,7 +27,6 @@ SOURCES = ("ycba", "aat", "ulan")
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved

@@ -15,6 +15,12 @@ def _restore_loggers():
     restore_logs(saved)
 
 
+@pytest.fixture(autouse=True)
+def _nothing_warned(monkeypatch):
+    """`log.warn_once` warns again in each test."""
+    monkeypatch.setattr("lux_pipeline.log._warned", set())
+
+
 from pathlib import Path
 
 from lux_pipeline import runtime

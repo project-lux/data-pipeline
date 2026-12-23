@@ -14,7 +14,8 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from lux_pipeline.web.api.records import (STAGES, browse_options, journey_data, sample_data,
+from lux_pipeline.records import STAGES
+from lux_pipeline.web.api.records import (browse_options, journey_data, sample_data,
                                           stage_row, validate_data)
 from lux_pipeline.web.app import page
 from lux_pipeline.web.security import from_this_server

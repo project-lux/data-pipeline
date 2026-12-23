@@ -18,13 +18,6 @@ from lux_pipeline.config import importObject
 from lux_pipeline.process.validator import Validator
 
 
-@pytest.fixture(autouse=True)
-def _reset_warned():
-    config_mod._warned_legacy_paths.clear()
-    yield
-    config_mod._warned_legacy_paths.clear()
-
-
 @pytest.mark.parametrize(
     "path",
     [

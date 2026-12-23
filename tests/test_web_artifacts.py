@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import make_configs, write_fake_run  # noqa: E402
 
-from lux_pipeline.artifacts import cache as artifact_cache  # noqa: E402
 from lux_pipeline.cli._introspect import command_spec  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
 
@@ -36,7 +35,6 @@ def record(name, files=(), **extra):
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     client, state = make_client(tmp_path, monkeypatch)
     inst = Path(tmp_path) / "inst"
     for rec in (record("made", maxAgeDays=30), record("never"),

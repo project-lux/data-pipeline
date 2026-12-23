@@ -9,7 +9,7 @@ indexes as ``(group, source name, index name, path)``, the path the index
 artifact's file (`Config.index_path`).
 """
 
-GROUPS = ("internal", "external", "results")
+from lux_pipeline.config_schema import SOURCE_TYPES
 
 
 def split(value):
@@ -19,7 +19,7 @@ def split(value):
 
 def lookup(cfgs, name):
     """``(group, config)`` for a source name, or ``ValueError``."""
-    for group in GROUPS:
+    for group in SOURCE_TYPES:
         cfg = getattr(cfgs, group)
         if name in cfg:
             return group, cfg[name]
@@ -27,7 +27,7 @@ def lookup(cfgs, name):
 
 
 def all_sources(cfgs):
-    return [(g, c) for g in GROUPS for c in getattr(cfgs, g).values()]
+    return [(g, c) for g in SOURCE_TYPES for c in getattr(cfgs, g).values()]
 
 
 def sources(cfgs, which):
@@ -35,7 +35,7 @@ def sources(cfgs, which):
     comma-separated list of source names."""
     if which == "all":
         return all_sources(cfgs)
-    if which in GROUPS:
+    if which in SOURCE_TYPES:
         return [(which, c) for c in getattr(cfgs, which).values()]
     return [lookup(cfgs, s) for s in split(which)]
 

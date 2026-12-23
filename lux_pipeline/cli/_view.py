@@ -23,6 +23,7 @@ and the view stays on them.
 
 import logging
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -60,6 +61,11 @@ MIN_LOG_ROWS = 8
 LINE_TIME = re.compile(r"(\d\d:\d\d:\d\d) ")
 # workers named on a repeated line before the rest are counted (+N)
 LABEL_WORKERS = 4
+
+
+def make_console(file=None):
+    """The console a command prints its tables to."""
+    return Console(file=file or sys.stdout, highlight=False)
 
 
 class LogEntry:

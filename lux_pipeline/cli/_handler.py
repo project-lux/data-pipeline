@@ -22,16 +22,16 @@ from datetime import datetime
 # RUNNING_WINDOW: a worker that has not reported done but wrote its status
 # this recently is taken to be running; an older one was killed without
 # reporting. Defined with the other readers of a run's files.
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.log import events_target, send_events_to, send_timing_to, timing_logger
-from lux_pipeline.progress import (RUNNING_WINDOW, RunRecord, count_workers, driver_log_path,
+from lux_pipeline.progress import (PARENT_RUN_ENV, RUNNING_WINDOW, RunRecord, count_workers,
+                                   driver_log_path,
                                    driver_timing_path, ensure_run_dir, read_run, run_exists,
                                    running_drivers, status_file_run, stdout_path,
                                    unfinished_workers)
 
 logger = logging.getLogger("lux_pipeline")
 
-# set by `lux build` in each phase's environment: the build's own prefix
-PARENT_RUN_ENV = "LUX_PARENT_RUN"
 # set by whoever starts a command to add fields to its run record, as JSON
 # (the web UI's runner: {"web": true, "stdout": "<prefix>/stdout.log"})
 RUN_EXTRA_ENV = "LUX_RUN_EXTRA"
@@ -337,7 +337,7 @@ class BaseHandler:
         which = args.source or self.default_source
         if which == "all":
             return [*cfgs.internal.keys(), *cfgs.external.keys()]
-        if which in ("internal", "external", "results"):
+        if which in SOURCE_TYPES:
             return list(getattr(cfgs, which).keys())
         names = [s.strip() for s in which.split(",") if s.strip()]
         known = set(cfgs.internal) | set(cfgs.external) | set(cfgs.results)

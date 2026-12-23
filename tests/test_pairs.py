@@ -38,7 +38,6 @@ PAIR_FILE = "lux_pipeline.artifacts.pairs.PairFile"
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(pairs, "_stores", {})
 
 

@@ -15,7 +15,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import webui_fixtures
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.ndl import SubjectRedirects
 from lux_pipeline.artifacts.stores import entity_judgments
 from lux_pipeline.sources.japan.fetcher import JapanShFetcher
@@ -200,7 +199,6 @@ SOURCES = ("ycba", "aat", "japansh", "wikidata")
 
 @pytest.fixture
 def installation(monkeypatch, tmp_path):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(entity_judgments, "_stores", {})
     monkeypatch.setitem(webui_fixtures.SOURCES, "japansh",
                         ("external", SH, SH + "{identifier}.json",

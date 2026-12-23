@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from lux_pipeline import runtime
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.tasks._task_manager import TaskManager
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import read_status, status_path
@@ -173,7 +174,7 @@ class CommandHandler(BaseHandler):
         cfgs = self.cfgs
         failures = []
         built = 0
-        for group in ("internal", "external", "results"):
+        for group in SOURCE_TYPES:
             for name in list(getattr(cfgs, group)):
                 try:
                     cfgs.instantiate(name, group)

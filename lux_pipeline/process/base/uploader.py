@@ -75,7 +75,7 @@ import shutil
 import socket
 
 from lux_pipeline.process.base.transfers import transfer_for
-from lux_pipeline.progress import Sliced
+from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -92,9 +92,6 @@ BUILD_PHASES = ("clear", "artifacts", "reconcile", "identify", "merge", "portal"
 UPDATE_PHASE = "update"
 # every value `after` may take
 UPLOAD_AFTER = (*BUILD_PHASES, UPDATE_PHASE)
-# the run this process is a step of (cli/_handler.PARENT_RUN_ENV): an
-# update's prefix, where UpdatePatchUploader finds the update's files
-PARENT_RUN_ENV = "LUX_PARENT_RUN"
 
 # what `dest` may name ({placeholder: what it is})
 PLACEHOLDERS = {

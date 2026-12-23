@@ -36,13 +36,14 @@ import sys
 from pathlib import Path
 
 from lux_pipeline.cli._handler import BaseHandler
+from lux_pipeline.config_schema import SOURCE_TYPES
 
 logger = logging.getLogger("lux_pipeline")
 
 # how long a shell keeps names read from the configuration
 CACHE_SECONDS = 300
 
-SOURCE_GROUPS = ("all", "internal", "external", "results")
+SOURCE_GROUPS = ("all", *SOURCE_TYPES)
 CACHE_TYPES = ("datacache", "recordcache")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 

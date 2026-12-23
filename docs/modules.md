@@ -11,7 +11,7 @@ a section wrong corrects it in the same PR.
 `null_progress`, `StatusWriter`, `read_status`, `unfinished_workers`, `status_path`/`log_path`,
 `Sliced`; the one reader of a run's files (web UI item W01): `read_build` (every worker's status and
 the totals; `BuildView` renders from it), `LogTailer`, `count_workers`, `latest_prefix`,
-`RUNNING_WINDOW`; the run record `<prefix>/run.json` (`RunRecord`, `read_run`, `run_state`,
+`RUNNING_WINDOW`; `PARENT_RUN_ENV` and `estimated_records` (a progress total); the run record `<prefix>/run.json` (`RunRecord`, `read_run`, `run_state`,
 `list_runs`), written by the driver, never a worker
 
 ## `runtime.py`
@@ -26,7 +26,8 @@ settings (`machine_variables`), `reset_configs()`, `configure_logging()`
 
 ## `log.py`
 
-the shared `logger`; `timing_logger` (`send_timing_to`) and `LoopProgress`; the event logs: frequent
+the shared `logger`; `warn_once` (the one record of what this process has already warned about);
+`timing_logger` (`send_timing_to`) and `LoopProgress`; the event logs: frequent
 problems each in its own file, not the run's log. `event(kind, message, level=, **fields)` for
 `EVENT_KINDS`: `dates` (`mapper_utils.make_datetime`, memoised as `_make_datetime_cached` with its
 problems so every call reports them; `walk_for_timespan`), `diffs` (identify's refused links,
@@ -235,7 +236,8 @@ build depends on). Not a command (`_`-prefixed, like `_entry.py`)
 `TaskManager`, `_run_worker`, null / mp / ray engines, `WorkerFailed`. The ray engine joins
 `RAY_ADDRESS` or starts a private Ray (`private_ray_settings`: `address="local"`, never the cluster
 `/tmp/ray` names; its files under a 0700 `/tmp/lux-ray-*` removed at exit; no dashboard;
-`RAY_AUTH_MODE=token` with a random `RAY_AUTH_TOKEN`, set before `import ray`)
+`RAY_AUTH_MODE=token` with a random `RAY_AUTH_TOKEN`, set before `import ray`). `slice_for(n)` is
+worker `n`'s share, all of it when a manager says it is `unsliced` (a record list)
 
 ## `process/utils/timing.py`
 
@@ -500,7 +502,7 @@ order); an error stops the build before its first phase only when making it cann
 if one is left (`build.check_artifacts`, `artifacts_usable`; `--force`), or before the first phase
 without that phase; and fails testinstall's check; `artifact_path` only logs it.
 `Config.artifact_path(name, file)` is how code reads one: the made file (stale: a warning once per
-process), else `<data_dir>/<file>` with a warning (once per process: `artifacts.cache.warn_once`).
+process), else `<data_dir>/<file>` with a warning (once per process: `log.warn_once`).
 `artifacts/base.py` `sparql_json` (three tries on a bad answer). `artifacts/getty.py`
 `ReplacementUris` (`getty_replacement_uris`); `artifacts/languages.py` `LanguageTypes`
 (`type_overrides`: Wikidata items with an ISO 639 code (a property path, never a VALUES list:

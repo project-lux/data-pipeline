@@ -14,7 +14,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.places import PlaceParentheticals, lc_links, read_list, tgn_place
 from lux_pipeline.artifacts.copied import package_path
 from lux_pipeline.artifacts.stores import rule_tables
@@ -109,7 +108,6 @@ WIKIDATA = {"Q1439": {"id": "Q1439", "P1667": ["7007826"]}, "Q176": {"id": "Q176
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(rule_tables, "_stores", {})
 
 
