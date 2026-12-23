@@ -71,7 +71,7 @@ import time
 from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.log import warn_once
 from lux_pipeline.process.utils.checkout import Checkout, code_version
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import Replacing, md5_file, write_json
 from lux_pipeline.progress import null_progress
 
 from .base import ArtifactError, ShrinkError, file_rows, said
@@ -141,9 +141,8 @@ def _move(src, dest):
     try:
         os.replace(src, dest)
     except OSError:
-        tmp = f"{dest}.tmp-{os.getpid()}"
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dest)
+        with Replacing(dest, mode=None) as out:
+            shutil.copyfile(src, out.tmp)
         os.remove(src)
 
 
@@ -845,11 +844,8 @@ class ArtifactCache:
             try:
                 manifest = self.entries(strict=True)
                 manifest[name] = entry
-                tmp = f"{self.manifest_path}.tmp-{os.getpid()}"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(manifest, fh, indent=2, sort_keys=True, ensure_ascii=False)
-                    fh.write("\n")
-                os.replace(tmp, self.manifest_path)
+                write_json(self.manifest_path, manifest, newline=True, indent=2,
+                           sort_keys=True, ensure_ascii=False)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 

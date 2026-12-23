@@ -95,6 +95,7 @@ import os
 from datetime import datetime
 
 from lux_pipeline import runtime
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.timing_report import TimingReport
 from lux_pipeline.progress import Runs
 
@@ -475,9 +476,8 @@ class CommandHandler(StepsHandler):
         path = os.path.join(log_dir, TIMING_REPORT)
         try:
             lines = TimingReport(log_dir).lines()
-            with open(f"{path}.tmp", "w", encoding="utf-8") as fh:
+            with Replacing(path) as fh:
                 fh.write("\n".join(lines) + "\n")
-            os.replace(f"{path}.tmp", path)
         except Exception as e:
             logger.warning(f"could not write the timing report {path}: {e}")
             return

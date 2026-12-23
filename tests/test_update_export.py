@@ -31,6 +31,7 @@ from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.update import export as upd_export
 from lux_pipeline.process.update.cascade import built_lines
 from lux_pipeline.process.update.export import EXPORT_FILE, export_update
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.progress import Run
 from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.qlever.refgraph import PREFIX, ReferenceGraph
@@ -192,13 +193,15 @@ def test_the_records_file_is_the_built_records_as_they_are(world):
 
 def test_the_manifest_is_written_last_and_describes_the_files(world, monkeypatch):
     committed = []
-    plain = upd_export._Replacing.commit
+    plain = Replacing.commit
 
     def commit(self):
-        committed.append(os.path.basename(self.path))
+        # the export's own files, not the work files written beside them
+        if os.path.dirname(self.path) == str(world.out):
+            committed.append(os.path.basename(self.path))
         plain(self)
 
-    monkeypatch.setattr(upd_export._Replacing, "commit", commit)
+    monkeypatch.setattr(Replacing, "commit", commit)
     result = world.export()
     assert committed[-1] == f"update_{LABEL}.json" and len(committed) == 6
     man = json.loads(world.path(".json").read_text())

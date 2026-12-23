@@ -54,7 +54,7 @@ import os
 import shutil
 
 from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import md5_file, write_private
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -490,14 +490,7 @@ def write_secret(path, text):
     """Write `text` to `path`, its owner's alone (0600), its directory
     created 0700 when it is not there."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
+    write_private(path, text)
 
 
 def service_account_path(cfgs):

@@ -52,8 +52,8 @@ thousands of records, not millions. It writes six files into
                                  MarkLogic file's); a reader that sees it
                                  knows the set is complete
 
-All six are written every time, empty or not, each to ``<name>.tmp`` and
-renamed into place, so a rerun rewrites them; the manifest is written from
+All six are written every time, empty or not, each to a ``.tmp`` name beside it
+(`Replacing`) and renamed into place, so a rerun rewrites them; the manifest is written from
 the other five's final sizes once they are in place, and a rerun removes
 an earlier manifest before it replaces them, so a manifest never stands
 beside files it does not describe. Only when all six are in place are the
@@ -74,7 +74,6 @@ removes the record's old triples whole.
 """
 
 import copy
-import gzip
 import json
 import logging
 import os
@@ -87,6 +86,7 @@ from lux_pipeline.process.update.cascade import CASCADE_FILE, built_lines, uuid_
 from lux_pipeline.process.update.changes import CHANGES_FILE, read_json, run_label, write_json
 from lux_pipeline.process.update.merge import read_merge_list
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.ntriples import clean_iri
 from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.qlever.base import QleverStorage
@@ -131,35 +131,6 @@ def manifest(label, paths, counts):
             "files": {what: os.path.basename(p) for what, p in paths.items()},
             "sizes": {what: os.path.getsize(p) for what, p in paths.items()},
             **counts}
-
-
-class _Replacing:
-    """Write `path` as ``<path>.tmp``, renamed into place by `commit`; a
-    file left unrenamed is removed by `discard`."""
-
-    def __init__(self, path, gz=False):
-        self.path = path
-        self.tmp = f"{path}.tmp"
-        if gz:
-            self.fh = gzip.open(self.tmp, "wt", compresslevel=GZIP_LEVEL, encoding="utf-8")
-        else:
-            self.fh = open(self.tmp, "w", encoding="utf-8")
-
-    def write(self, text):
-        self.fh.write(text)
-
-    def close(self):
-        if not self.fh.closed:
-            self.fh.close()
-
-    def commit(self):
-        self.close()
-        os.replace(self.tmp, self.path)
-
-    def discard(self):
-        self.close()
-        if os.path.exists(self.tmp):
-            os.remove(self.tmp)
 
 
 class _Patch:
@@ -262,11 +233,8 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
     label = update_label(work_dir)
     paths = export_paths(out_dir, label)
 
-    files = {"marklogic": _Replacing(paths["marklogic"], gz=True),
-             "records": _Replacing(paths["records"], gz=True),
-             "deletes": _Replacing(paths["deletes"]),
-             "discovery": _Replacing(paths["discovery"], gz=True),
-             "refs": _Replacing(paths["refs"], gz=True)}
+    files = {what: Replacing(paths[what], gz=what != "deletes", compresslevel=GZIP_LEVEL)
+             for what in ("marklogic", "records", "deletes", "discovery", "refs")}
     exported = ml_failures = q_failures = 0
     try:
         # MarkLogic and the record store: the built records, then the
@@ -333,14 +301,9 @@ def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
               "discovery_failures": q_failures, "deleted": len(deleted),
               "missing": len(missing)}
     # last, from the files as they are in place
-    out = _Replacing(paths["manifest"])
-    try:
+    with Replacing(paths["manifest"]) as out:
         out.write(json.dumps(manifest(label, {w: f.path for w, f in files.items()}, counts),
                              indent=2) + "\n")
-    except BaseException:
-        out.discard()
-        raise
-    out.commit()
     logger.info(f"update export: {exported} record(s) -> {paths['marklogic']} and "
                 f"{paths['records']}; {len(deleted)} deleted -> {paths['deletes']}; "
                 f"discovery patch {paths['discovery']}; reference graph patch "

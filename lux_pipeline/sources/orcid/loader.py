@@ -1,9 +1,9 @@
 
 import logging
 from lux_pipeline.process.base.loader import Loader, Pointer
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.progress import null_progress
 import glob
-import gzip
 import os
 import re
 import tarfile
@@ -115,7 +115,7 @@ class OrcidLoader(Loader):
     def remove_shards(self):
         """Delete this dump's shards, finished or not: a new dump makes
         them stale, and a stale shard would be loaded in place of it."""
-        for fn in [*self.existing_shards().values(), *glob.glob(f"{self._shard_base()}_*.jsonl.gz.tmp")]:
+        for fn in [*self.existing_shards().values(), *glob.glob(f"{self._shard_base()}_*.jsonl.gz*.tmp")]:
             os.remove(fn)
             logger.info(f"Removed {fn}")
 
@@ -199,11 +199,19 @@ class OrcidLoader(Loader):
         if slicen is None:
             self.remove_shards()
 
-        # Shards are written under a .tmp name and renamed once the walk
-        # finishes, so a split that dies partway leaves nothing that
-        # find_shards() will mistake for a complete shard.
+        # Shards are written under a .tmp name (`Replacing`) and renamed
+        # once the walk finishes, so a split that dies partway leaves
+        # nothing that find_shards() will mistake for a complete shard.
         paths = {n: self.shard_path(n) for n in mine}
-        handles = {n: gzip.open(f"{paths[n]}.tmp", "wt", GZIP_LEVEL) for n in mine}
+        writers = {}
+        try:
+            for n in mine:
+                writers[n] = Replacing(paths[n], gz=True, compresslevel=GZIP_LEVEL)
+        except BaseException:
+            for w in writers.values():
+                w.discard()
+            raise
+        handles = {n: w.fh for n, w in writers.items()}
         kept = {n: 0 for n in mine}
         logger.info(f"Writing {len(mine)} of {maxSlice} shards: {', '.join(paths[n] for n in mine)}")
 
@@ -240,13 +248,15 @@ class OrcidLoader(Loader):
                     fh.write(f"{ident}\t{json.dumps({'xml': data.decode('utf-8')})}\n")
                 nxt = tf.next()
                 x += 1
+        except BaseException:
+            for w in writers.values():
+                w.discard()
+            raise
         finally:
-            for fh in handles.values():
-                fh.close()
             tf.close()
 
         for n, path in paths.items():
-            os.rename(f"{path}.tmp", path)
+            writers[n].commit()
             logger.info(f"Wrote {kept[n]} records to {path} "
                   f"({os.path.getsize(path)/1e9:.1f}GB)")
         pct = f" ({done_x / mine_x * 100:.1f}%)" if mine_x else ""

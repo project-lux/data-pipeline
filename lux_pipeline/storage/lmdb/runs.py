@@ -32,6 +32,8 @@ import os
 import shutil
 import struct
 
+from lux_pipeline.process.utils.io import Replacing
+
 # the merge's read buffers, all runs together (LUX_LMDB_READ_MB), shared out
 # between the runs, each between these two
 READ_MB = 1024
@@ -157,7 +159,7 @@ class RunWriter:
         self.pending.sort(key=runs.sort_key)
         path = runs.path(f"w{self.worker:04d}-{self.stats['runs']:05d}.run")
         pack, unique, last = runs.frame.pack, runs.unique, None
-        with open(path + ".tmp", "wb") as fh:
+        with Replacing(path, "wb") as fh:
             for a, b, c in self.pending:
                 if unique:
                     if a == last:
@@ -167,7 +169,6 @@ class RunWriter:
                 fh.write(a)
                 fh.write(b)
                 fh.write(c)
-        os.replace(path + ".tmp", path)
         self.stats["runs"] += 1
         self.pending = []
 

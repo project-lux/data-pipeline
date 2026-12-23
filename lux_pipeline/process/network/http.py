@@ -33,6 +33,7 @@ from pathlib import Path
 import requests
 
 from lux_pipeline.process.network.base import PART, Transfer
+from lux_pipeline.process.utils.io import Replacing
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -130,18 +131,14 @@ class HttpTransfer(Transfer):
         if self.connections > 1 and hasher is None and unpack is None:
             whole = self.byte_ranges(url)
         if whole and whole["size"] > self.SPLIT_OVER:
-            try:
+            with Replacing(path, mode=None, tmp=part):
                 self.download_split(url, part, whole, progress, label)
-            except BaseException:
-                Path(part).unlink(missing_ok=True)
-                raise
-            os.replace(part, path)
             progress(completed=whole["size"])
             logger.info(f"Finished downloading {label} ({whole['size']:,} bytes, over "
                         f"{self.connections} connections)")
             return 1, whole["size"]
         written = 0
-        try:
+        with Replacing(path, mode=None, tmp=part):
             with requests.get(url, stream=True, timeout=self.timeout, verify=self.verify,
                               headers=self.headers) as response:
                 response.raise_for_status()
@@ -166,13 +163,6 @@ class HttpTransfer(Transfer):
             if hasher is not None and hasher.hexdigest() != checksum[1]:
                 raise IOError(f"{label}: {checksum[0]} checksum mismatch, got {hasher.hexdigest()} "
                               f"expected {checksum[1]}")
-        except BaseException:
-            try:
-                os.remove(part)
-            except FileNotFoundError:
-                pass
-            raise
-        os.replace(part, path)
         progress(completed=written)
         unpacked = f", {size:,} decompressed" if unpack else ""
         logger.info(f"Finished downloading {label} ({written:,} bytes{unpacked})")

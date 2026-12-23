@@ -124,6 +124,8 @@ ask about before deleting.
 
 ### 3.1 Atomic write (tmp file, then `os.replace`)
 
+**[done]** (`process/utils/io.py`: `Replacing`, `write_json`, `write_private`; the `.part` downloads, ISNI and ORCID too; `storage/lmdb/base.py`'s `LmdbWriter` keeps its own.)
+
 About 17 copies of 4 to 6 lines, with three tmp naming schemes (`.tmp`,
 `.<pid>.tmp`, `.tmp-<pid>`); those without a pid are unsafe with two writers,
 and most leave the tmp file behind on failure.

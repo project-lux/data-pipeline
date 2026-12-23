@@ -44,13 +44,13 @@ under ``log_dir``; outside a run, to ``log_dir`` itself.
 """
 
 import atexit
-import json
 import os
 import sys
 import time
 
 from lux_pipeline.log import logger, timing_logger, timing_run_dir
 from lux_pipeline.process.utils.host import HostCpu
+from lux_pipeline.process.utils.io import Replacing, write_json
 from lux_pipeline.progress import null_progress
 
 
@@ -286,9 +286,8 @@ class PhaseTimer:
             prof.disable()
             os.makedirs(self.out_dir, exist_ok=True)
             fn = self._profile_path()
-            tmp = f"{fn}.{os.getpid()}.tmp"
-            prof.dump_stats(tmp)
-            os.replace(tmp, fn)
+            with Replacing(fn, mode=None) as out:
+                prof.dump_stats(out.tmp)
             self.profile_file = fn
             return fn
         except Exception as e:
@@ -518,10 +517,7 @@ class PhaseTimer:
             os.makedirs(self.out_dir, exist_ok=True)
             tag = self.slice_n if self.slice_n is not None and self.slice_n > -1 else "all"
             fn = os.path.join(self.out_dir, f"timing-{self.phase}-{tag}.json")
-            tmp = f"{fn}.{os.getpid()}.tmp"
-            with open(tmp, "w") as fh:
-                json.dump(self.summary(), fh, indent=2)
-            os.replace(tmp, fn)
+            write_json(fn, self.summary(), indent=2)
             return fn
         except Exception as e:
             # timing must never be the thing that kills a phase

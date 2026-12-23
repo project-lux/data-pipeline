@@ -5,6 +5,7 @@ import time
 import ujson as json
 
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import write_json
 from lux_pipeline.process.utils.ntriples import clean_iri, literal
 from lux_pipeline.storage.qlever.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
 
@@ -160,10 +161,7 @@ class ReferenceManager(object):
                             if not i in mt[k]:
                                 mt[k].append(i)
         if into_existing:
-            tmp = f"{target}.{os.getpid()}.tmp"
-            with open(tmp, "w") as fh:
-                fh.write(json.dumps(mt))
-            os.replace(tmp, target)
+            write_json(target, mt, dumps=json.dumps)
             logger.info(f"metatypes.json: {len(mt)} keys after folding in {len(files)} slice "
                         f"file(s) (kept)")
             return mt

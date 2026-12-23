@@ -7,6 +7,7 @@ from .config_schema import (COMPONENT, COMPONENTS, DISABLEABLE, INDEX, POSTGRES_
                             RECORDS, SETTING, SETTINGS, SOURCE_TYPES, Index, RecordType, Setting,
                             StoreName)
 from .log import warn_once
+from .process.utils.io import write_json
 from .process.utils.merge_patch import merge_patch
 from .process.utils.objects import importObject
 from .process.utils.uricache import URICache, _MISSING
@@ -130,10 +131,7 @@ class LocalOverrides:
             self.patches.pop(key, None)
             self.type_patches.pop(key[len(self.TYPE_PATCH_PREFIX):], None)
             return path
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(patch, indent=2, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
+        write_json(path, patch, newline=True, indent=2, ensure_ascii=False)
         if key.startswith(self.TYPE_PATCH_PREFIX):
             self.type_patches[key[len(self.TYPE_PATCH_PREFIX):]] = (path, patch)
         else:

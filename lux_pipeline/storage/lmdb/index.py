@@ -46,7 +46,7 @@ import os
 import re
 import shutil
 
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import md5_file, write_json
 from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter, TabLmdb
 from lux_pipeline.storage.lmdb.runs import RunWriter, SortedRuns
 
@@ -169,11 +169,7 @@ class LoadedRows:
         every slice of a load writes the same one."""
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, ROWS_FILE)
-        tmp = f"{path}.tmp-{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(record, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-        os.replace(tmp, path)
+        write_json(path, record, newline=True, indent=2, sort_keys=True)
         return cls(directory)
 
     @property

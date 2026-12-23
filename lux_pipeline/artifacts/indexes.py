@@ -40,6 +40,7 @@ import logging
 import os
 import shutil
 
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.objects import resolve_object
 from lux_pipeline.config_schema import Index
 from lux_pipeline.storage.lmdb.base import LMDB_COPY, MAX_KEY_BYTES
@@ -316,9 +317,8 @@ class IndexFile:
         """Put the copy back where the index is read, and its manifest
         entry; the entries restored."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = f"{self.path}.tmp-{os.getpid()}"
-        shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"), tmp)
-        os.replace(tmp, self.path)
+        with Replacing(self.path, mode=None) as out:
+            shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"), out.tmp)
         run = (entry.get("extra") or {}).get("rows")
         if run and len(entry["files"]) > 1:
             sets = load_rows(self.configs, self.source, self.index)
