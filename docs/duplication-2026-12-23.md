@@ -534,7 +534,9 @@ Facts about a command are in parallel tables keyed by its name.
   whether a display name is added, Wikidata's precision. Owner:
   `Mapper.dated_event(top, prop, cls, text, display=..., require_end=False)`
   and `Mapper.time_span(text)` on `process/base/mapper.py`. About 200 lines.
-- JSON-LD plumbing: `if type(x) != list: x = [x]` about 70 times (lc, bnf,
+- **[done]** for `LcMapper.graph_root`, which the mapper's `transform` and
+  the index loader's `acquire_record` both call; the rest is open.
+  JSON-LD plumbing: `if type(x) != list: x = [x]` about 70 times (lc, bnf,
   dnb, bne, getty, ...), while `isni/mapper.py:35-66` has `as_list`,
   `literals`, `uris` privately; SKOS labels to names
   (`bne/mapper.py:33-67`, `bnf/mapper.py:370-395`, `lc/mapper.py:203-252`,
@@ -543,8 +545,6 @@ Facts about a command are in parallel tables keyed by its name.
   (`sources/lc/index_loader.py:10-46`) copies `LcMapper.transform`'s preamble
   (`lc/mapper.py:131-161`). Owner: a `JsonLdMapper(Mapper)` base;
   `LcMapper.graph_root(record)` called by both. About 150 lines.
-  **[done]** for `LcMapper.graph_root`, which the mapper's `transform` and
-  the index loader's `acquire_record` both call. The rest is open.
 - Yale units: "Collection Item" classification in four mappers
   (`sources/yale/yuag/mapper.py:134-152`, `ypm:109-128`, `ycba:83-101`,
   `library:150-183`), differing in which AAT ids count; "drop entries lacking
