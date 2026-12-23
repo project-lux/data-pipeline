@@ -200,7 +200,7 @@ compressed LMDB values.
 | `graph.gz/raw` | A gzipped JSON-LD `@graph` | Pleiades places |
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
 | `lines.gz/tabjson` | `lux export --format tabjson` output | Re-loading an export of a cache |
-| `lines.gz/tabtext` | Gzipped lines of `<identifier><TAB><XML or columns>` | |
+| `zip/lines/tabtext` | A zip of lines `<identifier><TAB><more columns>` | GeoNames |
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
 | `xmls.gz/other` | A gzipped XML file of sibling record elements | |
@@ -519,11 +519,13 @@ built whenever the configuration is instantiated.
 
 A loader that overrides `load()` and whose config has no `input_files` or
 `dumpFileType` takes the legacy path: `lux load` calls its `load()` and the
-DSL is not used. Do not write new loaders that way. One that sets
-`reads_own_files = True` takes it even with `input_files`, which are then
-only what `lux download` fetches: GeoNames' `GnLoader` reads
-`allCountries.zip` and `hierarchy.zip` (or the `.txt` files) itself from
-its `dumpFilePath` directory.
+DSL is not used. Do not write new loaders that way.
+
+A source's side files go under an `input_files` key of their own, which
+`lux download` fetches and the loader class reads itself: GeoNames'
+`hierarchy.zip` is under `hierarchy`, and `GnLoader.process` reads it from
+beside the records file (`allCountries.zip`, `zip/lines/tabtext`) before
+the load, so each line's place gets its parent.
 
 `reads_own_files` with the DSL: a loader class may give its dump's type
 as `dump_type`, used when the config has no `dumpFileType`, so its
