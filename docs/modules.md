@@ -831,9 +831,15 @@ fetcher stores; the `ndlna` places and bodies in the file left out), topical hea
 `closeMatch` not an equivalent (`JapanShMapper`). Wikidata's P349 names a name or a subject and does
 not say which, so `EQUIVALENT_URIS` always makes the `ndlna` URI and `SubjectRedirects`
 (`ndl_subject_redirects`, an `entity_judgments` member, `sources` japansh) renames each id in
-japansh's datacache to `ndlsh`; `id.ndl.go.jp/auth/ndlna/` is in `other_external_matches` until the
-names (`japan`, `JapanMapper` unfinished) are a source: NDL gives them only as MARC, the full file
-by request
+japansh's datacache to `ndlsh`.
+
+The names (`japan`, `JapanLoader`, container `marc`) are JAPAN/MARC (A), MARC 21 in a zip that NDL
+sends on request: `NameRecord` makes each record NDL's JSON too (checked against its site), with the
+uncertain dates the site leaves out, and `Loader.record_time` stores NDL's own time of change as the
+row's `record_time`. `JapanMapper`: people, families, bodies and places; works and subdivided
+headings (`--` in the label) are not mapped. The records of a person's other names (real name, pen
+name, ...) are equivalents, a body's earlier and later names are not (`attributed_by`), nor is an
+unlabelled link (`related`). `process/utils/marc.py` reads any ISO 2709 file (`records`, `MarcRecord`)
 
 ## `artifacts/rules/`, `artifacts/stores/rule_tables.py`
 

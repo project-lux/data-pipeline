@@ -1,6 +1,6 @@
 """NDL (Japan) name and subject fetchers: one record's JSON. ``japansh``
-is loaded from NDL's bulk file (loader.py), so its fetcher only gets a
-heading added since; ``japan``, the names, is not configured."""
+and ``japan`` are loaded from NDL's files (loader.py), so their fetchers
+only get a record added since."""
 
 import re
 

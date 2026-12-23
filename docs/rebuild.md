@@ -24,6 +24,9 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   non-zero at the end.
 * Sources that have datasets in S3 may need special handling
   * Example: `nohup aws s3 --profile <profile> sync <bucket> <directory> &`
+* NDL's names (`japan`) have no download: NDL sends the whole file
+  (JAPAN/MARC (A), `jma_all_<date>.zip`) when asked. Put it in
+  `<dumps_dir>/japan/` and name it in the source's `input_files`.
 
 ### 1.2. Load them with the loader for that source
 

@@ -965,9 +965,19 @@ class Loader(Sliced):
             return False
         return True
 
+    def record_time(self, record):
+        """When the source last changed the record, for one that says so:
+        stored as the row's ``record_time``. None is the time of loading."""
+        return None
+
     def store_record(self, record):
         try:
-            self.out_cache[record["identifier"]] = record["data"]
+            changed = self.record_time(record)
+            if changed:
+                self.out_cache.set(record["data"], identifier=record["identifier"],
+                                   record_time=changed)
+            else:
+                self.out_cache[record["identifier"]] = record["data"]
         except Exception as e:
             logger.error(f"Failed to store {record['identifier']} for {self.name}: {e}")
             return False
