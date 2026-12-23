@@ -10,6 +10,7 @@ shared_preload_libraries instead of appending to it silently unloads whatever
 else was there.
 """
 
+import re
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -63,6 +64,22 @@ def test_pg_settings_units_are_normalised():
     norm, text = srv.current(rec)
     assert norm == 32 * GB
     assert text == "32GB"
+
+
+@pytest.mark.parametrize("live, wanted, same", [
+    ("1", "1.0", True), ("1.1", "1.1", True), ("4", "1.1", False), ("on", "on", True),
+    ("on", "off", False), ("zstd", "1", False)])
+def test_numbers_are_compared_as_numbers(live, wanted, same):
+    """Postgres shows a random_page_cost of 1.0 as 1."""
+    assert server(x=(live, None)).has(pg.Rec("x", wanted, "")) is same
+
+
+def test_max_wal_size_is_whole_gigabytes():
+    """The memory Linux reports differs a little from boot to boot: the
+    same machine gets the same figure."""
+    for ram in (int(62.1 * GB), int(62.4 * GB)):
+        r = recs(pg.Machine(16, ram, "nvme", physical=8, storage_why="test"))
+        assert (r["max_wal_size"].value, r["min_wal_size"].value) == ("15GB", "1GB")
 
 
 def test_time_units_are_normalised():
@@ -414,4 +431,5 @@ def test_command_sql_writes_the_files_and_says_how_to_run_them(monkeypatch, caps
     names = sorted(p.name for p in (tmp_path / "sql").iterdir())
     assert names == [pg.SETTINGS_SQL, pg.AFTER_RESTART_SQL, pg.DATABASE_SQL]
     assert out.rstrip().endswith("and REINDEX CONCURRENTLY refuse to run inside.")
-    assert f"-d lux2 -f {tmp_path / 'sql' / pg.DATABASE_SQL}" in out
+    # -f on a Mac, < on Linux, where postgres cannot read the file itself
+    assert re.search(rf"-d lux2 (-f|<) {re.escape(str(tmp_path / 'sql' / pg.DATABASE_SQL))}", out)

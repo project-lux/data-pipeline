@@ -325,7 +325,7 @@ def probe_write(path, mb=256):
 class Rec:
     """One recommended setting: its value as ALTER SYSTEM writes it and why.
     `kind` says how values compare (``bytes``, ``ms``, ``list``, else as
-    text); `restart`: a reload does not apply it."""
+    numbers, or text when they are not); `restart`: a reload does not apply it."""
 
     def __init__(self, name, value, why, kind="int", restart=False, quote=False,
                  defer=False):
@@ -470,8 +470,13 @@ class Server:
         """Whether the setting is already as recommended."""
         cur, _text = self.current(rec)
         want = rec.wanted()
-        return cur is not None and (str(cur) == str(want)
-                                    or (rec.kind in ("bytes", "ms") and cur == want))
+        if cur is None:
+            return False
+        try:
+            # the server says 1 for a random_page_cost of 1.0
+            return float(cur) == float(want)
+        except (TypeError, ValueError):
+            return str(cur) == str(want)
 
 
 # ------------------------------------------------------------ recommendations
@@ -632,7 +637,8 @@ class Tuning:
     def wal(self):
         """Durability is worth little here."""
         vnum = self.version_num
-        max_wal = clamp(self.machine.ram // 4, 4 * GB, 32 * GB)
+        # whole GBs: the memory Linux reports changes a little with the kernel
+        max_wal = clamp(floor_gb(self.machine.ram // 4), 4 * GB, 32 * GB)
         return [
             Rec("synchronous_commit", "off",
                 "COMMIT stops waiting for the WAL flush. Everything reconcile and "
@@ -641,7 +647,7 @@ class Tuning:
             Rec("max_wal_size", pg_bytes(max_wal),
                 "the 1GB default forces constant checkpoints under a build's write "
                 "rate", kind="bytes"),
-            Rec("min_wal_size", pg_bytes(clamp(max_wal // 16, GB, 4 * GB)),
+            Rec("min_wal_size", pg_bytes(floor_gb(clamp(max_wal // 16, GB, 4 * GB))),
                 "keep recycled segments rather than creating and deleting them",
                 kind="bytes"),
             Rec("checkpoint_timeout", "30min",
@@ -1109,7 +1115,8 @@ POSTGRES_APP_PSQL = "/Applications/Postgres.app/Contents/Versions/latest/bin/psq
 
 
 def _psql():
-    if shutil.which("psql") or sys.platform != "darwin" or not os.path.exists(POSTGRES_APP_PSQL):
+    """psql on a Mac: Postgres.app's when there is none on the PATH."""
+    if shutil.which("psql") or not os.path.exists(POSTGRES_APP_PSQL):
         return "psql"
     return POSTGRES_APP_PSQL
 
