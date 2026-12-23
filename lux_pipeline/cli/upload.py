@@ -94,26 +94,29 @@ def _size(path):
 
 
 def check_upload(cfgs, name):
-    """``(problem, stale, dest)`` for one upload: why this machine cannot
+    """``(problem, stale, dest, current)`` for one upload: why this machine cannot
     write to its destination (None: it can), why what it sends is stale
     (None: it is not, or the uploader cannot tell; not asked when it
-    cannot write), and the destination (None when it has none)."""
+    cannot write), the destination (None when it has none), and what says
+    it is not stale (None: it is, or the uploader cannot tell)."""
     try:
         uploader = make_uploader(cfgs, name)
         problem = uploader.check_writable()
         dest = uploader.destination() if problem is None else None
         stale = uploader.stale() if problem is None else None
+        current = uploader.current() if problem is None and stale is None else None
     except Exception as e:
-        return f"upload {name}: {type(e).__name__}: {e}", None, None
-    return problem, stale, dest
+        return f"upload {name}: {type(e).__name__}: {e}", None, None, None
+    return problem, stale, dest, current
 
 
 def check_lines(cfgs, names):
     """``(lines, failed)``: each named upload's destination written to, or
-    why not, and whether what it sends is stale (a failure too)."""
+    why not, and whether what it sends is stale (a failure too) or
+    current, for an uploader that can tell."""
     lines, failed = [], 0
     for name in names:
-        problem, stale, dest = check_upload(cfgs, name)
+        problem, stale, dest, current = check_upload(cfgs, name)
         if problem:
             failed += 1
             lines.append(f"✗ {problem}")
@@ -122,6 +125,8 @@ def check_lines(cfgs, names):
         if stale:
             failed += 1
             lines.append(f"✗ {stale}")
+        elif current:
+            lines.append(f"✓ {current}")
     return lines, failed
 
 
@@ -145,7 +150,7 @@ def build_check(cfgs, phases):
         required = rec.get("required") is True
         if not required and rec.get("after") not in phases:
             continue
-        problem, stale, _ = check_upload(cfgs, name)
+        problem, stale, _, _ = check_upload(cfgs, name)
         for p in (problem, stale if required else None):
             if p:
                 (errors if required else warnings).append(p)
