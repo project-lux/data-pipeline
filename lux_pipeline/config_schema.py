@@ -18,10 +18,61 @@ import os
 import re
 from dataclasses import dataclass, field
 
+
+
+@dataclass(frozen=True)
+class RecordType:
+    """A ``type`` a configuration record may have, and what `Config` does
+    with a record of it (`Config.handle_config_record`).
+
+    `filed`: the `Config` attribute, a dict, its records are kept in, by
+    their key (`by_name`: by their ``name``); none for the records there is
+    one of (base, caches, a default, globals), which `Config` places itself.
+    `source`: one of the three source types. `disableable`: a record with
+    ``"disabled": true`` is read but treated as not there, so ``lux config
+    set <key> disabled true`` (or a local override) switches it off and
+    ``unset`` brings it back. `tables`: its name starts Postgres tables
+    (`StoreName`)."""
+    type: str
+    filed: str = ""
+    by_name: bool = False
+    source: bool = False
+    disableable: bool = False
+    tables: bool = False
+
+    @staticmethod
+    def kind_of(typ):
+        """The kind a record of type `typ` is: ``source`` for the three
+        source types (a source may move from one to another in a later
+        store), else its type. A record's key is shared by every store: one
+        in a later store replaces one of the same key read before, but only
+        a record of the same kind (a source by a source, an artifact by an
+        artifact). Two kinds under one key stop the configuration loading
+        (`Config.check_key_clash`): both would be filed, `lux config` would
+        find only one, and disabling either would take out both."""
+        return "source" if typ in SOURCE_TYPES else typ
+
+
 # What Config.handle_config_record accepts.
-RECORD_TYPES = ("base", "system", "caches", "default", "globals", "internal", "external",
-                "results", "map", "config", "artifact", "rule", "upload")
-SOURCE_TYPES = ("internal", "external", "results")
+RECORDS = (
+    RecordType("base"),
+    RecordType("system"),
+    RecordType("caches"),
+    RecordType("default"),
+    RecordType("globals"),
+    RecordType("internal", "internal", source=True, disableable=True, tables=True),
+    RecordType("external", "external", source=True, disableable=True, tables=True),
+    RecordType("results", "results", source=True, disableable=True, tables=True),
+    RecordType("map", "map_stores", by_name=True, disableable=True, tables=True),
+    RecordType("config", "subconfig_stores", disableable=True),
+    RecordType("artifact", "artifacts", disableable=True),
+    RecordType("rule", "rules", disableable=True),
+    RecordType("upload", "uploads", disableable=True),
+)
+RECORD = {r.type: r for r in RECORDS}
+RECORD_TYPES = tuple(RECORD)
+SOURCE_TYPES = tuple(r.type for r in RECORDS if r.source)
+DISABLEABLE = tuple(r.type for r in RECORDS if r.disableable)
 # default records: name -> the kind of store they hold defaults for
 DEFAULT_KINDS = {"cache": "caches", "map": "map"}
 
@@ -708,7 +759,7 @@ SOURCE = {
                         "(e.g. \"ypm\" for a renamed source).", roles=("internal",)),
 }
 
-_DISABLED = _k("bool", "true: the record is read but treated as not there (config.DISABLEABLE): "
+_DISABLED = _k("bool", "true: the record is read but treated as not there (`DISABLEABLE`): "
                        "lux config set <key> disabled true switches it off (--local on this "
                        "machine only), unset brings it back.")
 for _keys in (SOURCE, MAP, CONFIG, ARTIFACT, RULE, UPLOAD):

@@ -118,6 +118,11 @@ class AbstractCache(object):
     #
     # A backend without transactions writes in set() and these do nothing.
 
+    def path(self, key):
+        """The file record `key` is, or would be, kept in; None for a cache
+        that is not a directory of files."""
+        return None
+
     def shutdown(self):
         """Close any connections."""
 

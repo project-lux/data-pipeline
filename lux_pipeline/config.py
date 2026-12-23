@@ -4,8 +4,9 @@ import os
 import re
 import logging
 import importlib
-from .config_schema import (COMPONENT, COMPONENTS, INDEX, POSTGRES_SETTINGS, SETTING, SETTINGS,
-                            SOURCE_TYPES, Index, Setting, StoreName)
+from .config_schema import (COMPONENT, COMPONENTS, DISABLEABLE, INDEX, POSTGRES_SETTINGS, RECORD,
+                            RECORDS, SETTING, SETTINGS, SOURCE_TYPES, Index, RecordType, Setting,
+                            StoreName)
 from .log import warn_once
 from .process.utils.uricache import URICache, _MISSING
 
@@ -84,41 +85,6 @@ def importObject(objectType):
             logger.critical(f"Could not import {objectType}: {exc}")
         raise exc
     return obj
-
-
-def record_origin(cache, key, store=None):
-    """``{"store": store, "path": <the record's file>}`` for record `key`
-    of a configuration cache; the path is None for a store that is not a
-    directory of files."""
-    path_of = getattr(cache, "_path", None)
-    path = os.path.abspath(path_of(key)) if path_of is not None else None
-    return {"store": store, "path": path}
-
-
-# The class a configuration directory or sub-config store is read with
-# (lux_pipeline.config_store.ConfigCache: an FsCache writing normalized JSON
-# checked against the catalogue's schema). A "config" record naming plain
-# FsCache, or no class, gets it.
-CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
-
-
-# The record types a "disabled": true takes out of the configuration: the
-# record is read but treated as not there (Config.handle_config_record),
-# so ``lux config set <key> disabled true`` (or a local override) switches
-# a source, map, store, artifact, rule or upload off and ``unset`` brings it back.
-DISABLEABLE = (*SOURCE_TYPES, "map", "config", "artifact", "rule", "upload")
-
-# A record's key is shared by every store: one in a later store replaces
-# one of the same key read before, but only a record of the same kind (a
-# source by a source, an artifact by an artifact). Two kinds under one key
-# stop the configuration loading (`Config.handle_config_record`): both
-# would be filed, `lux config` would find only one, and disabling either
-# would take out both.
-def record_kind(typ):
-    """The kind a record of type `typ` is: ``source`` for the three source
-    types (a source may move from one to another in a later store), else
-    its type."""
-    return "source" if typ in SOURCE_TYPES else typ
 
 
 # --- local overrides ---------------------------------------------------------------
@@ -269,10 +235,15 @@ class LocalOverrides:
         return path
 
 
-PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache", "lux_pipeline.storage.cache.filesystem.FsCache")
-
-
 class Config(object):
+    # The class a configuration directory or sub-config store is read with
+    # (lux_pipeline.config_store.ConfigCache: an FsCache writing normalized
+    # JSON checked against the catalogue's schema). A "config" record naming
+    # plain FsCache, or no class, gets it.
+    CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
+    PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache",
+                       "lux_pipeline.storage.cache.filesystem.FsCache")
+
     def __init__(self, configcache=None, basepath=None):
         self.internal = {}
         self.external = {}
@@ -328,7 +299,7 @@ class Config(object):
         # otherwise treated as not there (DISABLEABLE)
         self.disabled = {}
         # {key: type} of every record filed or disabled: a later record of
-        # the same key must be of the same kind (record_kind)
+        # the same key must be of the same kind (RecordType.kind_of)
         self.record_types = {}
         # {key: variable} of the settings the environment gave (SETTINGS,
         # and "cache.<key>" for POSTGRES_SETTINGS): what `lux config show` reports
@@ -354,7 +325,7 @@ class Config(object):
                 basepath = os.path.dirname(__file__)
             bootstrap = {
                 "name": "config",
-                "datacacheClass": CONFIG_CACHE_CLASS,
+                "datacacheClass": self.CONFIG_CACHE_CLASS,
                 "base_dir": basepath,
                 "tabletype": "cache",
                 "all_configs": self,
@@ -409,7 +380,7 @@ class Config(object):
 
         for k in configcache.iter_keys():
             rec = configcache[k]["data"]
-            self.handle_config_record(k, rec, origin=record_origin(configcache, k))
+            self.handle_config_record(k, rec, origin=self.record_origin(configcache, k))
 
         # Sub-config stores, after every record of the main directory so the
         # defaults they may need are complete. A store may itself hold a
@@ -502,7 +473,7 @@ class Config(object):
                 self.record_origins[k] = {**origin, "disabled": True}
             return
         self.disabled.pop(k, None)
-        if typ in (*SOURCE_TYPES, "map"):
+        if typ in RECORD and RECORD[typ].tables:
             problems = [StoreName.problem(rec.get("name", k))]
             if typ == "map" and "tableName" in rec:
                 problems.append(StoreName.problem(rec["tableName"], "tableName"))
@@ -512,12 +483,9 @@ class Config(object):
                 raise ValueError(f"Config record {k}{where}: {'; '.join(problems)}")
         if origin is not None:
             self.record_origins[k] = origin
-        if typ == "internal":
-            self.internal[k] = rec
-        elif typ == "external":
-            self.external[k] = rec
-        elif typ == "results":
-            self.results[k] = rec
+        filed = RECORD[typ].filed if typ in RECORD else ""
+        if filed:
+            getattr(self, filed)[rec["name"] if RECORD[typ].by_name else k] = rec
         elif typ == "caches":
             self.caches = rec
         elif typ == "default":
@@ -533,29 +501,26 @@ class Config(object):
             self.globals_cfg = rec
         elif typ in ("base", "system"):
             pass
-        elif typ == "map":
-            self.map_stores[rec["name"]] = rec
-        elif typ == "config":
-            self.subconfig_stores[k] = rec
-        elif typ == "artifact":
-            self.artifacts[k] = rec
-        elif typ == "rule":
-            self.rules[k] = rec
-        elif typ == "upload":
-            self.uploads[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
+
+    @staticmethod
+    def record_origin(cache, key, store=None):
+        """``{"store": store, "path": <the record's file>}`` for record `key`
+        of a configuration cache; the path is None for a store that is not a
+        directory of files (`AbstractCache.path`)."""
+        return {"store": store, "path": cache.path(key)}
 
     def check_key_clash(self, k, typ, origin):
         """Note that key `k` is a record of type `typ`; a `ValueError`
         naming both files when it was a record of another kind
-        (`record_kind`) already, from another store. A source of another
+        (`RecordType.kind_of`) already, from another store. A source of another
         source type replaces the earlier one (`forget`)."""
         before = self.record_types.get(k)
         self.record_types[k] = typ
         if before is None or before == typ:
             return
-        if record_kind(before) == record_kind(typ):
+        if RecordType.kind_of(before) == RecordType.kind_of(typ):
             self.forget(k, {"type": before})
             return
         self.record_types[k] = before
@@ -572,12 +537,13 @@ class Config(object):
         """Drop an earlier record of key `k` (or, for a map, of
         `rec`'s name) from where it was filed: a disabled record
         replaces it with nothing."""
-        for where in (self.internal, self.external, self.results, self.artifacts, self.rules,
-                      self.uploads, self.subconfig_stores):
-            where.pop(k, None)
+        for kind in RECORDS:
+            if kind.filed and not kind.by_name:
+                getattr(self, kind.filed).pop(k, None)
         name = rec.get("name", k)
-        if self.map_stores.get(name) is not None and rec.get("type") == "map":
-            del self.map_stores[name]
+        kind = RECORD.get(rec.get("type"))
+        if kind is not None and kind.by_name and getattr(self, kind.filed).get(name) is not None:
+            del getattr(self, kind.filed)[name]
 
     @property
     def artifacts_cache(self):
@@ -956,7 +922,7 @@ class Config(object):
                 raise ValueError(f"Sub-config store {key} points at a directory that "
                                  f"does not exist: {directory}")
         cls_name = cfg.get("datacacheClass")
-        if not cls_name or cls_name in PLAIN_FS_CACHES:
+        if not cls_name or cls_name in self.PLAIN_FS_CACHES:
             from .config_store import ConfigCache as cls
         else:
             cls = importObject(cls_name)
@@ -982,7 +948,7 @@ class Config(object):
         n = 0
         for k in cache.iter_keys():
             rec = cache[k]["data"]
-            self.handle_config_record(k, rec, origin=record_origin(cache, k, key))
+            self.handle_config_record(k, rec, origin=self.record_origin(cache, k, key))
             n += 1
         logger.debug(f"Read {n} configuration records from sub-config store {key}")
         return n

@@ -83,7 +83,7 @@ machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-
 (`LocalOverrides`, `LUX_LOCAL_CONFIG`, `lux initialize` makes `<dir>/local`): `<key>.json` a JSON
 merge patch (`merge_patch`, RFC 7386; `patch_between` makes one) over that record in whichever
 store, `@<type>.json` over every record of a type, `null` removes a key or (the whole file) the
-record (`local_removed`); a record with `"disabled": true` (`DISABLEABLE`: sources, maps, stores,
+record (`local_removed`); a record with `"disabled": true` (`config_schema.DISABLEABLE`: sources, maps, stores,
 artifacts, rules) is read but not filed, treated as not there (`Config.disabled`,
 `record_origins[key]["disabled"]`, `lux config list` marks it), applied as each record is read
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
@@ -98,7 +98,7 @@ optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
 map's `name` (and a map's `tableName`) that Postgres cannot use unquoted stops loading
 (`config_schema.StoreName.problem`: `[a-z_][a-z0-9_]*`, at most 40), and so does one key used by records of two
-kinds in different stores (`check_key_clash`, `record_kind`: a source and an artifact `aat`; a later
+kinds in different stores (`check_key_clash`, `RecordType.kind_of`: a source and an artifact `aat`; a later
 store may replace a record only with one of the same kind, a source with any source type); `lux
 config list --disabled` / `--type T`
 
@@ -115,6 +115,19 @@ only; `index.artifact_name(source)` is `<source>.<index>`;
 and defaults; `Index.BASIS_KEYS`: the source's keys that make the index
 stale). `Index.of(name)` is the index of a name from outside (a file's name,
 `--index`): one the table does not have is its own label.
+
+### Record types
+
+`config_schema.RECORDS` is the table of the `type`s a record may have, a
+`RecordType` each: `filed` (the `Config` dict its records are kept in:
+`internal`, `map_stores`, `artifacts`, ...; a map `by_name`), `source`,
+`disableable` and `tables` (its name starts Postgres tables, so
+`StoreName.problem` must pass). `Config.handle_config_record` and `forget`
+file and drop a record by its row; `RECORD_TYPES`, `SOURCE_TYPES` and
+`DISABLEABLE` are read off it. The records there is one of (base, caches, a
+default, globals) have no `filed`: `Config` places them itself. A new type
+is a row here, its catalogue in `KEYS` and, if it has checks of its own, a
+class in `config_checks.CHECKS`.
 
 ### A source's components
 
