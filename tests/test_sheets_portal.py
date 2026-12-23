@@ -97,7 +97,7 @@ def assert_written(cfgs):
 def test_the_process_writes_the_three_files(tmp_path):
     cfgs = Cfgs(tmp_path)
     imp = Memory(cfgs, TABS)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
+    assert imp.fetch(cfgs.data_dir) == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
     assert imp.events == ["open", "Different From", "Same As", "Fixes", "Replacements",
                           "Parenthetical Places", "close"]
@@ -114,7 +114,7 @@ def test_a_read_error_writes_nothing_and_closes(tmp_path):
 
     imp = Failing(cfgs, TABS)
     with pytest.raises(RuntimeError, match="503"):
-        imp.fetch()
+        imp.fetch(cfgs.data_dir)
     assert imp.events[-1] == "close"
     assert sorted(os.listdir(cfgs.data_dir)) == ["google_sheet_id.txt"]
 
@@ -124,18 +124,18 @@ def test_empty_or_missing_tabs_keep_previous_files(tmp_path):
     data(cfgs, "sameAs").mkdir()
     data(cfgs, "sameAs", "google.csv").write_text("https://old,https://older\n")
     data(cfgs, "xpath_fixes.json").write_text("[1]")
-    counts = Memory(cfgs, {"Same As": [], "Different From": []}).fetch()
+    counts = Memory(cfgs, {"Same As": [], "Different From": []}).fetch(cfgs.data_dir)
     assert counts == {"equivs": 0, "diffs": 0, "fixes": None, "judgments": None, "places": None}
     assert read_csv(data(cfgs, "sameAs", "google.csv")) == [["https://old", "https://older"]]
     assert data(cfgs, "xpath_fixes.json").read_text() == "[1]"
     # an empty Fixes tab is an empty list of fixes, as the script wrote
-    Memory(cfgs, {"Fixes": []}).fetch()
+    Memory(cfgs, {"Fixes": []}).fetch(cfgs.data_dir)
     assert data(cfgs, "xpath_fixes.json").read_text() == "[]"
 
 
 def test_the_base_class_needs_a_format(tmp_path):
     with pytest.raises(NotImplementedError):
-        sheets.SheetImport(Cfgs(tmp_path)).fetch()
+        sheets.SheetImport(Cfgs(tmp_path)).fetch(str(tmp_path / "data"))
 
 
 @pytest.mark.parametrize("cells,last_col,row", [
@@ -176,14 +176,14 @@ def test_google(tmp_path):
     cfgs = Cfgs(tmp_path)
     imp = sheets.GoogleSheetImport(cfgs, Sheet(TABS))
     # (the fake answers a tab it does not have with no rows)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": 0, "places": 0}
+    assert imp.fetch(cfgs.data_dir) == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": 0, "places": 0}
     assert_written(cfgs)
     assert imp.describe() == "Google Sheet SHEET-ID"
 
 
 def test_google_pages_do_not_overlap(tmp_path):
     sheet = Sheet({"Same As": [[f"http://a/{n}", f"http://b/{n}"] for n in range(1200)]})
-    assert sheets.GoogleSheetImport(Cfgs(tmp_path), sheet).fetch()["equivs"] == 1200
+    assert sheets.GoogleSheetImport(Cfgs(tmp_path), sheet).fetch(str(tmp_path / "data"))["equivs"] == 1200
     assert [r for r in sheet.ranges if r.startswith("Same As")] == [
         "Same As!A2:B501", "Same As!A502:B1001", "Same As!A1002:B1501", "Same As!A1502:B2001"]
 
@@ -191,7 +191,7 @@ def test_google_pages_do_not_overlap(tmp_path):
 def test_google_without_its_libraries_says_how_to_install(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "googleapiclient.discovery", None)
     with pytest.raises(RuntimeError, match=r"\.\[google\]"):
-        sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch()
+        sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch(str(tmp_path / "data"))
 
 
 def fake_google(monkeypatch, sheet, key_seen, oauth=None):
@@ -261,7 +261,7 @@ def test_google_as_a_service_account(tmp_path, monkeypatch, caplog):
     seen = []
     fake_google(monkeypatch, Sheet(TABS), seen)
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
-        assert sheets.GoogleSheetImport(cfgs).fetch()["fixes"] == 2
+        assert sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)["fixes"] == 2
     assert seen == [(str(key), sheets.GoogleSheetImport.SCOPES)]
     assert "as service account lux-sheets@project.iam.gserviceaccount.com" in caplog.text
     assert "can be read by other users" not in caplog.text
@@ -276,7 +276,7 @@ def test_a_service_account_key_under_data_dir_readable_by_others(tmp_path, monke
     assert sheets.service_account_path(cfgs) == os.path.join(cfgs.data_dir, "sa.json")
     seen = []
     fake_google(monkeypatch, Sheet(TABS), seen)
-    sheets.GoogleSheetImport(cfgs).fetch()
+    sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
     assert seen[0][0] == os.path.join(cfgs.data_dir, "sa.json")
     assert "can be read by other users: chmod 600" in caplog.text
 
@@ -286,7 +286,7 @@ def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monke
     cfgs.google_service_account = str(tmp_path / "nowhere.json")
     fake_google(monkeypatch, Sheet(TABS), [])
     with pytest.raises(RuntimeError, match="nowhere.json, which is not a file"):
-        sheets.GoogleSheetImport(cfgs).fetch()
+        sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
 
     class Refused(Exception):
         resp = Namespace(status=403)
@@ -303,7 +303,7 @@ def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monke
     fake_google(monkeypatch, Unshared(TABS), [])
     with pytest.raises(RuntimeError, match=r"share the sheet with lux-sheets@project\.iam\."
                                            r"gserviceaccount\.com \(Viewer\)"):
-        sheets.GoogleSheetImport(cfgs).fetch()
+        sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
 
 
 def test_without_a_service_account_the_token_is_used(tmp_path):
@@ -346,13 +346,13 @@ def test_a_new_token_is_written_to_lux_home_privately(tmp_path, lux_home, monkey
     (lux_home / sheets.CREDENTIALS).write_text("{}")
     oauth = []
     fake_google(monkeypatch, Sheet(TABS), [], oauth)
-    sheets.GoogleSheetImport(cfgs).fetch()
+    sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
     assert oauth == [("flow", str(lux_home / sheets.CREDENTIALS))]
     token = lux_home / sheets.TOKEN
     assert token.read_text() == '{"token": "t"}' and token.stat().st_mode & 0o777 == 0o600
     # next time the token is read from there
     oauth.clear()
-    sheets.GoogleSheetImport(cfgs).fetch()
+    sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
     assert oauth == [("token", str(token))]
 
 
@@ -362,7 +362,7 @@ def test_an_old_token_in_data_dir_is_used_and_a_minted_one_goes_to_lux_home(tmp_
     Path(cfgs.data_dir, "credentials.json").write_text("{}")
     oauth = []
     fake_google(monkeypatch, Sheet(TABS), [], oauth)
-    sheets.GoogleSheetImport(cfgs).fetch()
+    sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
     assert oauth == [("flow", os.path.join(cfgs.data_dir, "credentials.json"))]
     assert (lux_home / sheets.TOKEN).exists() and lux_home.stat().st_mode & 0o777 == 0o700
     assert not Path(cfgs.data_dir, "token.json").exists()
@@ -372,7 +372,7 @@ def test_no_google_credentials_says_where_to_put_them(tmp_path, lux_home, monkey
     fake_google(monkeypatch, Sheet(TABS), [], [])
     with pytest.raises(RuntimeError, match=r"put the client's JSON in .*/\.lux/google-credentials"
                                            r"\.json \(or set LUX_GOOGLE_SERVICE_ACCOUNT"):
-        sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch()
+        sheets.GoogleSheetImport(Cfgs(tmp_path)).fetch(str(tmp_path / "data"))
 
 
 # --- CSV directory -----------------------------------------------------------
@@ -391,7 +391,7 @@ def test_csv_directory(tmp_path):
         write_tab(d / f"{name}.csv", rows)
     imp = sheets.sheet_import(cfgs, str(d))
     assert isinstance(imp, sheets.CsvSheetImport)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
+    assert imp.fetch(cfgs.data_dir) == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
 
 
@@ -400,7 +400,7 @@ def test_csv_directory_without_a_tab(tmp_path):
     d = tmp_path / "export"
     d.mkdir()
     write_tab(d / "Same As.csv", TABS["Same As"])
-    assert sheets.CsvSheetImport(cfgs, str(d)).fetch() == {"equivs": 1, "diffs": None,
+    assert sheets.CsvSheetImport(cfgs, str(d)).fetch(cfgs.data_dir) == {"equivs": 1, "diffs": None,
                                                           "fixes": None, "judgments": None, "places": None}
 
 
@@ -440,7 +440,7 @@ def test_xlsx(tmp_path, monkeypatch):
         load_workbook=lambda path, read_only, data_only: opened.append(path) or wb))
     imp = sheets.sheet_import(cfgs, str(book))
     assert isinstance(imp, sheets.XlsxSheetImport)
-    assert imp.fetch() == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
+    assert imp.fetch(cfgs.data_dir) == {"equivs": 1, "diffs": 1, "fixes": 2, "judgments": None, "places": None}
     assert_written(cfgs)
     assert opened == [str(book)] and wb.closed
 
@@ -450,7 +450,7 @@ def test_xlsx_without_openpyxl_says_how_to_install(tmp_path, monkeypatch):
     book.write_text("")
     monkeypatch.setitem(sys.modules, "openpyxl", None)
     with pytest.raises(RuntimeError, match=r"\.\[xlsx\]"):
-        sheets.XlsxSheetImport(Cfgs(tmp_path), str(book)).fetch()
+        sheets.XlsxSheetImport(Cfgs(tmp_path), str(book)).fetch(str(tmp_path / "data"))
 
 
 @pytest.mark.parametrize("name,match", [("missing.xlsx", "does not exist"),
