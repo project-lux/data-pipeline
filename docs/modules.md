@@ -1147,7 +1147,8 @@ record is disabled but on production, as no build reads it), the published recor
 Wikidata's values and merged items (`read_wikidata`, query-next.wikidata.org) into one
 `WikidataItem` each, whose `settle` decides a class at a time (records of different classes are all
 listed; two of one class, by the ID's first part, are a merge LUX missed: `same_class`, neither
-listed), and writes `plan.tsv` / `review.tsv` / `plan.json` to
+listed; a record more than one item is in is `shared_record`, and nothing of its class changes on
+those items), and writes `plan.tsv` / `review.tsv` / `plan.json` to
 `<data_dir>/wikidata_ids/plan-<UTC>/`. A live record's id that LUX has neither another item for nor
 another record of that class for the item is `unlinked` (mostly joined through VIAF, no longer a
 source): left alone and counted, removed with `--remove-unlinked` (`BaseUploader.options` /

@@ -96,6 +96,7 @@ In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
   | `added_by_hand` | It has the ID of a live record LUX does not have it in, which the bot did not upload: left alone. |
   | `deprecated` | The ID LUX would give is on the item, marked deprecated. |
   | `same_class` | The item is in two LUX records of one class: they are one thing LUX has not merged, often two items since merged on Wikidata. Neither is listed until that is fixed. |
+  | `shared_record` | Another item is in the item's LUX record too: LUX merged several things into one (Lorraine, Alsace and Champagne in one concept), or Wikidata has one thing twice (a town and its settlement). Nothing of that record's class changes on any of those items until that is decided; the rows of one record (`in_lux`) are its group. |
   | `malformed` | It has a value that is not a LUX ID. |
 
 * `plan.json`: the counts, `unlinked` among them (below). `over_limit` is true, and the command fails, when
