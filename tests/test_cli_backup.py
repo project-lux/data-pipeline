@@ -128,10 +128,17 @@ def test_all_is_every_cache_map_and_index(cfgs, capsys):
     assert "index aat reconcile_id: not built" in capsys.readouterr().out
 
 
-def test_portable_and_verify(cfgs, capsys):
-    m = run_backup(cfgs, ["--index", "aat", "--portable", "--verify", "--label", "p"])
-    assert only(m, kind="index")["format"] == bk.JSONL
+def test_an_index_is_copied_as_it_is_with_portable_too(cfgs, tmp_path, capsys):
+    m = run_backup(cfgs, ["--all", "--portable", "--verify", "--label", "p"])
     assert "verify:" not in capsys.readouterr().out
+    assert only(m, kind="index")["format"] == bk.LMDB_COPY
+    assert {e["format"] for e in m["entries"] if e["kind"] != "index"} == {bk.JSONL, bk.IDMAP_JSONL}
+    path = cfgs.index_path("aat", "reconcile_label")
+    os.remove(path)
+    run_restore(cfgs, [str(tmp_path / "backups" / "p"), "--index", "aat"])
+    idx = open_index(path)
+    assert dict(idx.items()) == {"label one": ["http://x/1", "Type"], "label two": "http://x/2"}
+    idx.close()
 
 
 def test_unknown_names_back_up_nothing(cfgs, tmp_path):
@@ -247,14 +254,21 @@ def test_selecting_what_the_backup_does_not_hold(cfgs, tmp_path):
         run_restore(cfgs, [str(tmp_path / "backups" / "s"), "--force"], source="aat")
 
 
-def test_a_native_entry_into_another_class_is_refused(cfgs, tmp_path):
-    run_backup(cfgs, ["--index", "aat", "--label", "n"])
+@pytest.mark.parametrize("change", [
+    {"format": "jsonl", "files": ["aat.reconcile_label.jsonl.gz"]},      # --portable, before 2026-12-22
+    {"store_class": "storage.idmap.lmdb.TabLmdb"},                       # a copy of an old index
+])
+def test_an_index_backup_of_another_form_restores_nothing(cfgs, tmp_path, change):
+    run_backup(cfgs, ["--all", "--label", "n"])
     path = tmp_path / "backups" / "n" / bk.MANIFEST
     m = json.loads(path.read_text())
-    m["entries"][0]["store_class"] = "lux_pipeline.storage.lmdb.base.JsonLmdb"
+    only(m, kind="index").update(change)
     path.write_text(json.dumps(m))
-    with pytest.raises(ValueError, match="restore it from a portable backup"):
+    cfgs.map_stores["redirects"]["store"]["http://a"] = "http://changed"
+    with pytest.raises(ValueError, match="nothing restored:\n.*make the index again: lux artifact "
+                                         "--type aat.reconcile_label"):
         run_restore(cfgs, [str(tmp_path / "backups" / "n"), "--force"])
+    assert cfgs.map_stores["redirects"]["store"]["http://a"] == "http://changed"
 
 
 def test_round_trip_of_everything(cfgs, tmp_path, capsys):

@@ -156,7 +156,7 @@ maintenance and the installation checks. See [docs/web.md](docs/web.md).
 * storage/postgres: `base.PostgresStorage`, what every cache and map kept in Postgres shares: its own connections, its retries after a deadlock and its native backup.
 * storage/qlever: `base.QleverStorage`, a store in a QLever index of its own (client, building, running), and the reference graph `lux update` reads.
 * storage/lmdb: the LMDB store (`base.Lmdb`), building indexes and distribution stores from sorted runs, and holding files in memory during a phase.
-* storage/portable: a store's contents as gzipped JSON Lines, for the ones with no native backup and for `--portable`.
+* storage/portable: a store's contents as gzipped JSON Lines, for the caches and maps with no native backup and for `--portable`.
 * process/backup: `Backup`, one backup and its manifest, for `lux backup`, `lux restore` and the idmap's upload: native copies (Postgres COPY, LMDB hot copy) or portable gzipped JSON Lines.
 
 

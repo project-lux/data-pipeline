@@ -26,7 +26,6 @@ from lux_pipeline.process.backup import Backup
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap import postgres as pgidmap
 from lux_pipeline.storage.idmap.filesystem import FsMap
-from lux_pipeline.storage.lmdb.base import JsonLmdb, TabLmdb
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 from lux_pipeline.storage.portable import dumps, read_jsonl
 from lux_pipeline.storage.postgres.base import LineReader, PostgresStorage, copy_text
@@ -517,27 +516,6 @@ def test_fs_map_portable_round_trip(tmp_path):
     dst["old"] = "x"
     restore(dst, str(tmp_path / "bk"), entry)
     assert dst.data == {"http://a": "http://b"}
-
-
-# --- lmdb ----------------------------------------------------------------------------
-
-
-def make_index(path, n=5):
-    idx = TabLmdb.open(str(path), "c", map_size=2**22)
-    idx.update({f"label {i}": [f"http://x/{i}", "Person"] for i in range(n)})
-    return idx
-
-
-def test_lmdb_portable_restores_into_another_lmdb_class(tmp_path):
-    idx = make_index(tmp_path / "a.lmdb", n=3)
-    entry = backup(idx, "index", "aat", str(tmp_path / "bk"), portable=True)
-    assert entry["format"] == bk.JSONL and entry["rows"] == 3
-    idx.close()
-    dst = JsonLmdb.open(str(tmp_path / "b.lmdb"), "c", map_size=2**22)
-    restore(dst, str(tmp_path / "bk"), entry)
-    assert dst["label 1"] == ["http://x/1", "Person"]
-    assert len(dst) == 3
-    dst.close()
 
 
 # --- manifest and verify ----------------------------------------------------------
