@@ -82,8 +82,8 @@ def index_file(cfgs, source, index):
     """Source `source`'s `index` artifact as backup and restore see it
     (`artifacts.indexes.IndexFile`)."""
     from lux_pipeline.artifacts.indexes import IndexFile
-    from lux_pipeline.config import index_artifact_name
-    return IndexFile(cfgs, index_artifact_name(source, index))
+    from lux_pipeline.config_schema import Index
+    return IndexFile(cfgs, Index.of(index).artifact_name(source))
 
 
 def index_targets(cfgs, which):

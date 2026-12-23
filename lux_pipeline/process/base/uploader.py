@@ -128,7 +128,7 @@ def placeholder_problem(dest):
 def uploader_class(record):
     """``(class, None)`` for an upload record's uploader, or ``(None, why
     not)``."""
-    from lux_pipeline.config import resolve_object
+    from lux_pipeline.process.utils.objects import resolve_object
     path = record.get("uploaderClass") or DEFAULT_UPLOADER
     cls, error = resolve_object(path)
     if cls is None:
@@ -218,13 +218,13 @@ class BaseUploader(Sliced):
         values = {"name": self.name, "host": short_host(),
                   "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}
         if "{machine}" in (self.record.get("dest") or ""):
-            from lux_pipeline.config import machine_alias_problem
+            from lux_pipeline.config_schema import SETTING
             alias = getattr(self.configs, "machine_alias", None)
             if not alias:
                 raise ValueError(f"upload {self.name}: dest names {{machine}}, and this machine "
                                  f"has no alias: set LUX_MACHINE_ALIAS in its .env (lux "
                                  f"initialize asks for it)")
-            problem = machine_alias_problem(alias)
+            problem = SETTING["machine_alias"].problem(alias)
             if problem:
                 raise ValueError(f"upload {self.name}: {problem} (LUX_MACHINE_ALIAS)")
             values["machine"] = alias

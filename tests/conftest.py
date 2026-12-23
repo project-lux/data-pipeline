@@ -46,11 +46,11 @@ def _a_new_process(monkeypatch):
 from pathlib import Path
 
 from lux_pipeline import runtime
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
+from lux_pipeline.config_schema import MACHINE_VARIABLES
 
 # this checkout's own .env (the developer's machine settings): never read by a test
 REPO_DOTENV = (Path(__file__).resolve().parent.parent / ".env").resolve()
-MACHINE_VARS = (*ENV_SETTINGS, *ENV_POSTGRES)
+MACHINE_VARS = tuple(MACHINE_VARIABLES)
 
 
 @pytest.fixture(scope="session")

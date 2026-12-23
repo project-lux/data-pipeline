@@ -278,7 +278,7 @@ class ConfigRecords:
 
     def derived_record(self, key, local=False):
         """The artifact record of derived index `key`, as `Config` derives it
-        (`config.index_record`) from its source's record: the source's file as
+        (`config_schema.Index.record`) from its source's record: the source's file as
         it is, or with `local` the record as lux reads it here (`effective`,
         which is what ``cfgs.artifacts`` holds). ConfigError when `key` is not
         a derived index, or the source's record (so read) has no such entry."""
@@ -287,11 +287,11 @@ class ConfigRecords:
             raise self.unknown(key)
         source, index = derived
         data = self.effective(source) if local else self.find(source).read(source)
-        entry = _config.source_index_entries(data).get(index)
+        entry = schema.Index.entries(data).get(index)
         if entry is None:
             raise ConfigError(f"{key}: source {source}'s file has no indexes.{index} entry; a local "
                               f"override adds it (--effective shows the index as lux reads it here)")
-        return _config.index_record(data, index, entry)
+        return schema.INDEX[index].record(data, entry)
 
     def find(self, key):
         """The `ConfigCache` holding the record `key` Config uses.
@@ -352,7 +352,7 @@ class ConfigRecords:
     def is_disabled(record):
         """Whether `record` is disabled, so never filed (`Config.disabled`): a
         record of a type that cannot be disabled is checked as any other."""
-        return record.get("disabled") is True and record.get("type") in _config.DISABLEABLE
+        return record.get("disabled") is True and record.get("type") in schema.DISABLEABLE
 
     def change_local(self, key, patch):
         """Make `patch` the local override of `key` (a record key, or
@@ -364,7 +364,7 @@ class ConfigRecords:
         cannot be refused for what the record's own file says), and a record
         the change disables is not checked (Config never files it)."""
         local = self.local_overrides()
-        prefix = _config.TYPE_PATCH_PREFIX
+        prefix = _config.LocalOverrides.TYPE_PATCH_PREFIX
         keys = self.keys_of_type(key[len(prefix):]) if key.startswith(prefix) else [key]
         if not key.startswith(prefix) and key not in self.configs.record_origins:
             raise self.unknown(key)

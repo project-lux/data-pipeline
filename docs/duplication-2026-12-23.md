@@ -325,12 +325,19 @@ Facts about a command are in parallel tables keyed by its name.
   copies: `records.instantiate_source` (a build-once guard),
   `artifacts/indexes.py` (no default, on purpose) and `cli/initialize.py`
   (the idmap's store class: a map, not a source component).
-- Machine directories: `ENV_SETTINGS` (`config.py:242`), eleven "unset:
+- **[done]** (`config_schema.SETTINGS`, `Config.settle_settings`; the
+  catalogue's help text still says each default in words.)
+  Machine directories: `ENV_SETTINGS` (`config.py:242`), eleven "unset:
   default; relative: under base_dir" blocks (`config.py:632-693`),
   `SystemCheck.DEFAULTED_DIRS` (`config_checks.py:122`), `config_schema.BASE`
   (`config_schema.py:69-110`). Owner: one table of settings (key, variable,
   default function, is a path) driving all four.
-- Record kinds: the `handle_config_record` chain (`config.py:786-817`), the
+- **[done]** (`config_schema.RECORDS`, a `RecordType` each: where `Config`
+  files it, whether it can be disabled, whether it names tables. `KEYS` and
+  `CHECKS` stay tables by type beside what they hold: the catalogues are
+  defined below the table and `config_checks` imports the schema; a test
+  checks they cover the table.)
+  Record kinds: the `handle_config_record` chain (`config.py:786-817`), the
   `forget` list (`:841`), `DISABLEABLE` (`:336`), `RECORD_TYPES`/`KEYS`
   (`config_schema.py:19, 406`), `CHECKS` (`config_checks.py:595`): a new kind
   edits five places. Owner: one registry `{type: (Config attribute, keys,

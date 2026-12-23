@@ -20,6 +20,7 @@ needs the other records of the stores (a key or a name already used).
 from lux_pipeline import config as _config
 from lux_pipeline import config_schema as schema
 from lux_pipeline.artifacts.record import ArtifactRecord
+from lux_pipeline.process.utils.objects import resolve_object
 
 WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
 
@@ -51,7 +52,7 @@ class RecordCheck:
             if not value:
                 problems.append(f"{k} is empty (null switches the component off)")
                 continue
-            _, error = _config.resolve_object(value)
+            _, error = resolve_object(value)
             if error:
                 problems.append(f"{k}: {error}")
         return problems
@@ -97,15 +98,15 @@ class GlobalsCheck(RecordCheck):
 
 
 class MapCheck(RecordCheck):
-    """A map: Postgres can name its table (`config.store_name_problem`:
+    """A map: Postgres can name its table (`config_schema.StoreName`:
     Config refuses to load a record it cannot)."""
 
     def own_problems(self):
         found = []
         if self.data.get("name"):
-            found.append(_config.store_name_problem(self.data["name"]))
+            found.append(schema.StoreName.problem(self.data["name"]))
         if "tableName" in self.data:
-            found.append(_config.store_name_problem(self.data["tableName"], "tableName"))
+            found.append(schema.StoreName.problem(self.data["tableName"], "tableName"))
         return [p for p in found if p]
 
 
@@ -115,8 +116,7 @@ class SystemCheck(RecordCheck):
 
     # path_types may name these even when base does not set them: Config
     # gives them defaults
-    DEFAULTED_DIRS = ("temp_dir", "indexes_dir", "nt_dir", "distribution_dir", "backup_dir",
-                      "artifacts_dir")
+    DEFAULTED_DIRS = tuple(s.key for s in schema.SETTINGS if s.directory and s.default is not None)
 
     def own_problems(self):
         problems = []
@@ -125,7 +125,7 @@ class SystemCheck(RecordCheck):
         if isinstance(workers, int) and not isinstance(workers, bool) and workers < 1:
             problems.append(f"max_workers should be at least 1, not {workers}")
         if self.data.get("machine_alias") is not None:
-            problem = _config.machine_alias_problem(self.data["machine_alias"])
+            problem = schema.SETTING["machine_alias"].problem(self.data["machine_alias"])
             if problem:
                 problems.append(problem)
         return problems + self.directory_problems()
@@ -133,14 +133,14 @@ class SystemCheck(RecordCheck):
     def directory_problems(self):
         """Every directory ``path_types`` names is set: here, by default,
         or in this machine's .env (``LUX_*``)."""
-        from_env = _config.env_values(_config.ENV_SETTINGS)
-        env_var = {key: var for var, key in _config.ENV_SETTINGS.items()}
+        from_env = schema.Setting.from_env(schema.SETTINGS)
         problems = []
         for kind, name in (self.data.get("path_types") or {}).items():
             if name in self.data or name in self.DEFAULTED_DIRS or name in from_env:
                 continue
             problems.append(f"path_types maps {kind} to {name}, which this record does not set"
-                            + (f", nor {env_var[name]} in the .env" if name in env_var else ""))
+                            + (f", nor {schema.SETTING[name].variable} in the .env" if name in schema.SETTING
+                               else ""))
         return problems
 
 
@@ -153,7 +153,7 @@ class SourceCheck(RecordCheck):
         external = getattr(self.cfgs, "external", None) or {}
         if "wikidata_property" in self.data or "wikidata" in external:
             problems.extend(self.wikidata_problems())
-        problem = _config.store_name_problem(self.data.get("name"))
+        problem = schema.StoreName.problem(self.data.get("name"))
         if problem:
             problems.append(problem)
         return problems + self.index_problems()
@@ -204,7 +204,7 @@ class SourceCheck(RecordCheck):
         path = self.data.get("mapperClass")
         if not isinstance(path, str) or not path:
             return False
-        cls, error = _config.resolve_object(path)
+        cls, error = resolve_object(path)
         if error or cls is None:
             return False
         from lux_pipeline.process.base.mapper import Mapper
@@ -248,8 +248,8 @@ class SourceCheck(RecordCheck):
     def index_problems(self):
         """What a source record's ``indexes`` block's checks find
         (docs/artifacts.md, "Source indexes"): an object whose keys are index
-        names (`config.INDEX_NAMES`) and whose entries are objects of the keys
-        `config.INDEX_ENTRY_KEYS`, ages not negative; the retired ``path`` and
+        names (`config_schema.INDEX`) and whose entries are objects of the keys
+        `Index.ENTRY_KEYS`, ages not negative; the retired ``path`` and
         ``indexClass`` (the index is an artifact now) an error; an
         ``indexLoaderClass`` to make those the source's loader does not write
         as it loads (its ``index_rows``)."""
@@ -261,29 +261,29 @@ class SourceCheck(RecordCheck):
             return [f"indexes should be an object of index name -> settings, not {block!r}"]
         problems = []
         for name, entry in block.items():
-            if name not in _config.INDEX_NAMES:
+            if name not in schema.INDEX:
                 problems.append(f"indexes: {name} is not an index name "
-                                f"({', '.join(_config.INDEX_NAMES)})")
+                                f"({', '.join(schema.INDEX)})")
                 continue
             if entry is None or entry is False:
                 continue
             if not isinstance(entry, dict):
                 problems.append(f"indexes.{name} should be an object, not {entry!r}")
                 continue
-            artifact = _config.index_artifact_name(data.get("name"), name)
+            artifact = schema.INDEX[name].artifact_name(data.get("name"))
             for k, v in entry.items():
                 if k in ("path", "indexClass"):
                     problems.append(f"indexes.{name}.{k} is retired: the index is the artifact "
                                     f"{artifact} (<indexes_dir>/artifacts/{artifact}.lmdb)")
-                elif k not in _config.INDEX_ENTRY_KEYS:
+                elif k not in schema.Index.ENTRY_KEYS:
                     problems.append(f"warning: indexes.{name}.{k} is not an index setting "
-                                    f"({', '.join(_config.INDEX_ENTRY_KEYS)})")
+                                    f"({', '.join(schema.Index.ENTRY_KEYS)})")
                 elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
                                         or v < 0):
                     problems.append(f"indexes.{name}.{k} should be a number not below 0, not {v!r}")
         from lux_pipeline.artifacts.indexes import load_fed
         configured = [n for n, v in block.items() if v is not None and v is not False
-                      and n in _config.INDEX_NAMES]
+                      and n in schema.INDEX]
         need = [n for n in configured if not load_fed(data, n)]
         if need and not data.get("indexLoaderClass"):
             problems.append(f"indexes: no indexLoaderClass to make {', '.join(need)} (the "
@@ -391,7 +391,7 @@ class ArtifactCheck(RecordCheck):
         download with more to it (`artifacts.pairs.NtPairs`), whose download
         keys are used."""
         from lux_pipeline.artifacts.download import Download
-        cls, error = _config.resolve_object(self.data.get("generatorClass"))
+        cls, error = resolve_object(self.data.get("generatorClass"))
         return not error and isinstance(cls, type) and issubclass(cls, Download)
 
     def member_problems(self, cls):

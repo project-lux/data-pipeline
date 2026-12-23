@@ -12,8 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config as config_mod
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils import objects as config_mod
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.validator import Validator
 
 

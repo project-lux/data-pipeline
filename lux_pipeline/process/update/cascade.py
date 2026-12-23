@@ -59,7 +59,7 @@ import json
 import logging
 import os
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.reference_manager import INTERNAL, REFS, RecordGraph
 from lux_pipeline.process.update.changes import read_json, write_json
 from lux_pipeline.process.update.merge import CHUNK, members_of, read_merge_list

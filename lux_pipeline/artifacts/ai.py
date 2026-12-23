@@ -708,7 +708,7 @@ class AiResults(ArtifactGenerator):
         path = record.get("processorClass")
         if not path:
             return None
-        from lux_pipeline.config import resolve_object
+        from lux_pipeline.process.utils.objects import resolve_object
         obj, error = resolve_object(path)
         return obj if not error and isinstance(obj, type) else None
 
@@ -727,7 +727,7 @@ class AiResults(ArtifactGenerator):
         if not path:
             return None
         if self._processor is None:
-            from lux_pipeline.config import importObject
+            from lux_pipeline.process.utils.objects import importObject
             self._processor = importObject(path)(self.config, self.configs)
         return self._processor
 

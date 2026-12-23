@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.wikipedia.loader import WpLoader
 from lux_pipeline.sources.wikipedia.mapper import WpMapper

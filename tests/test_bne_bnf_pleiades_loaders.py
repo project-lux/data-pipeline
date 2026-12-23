@@ -16,7 +16,7 @@ from lxml import etree
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import CONTAINERS, Loader
 from lux_pipeline.sources.bne.loader import BneLoader
 from lux_pipeline.sources.bnf.loader import BnfLoader

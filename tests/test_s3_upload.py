@@ -257,8 +257,9 @@ def test_a_downloader_s3_entry_uses_the_profile(monkeypatch, tmp_path):
 
 
 def test_aws_profile_is_a_machine_setting(monkeypatch, tmp_path):
-    from lux_pipeline.config import Config, ENV_SETTINGS
+    from lux_pipeline.config import Config
+    from lux_pipeline.config_schema import SETTING
     from test_config_records import todays_layout
-    assert ENV_SETTINGS["LUX_AWS_PROFILE"] == "aws_profile"
+    assert SETTING["aws_profile"].variable == "LUX_AWS_PROFILE"
     monkeypatch.setenv("LUX_AWS_PROFILE", "lux-backup")
     assert Config(basepath=todays_layout(tmp_path)).aws_profile == "lux-backup"
