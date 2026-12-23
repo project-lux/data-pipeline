@@ -22,7 +22,7 @@ from memory_refs import MemoryRefs
 # ReferenceManager: a reference found nearer is queued again
 # ---------------------------------------------------------------------------
 
-def test_add_ref_requeue_adds_before_deleting():
+def test_a_ref_found_nearer_is_requeued_before_it_leaves_done():
     # A ref already done at distance 3, re-found at distance 1: it must be
     # back in all_refs at 1. The old order (delete-from-done first) could
     # lose it entirely on a crash between the two operations.
@@ -31,7 +31,7 @@ def test_add_ref_requeue_adds_before_deleting():
     rm.all_refs = MemoryRefs()
     rm.done_refs = MemoryRefs({"http://ref/x": {"dist": 3, "type": ""}})
 
-    rm.add_ref("http://ref/x", {}, 1, "Type")
+    rm.resolve_refs({"http://ref/x": [1, "Type"]})
     assert rm.all_refs.store["http://ref/x"]["dist"] == 1
     assert rm.done_refs.store == {}
 
