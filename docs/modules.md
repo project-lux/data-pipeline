@@ -268,7 +268,8 @@ lux_pipeline.cli._entry <cmd> ... --no-ui --prefix P` in its own session, output
 a provisional `P/run.json` at once; `LUX_RUN_EXTRA` (JSON, `_handler.run_extra`) puts `web`/`stdout`
 into the driver's record, `lux build` drops it for its phases; a reaper thread finishes records the
 process left unfinished (cancel: exit -15, read as interrupted); `cancel` signals the process group,
-web runs only; `adopt` after a restart; the build guard per `refuse_while_building`; forms from
+web runs only; `adopt` after a restart; the build guard per `refuse_while_building` (never for a
+download, `_handler.NOT_BUILDS`, which is not one of the phases run one at a time either); forms from
 `_introspect.command_spec` minus `_introspect.HIDDEN`, read by `api/commands.form_values` for
 preview, start and prefill; "run again" via `_introspect.values_from_argv`; `/commands/build` with
 phase boxes and `lux build --dry-run` steps), artifacts (`web/api/artifacts.py` `artifacts_data` /
@@ -366,7 +367,8 @@ tests); `lux pg-maintain --expire-yuids DAYS` deletes the long-missing, YUIDs an
 ## `cli/identify.py`, `new_token.py`, `metatypes.py`, `write_refs.py`
 
 the steps between reconcile and merge as `BaseHandler`s; all refuse while a build runs
-(`_handler.refuse_while_building`, `--force`); `new-token` has `needs_configs = False` and never
+(`_handler.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
+build: its run record says so, and a slice with no record counts); `new-token` has `needs_configs = False` and never
 builds the idmap; `lux identify` is always a run (`BaseHandler.always_a_run`: `_entry.run` gives it
 `default_prefix` when no `--prefix` is), and each link it refuses (a different-from pair spanning
 the two clusters) is a `diffs` event, `failure: refused_link` with the pair, votes, cluster sizes
