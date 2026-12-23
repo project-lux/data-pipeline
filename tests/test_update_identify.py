@@ -125,7 +125,7 @@ class Memory(MemoryIdMap):
         return {self._manage_key_out(k) for k, v in self.data.items() if isinstance(v, set)}
 
     def forward(self):
-        return dict(self.iter_members())
+        return {uri: yuid for uri, yuid, _missing in self.iter_members()}
 
     def add(self, yuid, members):
         self._add(yuid)

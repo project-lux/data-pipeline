@@ -97,8 +97,9 @@ but it is left out of the YUID's member set (`get(yuid)`, `get_cluster`,
 the records the sources still have and a deleted record's URI does not come
 back into the merged record's `equivalent`: a full build and an incremental
 update (`lux update`, which deletes the member's row outright) agree. A
-portable (`idmap-jsonl`) backup does not carry the members' column;
-restored from one, the next identify marks them again. An existing map gets each column the first time the map
+portable (`idmap-jsonl`) backup carries both columns; one made before
+2026-12-23 has only the registry's, and restored from it every member counts
+as current until the next identify marks the missing again, from that day. An existing map gets each column the first time the map
 is opened after the upgrade (`ALTER TABLE ... ADD COLUMN`, attempted only
 when the catalog says it is missing).
 

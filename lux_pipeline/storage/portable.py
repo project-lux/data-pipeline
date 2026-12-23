@@ -8,9 +8,10 @@ such form: it is one LMDB file, copied as it is (`artifacts.indexes.IndexFile`).
   metadata for a cache). A cache's ``insert_time`` becomes the time of the
   restore.
 * ``idmap-jsonl``: the identity map, which is more than its keys -- two
-  files, the members (``{"k": uri, "v": yuid}``) and the YUID registry
-  (``{"yuid", "token", "minted"[, "missing_since"]}``), so the update tokens
-  and minted YUIDs without members survive. A map supports it by having
+  files, the members (``{"k": uri, "v": yuid[, "missing_since"]}``) and the
+  YUID registry (``{"yuid", "token", "minted"[, "missing_since"]}``), so the
+  update tokens, minted YUIDs without members and the members no source has
+  any more survive. A map supports it by having
   ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``.
 
 One class a kind of store: `PortableMap`, `PortableCache` and
@@ -232,6 +233,15 @@ class PortableIdMap(PortableCopy):
         return all(hasattr(store, m) for m in ("iter_members", "iter_yuid_registry",
                                                "load_portable"))
 
+    def members(self):
+        """The members' rows as written; ``missing_since`` only on one that
+        is missing."""
+        for uri, yuid, missing in self.store.iter_members():
+            row = {"k": uri, "v": yuid}
+            if missing is not None:
+                row["missing_since"] = missing
+            yield row
+
     def registry(self):
         """The registry's rows as written. ``missing_since`` is the Postgres
         registry's; absent from the other backends' rows and from a current
@@ -244,8 +254,7 @@ class PortableIdMap(PortableCopy):
 
     def backup(self, dest_dir, stem, progress=null_progress):
         members, yuids = f"{stem}.members.jsonl.gz", f"{stem}.yuids.jsonl.gz"
-        n = write_jsonl(os.path.join(dest_dir, members),
-                        ({"k": k, "v": v} for k, v in self.store.iter_members()), progress)
+        n = write_jsonl(os.path.join(dest_dir, members), self.members(), progress)
         m = write_jsonl(os.path.join(dest_dir, yuids), self.registry(), progress)
         return {"format": IDMAP_JSONL, "files": [members, yuids], "rows": n,
                 "extra": {"members": n, "yuids": m}}
@@ -253,7 +262,7 @@ class PortableIdMap(PortableCopy):
     def restore(self, src_dir, entry, progress=null_progress):
         members, yuids = (read_jsonl(os.path.join(src_dir, f)) for f in entry["files"])
         return self.store.load_portable(
-            ((r["k"], r["v"]) for r in members),
+            ((r["k"], r["v"], r.get("missing_since")) for r in members),
             ((r["yuid"], r.get("token"), r.get("minted"), r.get("missing_since")) for r in yuids),
             progress=progress)
 
