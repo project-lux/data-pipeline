@@ -1,7 +1,7 @@
 """An Activity Streams change feed read from files: `FileHarvester`.
 
 ``lux harvest`` walks it exactly as it walks a unit's feed over HTTP (the
-same `ASProtocol` walk, the same `UpdateManager` writes and change log),
+same `ASProtocol` walk, the same `HarvestChanges` writes and change log),
 so a scenario can script creates, updates and deletes against a test
 instance with nothing served: tests/test_update_patterns.py does, and a
 second, small instance can be fed the same way.

@@ -1145,7 +1145,7 @@ time (`WdLoader` stores the dump's `modified`, the harvest the API's; naive UTC,
 row with microseconds was loaded without one and counts as `DUMP_AGE` older, or as of `--until`), so
 no last-harvest time is kept and a stopped harvest resumes. Changed ones are fetched by
 `WdFetcher.fetch_many`; a deleted one, and a merged one's old id, is a `delete` (every `##qua` class
-in the recordcache: `UpdateManager.process_change` for raw data with no Linked Art type), the
+in the recordcache: `HarvestChanges.apply` for raw data with no Linked Art type), the
 merge's target stored. One worker's work: in two-phase, all of it in phase 2's worker 0.
 `WikidataApi` is the one client of Wikidata's API (pace shared by its threads, `Retry-After`,
 `USER_AGENT` with the repository's address; `entities`), `BotEdits`' too.
@@ -1171,8 +1171,8 @@ worker enables the source's fetcher; `--source` required (`all` = external sourc
 
 ## `process/change_log.py`
 
-the change log: `lux harvest` only harvests, and `UpdateManager.process_change` (and phase 2's
-fetches) append each record stored or deleted to `<data_dir>/changes/<source>.jsonl`
+the change log: `lux harvest` only harvests, and `HarvestChanges.apply` (`process/base/harvester.py`, the
+harvester's `changes`; phase 2's fetches too) appends each record stored or deleted to `<data_dir>/changes/<source>.jsonl`
 (`ChangeLog.record`: `{change: create|update|delete, identifier, uri, type, time}`; create when not
 in the datacache before; a delete's uri / type read before the row goes, null for one never
 harvested; one locked `write` a line, so workers append to one file) for `lux update` (to come):
