@@ -62,8 +62,8 @@ import logging
 import os
 from types import SimpleNamespace
 
-import requests
 import ujson as json
+from lux_pipeline.process.network.http import HttpClient
 from lux_pipeline.process.utils import safe_xml
 
 from lux_pipeline.config import importObject
@@ -94,8 +94,8 @@ class HarvestProtocol:
         self.fetcher = config.get("fetcher", None)
         self.seen = {}
         self.deleted = {}
-        self.session = requests.Session()
-        self.session.headers.update({"Accept-Encoding": "gzip, deflate"})
+        # the feed's pages and, by `default_fetcher`, its records
+        self.client = HttpClient(session=True, headers={"Accept-Encoding": "gzip, deflate"})
         self.progress = null_progress
         self.total = 0
         self.page = None
@@ -105,6 +105,15 @@ class HarvestProtocol:
         self.page_cache_source = config.get(
             "activitystreams_cache_source", getattr(configs, "activitystreams_cache_source", "") or ""
         )
+
+    @property
+    def session(self):
+        """The client's `requests.Session`."""
+        return self.client.session
+
+    @session.setter
+    def session(self, session):
+        self.client.session = session
 
     def set_page_cache(self):
         """Resolve the page cache from ``activitystreams_cache_source`` unless one was assigned."""
@@ -120,7 +129,7 @@ class HarvestProtocol:
     def fetch_json(self, uri, typ):
         # generically useful fallback
         try:
-            resp = self.session.get(uri)
+            resp = self.client.get(uri)
         except Exception as e:
             logger.error(f"Failed to get anything from {typ} at {uri}: {e}")
             return {}
@@ -195,7 +204,7 @@ class PmhProtocol(HarvestProtocol):
             return f"{self.endpoint}?verb={verb}&resumptionToken={token}"
 
     def fetch_pmh(self, uri):
-        resp = self.session.get(uri)
+        resp = self.client.get(uri)
         dom = safe_xml.XML(resp.text.encode("utf-8"))
         return dom
 

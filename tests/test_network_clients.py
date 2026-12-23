@@ -230,3 +230,68 @@ def test_tsv_cells():
     assert tsv_iri(" <http://x/1> ") == "http://x/1" and tsv_iri('"x"') is None
     assert tsv_literal('"a\\tb"@en') == "a\tb" and tsv_literal("<http://x>") is None
     assert tsv_literal('"1"^^<http://www.w3.org/2001/XMLSchema#integer>') == "1"
+
+
+# --- who asks through the client ----------------------------------------------------------------
+
+def test_nothing_else_calls_requests_itself():
+    """A request made with `requests` directly has no User-Agent of ours,
+    and often no timeout: everything asks through `HttpClient`."""
+    import re
+    from pathlib import Path
+    import lux_pipeline.config as config_module
+    root = Path(config_module.__file__).parent
+    # an unconfigured source, and a module's own demonstration
+    known = {"sources/artic/mapper.py", "process/utils/xpath_ops.py"}
+    direct = re.compile(r"\brequests\.(get|post|put|head|request|Session)\(")
+    found = {str(p.relative_to(root)) for p in root.rglob("*.py")
+             if direct.search(p.read_text()) and p.relative_to(root).parts[0] != "web"}
+    assert found - known == {"process/network/http.py"}
+
+
+def fetcher_config(**kw):
+    return {"name": "src", "fetch": "https://x.org/{identifier}.json",
+            "all_configs": SimpleNamespace(allow_network=True), **kw}
+
+
+class OneSession:
+    def __init__(self, answer=None):
+        self.headers, self.calls, self.answer = {}, [], answer
+
+    def get(self, url, **kw):
+        self.calls.append((url, kw))
+        return self.answer
+
+
+def test_a_fetcher_asks_through_a_client_that_says_who_it_is():
+    from lux_pipeline.process.base.fetcher import Fetcher
+    from lux_pipeline.sources.wikimedia.fetcher import WmFetcher
+    f = Fetcher(fetcher_config())
+    assert f.session is f.client.session
+    assert f.session.headers["User-Agent"] == USER_AGENT
+    assert f.session.headers["Accept-Encoding"] == "gzip,deflate"
+    f = Fetcher(fetcher_config(fetch_headers={"Accept": "application/ld+json"}))
+    assert f.session.headers["Accept"] == "application/ld+json"
+    wm = WmFetcher(fetcher_config())
+    assert wm.session.headers["User-Agent"].startswith("Mozilla/5.0") and wm.enabled is False
+
+
+def test_a_fetch_keeps_its_own_timeout_and_a_session_given_is_used():
+    from lux_pipeline.process.base.fetcher import Fetcher
+    f = Fetcher(fetcher_config())
+    f.session = OneSession(SimpleNamespace(status_code=200, text='{"a": 1}',
+                                           headers={"content-type": "application/json"}))
+    assert f.fetch("7") == {"data": {"a": 1}, "source": "src", "identifier": "7"}
+    assert f.session.calls == [("https://x.org/7.json",
+                                {"allow_redirects": True, "timeout": 5, "verify": True})]
+
+
+def test_a_feed_and_its_records_share_one_session():
+    from lux_pipeline.process.base.harvester import ASProtocol
+    proto = ASProtocol({"name": "src", "namespace": "https://x.org/",
+                        "all_configs": SimpleNamespace(allow_network=True)})
+    assert proto.session.headers["User-Agent"] == USER_AGENT
+    assert proto.default_fetcher().session is proto.session
+    proto.session = OneSession(SimpleNamespace(text='{"type": "OrderedCollection"}'))
+    assert proto.fetch_json("https://x.org/feed", "collection") == {"type": "OrderedCollection"}
+    assert proto.session.calls == [("https://x.org/feed", {"verify": True, "timeout": (10, 60)})]

@@ -32,7 +32,7 @@ class Site:
     def __init__(self):
         self.weeks, self.asked, self.headers = {}, [], {}
 
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None, **kw):
         self.asked.append(url.rsplit("/", 1)[-1])
         if url == JapanProtocol.PAGE:
             text = "".join(f'<a href="/file/data/data_service/jnb_product/jma{n}.zip">x</a>'

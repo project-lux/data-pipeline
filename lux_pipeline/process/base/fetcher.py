@@ -1,10 +1,18 @@
 import logging
-import requests
 import ujson as json
+
+from lux_pipeline.process.network.http import HttpClient
 
 logger = logging.getLogger("lux_pipeline")
 
 class Fetcher(object):
+    """Fetches one record of a source from its ``fetch`` URL, through
+    `client` (an `HttpClient` with a session: the source's
+    ``fetch_headers`` and `user_agent`, None for the pipeline's own). A
+    request without a timeout of its own (the fallbacks of some sources)
+    has the client's."""
+
+    user_agent = None
 
     def __init__(self, config):
         self.name = config['name']
@@ -16,9 +24,17 @@ class Fetcher(object):
         self.refetch = False
         self.enabled = config['all_configs'].allow_network
         self.use_networkmap = False
-        self.session = requests.Session()
-        self.session.headers.update(self.headers)
+        self.client = HttpClient(session=True, headers=self.headers, user_agent=self.user_agent)
 
+    @property
+    def session(self):
+        """The client's `requests.Session`; a harvester gives its own, so
+        that a feed and its records share connections."""
+        return self.client.session
+
+    @session.setter
+    def session(self, session):
+        self.client.session = session
 
     def post_process(self, data, identifier):
         return data
@@ -58,7 +74,7 @@ class Fetcher(object):
                 url = self.make_fetch_uri(resp)
 
         try:
-            resp = self.session.get(url, allow_redirects=self.allow_redirects, timeout=self.timeout)
+            resp = self.client.get(url, allow_redirects=self.allow_redirects, timeout=self.timeout)
         except:
             # Failed to open network, resolve DNS, or similar
             logger.error(f"Failed to get response from {url}")
