@@ -37,8 +37,8 @@ def test_a_stage_keeps_its_cpu_beside_its_wall_time():
     with t.stage("waiting"):
         time.sleep(0.05)
     s = t.summary()["stages"]
-    assert s.working["cpu_seconds"] >= 0.04
-    assert s.waiting["seconds"] >= 0.04 and s.waiting["cpu_seconds"] < 0.02
+    assert s["working"]["cpu_seconds"] >= 0.04
+    assert s["waiting"]["seconds"] >= 0.04 and s["waiting"]["cpu_seconds"] < 0.02
 
 
 def test_a_stage_added_without_cpu_has_none():
@@ -46,7 +46,7 @@ def test_a_stage_added_without_cpu_has_none():
     t.add("sort", 12.0)
     t.add("measured", 5.0, cpu=4.0)
     s = t.summary()["stages"]
-    assert s.sort["cpu_seconds"] is None and s.measured["cpu_seconds"] == 4.0
+    assert s["sort"]["cpu_seconds"] is None and s["measured"]["cpu_seconds"] == 4.0
 
 
 def test_the_summary_has_the_workers_rusage():
