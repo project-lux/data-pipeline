@@ -49,10 +49,11 @@ class IdMap(AbstractIdmap):
     # --- backup and restore (lux_pipeline.process.backup): portable only ---
 
     def iter_members(self):
-        """``(uri, yuid)`` for every member."""
+        """``(uri, yuid, missing_since)`` for every member; the last None
+        for a current one."""
         for k, v in list(self.data.items()):
             if isinstance(v, bytes):
-                yield self._manage_key_out(k), self._manage_value_out(v)
+                yield self._manage_key_out(k), self._manage_value_out(v), self.missing.get(k)
 
     def iter_yuid_registry(self):
         """``(yuid, token, None)`` for every YUID; the token is the member
@@ -73,8 +74,10 @@ class IdMap(AbstractIdmap):
                 if token:
                     self._add(yuid, token)
             n = 0
-            for uri, yuid in members:
+            for uri, yuid, *rest in members:
                 self.set(uri, yuid)
+                if rest and rest[0] is not None:
+                    self.missing[self._manage_key_in(uri)] = rest[0]
                 n += 1
         finally:
             self._restoring_data_state = False

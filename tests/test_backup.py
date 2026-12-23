@@ -301,18 +301,23 @@ def test_native_entries_restore_only_into_their_class(tmp_path, pg):
 def test_idmap_portable_backup_keeps_tokens_and_memberless_yuids(tmp_path, monkeypatch):
     m = fake_idmap(None)
     monkeypatch.setattr(m, "iter_members", lambda: iter([
-        ("http://id.loc.gov/authorities/names/n1##quaPerson", f"{LUX}aaa")]))
+        ("http://id.loc.gov/authorities/names/n1##quaPerson", f"{LUX}aaa", None),
+        ("http://id.loc.gov/authorities/names/n2##quaPerson", f"{LUX}aaa", "__20261101__")]))
     monkeypatch.setattr(m, "iter_yuid_registry", lambda: iter([
         (f"{LUX}aaa", "__20261027__", "2026-10-27T10:00:00"), (f"{LUX}bbb", None, None)]))
     entry = backup(m, "map", "idmap", str(tmp_path), portable=True)
     assert entry["format"] == bk.IDMAP_JSONL
-    assert entry["extra"] == {"members": 1, "yuids": 2}
+    assert entry["extra"] == {"members": 2, "yuids": 2}
     assert verify(None, str(tmp_path), entry) == []
 
     # ... restored into the memory idmap
     mem = MemIdMap()
-    assert restore(mem, str(tmp_path), entry) == 1
+    assert restore(mem, str(tmp_path), entry) == 2
     assert mem["http://id.loc.gov/authorities/names/n1##quaPerson"] == f"{LUX}aaa"
+    # a member no source has any more stays marked, out of its YUID's members
+    assert mem["http://id.loc.gov/authorities/names/n2##quaPerson"] == f"{LUX}aaa"
+    assert mem[f"{LUX}aaa"] == {"http://id.loc.gov/authorities/names/n1##quaPerson", "__20261027__"}
+    assert [r[2] for r in mem.iter_members()] == [None, "__20261101__"]
     assert f"{LUX}bbb" in mem
     assert list(mem.iter_yuid_registry()) == [(f"{LUX}aaa", "__20261027__", None),
                                               (f"{LUX}bbb", None, None)]
@@ -320,17 +325,18 @@ def test_idmap_portable_backup_keeps_tokens_and_memberless_yuids(tmp_path, monke
 
 def test_idmap_load_portable_into_postgres_is_one_load_in_short_form(tmp_path, pg):
     members = [("http://id.loc.gov/authorities/names/n1##quaPerson", f"{LUX}aaa"),
-               ("http://example.org/a\tb", f"{LUX}aaa")]
+               ("http://example.org/a\tb", f"{LUX}aaa", "__20261101__")]
     # a row with missing_since, one from before the column had one
     registry = [(f"{LUX}aaa", "__20261027__", "2026-10-27T10:00:00", "__20261101__"),
                 (f"{LUX}bbb", None, None)]
+    pg.columns["idmap"] = ["uri", "yuid", "missing_since"]
     pg.columns["idmap_yuid"] = ["yuid", "token", "minted", "missing_since"]
     m = fake_idmap(pg)
     assert m.load_portable(iter(members), iter(registry)) == 2
     assert pg.loaded["idmap_yuid"] == ("yuid:aaa\t__20261027__\t2026-10-27T10:00:00\t__20261101__\n"
                                        "yuid:bbb\t\\N\t\\N\t\\N\n")
-    assert pg.loaded["idmap"] == ("lcnaf:n1##quaPerson\tyuid:aaa\n"
-                                  "http://example.org/a\\tb\tyuid:aaa\n")
+    assert pg.loaded["idmap"] == ("lcnaf:n1##quaPerson\tyuid:aaa\t\\N\n"
+                                  "http://example.org/a\\tb\tyuid:aaa\t__20261101__\n")
     assert "TRUNCATE idmap_yuid, idmap" in pg.log and pg.log[-1] == "COMMIT"
 
 

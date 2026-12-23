@@ -1478,11 +1478,12 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
         return n
 
     def iter_members(self):
-        """``(uri, yuid)`` for every member, full forms."""
+        """``(uri, yuid, missing_since)`` for every member, full forms;
+        the last None for a current one."""
         with self._streaming(f"idmap_members_{id(self) & 0xffff:x}") as cur:
-            cur.execute(f"SELECT uri, yuid FROM {self.table}")
-            for uri, yuid in cur:
-                yield self._manage_key_out(uri), self._manage_value_out(yuid)
+            cur.execute(f"SELECT uri, yuid, {PRESENCE_COLUMN} FROM {self.table}")
+            for uri, yuid, missing in cur:
+                yield self._manage_key_out(uri), self._manage_value_out(yuid), missing
 
     def iter_yuid_registry(self):
         """``(yuid, token, minted, missing_since)`` for every minted YUID,
@@ -1496,9 +1497,10 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
     @_changes_members
     def load_portable(self, members, registry, progress=null_progress):
         """Replace both tables from a portable backup, in one transaction
-        with the indexes rebuilt after the COPY; the member count. Registry
-        rows are ``(yuid, token, minted)`` or with ``missing_since`` as a
-        fourth element (a backup from before the column has none)."""
+        with the indexes rebuilt after the COPY; the member count. Members
+        are ``(uri, yuid)`` and registry rows ``(yuid, token, minted)``,
+        either with ``missing_since`` as one more element (a backup from
+        before the column has none)."""
         counts = {"members": 0}
 
         def registry_lines():
@@ -1508,15 +1510,17 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
                        f"{copy_text(minted)}\t{copy_text(missing)}\n")
 
         def member_lines():
-            for uri, yuid in members:
+            for uri, yuid, *rest in members:
+                missing = rest[0] if rest else None
                 counts["members"] += 1
                 if not counts["members"] % 10000:
                     progress(advance=10000)
-                yield f"{copy_text(self._manage_key_in(uri))}\t{copy_text(self._manage_value_in(yuid))}\n"
+                yield (f"{copy_text(self._manage_key_in(uri))}\t"
+                       f"{copy_text(self._manage_value_in(yuid))}\t{copy_text(missing)}\n")
 
         self._replace_rows([(self.yuid_table, ["yuid", "token", "minted", PRESENCE_COLUMN],
                              LineReader(registry_lines())),
-                            (self.table, ["uri", "yuid"], LineReader(member_lines()))])
+                            (self.table, ["uri", "yuid", PRESENCE_COLUMN], LineReader(member_lines()))])
         progress(advance=counts["members"] % 10000)
         self.memory_cache.clear()
         return counts["members"]
