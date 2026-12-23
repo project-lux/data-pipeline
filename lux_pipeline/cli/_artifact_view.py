@@ -1,11 +1,10 @@
-"""`lux artifact`'s listing and its summary after making, drawn with Rich:
-the nodes `cli/artifact.status_sections` gives as a `rich.tree.Tree` per
-section (long states wrap under the guides), coloured by level (red an
-error, yellow a warning), the mark by what it needs (✗, a step first, in
-its level's colour: a stand-in waiting for a load is a warning, not an
-error), the steps under an artifact in cyan; `make_summary` in a panel. ``--no-ui`` prints the same
-plain (`status_lines`, `summary_lines`)."""
-
+"""`lux artifact`'s listing (`_artifact_listing.Listing`) and its summary
+after making (`Summary`), drawn with Rich: a `rich.tree.Tree` per section
+(long states wrap under the guides), coloured by level (red an error, yellow
+a warning), the mark by what it needs (✗, a step first, in its level's
+colour: a stand-in waiting for a load is a warning, not an error), the steps
+under an artifact in cyan; the summary in a panel. ``--no-ui`` prints the
+same plain (their `lines`)."""
 
 from rich.console import Group
 from rich.padding import Padding
@@ -14,9 +13,8 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
-from .artifact import (BLOCKED, COLUMNS, CURRENT, FAILED, GUIDE, LEFT, MADE, REMAKE, UNKNOWN,
-                       duration, mark, name_width, result_mark, status_counts, status_footer,
-                       status_sections, summary_head, summary_verdict, walk)
+from ._artifact_listing import (BLOCKED, COLUMNS, CURRENT, FAILED, GUIDE, LEFT, MADE, REMAKE, UNKNOWN,
+                                duration, number)
 
 LEVEL_STYLE = {"error": "red", "warning": "yellow"}
 MARK_STYLE = {CURRENT: "green", REMAKE: "yellow", BLOCKED: "bold red", UNKNOWN: "dim"}
@@ -38,7 +36,7 @@ def _grid(widths):
 
 
 def steps_text(steps, style):
-    """`row_steps` as Text lines: the reason in the row's colour, the step
+    """``[(why, do)]`` as Text lines: the reason in the row's colour, the step
     after an arrow in cyan."""
     out = []
     for why, do in steps:
@@ -57,90 +55,79 @@ def mark_style(mark, level):
     return MARK_STYLE.get(mark, "red")
 
 
-def blocked_style(rows):
+def blocked_style(listing):
     """The style of the ✗ count and footer line: red when any row needing
     a step first is an error, else yellow."""
-    errors = any(mark(r) == BLOCKED and r["level"] == "error" for r in rows)
+    errors = any(r.mark == BLOCKED and r.level == "error" for r in listing.rows)
     return MARK_STYLE[BLOCKED] if errors else BLOCKED_WARNING
 
 
-def node_label(nd, depth, width, rw):
-    name = Text(nd["mark"], style=mark_style(nd["mark"], nd["level"]))
+def node_label(node, width, rw):
+    seen = node.kind == "seen"
+    name = Text(node.mark, style=mark_style(node.mark, node.level))
     name.append(" ")
-    name.append(nd["name"], style="dim" if nd["kind"] == "seen" else "bold")
-    if nd.get("tag"):
-        name.append(f" ({nd['tag']})", style="dim")
-    state_style = "dim" if nd["kind"] == "seen" or not nd["level"] else LEVEL_STYLE[nd["level"]]
-    grid = _grid((width - GUIDE * depth, rw, AGE, MAX))
-    grid.add_row(name, nd["rows"], nd["age"], nd["max"], Text(nd["text"], style=state_style))
-    lines = steps_text(nd["steps"], LEVEL_STYLE.get(nd["level"], ""))
+    name.append(node.name, style="dim" if seen else "bold")
+    if node.tag:
+        name.append(f" ({node.tag})", style="dim")
+    state_style = "dim" if seen or not node.level else LEVEL_STYLE[node.level]
+    grid = _grid((width - GUIDE * node.depth, rw, AGE, MAX))
+    grid.add_row(name, node.rows, node.age, node.max_age, Text(node.text, style=state_style))
+    lines = steps_text(node.steps, LEVEL_STYLE.get(node.level, ""))
     if not lines:
         return grid
     return Group(grid, *(Padding(line, (0, 0, 0, 2)) for line in lines))
 
 
-def render_status(console, rows):
-    """`ArtifactCache.status` rows: a count, a tree per section, what to run
-    next."""
-    if not rows:
+def add_node(parent, node, width, rw):
+    branch = parent.add(node_label(node, width, rw))
+    for child in node.children:
+        add_node(branch, child, width, rw)
+
+
+def render_status(console, listing):
+    """A `Listing`: a count, a tree per section, what to run next."""
+    if not listing.rows:
         console.print("No artifacts configured.")
         return
-    c = status_counts(rows)
     head = Text()
-    for m, said in ((BLOCKED, "need a step first"), (REMAKE, "to make again"),
-                    (CURRENT, "current"), (UNKNOWN, "with no record")):
-        if m == UNKNOWN and not c[m]:
-            continue
-        style = blocked_style(rows) if m == BLOCKED else MARK_STYLE[m]
-        head.append(f"{m} {c[m]} {said}", style=style if c[m] else "dim")
+    for m, text in listing.header:
+        style = blocked_style(listing) if m == BLOCKED else MARK_STYLE[m]
+        head.append(text, style=style if listing.counts[m] else "dim")
         head.append("   ")
     console.print(head)
-    sections = status_sections(rows)
-    width = name_width(sections)
-    rw = max([len(COLUMNS[1])] + [len(nd["rows"]) for _, nodes in sections
-                                  for nd, _, _, _ in walk(nodes)])
-    for heading, nodes in sections:
+    width, rw = listing.widths
+    for heading, nodes in listing.sections:
         console.print()
         console.print(Text(heading, style="bold underline"))
         columns = _grid((width, rw, AGE, MAX))
         columns.add_row(*COLUMNS)
         console.print(columns, style="dim")
         tree = Tree("", hide_root=True, guide_style="dim")
-
-        def add(parent, nd, depth):
-            branch = parent.add(node_label(nd, depth, width, rw))
-            for child in nd["children"]:
-                add(branch, child, depth + 1)
-
-        for nd in nodes:
-            add(tree, nd, 0)
+        for node in nodes:
+            add_node(tree, node, width, rw)
         console.print(tree)
     console.print()
-    for line in status_footer(rows):
-        style = {BLOCKED: blocked_style(rows).replace("bold ", ""), REMAKE: "yellow",
+    for line in listing.footer:
+        style = {BLOCKED: blocked_style(listing).replace("bold ", ""), REMAKE: "yellow",
                  UNKNOWN: "dim"}.get(line[0], "green")
         console.print(Text(line, style=style))
 
 
 def render_summary(console, summary):
-    """`make_summary`: what was made, failed or left, the steps under each,
+    """A `Summary`: what was made, failed or left, the steps under each,
     then what is still stale, in a panel."""
-    results = summary["results"]
-    width = max([len(r["name"]) + 2 for r in results] or [0])
-    rw = max([len("" if r["rows"] is None else f"{r['rows']:,}") for r in results] or [0])
-    body = [Text(summary_head(summary), style="bold"), Text("")]
-    for r in results:
-        m = result_mark(r)
-        name = Text(m, style=mark_style(m, r.get("level", "error")))
-        name.append(" " + r["name"], style="bold")
-        grid = _grid((width, rw, 7))
-        grid.add_row(name, "" if r["rows"] is None else f"{r['rows']:,}",
-                     duration(r["seconds"]), Text(r["text"], style=OUTCOME_STYLE[r["outcome"]]))
+    width, rw = summary.widths
+    body = [Text(summary.head, style="bold"), Text("")]
+    for r in summary.results:
+        name = Text(r.mark, style=mark_style(r.mark, r.level))
+        name.append(" " + r.name, style="bold")
+        grid = _grid((width + 2, rw, 7))
+        grid.add_row(name, number(r.rows), duration(r.seconds),
+                     Text(r.text, style=OUTCOME_STYLE[r.outcome]))
         body.append(grid)
-        body += [Padding(line, (0, 0, 0, 4))
-                 for line in steps_text(r["steps"], OUTCOME_STYLE[r["outcome"]])]
+        body += [Padding(line, (0, 0, 0, 4)) for line in steps_text(r.steps, OUTCOME_STYLE[r.outcome])]
     body.append(Text(""))
-    for line in summary_verdict(summary):
+    for line in summary.verdict:
         body.append(Text(line, style="red" if line.startswith("Still an error") else
                          "yellow" if line.startswith("Still stale") else "green"))
     console.print(Panel(Group(*body), title="lux artifact", title_align="left",

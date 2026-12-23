@@ -520,9 +520,9 @@ replacement), LCSH `sh` and LC `languages/` ids); both read only as members of `
 artifact [--type|--stale|--all] [--list] [--check] [--force] [--json]` (no database unless an
 artifact has `sources`; making refuses while building; members before their stores, and a member's
 stores made again after it: `ArtifactCache.make_order`, but not a store `--stale` left). It lists a
-tree of the stores and what they are made from (`cli/artifact.status_sections`, Rich in
+tree of the stores and what they are made from (`cli/_artifact_listing.Listing`, Rich in
 `cli/_artifact_view.py`, plain with `--no-ui`), each artifact marked ✓ current / ↻ `--stale` makes
-it / ✗ a step first, with that step under it, and after making ends with a summary (`make_summary`).
+it / ✗ a step first, with that step under it, and after making ends with a summary (`Summary`).
 The steps are data: `ArtifactCache.stale_step` (`(level, why, do)`), `cannot_make_steps` /
 `source_step` / a generator's `blocker_steps` (`[(why, do)]`; `cannot_make`, `source_problems`,
 `blockers` are the text, `base.said`), a status row's `do` and `blocked` (`[{why, do, via}]`); a
