@@ -709,7 +709,9 @@ the maps' interfaces, as `AbstractCache` is the caches': `AbstractMap` (required
 `shutdown` have defaults) and `AbstractIdmap` (`mint`, `assign_bulk` too; `get_multi` and
 `get_cluster` by default; the shortened keys, `_set_prefixes`; `_typed_key`, `_new_yuid`;
 `is_token`, `read_update_token`, `update_token_path`). The member set `get` returns is the caller's
-own to change; `get_cluster`'s and `get_multi`'s may be the memory cache's. What only some maps can do is not stubbed:
+own to change; `get_cluster`'s and `get_multi`'s may be the memory cache's. The Postgres map has
+one `get` (the memory cache and that copy); what it looks a key up in is `_resolve(key, ikey)`,
+which the subsidiary map overrides to copy the master's class in on a miss. What only some maps can do is not stubbed:
 callers use `getattr` (`tests/test_idmap_abstract.py`)
 
 ## `storage/postgres/base.py`, `storage/portable.py`

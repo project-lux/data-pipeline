@@ -689,3 +689,36 @@ def test_the_registry_dump_is_local_only_without_a_dumpable_master():
     m._cursor = copy_cursor(seen)
     m.dump_registry(None)
     assert seen == ["COPY (SELECT yuid, coalesce(missing_since, '') FROM sub_yuid) TO STDOUT"]
+
+
+# ----------------------------------------------------- get, with the memory cache
+
+def test_get_is_the_parents_with_only_the_lookup_its_own():
+    # one `get`: a fix to the parent's (the set it returns) is the subsidiary's too
+    from lux_pipeline.storage.idmap import postgres
+    assert IdMap.get is postgres.IdMap.get
+    assert IdMap._resolve is not postgres.IdMap._resolve
+
+
+def test_the_member_set_is_the_callers_own_with_the_memory_cache_on():
+    m = submap(pg_master())
+    m.memory_cache_enabled = True
+    first = m.get(YUID)
+    assert first == {KEY, SIBLING}
+    # merge takes the base record out of the set it is handed
+    first.discard(KEY)
+    assert m.get(YUID) == {KEY, SIBLING}
+    again = m.get(YUID)
+    again.clear()
+    assert m.get(YUID) == {KEY, SIBLING}
+
+
+def test_a_miss_is_hydrated_then_cached():
+    master = pg_master()
+    m = submap(master)
+    m.memory_cache_enabled = True
+    assert m.get(KEY) == YUID
+    asked = len(master.calls)
+    assert m.get(KEY) == YUID
+    assert len(master.calls) == asked
+    assert m.get(STRANGER) is None

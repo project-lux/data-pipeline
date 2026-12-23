@@ -348,7 +348,10 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
         own to change, as the snapshot's is: merge takes the base record out
         of it, and from the cached one that took it out of every later
         lookup of the cluster. (`get_cluster` and `get_multi` return the
-        cached set, for the hot loops: read it, never change it.)"""
+        cached set, for the hot loops: read it, never change it.)
+
+        What a subclass looks a key up in is its `_resolve`, not a `get` of
+        its own: the cache and the copy are here once."""
         key = self._check_qua(key, typ)
         ikey = self._manage_key_in(key)
 
@@ -357,12 +360,17 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
             if maybe is not self.memory_cache.missing:
                 return set(maybe) if isinstance(maybe, set) else maybe
 
-        out = self._db_get(ikey)
+        out = self._resolve(key, ikey)
         if out is None:
             return None
         if self.memory_cache_enabled:
             self.memory_cache[ikey] = set(out) if isinstance(out, set) else out
         return out
+
+    def _resolve(self, key, ikey):
+        """What `get` answers for `key` (`ikey`, its shortened form) when the
+        memory cache does not: the table's (`_db_get`)."""
+        return self._db_get(ikey)
 
     def _db_get(self, ikey):
         try:
