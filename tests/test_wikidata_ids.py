@@ -33,12 +33,13 @@ RECORD = {"name": "wikidata_ids", "type": "upload", "dest": "https://www.wikidat
           "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdUploader"}
 
 
-def settled(live=(A, B, C, K), linked=(A, B, C, K), remove_unlinked=False, **groups):
+def settled(live=(A, B, C, K), linked=(A, B, C, K), remove_unlinked=False, shared=(), **groups):
     item = WikidataItem("Q1")
     for group, values in groups.items():
         for v in values:
             item.add(group, v)
-    item.settle(set(live).__contains__, set(linked).__contains__, remove_unlinked)
+    item.settle(set(live).__contains__, set(linked).__contains__, remove_unlinked,
+                set(shared).__contains__)
     assert all(c[0] == "Q1" for c in item.changes)
     return [c[1:] for c in item.changes], item.review
 
@@ -106,6 +107,27 @@ def test_an_id_lux_lost_the_link_for_stays_unless_told(item, changes, removing):
     assert settled(linked=(A, K), **item) == (changes, [])
     assert settled(linked=(A, K), remove_unlinked=True, **item) == (
         changes if removing is None else removing, [])
+
+
+@pytest.mark.parametrize("item, changes, kinds", [
+    (dict(wanted={A}), [], ["shared_record"]),
+    # nothing of its class changes: not taken off, nor what is beside it
+    (dict(on_item={A}, wanted={A}, uploaded={A}), [], ["shared_record"]),
+    (dict(on_item={D}, wanted={A}, uploaded={D}), [], ["shared_record"]),
+    (dict(on_item={B}, wanted={A}), [], ["shared_record"]),
+    # another class is settled as ever
+    (dict(wanted={A, K}), [("add", "", K, "new")], ["shared_record"]),
+    (dict(on_item={D, lux(5, "concept")}, wanted={A, K}, uploaded={D}),
+     [("replace", lux(5, "concept"), K, "dead")], ["shared_record"]),
+])
+def test_a_record_other_items_are_in_too_is_held(item, changes, kinds):
+    assert settled(shared={A}, **item) == (changes, kinds)
+
+
+def test_a_held_record_is_held_as_the_class_it_was():
+    moved = A.replace("person/", "group/")
+    assert settled(on_item={A}, wanted={moved}, uploaded={A}, live={A, moved},
+                   shared={moved}) == ([], ["shared_record"])
 
 
 def test_a_record_that_changed_class_is_replaced():
@@ -274,14 +296,15 @@ def test_a_plan(cfgs, idmap, monkeypatch):
         [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B), ("Q7", A, "Deprecated")],
         merged=[("Q4", "Q40")]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}}, maxChange=0.9)
+    # A is Q1's and Q2's record: held, so Q2 is not given it
     assert rows(out / "plan.tsv") == [LuxIdUploader.PLAN_COLS,
-                    ("Q2", "add", "", A, "new"),
                     ("Q3", "replace", GONE, B, "dead"),
                     ("Q30", "remove", B, "", "other_record"),
                     ("Q40", "replace", GONE, C, "dead")]
     s = json.loads((out / "plan.json").read_text())
-    assert s["changes"] == {"add: new": 1, "remove: other_record": 1, "replace: dead": 2}
-    assert (s["items_unchanged"], s["items_to_edit"], s["over_limit"]) == (1, 4, False)
+    assert s["changes"] == {"remove: other_record": 1, "replace: dead": 2}
+    assert s["review"] == {"shared_record": 2}
+    assert (s["items_unchanged"], s["items_to_edit"], s["over_limit"]) == (0, 3, False)
     assert (s["machine"], s["idmap"]) == ("prod", "idmap")
     assert sorted(os.listdir(out)) == ["plan.json", "plan.tsv", "review.tsv"]
 
@@ -297,7 +320,7 @@ def test_a_plan_counts_the_unlinked(cfgs, idmap, monkeypatch, remove):
     (made,) = u.get_uploads()
     out = Path(made["src"]).parent
     s = json.loads((out / "plan.json").read_text())
-    assert (s["unlinked"], s["items_unchanged"], s["review"]) == (1, 4, {})
+    assert (s["unlinked"], s["items_unchanged"], s["review"]) == (1, 2, {"shared_record": 2})
     assert rows(out / "plan.tsv")[1:] == ([("Q9", "remove", lost, "", "unlinked")] if remove
                                           else [])
 
@@ -307,6 +330,8 @@ def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}, "Q3": {B}})
     assert rows(out / "review.tsv") == [LuxIdUploader.REVIEW_COLS,
+                    ("Q1", "shared_record", A, A, "Q2", "Q2"),
+                    ("Q2", "shared_record", A, A, "Q1", "Q1"),
                     ("Q3", "removed_since_upload", "", B, "", "Q8"),
                     ("Q8", "added_by_hand", B, "", "Q3", "")]
     assert len(rows(out / "plan.tsv")) == 1
@@ -363,7 +388,7 @@ def test_a_malformed_value_is_reported_and_nothing_put_beside_it(cfgs, idmap, mo
     monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q3", B + "m"),
                                                      ("Q4", C)]))
     out = planned(cfgs, idmap, {"Q1": {A}})
-    assert rows(out / "review.tsv")[1:] == [("Q3", "malformed", B + "m", B, "", "")]
+    assert rows(out / "review.tsv")[3:] == [("Q3", "malformed", B + "m", B, "", "")]
     assert len(rows(out / "plan.tsv")) == 1
 
 

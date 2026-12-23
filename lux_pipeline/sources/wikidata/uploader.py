@@ -69,14 +69,18 @@ class WikidataItem:
     def class_of(lux_id):
         return lux_id.split("/")[0]
 
-    def settle(self, live, linked, remove_unlinked=False):
+    def settle(self, live, linked, remove_unlinked=False, shared=lambda v: False):
         """Work out ``changes``, ``review`` and ``unlinked``; `live(value)`
         is whether LUX publishes that record, `linked(value)` whether that
-        record has any Wikidata item.
+        record has any Wikidata item, `shared(value)` whether other items
+        are in that record too.
 
         An item may be a record of each class (a person, and the concept
         of them as a subject): it gets all of them. Two records of one
-        class are one thing LUX failed to merge: it gets neither. A value
+        class are one thing LUX failed to merge: it gets neither. A record
+        other items are in too is several things LUX may have merged
+        wrongly, or one Wikidata has twice: until a person (or a model)
+        has said which, nothing of that class changes on the item. A value
         gone since the bot uploaded it is never put back, and a live
         record's value somebody else gave the item is theirs to change.
 
@@ -92,11 +96,18 @@ class WikidataItem:
         twice = {v for v in self.wanted if per_class[class_of(v)] > 1}
         if twice:
             kinds.add("same_class")
-        right = self.wanted - twice
-        theirs = {v for v in self.on_item - right if live(v) and v not in self.uploaded}
+        held = {v for v in self.wanted - twice if shared(v)}
+        if held:
+            kinds.add("shared_record")
+        # its class, and the record by uuid: its value as another class
+        held_classes, held_uuids = set(map(class_of, held)), set(map(uuid_of, held))
+        right = self.wanted - twice - held
+        rest = {v for v in self.on_item - right
+                if class_of(v) not in held_classes and uuid_of(v) not in held_uuids}
+        theirs = {v for v in rest if live(v) and v not in self.uploaded}
         if theirs:
             kinds.add("added_by_hand")
-        wrong = self.on_item - right - theirs
+        wrong = rest - theirs
         self.unlinked = {v for v in wrong if live(v) and not linked(v)
                          and class_of(v) not in per_class}
         wrong = sorted(wrong if remove_unlinked else wrong - self.unlinked)
@@ -327,9 +338,10 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
                        key=lambda i: int(i.qid[1:]))
         # by uuid: a record that changed class is still the same one
         uuids = {uuid_of(v) for v in wanted}
+        per_record = Counter(v for i in items for v in i.wanted)
         for i in items:
             i.settle(live, lambda v: uuid_of(v) in uuids,
-                     bool(self.params.get("remove_unlinked")))
+                     bool(self.params.get("remove_unlinked")), lambda v: per_record[v] > 1)
         return items
 
     def review_rows(self, items):
