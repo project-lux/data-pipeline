@@ -30,7 +30,6 @@ store (`lux_pipeline.artifacts.stores`) is an artifact whose record lists
 its members in ``artifacts``; its generator gets them as `self.members`.
 """
 
-import gzip
 import json
 import logging
 import os
@@ -39,6 +38,7 @@ import time
 import requests
 
 from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.utils.io import compression_of, count_file_lines, strip_compression
 from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
@@ -319,18 +319,10 @@ def tsv_iri(cell):
 # --- counting rows, for the manifest and the shrink check -------------------------------------
 
 
-def _open_text(path):
-    return gzip.open(path, "rb") if str(path).endswith(".gz") else open(path, "rb")
-
-
 def line_rows(path):
-    """The lines in a text file, gzipped or not (a CSV's rows, header
-    included)."""
-    n = 0
-    with _open_text(path) as fh:
-        for _ in fh:
-            n += 1
-    return n
+    """The lines in a text file, compressed or not as its name says (a
+    CSV's rows, header included)."""
+    return count_file_lines(path, compression_of(path))
 
 
 # the kinds of file whose rows are their lines
@@ -341,12 +333,10 @@ def file_rows(path):
     """The rows of a file whose kind its name says: lines for CSV, TSV,
     N-Triples and JSON lines (also gzipped), `json_rows` for JSON, None for
     anything else (an archive, a database)."""
-    name = str(path).lower()
-    if name.endswith(".gz"):
-        name = name[:-3]
+    name, comp = strip_compression(str(path).lower())
     if name.endswith(LINE_SUFFIXES):
         return line_rows(path)
-    if name.endswith(".json") and not str(path).lower().endswith(".gz"):
+    if name.endswith(".json") and comp is None:
         try:
             return json_rows(path)
         except ValueError:

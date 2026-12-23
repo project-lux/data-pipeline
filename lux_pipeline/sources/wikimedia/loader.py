@@ -38,8 +38,6 @@ reads the whole file and keeps its share of the pages. ``lux load
 (`sniffed_type`) and reads it that way.
 """
 
-import bz2
-import gzip
 import logging
 import os
 from collections import Counter
@@ -48,6 +46,7 @@ from urllib.parse import quote
 from lux_pipeline.process.utils import safe_xml
 
 from lux_pipeline.process.base.loader import Loader
+from lux_pipeline.process.utils.io import open_compressed
 from lux_pipeline.sources.wikimedia import wikitext
 
 logger = logging.getLogger("lux_pipeline")
@@ -79,9 +78,9 @@ class WmLoader(Loader):
         """A MediaWiki export (plain, .bz2 or .gz) is ``mediawiki[.<comp>]/raw``;
         the generic sniffer would call it ``other``, one record."""
         if os.path.isfile(path):
-            for comp, opener in (("bz2", bz2.open), ("gz", gzip.open), (None, open)):
+            for comp in ("bz2", "gz", None):
                 try:
-                    with opener(path, "rb") as fh:
+                    with open_compressed(path, comp) as fh:
                         head = fh.read(4096)
                 except (OSError, EOFError, ValueError):
                     continue

@@ -67,7 +67,6 @@ destination (`check_writable`).
 """
 
 import datetime
-import fnmatch
 import json
 import logging
 import os
@@ -75,6 +74,7 @@ import shutil
 import socket
 
 from lux_pipeline.process.network.base import transfer_for
+from lux_pipeline.process.utils.io import wanted
 from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -351,14 +351,7 @@ class FileUploader(BaseUploader):
         name = rel.rsplit("/", 1)[-1]
         if name.startswith(".") or name.endswith(self.SKIP_SUFFIXES):
             return False
-
-        def matches(globs):
-            return any(fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) for g in globs)
-
-        include = self.record.get("include") or []
-        if include and not matches(include):
-            return False
-        return not matches(self.record.get("exclude") or [])
+        return wanted(rel, self.record.get("include"), self.record.get("exclude"))
 
     def get_uploads(self):
         top = self.directory()

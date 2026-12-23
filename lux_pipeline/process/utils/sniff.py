@@ -16,8 +16,6 @@ bytes, `TEXT_RULES` for text the loader cannot read, `CONTENT_RULES` for
 what the first character of the content says.
 """
 
-import bz2
-import gzip
 import json
 import os
 import tarfile
@@ -28,7 +26,8 @@ from dataclasses import dataclass, field
 
 from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
-from lux_pipeline.process.utils.io import JSON_EXTENSIONS, LINES_EXTENSIONS, is_ignored_name, strip_compression
+from lux_pipeline.process.utils.io import (JSON_EXTENSIONS, LINES_EXTENSIONS, is_ignored_name,
+                                          open_compressed, strip_compression)
 
 # how much content (after inflation) the decisions are made on
 SAMPLE_BYTES = 1024 * 1024
@@ -135,11 +134,11 @@ def _read(opener, limit, comp=None):
     inflated when `comp` is set. A truncated or corrupt stream gives what
     could be read."""
     with opener() as fh:
-        if comp == "gz":
-            src = gzip.GzipFile(fileobj=fh)
-        elif comp == "bz2":
-            src = bz2.BZ2File(fh)
+        if comp in ("gz", "bz2"):
+            src = open_compressed(fh, comp)
         elif comp == "z":
+            # inflated as it is read, only as far as `limit`: a big file is
+            # not inflated whole (open_compressed does that) for a peek
             out = bytearray()
             d = zlib.decompressobj()
             try:

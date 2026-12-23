@@ -30,7 +30,7 @@ import random
 import uuid
 
 from lux_pipeline.process.utils.batches import in_batches
-from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
+from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_file_lines
 from lux_pipeline.progress import null_progress
 
 # The formats a manifest entry names (process/backup)
@@ -142,7 +142,7 @@ class PortableCopy:
     def check_files(src_dir, entry):
         """The problems with `entry`'s files: rows not as many as it says."""
         f = entry["files"][0]
-        n = count_gzip_lines(os.path.join(src_dir, f))
+        n = count_file_lines(os.path.join(src_dir, f), "gz")
         return [] if n == entry["rows"] else [f"{f}: {n:,} rows, manifest says {entry['rows']:,}"]
 
     def check_sample(self, src_dir, entry, sample, rng=None):
@@ -270,7 +270,7 @@ class PortableIdMap(PortableCopy):
     def check_files(src_dir, entry):
         problems = []
         for f, want in zip(entry["files"], (entry["extra"]["members"], entry["extra"]["yuids"])):
-            n = count_gzip_lines(os.path.join(src_dir, f))
+            n = count_file_lines(os.path.join(src_dir, f), "gz")
             if n != want:
                 problems.append(f"{f}: {n:,} rows, manifest says {want:,}")
         return problems

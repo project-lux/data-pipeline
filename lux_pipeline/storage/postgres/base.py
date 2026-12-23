@@ -31,7 +31,7 @@ import psycopg2
 import psycopg2.errors
 import psycopg2.extensions
 
-from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_gzip_lines
+from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_file_lines
 from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
@@ -520,7 +520,7 @@ class PostgresStorage:
         not as many as the manifest says."""
         problems = []
         for spec in entry["extra"]["tables"]:
-            n = count_gzip_lines(os.path.join(src_dir, spec["file"]))
+            n = count_file_lines(os.path.join(src_dir, spec["file"]), "gz")
             if n != spec["rows"]:
                 problems.append(f"{spec['file']}: {n:,} rows, manifest says {spec['rows']:,}")
         return problems

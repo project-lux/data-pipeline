@@ -115,7 +115,6 @@ slice of one ``lux load`` the same ``rows_run``.
 import bz2
 import collections
 import datetime
-import fnmatch
 import gzip
 import inspect
 import io
@@ -132,7 +131,8 @@ from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
 
 from lux_pipeline.progress import Sliced, null_progress
-from lux_pipeline.process.utils.io import JSON_EXTENSIONS, is_ignored_name, strip_compression
+from lux_pipeline.process.utils.io import (JSON_EXTENSIONS, count_lines, is_ignored_name,
+                                          matches_any, open_compressed, strip_compression)
 from lux_pipeline.process.utils.sniff import sniff_spec
 
 logger = logging.getLogger("lux_pipeline")
@@ -148,9 +148,6 @@ IDENTIFIER_SOURCES = ("name", "record")
 IDENTIFIER_STEPS = ("namespace", "last", "extension")
 DEFAULT_IDENTIFIER_FORM = ["last", "extension"]
 RECORD_EXTENSIONS = (".json", ".jsonld", ".xml", ".rdf", ".ttl", ".nt", ".txt")
-
-# files above this are not read through to count their lines for progress
-COUNT_LINES_BELOW = 100_000_000
 
 UTF8_BOM = b"\xef\xbb\xbf"
 
@@ -386,7 +383,7 @@ class Loader(Sliced):
     def included(self, name):
         """Whether the current entry's ``include`` lets a ``dir`` step read
         the file `name` (every file when it has none)."""
-        if not self._include or any(fnmatch.fnmatchcase(name, g) for g in self._include):
+        if not self._include or matches_any(name, self._include):
             return True
         self.not_included += 1
         return False
@@ -498,37 +495,12 @@ class Loader(Sliced):
             return io.BytesIO(bytes(raw))
         if isinstance(path, Pointer):
             path = path.get_handle()
-        if isinstance(path, io.IOBase) and not comp:
-            return path
-        if comp == "gz":
-            return gzip.open(path)
-        if comp == "bz2":
-            return bz2.open(path)
-        if comp == "z":
-            with open(path, "rb") as fh:
-                return io.BytesIO(zlib.decompress(fh.read()))
-        return open(path, "rb")
-
-    def count_lines(self, fh):
-        """Lines in an open file, or -1 when counting would cost a full
-        read of a large or compressed stream."""
-        if isinstance(fh, (gzip.GzipFile, bz2.BZ2File)):
-            return -1
-        try:
-            length = fh.seek(0, os.SEEK_END)
-            fh.seek(0)
-        except (OSError, AttributeError, io.UnsupportedOperation):
-            return -1
-        if length >= COUNT_LINES_BELOW:
-            return -1
-        lines = sum(1 for _ in fh)
-        fh.seek(0)
-        return lines
+        return open_compressed(path, comp)
 
     def iterate_lines(self, path, comp, remaining):
         with self.file_opener(path, comp) as fh:
             if len(remaining) == 1:
-                self._add_total(self.count_lines(fh))
+                self._add_total(count_lines(fh))
             for line in fh:
                 if isinstance(line, str):
                     line = line.encode("utf-8")
@@ -540,7 +512,7 @@ class Loader(Sliced):
         and commas and yield each record."""
         with self.file_opener(path, comp) as fh:
             if len(remaining) == 1:
-                self._add_total(self.count_lines(fh))
+                self._add_total(count_lines(fh))
             for line in fh:
                 if isinstance(line, bytes):
                     line = line.decode("utf-8")

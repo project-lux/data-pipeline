@@ -54,7 +54,6 @@ read-only transaction.
 """
 
 import datetime
-import gzip
 import json
 import logging
 import os
@@ -62,7 +61,7 @@ import re
 import zlib
 
 from .base import ArtifactError, ArtifactGenerator
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import md5_file, open_maybe_compressed
 from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 logger = logging.getLogger("lux_pipeline")
@@ -214,8 +213,7 @@ class DumpSource:
 
     def __enter__(self):
         rows = []
-        opener = gzip.open if str(self.path).endswith(".gz") else open
-        with opener(self.path, "rt", encoding="utf-8") as fh:
+        with open_maybe_compressed(self.path, "rt", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:

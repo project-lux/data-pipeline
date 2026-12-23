@@ -184,7 +184,7 @@ points each entry's `path` into `make`'s temporary directory instead of
 the transfer. So everything `lux download` does for a source, an artifact
 download does too, and a fix to one is a fix to both. Rows are counted by
 the file's kind (`line_rows` for CSV, TSV, N-Triples and JSON lines, also
-gzipped; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
+compressed: gz, bz2, z; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
 download that comes back nearly empty.
 
 An `rsync` or `s3` entry brings a directory, not a list of files known in advance,
