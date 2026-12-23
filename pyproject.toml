@@ -32,7 +32,8 @@ dependencies = [
 
 [project.optional-dependencies]
 ray = ["ray"]
-dev = ["pytest", "coverage"]
+# httpx2: starlette's TestClient, which the web tests use
+dev = ["pytest", "coverage", "httpx2"]
 ui-extras = ["gnureadline", "netext", "networkx"]
 google = ["google-api-python-client", "google-auth-oauthlib"]
 xlsx = ["openpyxl"]
