@@ -168,6 +168,7 @@ archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
 | `raw` | An item already parsed by `array`, `dict` or `graph` | The item as it is |
 | | A record from `marc` | [MARC-in-JSON](https://github.com/marc4j/marc4j/wiki/MARC-in-JSON-Description): `{"leader", "fields": [{"001": ...}, {"245": {"ind1", "ind2", "subfields": [{"a": ...}]}}]}`, or what the loader's `post_process_marc` makes of it |
 | `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --format tabjson` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
+| `tabtext` | A line `<identifier><TAB><text>` where the text is not JSON (XML, or more tab-separated columns) | What the loader's `post_process_other(text, identifier)` returns; text it leaves alone is kept as `{"data": "<the text>"}`. The prefix is the identifier, shaped by a rule as `tabjson`'s is. Only the line end is taken off: trailing empty columns stay |
 | `other` | Anything else (XML, text) | `{"data": "<the text>"}`, for a loader whose `post_process_other` or mapper reads it |
 
 ### Compression
@@ -199,6 +200,7 @@ compressed LMDB values.
 | `graph.gz/raw` | A gzipped JSON-LD `@graph` | Pleiades places |
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
 | `lines.gz/tabjson` | `lux export --format tabjson` output | Re-loading an export of a cache |
+| `lines.gz/tabtext` | Gzipped lines of `<identifier><TAB><XML or columns>` | |
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
 | `xmls.gz/other` | A gzipped XML file of sibling record elements | |
@@ -484,7 +486,10 @@ and override only what differs. Each hook works with any type:
 | Hook | Use it to |
 |---|---|
 | `post_process_json(self, data)` (or `(self, data, identifier)`) | Reshape a parsed record before it is stored; return `None` to drop it (Wikipedia, LC, Ashmolean) |
-| `post_process_other(self, text)` | The same for an `other` record |
+| `post_process_other(self, text)` (or `(self, text, identifier)`) | The same for an `other` or `tabtext` record |
+| `index_entries(self, record)` | Yield `(index, key, value)` for each row a stored record gives an index the class lists in `index_rows`: the index is written as the dump is read, not from the datacache afterwards. `process` opens the slice's rows; a slice that fails leaves them incomplete |
+| `record_time(self, record)` | When the source last changed the record, stored as the row's `record_time` (NDL). By default the record's own `record_time`, which a hook may set |
+| `keep_existing = True` | Never load over a record already in the datacache, whatever `--no-overwrite` says |
 | `post_process_marc(self, record)` | The JSON to store for a MARC record (`process/utils/marc.py` `MarcRecord`; NDL's names). Without it the source's mapper reads MARC-in-JSON |
 | `extract_identifier(self, data)` | Work out an identifier no rule can express (DNB, BnF, Pleiades) |
 | `should_process_item(self, child)` | Skip container children, e.g. the files beside the records in an archive (ROR, the Yale library) |

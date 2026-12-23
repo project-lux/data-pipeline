@@ -8,7 +8,7 @@ entries, where ``type`` is a small path language::
 
     containers:  dir dirs pair zip tar lines dict array arraylines graph xmls marc
                  lmdb
-    formats:     json raw other tabjson
+    formats:     json raw other tabjson tabtext
     compression: gz bz2 z
 
     dir         a directory of files
@@ -26,6 +26,8 @@ entries, where ``type`` is a small path language::
     tabjson     ``<identifier><TAB><JSON record>``, as a line of
                 ``lux export --format tabjson``; a record of only ``{"data": ...}``
                 is unwrapped
+    tabtext     ``<identifier><TAB><text>``: the text (XML, or more tab-separated
+                columns) goes to ``post_process_other(text, identifier)``
     raw         an already parsed item: JSON (from dict / array / graph), or a MARC
                 record, stored as MARC-in-JSON under its 001
     other       anything else, kept as text under ``{"data": ...}``
@@ -58,7 +60,7 @@ dump directory also holds checksums and indexes. Files it leaves out are
 not counted for slicing either.
 
 An entry may say where each record's identifier comes from, with
-``"identifier"`` (for the ``json``, ``other`` and ``tabjson`` formats; ``raw``
+``"identifier"`` (for the ``json``, ``other``, ``tabjson`` and ``tabtext`` formats; ``raw``
 items are always identified from the record):
 
     (no key)    today's rule: the file or member name, its last component
@@ -136,7 +138,7 @@ logger = logging.getLogger("lux_pipeline")
 
 CONTAINERS = ("dir", "dirs", "pair", "zip", "tar", "lines", "dict", "array",
               "arraylines", "graph", "xmls", "marc", "lmdb")
-FORMATS = ("json", "raw", "other", "tabjson")
+FORMATS = ("json", "raw", "other", "tabjson", "tabtext")
 COMPRESSIONS = ("gz", "bz2", "z")
 DIRECTORIES = ("dir", "dirs", "pair")
 SLICES = ("records", "files")
@@ -257,6 +259,9 @@ class Loader(Sliced):
     # the indexes whose rows the loader writes as it loads, not an index
     # loader from the datacache (sources/wikidata/loader.py: reconcile_id)
     index_rows = ()
+    # True: a record already in the datacache is never loaded over,
+    # whatever --no-overwrite says (GeoNames: the fetched records are richer)
+    keep_existing = False
     # the load run the rows go in, ``{"run", "prefix", "started"}``: set by
     # the load manager, the same for every slice of one ``lux load``
     rows_run = None
@@ -304,6 +309,8 @@ class Loader(Sliced):
         self._slicing_files = False
         self._lmdb_envs = {}
         self._ppj_takes_identifier = None
+        self._ppo_takes_identifier = None
+        self._rows = None              # this slice's index rows, while process() runs
         self._identifier_rule = None   # the current entry's "identifier", parsed
         self._include = None           # the current entry's "include" globs
         self.not_included = 0          # files a dir step left out for "include"
@@ -325,6 +332,7 @@ class Loader(Sliced):
             "lmdb": self.iterate_lmdb,
             "json": self.make_json,
             "tabjson": self.make_tabjson,
+            "tabtext": self.make_tabtext,
             "raw": self.make_raw,
             "other": self.make_other,
         }
@@ -733,18 +741,19 @@ class Loader(Sliced):
             return name
         return f"a record (in {parent[0] if parent else 'the file'})"
 
-    def make_tabjson(self, path, comp, parent):
-        """``<identifier><TAB><JSON>``: the identifier is the text before
-        the first tab, the record the JSON after it. ``{"data": record}``
-        (what the external export writes) is unwrapped. An entry's
-        ``identifier`` rule shapes the prefix (``from: name``; a prefix
-        outside the namespace skips the line before its JSON is parsed)
-        or ignores it for the record's fields (``from: record``)."""
+    def tab_prefix(self, path, comp, parent):
+        """``(identifier, text)`` of a ``<identifier><TAB><text>`` line: the
+        identifier is the text before the first tab, shaped by the entry's
+        ``identifier`` rule (``from: name``) or None for the record to say
+        (``from: record``); the text has only its line end taken off. None
+        for a line whose prefix is outside the namespace (counted and
+        skipped)."""
         with self.file_opener(path, comp) as fh:
             line = fh.read()
         if isinstance(line, bytes):
             line = line.decode("utf-8")
-        ident, sep, text = line.strip().partition("\t")
+        ident, sep, text = line.rstrip("\r\n").partition("\t")
+        ident = ident.strip()
         if not sep or not ident:
             raise ValueError(f"No <identifier><TAB> prefix in {self.name} while in {parent}: "
                              f"{line[:80]!r}")
@@ -755,17 +764,54 @@ class Loader(Sliced):
             else:
                 shaped = self.shape_identifier(ident, rule["form"])
                 if shaped is _OUTSIDE:
-                    return self._skip_outside(None, parent, None, value=ident)
+                    self._skip_outside(None, parent, None, value=ident)
+                    return None
                 if not shaped:
                     raise ValueError(f"Nothing is left of the identifier {ident!r} in "
                                      f"{self.name} while in {parent}")
                 ident = shaped
+        return ident, text
+
+    def make_tabjson(self, path, comp, parent):
+        """``<identifier><TAB><JSON>``: the identifier is the text before
+        the first tab, the record the JSON after it. ``{"data": record}``
+        (what the external export writes) is unwrapped. An entry's
+        ``identifier`` rule shapes the prefix (``from: name``; a prefix
+        outside the namespace skips the line before its JSON is parsed)
+        or ignores it for the record's fields (``from: record``)."""
+        found = self.tab_prefix(path, comp, parent)
+        if found is None:
+            return None
+        ident, text = found
         data = json.loads(text)
         if isinstance(data, dict) and list(data) == ["data"]:
             data = data["data"]
         data = self._post_process_json(data, ident)
         if data is None:
             return None
+        if ident is None:
+            ident = self.extract_identifier(data)
+            if ident is _OUTSIDE:
+                return self._skip_outside(data, parent, None)
+            if not ident:
+                raise ValueError(f"Could not get an identifier in {self.name} while in {parent}")
+        return {"identifier": ident, "data": data}
+
+    def make_tabtext(self, path, comp, parent):
+        """``<identifier><TAB><text>``, the text not JSON (XML, or more
+        tab-separated columns): `tab_prefix`, then the text to
+        ``post_process_other(text, identifier)``; what it returns that is
+        not a dict is kept under ``{"data": ...}``, and None drops the
+        line."""
+        found = self.tab_prefix(path, comp, parent)
+        if found is None:
+            return None
+        ident, text = found
+        data = self._post_process_other(text, ident)
+        if data is None:
+            return None
+        if not isinstance(data, dict):
+            data = {"data": data}
         if ident is None:
             ident = self.extract_identifier(data)
             if ident is _OUTSIDE:
@@ -918,7 +964,7 @@ class Loader(Sliced):
         if "namespace" in form:
             # a tabjson line's name is its prefix, often a URI; a file or
             # member name never is
-            if source == "name" and fmt != "tabjson":
+            if source == "name" and fmt not in ("tabjson", "tabtext"):
                 raise ValueError(f"{self.name}'s input_files identifier: 'namespace' "
                                  f"applies to record values and tabjson prefixes, not names")
             if not self.config.get("namespace"):
@@ -959,8 +1005,22 @@ class Loader(Sliced):
         may shape it, or return None to drop it."""
         return record.json()
 
-    def post_process_other(self, data):
-        """After reading a non-JSON record and before the identifier is extracted."""
+    def _post_process_other(self, data, identifier):
+        """Call post_process_other with one or two arguments, whichever the
+        (sub)class defines, as `_post_process_json` does."""
+        if self._ppo_takes_identifier is None:
+            params = inspect.signature(self.post_process_other).parameters.values()
+            positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+            varargs = any(p.kind == p.VAR_POSITIONAL for p in params)
+            self._ppo_takes_identifier = varargs or len(positional) >= 2
+        if self._ppo_takes_identifier:
+            return self.post_process_other(data, identifier)
+        return self.post_process_other(data)
+
+    def post_process_other(self, data, identifier=None):
+        """After reading a non-JSON record and before the identifier is
+        extracted; `identifier` is a ``tabtext`` line's prefix. Return None
+        to drop the record."""
         return data
 
     # --- the walk --------------------------------------------------------------
@@ -982,14 +1042,21 @@ class Loader(Sliced):
         to the database per record."""
         if record is None or record.get("data") is None or record.get("identifier") is None:
             return False
-        if not self.overwrite and record["identifier"] in self.out_cache:
+        if (self.keep_existing or not self.overwrite) and record["identifier"] in self.out_cache:
             return False
         return True
 
     def record_time(self, record):
         """When the source last changed the record, for one that says so:
-        stored as the row's ``record_time``. None is the time of loading."""
-        return None
+        stored as the row's ``record_time``. A post-process hook may set it
+        as the record's ``record_time``. None is the time of loading."""
+        return record.get("record_time")
+
+    def index_entries(self, record):
+        """``(index, key, value)`` for each row a stored record gives the
+        indexes the class writes as it loads (`index_rows`); none by
+        default."""
+        return ()
 
     def store_record(self, record):
         try:
@@ -1009,8 +1076,13 @@ class Loader(Sliced):
         return True
 
     def post_store_record(self, record):
-        """Write what the mapper wants indexed to this slice's TSV files."""
+        """Write the record's index rows (`index_entries`), and what the
+        mapper wants indexed to this slice's TSV files."""
         entries = 0
+        if self._rows is not None:
+            for index, key, value in self.index_entries(record):
+                self._rows.add(index, key, value)
+                entries += 1
         if self.temp_file_handles and self.mapper is not None:
             fields = self.mapper.extract_index_data(record) or {}
             for f, vals in fields.items():
@@ -1262,7 +1334,8 @@ class Loader(Sliced):
             self.increment_total = self.total < 0
             return self
         if ifs:
-            if load_type not in ifs:
+            if load_type not in ifs and not (load_type == "records"
+                                             and self.config.get("dumpFilePath")):
                 logger.error(f"No configured file for load type {load_type!r} in source {self.name}")
             for p in ifs.get(load_type, []):
                 path = p.get("path")
@@ -1301,7 +1374,21 @@ class Loader(Sliced):
 
     def process(self, overwrite=True):
         """Load ``my_files``; return how many records this slice stored.
-        Commits are deferred and checkpointed per record as load_export2
+        A class that writes indexes as it loads (`index_rows`) has this
+        slice's rows open meanwhile (`index_row_writers`), for
+        `index_entries`: a slice that fails leaves its rows incomplete."""
+        self._ensure_dsl()
+        if not self.index_rows or not self.my_files:
+            return self._load_files(overwrite)
+        with self.index_row_writers(self.my_slice, self.max_slice) as rows:
+            self._rows = rows
+            try:
+                return self._load_files(overwrite)
+            finally:
+                self._rows = None
+
+    def _load_files(self, overwrite=True):
+        """`process`, less the index rows. Commits are deferred and checkpointed per record as load_export2
         does; a file that fails is logged, the rest are still loaded, and
         the failures are raised together at the end so the worker is seen
         to fail."""
