@@ -425,7 +425,8 @@ reads them in
 
 `read_update_token`, `select_sources`, `merge_slice`: `run-merge.py`'s body; which worker builds
 which cluster is `ClusterClaims.claim_member` (`process/merger.py`); the loops are moved verbatim,
-never edited
+never edited. The same data must give the same record in every process: a cluster is a set, so what is
+listed from one is sorted first (`equivalent`: `Reidentifier._cap_equivs`)
 
 ## `process/tasks/merge_task.py`, `cli/merge.py`
 
@@ -641,7 +642,8 @@ the maps' interfaces, as `AbstractCache` is the caches': `AbstractMap` (required
 `delete`, `has_item`, `iter_keys`, `clear`, `__len__`; the dict methods, `keys`, `update`, `commit`,
 `shutdown` have defaults) and `AbstractIdmap` (`mint`, `assign_bulk` too; `get_multi` and
 `get_cluster` by default; the shortened keys, `_set_prefixes`; `_typed_key`, `_new_yuid`;
-`is_token`, `read_update_token`, `update_token_path`). What only some maps can do is not stubbed:
+`is_token`, `read_update_token`, `update_token_path`). The member set `get` returns is the caller's
+own to change; `get_cluster`'s and `get_multi`'s may be the memory cache's. What only some maps can do is not stubbed:
 callers use `getattr` (`tests/test_idmap_abstract.py`)
 
 ## `storage/postgres/base.py`, `storage/portable.py`
@@ -859,13 +861,16 @@ not say which, so `EQUIVALENT_URIS` always makes the `ndlna` URI and `SubjectRed
 (`ndl_subject_redirects`, an `entity_judgments` member, `sources` japansh) renames each id in
 japansh's datacache to `ndlsh`.
 
-The names (`japan`, `JapanLoader`, container `marc`) are JAPAN/MARC (A), MARC 21 in a zip that NDL
+The names (`japan`, `JapanLoader`, `zip/marc/raw`) are JAPAN/MARC (A), MARC 21 in a zip that NDL
 sends on request: `NameRecord` makes each record NDL's JSON too (checked against its site), with the
 uncertain dates the site leaves out, and `Loader.record_time` stores NDL's own time of change as the
 row's `record_time`. `JapanMapper`: people, families, bodies and places; works and subdivided
 headings (`--` in the label) are not mapped. The records of a person's other names (real name, pen
 name, ...) are equivalents, a body's earlier and later names are not (`attributed_by`), nor is an
-unlabelled link (`related`). `process/utils/marc.py` reads any ISO 2709 file (`records`, `MarcRecord`).
+unlabelled link (`related`). The `marc` container is the
+base `Loader`'s, for any library's MARC: `process/utils/marc.py` (`records`, `MarcRecord`, parsed
+when first read; `json` is MARC-in-JSON, stored under the 001 unless the loader's
+`post_process_marc` makes something else).
 
 `lux harvest --source japan` (`harvester.py`, `JapanProtocol`): NDL's weekly files of new, changed
 and deleted records, linked from a page of its site for a year. Read newest first, a record's newest

@@ -119,6 +119,24 @@ def test_the_member_set_is_left_cached_under_the_yuid():
     assert m._hot.calls == []
 
 
+def test_changing_the_set_get_returned_leaves_the_cached_class_alone():
+    """Merge removes the base record from the set it looked up, then the
+    other members are reidentified from the same cluster: with the cached
+    set changed, the base was missing from their equivalents, and so from
+    the merged record (``lux update``, which merges with the live map)."""
+    m = idmap(CLUSTER)
+    m.get_cluster(KEY_OUT)
+    m.get(YUID_OUT).remove(KEY_OUT)                       # from the cache
+    assert m.get(YUID_OUT) == {KEY_OUT, SIBLING_OUT}
+    assert m.get_multi([YUID_OUT]) == {YUID_OUT: {KEY_OUT, SIBLING_OUT}}
+
+    m = idmap({"rev": [(KEY_IN,), (SIBLING_IN,)]})
+    m.get(YUID_OUT).remove(KEY_OUT)                       # from the database
+    m._hot.calls.clear()
+    assert m.get(YUID_OUT) == {KEY_OUT, SIBLING_OUT}
+    assert m._hot.calls == []
+
+
 def test_a_fully_cached_cluster_issues_no_statement():
     m = idmap(CLUSTER)
     m.get_cluster(KEY_OUT)

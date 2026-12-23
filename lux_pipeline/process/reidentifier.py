@@ -171,12 +171,14 @@ class Reidentifier(object):
         `yuid:person/bcd070a7-...` had 88,447, so every member record was
         being handed an `equivalent` array of 88,447 entries.
 
-        Sorting also makes the result deterministic, which the uncapped
-        list was not: _lookup() returns the idmap's member *set*, and set
-        iteration order varies between processes."""
+        Always sorted, capped or not: _lookup() returns the idmap's member
+        *set*, whose iteration order varies between processes, so without it
+        the same cluster is published with its equivalents in another order
+        by every build."""
+        all_equivs = sorted(all_equivs)
         if len(all_equivs) <= self.MAX_CLUSTER_EQUIVS:
             return all_equivs
-        internal = sorted(x for x in all_equivs if x.startswith(self.internal_ns))
+        internal = [x for x in all_equivs if x.startswith(self.internal_ns)]
         if len(internal) <= self.MAX_CLUSTER_EQUIVS:
             return all_equivs
         external = [x for x in all_equivs if not x.startswith(self.internal_ns)]
