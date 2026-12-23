@@ -39,7 +39,6 @@ class CommandHandler(CH):
         ap.add_argument("--all-records", dest="all_records", action="store_true",
                         help="Refetch every record in the datacache, not just the ones the "
                              "recordcache used")
-        self.extra_args = {"all_records": "all_records"}
 
     def resolve_sources(self, args):
         """``--source`` is required; ``all`` is every external source (the

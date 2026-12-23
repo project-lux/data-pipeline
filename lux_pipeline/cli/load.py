@@ -53,8 +53,6 @@ class CommandHandler(CH):
                              "guessed from the content, else the configured file's)")
         ap.add_argument("--force", action="store_true",
                         help="Load a source even while it is being downloaded")
-        self.extra_args = {"load_type": "type", "overwrite": "overwrite",
-                           "clear": "clear", "file": "file", "file_type": "file_type"}
 
     def make_manager(self, wks, args):
         refuse_while_downloading(self.configs, self.resolve_sources(args), "load", args.force)

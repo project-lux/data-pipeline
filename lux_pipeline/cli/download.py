@@ -28,7 +28,6 @@ class CommandHandler(CH):
                              "records or export (default all)")
         ap.add_argument("--no-overwrite", dest="overwrite", action="store_false",
                         help="Keep files that are already downloaded")
-        self.extra_args = {"download_type": "type", "overwrite": "overwrite"}
 
     def make_manager(self, wks, args):
         return DownloadManager(self.configs, wks, args)
