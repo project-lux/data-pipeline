@@ -615,19 +615,9 @@ class LcnafMapper(LcMapper):
             elif type(bd) == str:
                 txt = bd
             txt = txt.replace("(edtf) ", "").strip()
-            try:
-                (bdate, edate) = make_datetime(txt)
-            except:
-                # No date found
-                bdate = None
-            if bdate:
-                birth = model.Birth()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = bdate
-                ts.end_of_the_end = edate
-                ts.identified_by = vocab.DisplayName(content=txt)
-                birth.timespan = ts
-                top.born = birth
+            dated = self.dated_event(top, "born", model.Birth, txt)
+            if dated:
+                birth = dated
 
         if "madsrdf:birthPlace" in rwo:
             bp = rwo["madsrdf:birthPlace"]
@@ -693,18 +683,9 @@ class LcnafMapper(LcMapper):
                 txt = dd
             txt = txt.replace("(edtf) ", "").strip()
 
-            try:
-                (bdate, edate) = make_datetime(txt)
-            except:
-                bdate = None
-            if bdate:
-                death = model.Death()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = bdate
-                ts.end_of_the_end = edate
-                ts.identified_by = vocab.DisplayName(content=txt)
-                death.timespan = ts
-                top.died = death
+            dated = self.dated_event(top, "died", model.Death, txt)
+            if dated:
+                death = dated
 
         if "madsrdf:deathPlace" in rwo:
             bp = rwo["madsrdf:deathPlace"]
@@ -917,18 +898,7 @@ class LcnafMapper(LcMapper):
             elif type(dd) == str:
                 txt = dd
             txt = txt.replace("(edtf) ", "").strip()
-            try:
-                (bdate, edate) = make_datetime(txt)
-            except:
-                bdate = None
-            if bdate:
-                frm = model.Formation()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = bdate
-                ts.end_of_the_end = edate
-                ts.identified_by = vocab.DisplayName(content=txt)
-                frm.timespan = ts
-                top.formed_by = frm
+            self.dated_event(top, "formed_by", model.Formation, txt)
         if "madsrdf:terminateDate" in rwo:
             txt = ""
             dd = rwo["madsrdf:terminateDate"]
@@ -946,18 +916,7 @@ class LcnafMapper(LcMapper):
             elif type(dd) == str:
                 txt = dd
             txt = txt.replace("(edtf) ", "").strip()
-            try:
-                (bdate, edate) = make_datetime(txt)
-            except:
-                bdate = None
-            if bdate:
-                dss = model.Dissolution()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = bdate
-                ts.end_of_the_end = edate
-                ts.identified_by = vocab.DisplayName(content=txt)
-                dss.timespan = ts
-                top.dissolved_by = dss
+            self.dated_event(top, "dissolved_by", model.Dissolution, txt)
 
         # if 'madsrdf:associatedLanguage' in rwo:
         # if 'madsrdf:associatedLocale' in rwo:

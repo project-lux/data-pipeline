@@ -29,18 +29,7 @@ class DnbMapper(Mapper):
             dob = rec["dateOfBirth"]
             if type(dob) == list:
                 dob = dob[0]
-            try:
-                b, e = make_datetime(dob)
-            except:
-                b = None
-            if b:
-                birth = model.Birth()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=dob)
-                birth.timespan = ts
-                top.born = birth
+            birth = self.dated_event(top, "born", model.Birth, dob)
 
         if "placeOfBirth" in rec:
             pob = rec["placeOfBirth"]
@@ -63,18 +52,7 @@ class DnbMapper(Mapper):
             if dob and len(dod) == 2:
                 century = dob[0:2]
                 dod = century + dod
-            try:
-                b, e = make_datetime(dod)
-            except:
-                b = None
-            if b:
-                death = model.Death()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=dod)
-                death.timespan = ts
-                top.died = death
+            death = self.dated_event(top, "died", model.Death, dod)
 
         if "placeOfDeath" in rec:
             pod = rec["placeOfDeath"]
@@ -183,17 +161,7 @@ class DnbMapper(Mapper):
             doe = rec["dateOfEstablishment"]
             if type(doe) == list:
                 doe = doe[0]
-            try:
-                b, e = make_datetime(doe)
-            except:
-                b = None
-            if b:
-                form = model.Formation()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                form.timespan = ts
-                top.formed_by = form
+            self.dated_event(top, "formed_by", model.Formation, doe, display=False)
 
         if "dateOfTermination" in rec:
             dot = rec["dateOfTermination"]
@@ -202,17 +170,7 @@ class DnbMapper(Mapper):
             if doe and len(dot) == 2:
                 century = doe[0:2]
                 dot = century + dot
-            try:
-                b, e = make_datetime(dot)
-            except:
-                b = None
-            if b:
-                diss = model.Dissolution()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                diss.timespan = ts
-                top.dissolved_by = diss
+            self.dated_event(top, "dissolved_by", model.Dissolution, dot, display=False)
 
         if "isA" in rec:
             # read but not mapped
