@@ -342,7 +342,7 @@ writes its rows as it reads the dump (`Loader.index_row_writers`, `LoadRows`), a
 (`LoadManager.rows_run`, named for the prefix) in
 `<indexes_dir>/artifacts/.rows/<source>.<index>/<run>/` with `rows.json`, complete when every
 slice's `w<n>.done` is there, older sets pruned then; the index is merged from the newest complete
-set with no index loader (`merge_rows`, rows kept; entry `from.rows`), none is a blocker naming `lux
+set with no index loader (`LoadedRows.merge`, rows kept; entry `from.rows`), none is a blocker naming `lux
 load` (`ArtifactGenerator.blockers`, in `cannot_make`), a newer set a warning
 (`SourceIndex.changed`); values are bare ids (a row with no class). In every index the smallest
 recid wins a key, compared by its number, not as text (`index.recid_rank`: Q9 before Q10). Backup

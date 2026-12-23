@@ -687,9 +687,12 @@ class ArtifactCache:
             row["derived_from"] = (rec or {}).get("derived_from")
             row["load_rows"] = None
             if ArtifactRecord(rec).is_index:
-                from .indexes import load_rows_status
+                from .indexes import latest_load_rows
                 try:
-                    row["load_rows"] = load_rows_status(self.configs, rec)
+                    loaded = latest_load_rows(self.configs, rec["derived_from"], rec.get("index"))
+                    if loaded is not None:
+                        row["load_rows"] = {"run": loaded.run, "bytes": loaded.size,
+                                            "slices": loaded.slices}
                 except Exception as e:
                     logger.debug(f"artifact {name}: its load rows not read: "
                                  f"{type(e).__name__}: {e}")

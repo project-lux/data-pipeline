@@ -11,11 +11,11 @@ temporary directory beside where its file goes (``.tmp-<name>-*`` under
   for each of that source's indexes being made
   (`artifacts.indexes.write_slice`). When the workers have finished, the
   driver merges each index from its runs into one file, several indexes at
-  once in a process pool (`merge_slices`, which also takes the file's md5).
+  once in a process pool (`merge_index`, which also takes the file's md5).
 * **A load's rows** (an index the source's loader writes as it loads:
   wikidata's and VIAF's ``reconcile_id``, `artifacts.indexes.load_fed`): no
   worker; the driver merges the newest complete set of rows with the
-  others (`merge_rows`; the rows stay), and the entry's ``from`` names the
+  others (the rows stay), and the entry's ``from`` names the
   load.
 
 Each index made is then published with `ArtifactCache.set` (its rows
@@ -34,8 +34,8 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.artifacts.indexes import (latest_load_rows, load_fed, loader_class,
-                                            rows_made_from, runs_dir, source_loader, write_slice)
+from lux_pipeline.artifacts.indexes import (latest_load_rows, load_fed, loader_class, runs_dir,
+                                            source_loader, write_slice)
 from lux_pipeline.storage.lmdb.index import merge_index
 from ._task_manager import TaskManager, WorkerFailed
 
@@ -58,7 +58,7 @@ class IndexManager(TaskManager):
         self.names = list(names)
         self.force = force
         # {name: {"source", "index", "tmp", "rel", "map_size", "rows"}} (rows:
-        # the load's, None for one made from the datacache): set on the
+        # the load's `LoadedRows`, None for one made from the datacache): set on the
         # driver, read by the workers from the pickled manager
         self.plans = {}
         self.made = []
@@ -142,8 +142,7 @@ class IndexManager(TaskManager):
                 jobs.append((name, self.out_path(plan), runs_dir(plan["tmp"]), self.max_workers,
                              plan["map_size"], True))
             else:
-                directory, record = plan["rows"]
-                jobs.append((name, self.out_path(plan), directory, record["slices"],
+                jobs.append((name, self.out_path(plan), plan["rows"].directory, plan["rows"].slices,
                              plan["map_size"], False))
         merged = {}
         if not jobs:
@@ -182,7 +181,7 @@ class IndexManager(TaskManager):
             try:
                 cache.set(name, {plan["rel"]: (self.out_path(plan), result["entries"])},
                           seconds=seconds, force=self.force, md5s={plan["rel"]: result["md5"]},
-                          made_from=rows_made_from(plan["rows"]) if plan["rows"] else None)
+                          made_from=plan["rows"].made_from if plan["rows"] else None)
             except Exception as e:
                 self.fail(name, e)
                 continue
