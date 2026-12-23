@@ -1,13 +1,19 @@
 import logging
-from lux_pipeline.process.base.mapper import Mapper
+from lux_pipeline.sources.yale.unit_mapper import UnitMapper
 from lux_pipeline.process.utils.mapper_utils import validate_timespans
 
 logger = logging.getLogger("lux_pipeline")
 
 
-class YpmMapper(Mapper):
+class YpmMapper(UnitMapper):
+    ACCESSION_TYPES = (
+        "http://vocab.getty.edu/aat/300404620",
+        "http://vocab.getty.edu/aat/300404621",
+        "http://vocab.getty.edu/aat/300312355",
+    )
+
     def transform(self, rec, rectype=None, reference=False):
-        rec = Mapper.transform(self, rec, rectype)
+        rec = UnitMapper.transform(self, rec, rectype)
         data = rec["data"]
 
         if "@context" in data:
@@ -65,34 +71,19 @@ class YpmMapper(Mapper):
         for p in ["born", "died"]:
             if p in data:
                 if "took_place_at" in data[p]:
-                    to_kill = []
-                    for i in data[p]["took_place_at"]:
-                        if not "id" in i:
-                            to_kill.append(i)
-                    for k in to_kill:
-                        data[p]["took_place_at"].remove(k)
+                    self.drop_without(data[p]["took_place_at"], "id")
         if "used_for" in data:
             for uf in data["used_for"]:
                 for p in ["took_place_at", "carried_out_by"]:
                     if p in uf:
-                        to_kill = []
-                        for i in uf[p]:
-                            if not "id" in i:
-                                to_kill.append(i)
-                        for k in to_kill:
-                            uf[p].remove(k)
+                        self.drop_without(uf[p], "id")
 
         if "equivalent" in data:
             for eq in data["equivalent"]:
                 eq["type"] = rectype_in_data
 
         if "identified_by" in data:
-            to_kill = []
-            for i in data["identified_by"]:
-                if not "content" in i:
-                    to_kill.append(i)
-            for k in to_kill:
-                data["identified_by"].remove(k)
+            self.drop_without(data["identified_by"], "content")
 
         # YPM's valid geometries are WKT POLYGON or POINT; anything else is
         # dropped
@@ -105,26 +96,7 @@ class YpmMapper(Mapper):
 
         # 2022-01-14: Add item classified_as to make finding items easier
         # Rely on things in collection having accession numbers
-        item = False
-        if "identified_by" in data and rectype_in_data == "HumanMadeObject":
-            ids = [x for x in data["identified_by"] if x.get("type") == "Identifier"]
-            for i in ids:
-                if "classified_as" in i:
-                    for c in i["classified_as"]:
-                        if c["id"] in [
-                            "http://vocab.getty.edu/aat/300404620",
-                            "http://vocab.getty.edu/aat/300404621",
-                            "http://vocab.getty.edu/aat/300312355",
-                        ]:
-                            # we're an item
-                            item = True
-                            break
-        if item:
-            if "classified_as" in data:
-                classes = data["classified_as"]
-            else:
-                classes = []
-            classes.append({"id": "http://vocab.getty.edu/aat/300404024", "type": "Type", "_label": "Collection Item"})
-            data["classified_as"] = classes
+        if rectype_in_data == "HumanMadeObject":
+            self.mark_collection_item(data)
 
         return rec

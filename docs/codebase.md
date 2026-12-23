@@ -5,7 +5,7 @@ Ordered from Easiest to Most Diabolical to understand
 
 ### Code Layout
 
-Data source specific code is in lux_pipeline/sources/, one directory per source (plus yale/ for Yale units and lux/ for LUX's own outputs).
+Data source specific code is in lux_pipeline/sources/, one directory per source (plus yale/ for Yale units and lux/ for LUX's own outputs). What the Yale units share is a base beside them: `yale/archive_loader.py` for their loaders, `yale/unit_mapper.py` (`UnitMapper`) for their mappers.
 
 The rest of the code is divided according to function:
 
