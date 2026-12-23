@@ -6,7 +6,8 @@ entries, where ``type`` is a small path language::
 
     (container[.compression]/)*format[.compression]
 
-    containers:  dir dirs pair zip tar lines dict array arraylines graph xmls lmdb
+    containers:  dir dirs pair zip tar lines dict array arraylines graph xmls marc
+                 lmdb
     formats:     json raw other tabjson
     compression: gz bz2 z
 
@@ -19,12 +20,14 @@ entries, where ``type`` is a small path language::
     arraylines  a JSON array written one record per line
     graph       a JSON-LD document; each item of its top-level ``@graph`` array is a member
     xmls        an XML file; each child of the root is a member
+    marc        a file of MARC 21 records (ISO 2709, UTF-8); each is a member
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
     tabjson     ``<identifier><TAB><JSON record>``, as a line of
                 ``lux export --format tabjson``; a record of only ``{"data": ...}``
                 is unwrapped
-    raw         an already parsed JSON item (from dict / array / graph)
+    raw         an already parsed item: JSON (from dict / array / graph), or a MARC
+                record, stored as MARC-in-JSON under its 001
     other       anything else, kept as text under ``{"data": ...}``
 
 For example ``tar.gz/lines.bz2/json`` is a gzipped tar whose members are
@@ -124,7 +127,7 @@ import zlib
 import lmdb
 import ujson as json
 from lxml import etree
-from lux_pipeline.process.utils import safe_xml
+from lux_pipeline.process.utils import marc, safe_xml
 
 from lux_pipeline.progress import Sliced, null_progress
 from lux_pipeline.process.utils.sniff import sniff_spec
@@ -132,7 +135,7 @@ from lux_pipeline.process.utils.sniff import sniff_spec
 logger = logging.getLogger("lux_pipeline")
 
 CONTAINERS = ("dir", "dirs", "pair", "zip", "tar", "lines", "dict", "array",
-              "arraylines", "graph", "xmls", "lmdb")
+              "arraylines", "graph", "xmls", "marc", "lmdb")
 FORMATS = ("json", "raw", "other", "tabjson")
 COMPRESSIONS = ("gz", "bz2", "z")
 DIRECTORIES = ("dir", "dirs", "pair")
@@ -318,6 +321,7 @@ class Loader(Sliced):
             "dict": self.iterate_dict,
             "array": self.iterate_array,
             "xmls": self.iterate_xmls,
+            "marc": self.iterate_marc,
             "lmdb": self.iterate_lmdb,
             "json": self.make_json,
             "tabjson": self.make_tabjson,
@@ -640,16 +644,28 @@ class Loader(Sliced):
         for kid in dom.iterchildren():
             yield io.BytesIO(etree.tostring(kid))
 
+    def iterate_marc(self, path, comp, remaining):
+        """The records of a MARC file. One that is not MARC, or is cut
+        short, raises."""
+        with self.file_opener(path, comp) as fh:
+            for raw in marc.records(fh):
+                yield marc.MarcRecord(raw)
+
     # --- formats -------------------------------------------------------------
 
     def make_raw(self, item, comp, parent):
-        """An already parsed JSON item from dict / array / graph."""
-        data = self._post_process_json(item, None)
+        """An already parsed item: JSON from dict / array / graph, or a
+        `MarcRecord` from marc, which is known by its 001 unless the
+        class or the entry's rule finds an identifier in its JSON."""
+        is_marc = isinstance(item, marc.MarcRecord)
+        data = self.post_process_marc(item) if is_marc else self._post_process_json(item, None)
         if data is None:
             return None
         ident = self.extract_identifier(data)
         if ident is _OUTSIDE:
             return self._skip_outside(data, parent, None)
+        if not ident and is_marc:
+            ident = item.identifier
         if not ident:
             raise ValueError(f"Could not get an identifier in {self.name} while in {parent}")
         return {"identifier": ident, "data": data}
@@ -937,6 +953,11 @@ class Loader(Sliced):
         """After parsing and before the identifier is extracted; return None
         to drop the record."""
         return data
+
+    def post_process_marc(self, record):
+        """The JSON to store for a `MarcRecord`: MARC-in-JSON. A subclass
+        may shape it, or return None to drop it."""
+        return record.json()
 
     def post_process_other(self, data):
         """After reading a non-JSON record and before the identifier is extracted."""

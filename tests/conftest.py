@@ -1,5 +1,8 @@
 """Fixtures every test gets."""
 
+import logging
+import os
+
 import pytest
 
 from lux_pipeline.log import logs_state, restore_logs
@@ -9,10 +12,27 @@ from lux_pipeline.log import logs_state, restore_logs
 def _restore_loggers():
     """A test that starts a worker or a driver log with a prefix sends
     PhaseTimer's reports and the event logs to files under its tmp_path;
-    the next test gets the loggers as they were."""
+    the next test gets the loggers as they were, the package's own (a
+    driver's ``driver.log``) included."""
     saved = logs_state()
+    package = logging.getLogger("lux_pipeline")
+    handlers, level = list(package.handlers), package.level
     yield
     restore_logs(saved)
+    for h in [h for h in package.handlers if h not in handlers]:
+        package.removeHandler(h)
+        h.close()
+    package.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
+def _umask():
+    """Files a test makes are its own to write, whatever the shell's umask:
+    a ``.env`` others may write is not read, and on Ubuntu (002) every one
+    a test wrote was such."""
+    was = os.umask(0o022)
+    yield
+    os.umask(was)
 
 
 @pytest.fixture(autouse=True)

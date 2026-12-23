@@ -22,7 +22,7 @@ import logging
 import re
 
 from lux_pipeline.process.base.loader import Loader, Pointer
-from lux_pipeline.process.utils import marc, safe_xml
+from lux_pipeline.process.utils import safe_xml
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -195,9 +195,9 @@ class NameRecord:
         out = ""
         for code, value in field.subfields:
             if code in self.SUBDIVISIONS:
-                out += "--" + value
-            elif code in "abcdq" and value:
-                out += " " + value
+                out += "--" + value.strip()
+            elif code in "abcdq" and value.strip():
+                out += " " + value.strip()
         return out.strip(" ,")
 
     def label(self, field):
@@ -261,7 +261,7 @@ class NameRecord:
         tag = self.heading.tag
         if tag not in ("100", "110"):
             return None
-        identifier = self.record.control["001"]
+        identifier = self.record.identifier
         family = tag == "100" and self.heading.indicators[:1] == "3"
         kind = FAMILY if family else FOAF + ("Person" if tag == "100" else "Organization")
         topic = {"uri": ENTITY + identifier, "type": {"uri": kind}}
@@ -304,7 +304,7 @@ class NameRecord:
 
     def json(self):
         """The record as NDL's JSON; None for one with no heading."""
-        identifier, when = self.record.control.get("001"), self.record.control.get("005", "")
+        identifier, when = self.record.identifier, self.record.value("005")
         if not identifier or self.heading is None:
             return None
         data = {"uri": self.namespace + identifier}
@@ -339,22 +339,12 @@ class NameRecord:
 
 
 class JapanLoader(NdlLoader):
-    extra_containers = ("marc",)
-
-    def _init_dsl(self):
-        super()._init_dsl()
-        self.step_functions["marc"] = self.iterate_marc
-
     def should_process_item(self, child):
         # beside the records in the zip is a text copy of them to check by eye
         return not isinstance(child, Pointer) or child.get_name().endswith(".dat")
 
-    def iterate_marc(self, path, comp, remaining):
-        with self.file_opener(path, comp) as fh:
-            yield from marc.records(fh)
-
-    def post_process_json(self, data, identifier=None):
-        return NameRecord(marc.MarcRecord(data), self.config["namespace"]).json()
+    def post_process_marc(self, record):
+        return NameRecord(record, self.config["namespace"]).json()
 
     def record_time(self, record):
         return record["data"].get("modified")

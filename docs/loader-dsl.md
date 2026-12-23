@@ -154,6 +154,7 @@ goes on the step that reads the compressed bytes.
 | `dict` | A JSON file whose top level is an object | Each value, already parsed. Parses the whole file in memory. |
 | `graph` | A JSON-LD document | Each item of its top-level `@graph` array, already parsed |
 | `xmls` | An XML file | Each child element of the root, as XML text. Parses the whole file in memory. |
+| `marc` | A file of MARC 21 records in their exchange format (ISO 2709, `.mrc`), in UTF-8 | Each record, parsed only by the worker that stores it. Reads a file of any size. A MARC-8 file has to be converted first (`yaz-marcdump`). |
 | `lmdb` | An LMDB distribution store (a directory holding `data.mdb`) | Each value whose key starts `<source name>:`; the rest of the key is the name |
 
 Every container leaves out what operating systems put in directories and
@@ -165,6 +166,7 @@ archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
 |---|---|---|
 | `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.jsonc`, `.jsonld` or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
 | `raw` | An item already parsed by `array`, `dict` or `graph` | The item as it is |
+| | A record from `marc` | [MARC-in-JSON](https://github.com/marc4j/marc4j/wiki/MARC-in-JSON-Description): `{"leader", "fields": [{"001": ...}, {"245": {"ind1", "ind2", "subfields": [{"a": ...}]}}]}`, or what the loader's `post_process_marc` makes of it |
 | `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --format tabjson` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
 | `other` | Anything else (XML, text) | `{"data": "<the text>"}`, for a loader whose `post_process_other` or mapper reads it |
 
@@ -179,7 +181,7 @@ archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
 On `zip`, the suffix names the archive's compression method (`zip.bz2` is how
 the LUX export zips are written). On `tar` it is the compression of the whole
 archive (`tar.gz` for a `.tgz`). On `lines`, `arraylines`, `array`, `dict`,
-`graph` and `xmls` it is the file's compression. On a format it is the
+`graph`, `xmls` and `marc` it is the file's compression. On a format it is the
 compression of each record, for example a tar of `.json.gz` members, or
 compressed LMDB values.
 
@@ -200,6 +202,8 @@ compressed LMDB values.
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
 | `xmls.gz/other` | A gzipped XML file of sibling record elements | |
+| `marc.gz/raw` | A gzipped file of MARC records | |
+| `zip/marc/raw` | A zip of them | NDL's names |
 
 Some sources add a container of their own (DNB's `sachbegriff`, BnF's
 `entities`, Pleiades' `ttl`); those names only work with that source's
@@ -253,7 +257,9 @@ What counts as a name:
 * a `tabjson` line: the text before the tab, often a URI;
 * an `lmdb` value: its key after `<source>:`;
 * a line from `lines` or `arraylines`, or an item from `array`, `dict` or
-  `graph`: none. These are always identified from the record.
+  `graph`: none. These are always identified from the record;
+* a MARC record: its 001, unless the loader's `extract_identifier` finds an
+  identifier in what is stored.
 
 ### The default rule
 
@@ -422,7 +428,7 @@ JSON Lines, `identifier<TAB>JSON` lines, JSON arrays (`arraylines` when
 written one record per line, `array` otherwise), a single JSON record versus
 an object of records (`dict/raw`), and XML (`xmls/other` when the root has
 repeated children of one kind, `lines/other` for one document per line,
-otherwise `other`).
+otherwise `other`), and MARC (`marc/raw`).
 
 What it cannot tell: identifiers (it shows you the keys, you choose the
 rule), `slice`, whether a `.jsonld` file is a JSON-LD `@graph` (use `graph`),
@@ -479,6 +485,7 @@ and override only what differs. Each hook works with any type:
 |---|---|
 | `post_process_json(self, data)` (or `(self, data, identifier)`) | Reshape a parsed record before it is stored; return `None` to drop it (Wikipedia, LC, Ashmolean) |
 | `post_process_other(self, text)` | The same for an `other` record |
+| `post_process_marc(self, record)` | The JSON to store for a MARC record (`process/utils/marc.py` `MarcRecord`; NDL's names). Without it the source's mapper reads MARC-in-JSON |
 | `extract_identifier(self, data)` | Work out an identifier no rule can express (DNB, BnF, Pleiades) |
 | `should_process_item(self, child)` | Skip container children, e.g. the files beside the records in an archive (ROR, the Yale library) |
 | `json_extensions` | Widen or narrow the names the `json` step reads in a container |
