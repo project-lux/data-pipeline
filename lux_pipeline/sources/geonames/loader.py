@@ -1,15 +1,17 @@
 """GeoNames: ``allCountries`` (one place per line) and ``hierarchy``
 (parent, child, type), from https://download.geonames.org/export/dump/.
 
-The source's ``dumpFilePath`` is the directory they are in; ``lux
-download`` fetches ``allCountries.zip`` and ``hierarchy.zip`` there (its
-``input_files``, downloads only: ``reads_own_files``). Each is read as
-``<name>.txt`` when that is there (unzipped by hand, as before), else from
-``<name>.zip``, without unpacking it. ``lux load --file`` names the
-``allCountries`` file, its ``hierarchy`` beside it.
+``allCountries.zip`` is the source's ``records`` file, read by the loader
+DSL as ``zip/lines/tabtext``: a line is ``<geonameid><TAB><the other
+columns>``, and each worker of ``lux load --source geonames`` takes every
+N-th line. ``hierarchy.zip`` is a download under its own ``input_files``
+key, read from beside the records file before the load. Either is read as
+``<name>.txt`` when that is there (unzipped by hand), else from the zip
+without unpacking it. ``lux load --file`` names the ``allCountries`` file,
+its ``hierarchy`` beside it.
 
-``lux load --source geonames`` loads in parallel: each worker takes every
-N-th line of ``allCountries`` (`GnLoader.load`).
+A place already in the datacache is never loaded over: the records
+fetched one by one say more than a line of the dump.
 """
 
 import io
@@ -17,9 +19,9 @@ import logging
 import os
 import zipfile
 
-from cromulent import model, vocab
-
 from lux_pipeline.process.base.loader import Loader
+from lux_pipeline.progress import null_progress
+from lux_pipeline.sources.geonames.mapper import GnMapper
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -74,7 +76,8 @@ def open_dump(path):
 
 
 class GnLoader(Loader):
-    reads_own_files = True
+    ZIP_TYPE = "zip/lines/tabtext"
+    TEXT_TYPE = "lines/tabtext"
 
     def __init__(self, config):
         Loader.__init__(self, config)
@@ -82,18 +85,24 @@ class GnLoader(Loader):
         self.child_parent = {}
         self.total = 12363290
 
-    def files(self):
-        """``(allCountries, hierarchy)`` paths: `in_path` is their
-        directory, or (``lux load --file``) the allCountries file."""
-        if os.path.isfile(self.in_path):
-            allc, directory = self.in_path, os.path.dirname(self.in_path)
-        else:
-            directory = self.in_path
-            allc = dump_file(directory, "allCountries")
-        if allc is None:
-            raise FileNotFoundError(f"geonames: no allCountries.txt or allCountries.zip in {directory} "
-                                    f"(lux download --source geonames)")
-        return allc, dump_file(directory, "hierarchy")
+    def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
+                progress=null_progress, path=None, path_type=None):
+        """As the base class; then the records file is its ``.txt`` when
+        that is beside the zip, and a ``.txt`` is read as lines whatever
+        the configured type says. A file named on the command line with no
+        type is read by its extension: the dump has one shape."""
+        super().prepare(my_slice, max_slice, load_type, max_records,
+                        progress=progress, path=path, path_type=path_type)
+        if self.load_type == "records" and not path_type:
+            for info in self.my_files:
+                text = info["path"][:-len(".zip")] + ".txt" if info["path"].endswith(".zip") else None
+                if text and os.path.isfile(text):
+                    info["path"] = text
+                if info["path"].endswith(".txt"):
+                    info["fmt"] = self.process_fmt(self.TEXT_TYPE)
+                elif path is not None and info["path"].endswith(".zip"):
+                    info["fmt"] = self.process_fmt(self.ZIP_TYPE)
+        return self
 
     def read_hierarchy(self, path):
         self.child_parent = {}
@@ -105,58 +114,26 @@ class GnLoader(Loader):
                 (p,c,t) = l.split('\t')
                 self.child_parent[c] = p
 
-    def load(self, my_slice=None, max_slice=None):
-        """Load ``allCountries``; with `my_slice` of `max_slice` (``lux
-        load`` gives each worker its own), only every `max_slice`-th line
-        from line `my_slice`: every worker reads the file (and the
-        hierarchy) and builds and stores its own lines, so no two write
-        the same key. Commits are batched (`defer_commits`), a record at a
-        time being a commit at a time."""
-        sliced = max_slice is not None and max_slice > 1
-        allc, hiers = self.files()
-        self.read_hierarchy(hiers)
-        logger.info(f"geonames: loading {allc}"
-                    + (f", slice {my_slice} of {max_slice}" if sliced else ""))
-        cache = self.out_cache
-        deferring = hasattr(cache, "defer_commits")
-        if deferring:
-            cache.defer_commits(every=1000)
+    def process(self, overwrite=True):
+        """Read the hierarchy from beside the records file, then load: every
+        worker reads it whole, so each place has its parent whichever
+        slice took the parent's line."""
+        self._ensure_dsl()
+        if self.load_type == "records" and self.my_files:
+            allc = self.my_files[0]["path"]
+            if not os.path.isfile(allc):
+                raise FileNotFoundError(f"geonames: no {allc} (lux download --source geonames)")
+            self.read_hierarchy(dump_file(os.path.dirname(allc), "hierarchy"))
         try:
-            self._load_lines(allc, my_slice if sliced else 0, max_slice if sliced else 1)
+            return super().process(overwrite)
         finally:
-            if deferring:
-                cache.resume_commits()
+            self.child_parent = {}
 
-    def _load_lines(self, allc, my_slice, max_slice):
-        with open_dump(allc) as fh:
-            self.start_progress(slices=max_slice)
-            x = 0
-            for n, l in enumerate(fh):
-                if n % max_slice != my_slice:
-                    continue
-                x += 1
-                self.progress(advance=1)
-                stuff = l.split('\t')
-                gnid = stuff[0]
-                if not gnid in self.out_cache:
-                    name = stuff[1]
-                    alt = stuff[3]
-                    alts = alt.split(',')
-                    lat = stuff[4]
-                    lng = stuff[5]
-                    parent = self.child_parent.get(gnid, None)
-
-                    ident = f"{self.namespace}{gnid}"
-                    top = model.Place(ident=ident,label=name)
-                    top.identified_by = vocab.PrimaryName(content=name)
-                    for a in alts:
-                        if a != name:
-                            top.identified_by = vocab.AlternateName(content=a)
-                    if lat and lng:
-                        top.defined_by = f"POINT ( {lng} {lat} )"
-                    if parent:
-                        top.part_of = model.Place(ident=f"{self.namespace}{parent}")
-                    data = model.factory.toJSON(top)
-                    self.out_cache[gnid] = data
-                    if hasattr(self.out_cache, "checkpoint"):
-                        self.out_cache.checkpoint()
+    def post_process_other(self, text, identifier):
+        """The Place of one line (`GnMapper.place_from_columns`), unless
+        the datacache has the place already: looked up before it is built."""
+        if identifier in self.out_cache:
+            return None
+        columns = [identifier, *text.split('\t')]
+        return GnMapper.place_from_columns(self.namespace, columns,
+                                           self.child_parent.get(identifier))
