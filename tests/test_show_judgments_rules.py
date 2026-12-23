@@ -4,11 +4,10 @@ the mapper does with ``mapped=True``, else on the stored record."""
 
 import json
 
-import pytest
 
 from lux_pipeline import records
 from lux_pipeline.cli.show import summary_lines
-from lux_pipeline.artifacts.stores import entity_judgments, rule_tables
+from lux_pipeline.artifacts.stores import entity_judgments
 from webui_fixtures import make_configs, make_installation, seed_records
 
 ULAN = "http://vocab.getty.edu/ulan/"
@@ -19,12 +18,6 @@ SOURCES = ("ycba", "aat", "ulan", "lcnaf")
 PLACES = "parenthetical_places"
 
 ARTIST, RENAMED, GONE = ULAN + "500000001", ULAN + "500000002", AAT + "300000009"
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(entity_judgments, "_stores", {})
-    monkeypatch.setattr(rule_tables, "_stores", {})
 
 
 RECORDS = [

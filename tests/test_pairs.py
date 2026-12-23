@@ -36,11 +36,6 @@ SOURCES = ("ycba", "aat", "ulan")
 PAIR_FILE = "lux_pipeline.artifacts.pairs.PairFile"
 
 
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(pairs, "_stores", {})
-
-
 def pair_file(name, relation, *files, **extra):
     return {"name": name, "type": "artifact", "generatorClass": PAIR_FILE,
             "relation": relation, "files": list(files), "maxAgeDays": None, **extra}
@@ -317,7 +312,7 @@ def test_without_the_record_it_says_so_and_has_no_pairs(tmp_path, caplog):
         assert r.reconcile(AAT + "1", "uri") == set()
         assert r.reconcile(AAT + "1", "diffs") == set()
     assert "No pairs artifact: no same-as or different-from pairs" in caplog.text
-    assert pairs.pairs_store(cfgs) is None
+    assert pairs.PairsStore.opened(cfgs) is None
 
 
 def test_the_store_path_is_resolved_once_a_minute(tmp_path, monkeypatch):
@@ -327,10 +322,10 @@ def test_the_store_path_is_resolved_once_a_minute(tmp_path, monkeypatch):
     monkeypatch.setattr(type(cfgs), "artifact_path",
                         lambda self, *a: calls.append(a) or real(self, *a))
     for _ in range(3):
-        assert pairs.pairs_store(cfgs) is not None
+        assert pairs.PairsStore.opened(cfgs) is not None
     assert len(calls) == 1
-    monkeypatch.setattr(store_base, "PATH_SECONDS", 0)
-    pairs.pairs_store(cfgs)
+    monkeypatch.setattr(store_base.OpenStores, "path_seconds", 0)
+    pairs.PairsStore.opened(cfgs)
     assert len(calls) == 2
 
 

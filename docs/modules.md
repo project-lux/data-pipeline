@@ -33,7 +33,7 @@ problems each in its own file, not the run's log. `event(kind, message, level=, 
 problems so every call reports them; `walk_for_timespan`), `diffs` (identify's refused links,
 `refused_link`; `process/reconciler.py`: a reconciler's prediction refused by different-from,
 `blocked`, and two equivalents already different, `both_equivalent`; `Mapper.trash_different_from`,
-`own_id`; each with the pair's `origin` from the pairs store, `pairs.origin_text` /
+`own_id`; each with the pair's `origin` from the pairs store, `PairsStore.origin_text` /
 `GlobalReconciler.diff_origin`), `merges` (`merger.py`'s property failures, merge.py's final
 transform raising or returning None and references that cannot be built), `identity` (a record merge
 cannot place: no YUID, `idmap_gap`, a YUID with no members, `not_reidentified`, `cluster_escape`,
@@ -522,7 +522,10 @@ shrink past `maxShrink` is `ShrinkError`; `lux list --artifacts`; testinstall's 
 stores (docs/artifacts.md, "Applied changes"): a record's `artifacts` lists its members in order; a
 member's generator gives `judgments` / `fix_rows` / `table_rows` / `pairs(files)`; the store's
 generator is a `CompiledStore` (`compiles` names the method) that writes one LMDB file
-(`write_store`, `StoreReader`; these and `opened_store` in `artifacts/stores/base.py`); each store
+(`write_store`, `StoreReader`, in `artifacts/stores/base.py`). Code reads a store through its
+reader class, `PairsStore.opened(cfgs)`: `Config.open_stores` (`OpenStores`) finds the file and
+keeps one reader of it per process, whichever configuration asks (LMDB refuses to open a file twice
+in a process); None when there is no record of it or it is not made. Each store
 is one module of `artifacts/stores/` holding how it is compiled, read and applied:
 `entity_judgments`, `record_fixes`, `rule_tables`, `pairs`; `ArtifactCache.generator` refuses a
 member not configured or an error (a disabled member is left out of its stores:
@@ -539,7 +542,7 @@ ordered and added like members (`needed_names`: `make_order`, `cannot_make`);
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members
 `getty_replacement_uris`, `type_overrides`. Applied as every record is mapped:
 `Mapper.apply_judgments` in `post_mapping` after `trash_different_from`
-(`artifacts/stores/entity_judgments.py`: `judgment_store` once per process, `record_ids` read in one
+(`artifacts/stores/entity_judgments.py`: `JudgmentStore`, `record_ids` read in one
 transaction, `apply`: own URI replaced or null drops the record, references renamed / unlinked
 (label and class kept) / retyped, equivalents renamed / removed / deduplicated, the record's class
 from its own judgment or an equivalent's, `retype` moves the parent property only for a parent
@@ -554,10 +557,9 @@ and listed in the manifest entry's `left_out` (the generator's `left_out`; `stal
 made without any); only a store with no good row is not made); operations `DELETE` (`/` drops the
 record), `UPDATE`, `APPEND`, `UNLINK` (`xpath_ops.unlink`: references to a URI, on the merged record
 through the idmap's YUID, `Cleaner.resolve_yuid`). Applied last in `post_mapping` by
-`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `rows_for` the record's identifier
+`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `FixesStore.rows_for` the record's identifier
 and its own and its equivalents' URIs, this source or `*`, its class), and at the end of the merged
-mapper's `transform` by YUID; `stores.base.opened_store` opens a store once per process for both
-appliers; `records.journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
+mapper's `transform` by YUID; `records.journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
 `rules` the entity judgments and rule-table rows (looked up before each step with `--map`:
 `records._stages`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,
 docs/artifacts.md "Pairs"): `pairs.lmdb` with `equivs` / `diffs` (canonical URI -> partners, both
@@ -595,8 +597,7 @@ Wikidata property}, one `query` with `{property}`, each answer's literal values 
 `sources/wikidata/base.property_uri`: two items Wikidata says are different with identifiers in one
 authority make those identifiers different). Read by `GlobalReconciler.reconcile` (`uri`, `diffs`;
 `trash_different_from` through it) and identify's `load_diff_pairs` via
-`artifacts/stores/pairs.pairs_store`; with no `pairs` record, the merged source's old
-`global_equivs` / `global_diffs` as they are (nothing writes them: `GlobalIndexLoader` is gone).
+`artifacts/stores/pairs.PairsStore`; with no `pairs` record there are none (a warning).
 `records.journey` `pairs`. A generator's `record_problems(record)` adds its own `lux config check`
 problems. `stores.base.store_path` remembers a store's path per configuration for a minute
 (`artifact_path` reads the manifest). The manifest keeps the first 100 `left_out` and

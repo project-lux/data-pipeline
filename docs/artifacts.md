@@ -453,9 +453,9 @@ The readers changed:
 
 | File | Reader |
 |---|---|
-| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`artifacts/stores/entity_judgments.judgment_store`) |
+| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`artifacts/stores/entity_judgments.JudgmentStore`) |
 | `xpath_fixes.json` | read by no pipeline code since item 7: a member of `record_fixes`, which every mapper reads |
-| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`artifacts/stores/pairs.pairs_store`). Nothing loads a CSV into an index any more |
+| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`artifacts/stores/pairs.PairsStore`). Nothing loads a CSV into an index any more |
 
 ## `lux artifact`
 
@@ -1213,12 +1213,12 @@ As built (item 9, 2026-12-03):
   under an `s,o` header: the same queries).
 * **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
   `Mapper.trash_different_from` through it, and identify's
-  `load_diff_pairs` read the store (`artifacts/stores/pairs.pairs_store`,
-  once per process; its path resolved again once a minute,
-  `stores.base.store_path`, since `Config.artifact_path` reads the manifest).
-  With no `pairs` record they read the merged source's old
-  `global_equivs` / `global_diffs` indexes as they are, with a catch-up
-  warning; nothing writes them any more.
+  `load_diff_pairs` read the store (`artifacts/stores/pairs.PairsStore`,
+  opened once per process; its path resolved again once a minute,
+  `stores.base.OpenStores`, since `Config.artifact_path` reads the manifest).
+  With no `pairs` record there are no pairs, with a warning (the merged
+  source's old `global_equivs` / `global_diffs` indexes are read by
+  nothing).
 * **Removed:** `GlobalIndexLoader`, `SheetImport.load`, `pair_files`,
   `csv_files`, `sheet_file`, `lux sheets --load-only / --fetch-only /
   --clear`, and the root `load-csv-map2.py`. `lux sheets` (since 2026-12-14
@@ -1481,9 +1481,9 @@ companion PR.
      identifier rows too: the same Wikidata id can be mapped once per
      class.
    * `artifacts/stores/record_fixes.py`:
-     * `fixes_store` opens the store once per process (`stores.base.opened_store`,
-       shared with `judgment_store`);
-     * `rows_for` looks up the record's `<source>:<identifier>` (less
+     * `FixesStore.opened` opens the store once per process (`Config.open_stores`,
+       as for every store);
+     * `FixesStore.rows_for` looks up the record's `<source>:<identifier>` (less
        `##qua`) and the `uri:` keys of its id and its equivalents in one
        transaction, and keeps this source's and `*` rows of its class;
      * `apply` applies them; `DELETE /` returns None.
@@ -1612,7 +1612,7 @@ companion PR.
      `post_mapping` left it with: a Place judged a Type is stored as
      `##quaType`, as its references now ask for it. A Type become Language
      keeps `##quaType` (Language's parent class).
-   * The store is opened once per process and file (`judgment_store`), on
+   * The store is opened once per process and file (`JudgmentStore.opened`), on
      first use, never in a mapper's `__init__`. No `entity_judgments`
      record: a warning once per process, nothing applied.
    * Removed: `reference_manager.load_redirects` (and

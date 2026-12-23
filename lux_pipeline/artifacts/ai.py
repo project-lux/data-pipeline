@@ -832,9 +832,6 @@ def min_confidence_problems(record):
 
 # --- reading them -------------------------------------------------------------------------------
 
-_OPENED = {}
-
-
 def ai_artifacts(configs):
     """``{name: record}`` of the configured artifacts made by `AiResults`
     (or a subclass)."""
@@ -854,12 +851,10 @@ def ai_artifacts(configs):
 def ai_store(configs, name):
     """The `AiStore` of AI artifact `name` as made, opened once per process
     (again when the file changes), or None when it is not made."""
-    from .stores.base import opened_store
     files = (getattr(configs, "artifacts", None) or {}).get(name, {}).get("files") or []
     if not files:
         return None
-    return opened_store(configs, name, files[0], AiStore, _OPENED,
-                        f"no artifact record {name}")
+    return configs.open_stores.get(name, files[0], AiStore, f"no artifact record {name}")
 
 
 def values_for(configs, uris):
