@@ -115,11 +115,11 @@ def artifact_rows(cfgs):
     artifact (`ArtifactCache.status`); ``state`` is ``current``, or
     ``warning: why`` / ``error: why``; ``class`` its generator (a
     downloaded artifact's is `Download`)."""
-    from lux_pipeline.artifacts.cache import generator_path
+    from lux_pipeline.artifacts.record import ArtifactRecord
     rows = []
     for r in cfgs.artifacts_cache.status():
         rec = cfgs.artifacts.get(r["name"]) or {}
-        rows.append({"artifact": r["name"], "class": generator_path(rec) or "",
+        rows.append({"artifact": r["name"], "class": ArtifactRecord(rec).generator or "",
                      "files": ", ".join(r["files"]),
                      "state": "current" if r["level"] is None else f"{r['level']}: {r['stale']}"})
     return rows

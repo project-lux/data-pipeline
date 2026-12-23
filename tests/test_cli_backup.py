@@ -58,6 +58,9 @@ class StubConfigs(IndexConfigs):
         }
         self.setup_indexes(tmp / "idx")
 
+    def source_config(self, name):
+        return {**self.internal, **self.external, **self.results}.get(name)
+
 
 def populate(cfgs, tmp):
     cfgs.internal["ycba"]["datacache"].set({"id": "ycba:1"}, identifier="obj/1")

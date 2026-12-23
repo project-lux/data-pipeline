@@ -19,6 +19,7 @@ needs the other records of the stores (a key or a name already used).
 
 from lux_pipeline import config as _config
 from lux_pipeline import config_schema as schema
+from lux_pipeline.artifacts.record import ArtifactRecord
 
 WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
 
@@ -299,11 +300,15 @@ class SourceCheck(RecordCheck):
 class ArtifactCheck(RecordCheck):
     """An artifact (docs/artifacts.md)."""
 
+    def __init__(self, key, data, cfgs=None):
+        super().__init__(key, data, cfgs)
+        self.record = ArtifactRecord(data)
+
     def own_problems(self):
         problems = self.name_problems("an artifact") + self.derived_problems()
         problems += self.file_problems() + self.limit_problems() + self.source_list_problems()
         problems += self.maker_problems()
-        cls = self.generator_class()
+        cls = self.record.generator_class
         if cls is None:
             return problems     # the *Class check reports it
         problems += self.member_problems(cls) + self.input_problems() + self.required_problems(cls)
@@ -313,18 +318,6 @@ class ArtifactCheck(RecordCheck):
         extra = getattr(cls, "extra_keys", None)    # what a part the record names reads (an AI processor)
         return problems + self.unknown_key_problems(cls, schema.ARTIFACT, "artifact",
                                                     extra(self.data) if callable(extra) else ())
-
-    def generator_class(self):
-        """The class that makes it, or None: none named, or it does not
-        import."""
-        return self.generator_of(self.data)
-
-    @staticmethod
-    def generator_of(record):
-        from lux_pipeline.artifacts.cache import generator_path
-        path = generator_path(record)
-        cls, error, _ = _config.resolve_object(path) if path else (None, None, None)
-        return None if error else cls
 
     def derived_problems(self):
         """Its name is not that of a source's index, which would replace
@@ -377,10 +370,9 @@ class ArtifactCheck(RecordCheck):
         """A generator or something to download (and a download's files its
         ``files``, `download_problems`), and each of its ``sources``
         configured."""
-        from lux_pipeline.artifacts.cache import generator_path, source_group, source_names
         from lux_pipeline.artifacts.download import download_problems, is_download
         problems = []
-        if not generator_path(self.data):
+        if not self.record.generator:
             if self.data.get("generatorClass") != "":    # an empty one: the schema says so
                 problems.append("generatorClass is missing, and there is nothing to download "
                                 "(input_files, remoteDumpFile or downloaderClass): nothing makes it")
@@ -391,7 +383,7 @@ class ArtifactCheck(RecordCheck):
         elif is_download(self.data):
             problems.extend(download_problems(self.data))
         if self.cfgs is not None:
-            missing = [s for s in source_names(self.data) if source_group(self.cfgs, s) is None]
+            missing = [s for s in self.record.sources if self.cfgs.source_config(s) is None]
             if missing:
                 problems.append(f"made from {', '.join(missing)}, which this configuration does not "
                                 f"have: lux artifact will refuse to make it")
@@ -414,7 +406,6 @@ class ArtifactCheck(RecordCheck):
         disabled member is no problem: the store is compiled without it."""
         key, data, cfgs = self.key, self.data, self.cfgs
         from lux_pipeline.artifacts.base import ArtifactGenerator
-        from lux_pipeline.artifacts.cache import member_names
         members = data.get("artifacts")
         compiles = getattr(cls, "compiles", None)
         if members is None:
@@ -440,7 +431,7 @@ class ArtifactCheck(RecordCheck):
             if rec is None:
                 problems.append(f"artifacts: {m} is not an artifact of this configuration")
                 continue
-            mcls = self.generator_of(rec)
+            mcls = ArtifactRecord(rec).generator_class
             if mcls is not None and getattr(mcls, compiles, None) is getattr(ArtifactGenerator, compiles):
                 problems.append(f"artifacts: {m}'s generator {mcls.__name__} gives no {compiles}: "
                                 f"it is not a member {cls.__name__} can read")
@@ -450,7 +441,7 @@ class ArtifactCheck(RecordCheck):
             if m in seen:
                 continue
             seen.add(m)
-            inner = member_names(records.get(m))
+            inner = ArtifactRecord(records.get(m)).members
             if key in inner:
                 problems.append(f"artifacts: {m} is compiled from {key}: a cycle")
                 break
@@ -463,7 +454,6 @@ class ArtifactCheck(RecordCheck):
         artifact of the configuration (a source's derived index is one); one
         that reads, through its own members and inputs, this artifact."""
         key, cfgs = self.key, self.cfgs
-        from lux_pipeline.artifacts.cache import needed_names
         inputs = self.data.get("inputs")
         if inputs is None:
             return []
@@ -491,7 +481,7 @@ class ArtifactCheck(RecordCheck):
             if i in seen:
                 continue
             seen.add(i)
-            inner = needed_names(records.get(i))
+            inner = ArtifactRecord(records.get(i)).needed
             if key in inner:
                 problems.append(f"inputs: {i} is made from {key}: a cycle")
                 break
@@ -561,8 +551,7 @@ class RuleCheck(RecordCheck):
         """A warning for a source that is not configured."""
         if self.cfgs is None:
             return []
-        missing = [s for s in self.data.get("sources") or () if not any(
-            s in (getattr(self.cfgs, g, None) or {}) for g in schema.SOURCE_TYPES)]
+        missing = [s for s in self.data.get("sources") or () if self.cfgs.source_config(s) is None]
         if not missing:
             return []
         return [f"warning: sources {', '.join(missing)} not configured: the rule runs in no mapper "

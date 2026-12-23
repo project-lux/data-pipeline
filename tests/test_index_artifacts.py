@@ -114,13 +114,13 @@ def test_only_the_two_index_names_and_the_map_size_from_the_source(tmp_path):
 
 
 def test_a_change_to_what_decides_the_index_changes_its_record(tmp_path):
-    from lux_pipeline.artifacts.cache import record_sha256
+    from lux_pipeline.artifacts.record import ArtifactRecord
     root = installation(tmp_path)
-    before = record_sha256(make_configs(root).artifacts[LABEL])
+    before = ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256
     edit_record(root, "aat", namespace="http://vocab.getty.edu/aat2/")
-    assert record_sha256(make_configs(root).artifacts[LABEL]) != before
+    assert ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256 != before
     edit_record(root, "aat", namespace="http://vocab.getty.edu/aat/", merge_order=99)
-    assert record_sha256(make_configs(root).artifacts[LABEL]) == before
+    assert ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256 == before
 
 
 def test_a_record_with_an_index_name_is_replaced_and_checked(tmp_path, caplog):

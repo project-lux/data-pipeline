@@ -43,7 +43,7 @@ import shutil
 import socket
 import time
 
-from lux_pipeline.artifacts.cache import code_version
+from lux_pipeline.process.utils.checkout import code_version
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.lmdb.base import LMDB_COPY, Lmdb
 from lux_pipeline.storage.portable import (BY_KIND, IDMAP_JSONL, JSONL, PortableCopy,
