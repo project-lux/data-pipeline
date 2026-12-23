@@ -835,17 +835,9 @@ def min_confidence_problems(record):
 def ai_artifacts(configs):
     """``{name: record}`` of the configured artifacts made by `AiResults`
     (or a subclass)."""
-    from .cache import generator_path
-    from lux_pipeline.config import resolve_object
-    out = {}
-    for name, rec in (getattr(configs, "artifacts", None) or {}).items():
-        path = generator_path(rec) or ""
-        if not path.endswith("AiResults"):
-            obj, error, _ = resolve_object(path)
-            if error or not isinstance(obj, type) or not issubclass(obj, AiResults):
-                continue
-        out[name] = rec
-    return out
+    from .record import ArtifactRecord
+    return {name: rec for name, rec in (getattr(configs, "artifacts", None) or {}).items()
+            if isinstance(cls := ArtifactRecord(rec).generator_class, type) and issubclass(cls, AiResults)}
 
 
 def ai_store(configs, name):

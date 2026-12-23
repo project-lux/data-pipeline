@@ -18,8 +18,8 @@ never share one.
 from fastapi import APIRouter, HTTPException, Request
 
 from lux_pipeline.artifacts.base import ArtifactError, said
-from lux_pipeline.artifacts.cache import (ERROR, WARNING, ArtifactCache, generator_path,
-                                          input_names, member_names)
+from lux_pipeline.artifacts.cache import ERROR, WARNING, ArtifactCache
+from lux_pipeline.artifacts.record import ArtifactRecord
 from lux_pipeline.web.actions import record
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -32,13 +32,13 @@ def artifact_cache(state):
 
 def stores_of(cache, name):
     """The configured stores compiled from artifact `name`."""
-    return sorted(s for s, rec in cache.records.items() if name in member_names(rec))
+    return sorted(s for s, rec in cache.records.items() if name in ArtifactRecord(rec).members)
 
 
 def readers_of(cache, name):
     """The configured artifacts whose generators read artifact `name` (it
     is one of their ``inputs``)."""
-    return sorted(s for s, rec in cache.records.items() if name in input_names(rec))
+    return sorted(s for s, rec in cache.records.items() if name in ArtifactRecord(rec).inputs)
 
 
 def needed_rows(cache, names, kept, changed):
@@ -133,7 +133,7 @@ def artifact_data(state, name):
         return {
             "name": name, "configured": rec is not None, "record": rec,
             "record_path": origin.get("path"),
-            "generator": generator_path(rec) if rec is not None else (entry or {}).get("generator"),
+            "generator": ArtifactRecord(rec).generator if rec is not None else (entry or {}).get("generator"),
             "level": level, "state": state_of(level), "why": why,
             "entry": entry, "made": entry is not None,
             "generated_at": (entry or {}).get("generated_at"),

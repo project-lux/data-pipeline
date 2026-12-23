@@ -492,6 +492,10 @@ empty, `latest()`, before it is made; handed to the generator as `self.sources`;
 and downloaded (publishing) is deferred. `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
 `optional_keys` {key: default}, `needs_sources`; `generate(out_dir)` returns `{file: rows}`; reads
 public services or files, never a datacache unless the record names `sources`), `ArtifactError`.
+`artifacts/record.py` `ArtifactRecord` reads one record: its `generator` and `generator_class`,
+`sources` (its own, else the generator's `needs_sources`), `members`, `inputs`, `needed`, `files`,
+`is_index`, `sha256` (`ArtifactCache.read(name)`). The commits the manifest keeps are
+`process/utils/checkout.py` (`Checkout`, `code_version`).
 `artifacts/cache.py` `ArtifactCache` (`cfgs.artifacts_cache`, lazy) is the only writer in
 artifacts_dir: `make` runs a generator into `.tmp-<name>-*` and `set`s it; `set` checks the files
 and the shrink, moves them in and rewrites the entry in `manifest.json` (generated_at, seconds,
@@ -545,7 +549,7 @@ artifact's `inputs` are artifacts its generator reads but is not compiled from
 (`place_parentheticals` reads `lcnaf.reconcile_label` / `lcsh.reconcile_label`): handed over as
 `self.inputs` {name: {rel: path}}, refused when one is never made or an error (`input_problems`),
 kept in the entry's `inputs` (`input_versions`), one changed since a warning (`inputs_made_since`),
-ordered and added like members (`needed_names`: `make_order`, `cannot_make`);
+ordered and added like members (`ArtifactRecord.needed`: `make_order`, `cannot_make`);
 `config_checks.ArtifactCheck.input_problems`; a generator's own `changed` is `ArtifactCache.made_from_changed`.
 `EntityJudgments` / `JudgmentStore`: canonical URI -> `{id (replacement or null), type, replaces,
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members

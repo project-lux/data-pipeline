@@ -92,10 +92,9 @@ def load_rows_status(cfgs, record):
     """``{"run", "bytes", "slices"}`` of the load rows index artifact
     `record` would be merged from, None for an index not fed by the load
     or with no complete set."""
-    from lux_pipeline.artifacts.cache import source_group
     source, index = record.get("derived_from"), record.get("index")
-    group = source_group(cfgs, source) if source else None
-    if group is None or not load_fed(getattr(cfgs, group)[source], index):
+    config = cfgs.source_config(source)
+    if config is None or not load_fed(config, index):
         return None
     found = latest_load_rows(cfgs, source, index)
     if found is None:
@@ -256,9 +255,7 @@ class SourceIndex(ArtifactGenerator):
         return 2 ** int(self.config.get("mapExponent") or 30)
 
     def source_config(self):
-        from lux_pipeline.artifacts.cache import source_group
-        group = source_group(self.configs, self.source)
-        return getattr(self.configs, group)[self.source] if group else {}
+        return self.configs.source_config(self.source) or {}
 
     def load_fed(self):
         """Whether this index is merged from the rows the source's loads
@@ -331,9 +328,8 @@ class IndexFile:
     def rows(self):
         """``(directory, record)`` of the load's newest complete rows, for an
         index fed by the load; else None."""
-        from lux_pipeline.artifacts.cache import source_group
-        group = source_group(self.configs, self.source)
-        if group is None or not load_fed(getattr(self.configs, group)[self.source], self.index):
+        config = self.configs.source_config(self.source)
+        if config is None or not load_fed(config, self.index):
             return None
         return latest_load_rows(self.configs, self.source, self.index)
 

@@ -1947,8 +1947,8 @@ key changes:
 * `inputs` is read by `ArtifactCache` beside `artifacts`: `inputs(name)`,
   `input_problems` (a refusal in `generator`, "make its inputs first"),
   `input_versions` (the entry's `inputs`), `inputs_made_since` (the
-  warning), and `make_order` / `cannot_make` through `needed_names`
-  (members, then inputs). The generator gets `self.inputs`.
+  warning), and `make_order` / `cannot_make` through
+  `ArtifactRecord.needed` (members, then inputs). The generator gets `self.inputs`.
 * `lux artifact` does not make a reader when an input failed ("its input
   ... was not made"); a stand-in input makes its readers, one waiting for
   another input not made. `lux config check`: `config_checks.ArtifactCheck.input_problems`

@@ -1274,6 +1274,17 @@ class Config(object):
                     self.artifacts[rec["name"]] = rec
                     self.derived_artifacts[rec["name"]] = source
 
+    def source_group(self, name):
+        """The group source `name` is configured in (`SOURCE_TYPES`), or
+        None."""
+        return next((g for g in SOURCE_TYPES if name in (getattr(self, g, None) or {})), None)
+
+    def source_config(self, name):
+        """The configuration of source `name`, whichever group it is in, or
+        None."""
+        group = self.source_group(name)
+        return getattr(self, group)[name] if group else None
+
     def source_index_names(self, source):
         """``{index: artifact name}`` for each index source `source`
         configures."""

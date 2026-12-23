@@ -23,8 +23,10 @@ from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import getty
 from lux_pipeline.artifacts.base import ArtifactError, json_rows, line_rows
-from lux_pipeline.artifacts.cache import (code_version, config_version, file_problem,
-                                          record_sha256)
+from lux_pipeline.artifacts.cache import file_problem
+from lux_pipeline.artifacts.record import ArtifactRecord
+from lux_pipeline.process.utils import checkout
+from lux_pipeline.process.utils.checkout import Checkout, code_version
 from lux_pipeline.cli import _entry as entry
 from webui_fixtures import add_subconfig_store, make_configs, make_installation, use_installation
 
@@ -141,7 +143,7 @@ def test_make_writes_the_files_and_the_manifest_entry(tmp_path):
     assert f["md5"] == artifact_cache.md5_file(d / "lines.txt")
     assert set(entry["code"]) == {"commit", "dirty", "version"}
     assert entry["config"]["path"] == cfgs.record_origins["lines"]["path"]
-    assert entry["config"]["record_sha256"] == record_sha256(cfgs.artifacts["lines"])
+    assert entry["config"]["record_sha256"] == ArtifactRecord(cfgs.artifacts["lines"]).sha256
     assert datetime.datetime.fromisoformat(entry["generated_at"]).tzinfo is not None
     # no temporary directory left behind
     assert [p.name for p in d.iterdir() if p.name.startswith(".tmp-")] == []
@@ -371,27 +373,35 @@ def git(directory, *args):
                         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"})
 
 
-def test_config_version_reads_the_records_checkout(tmp_path):
+def test_a_files_version_in_its_checkout(tmp_path):
+    version = Checkout(str(tmp_path)).version
     rec = lines_record()
     path = tmp_path / "lines.json"
     path.write_text(json.dumps(rec))
-    outside = config_version(str(path), rec)
+    outside = version("lines.json")
     assert (outside["commit"], outside["dirty"]) == (None, None)
     git(tmp_path, "init", "-q")
     git(tmp_path, "add", "lines.json")
     git(tmp_path, "commit", "-q", "-m", "x")
-    clean = config_version(str(path), rec)
+    clean = version("lines.json")
     assert len(clean["commit"]) == 40 and clean["dirty"] is False
     (tmp_path / "other.json").write_text("{}")             # another file: still clean
-    assert config_version(str(path), rec)["dirty"] is False
+    assert version("lines.json")["dirty"] is False
     path.write_text(json.dumps({**rec, "rows": 3}))
-    assert config_version(str(path), rec)["dirty"] is True
-    assert clean["record_sha256"] == record_sha256(rec) != record_sha256({**rec, "rows": 3})
+    assert version("lines.json")["dirty"] is True
+    assert version() == {"commit": clean["commit"], "dirty": True}
+
+
+def test_a_records_sha256_is_of_what_it_says():
+    rec = lines_record()
+    sha = ArtifactRecord(rec).sha256
+    assert sha == ArtifactRecord({**rec, "all_configs": object()}).sha256
+    assert sha != ArtifactRecord({**rec, "rows": 3}).sha256
 
 
 def test_code_version_is_this_checkout():
     v = code_version()
-    head = subprocess.run(["git", "-C", artifact_cache.CODE_ROOT, "rev-parse", "HEAD"],
+    head = subprocess.run(["git", "-C", checkout.CODE_ROOT, "rev-parse", "HEAD"],
                           capture_output=True, text=True)
     if head.returncode == 0:
         assert v["commit"] == head.stdout.strip() and isinstance(v["dirty"], bool)

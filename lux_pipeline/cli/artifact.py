@@ -71,7 +71,6 @@ import os
 
 from lux_pipeline import runtime
 from lux_pipeline.artifacts.base import ArtifactError, ShrinkError
-from lux_pipeline.artifacts.cache import is_index
 
 from ._handler import BaseHandler, default_prefix, ensure_driver_log, refuse_while_building
 
@@ -525,7 +524,7 @@ class CommandHandler(BaseHandler):
         added = [n for n in order if n not in names]
         if added:
             logger.info(f"Also making {', '.join(added)}: made from what is made")
-        indexes = [n for n in order if is_index(cache.record(n))]
+        indexes = [n for n in order if cache.read(n).is_index]
         failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
         self.make_all(cache, [n for n in order if n not in indexes], args.force,
                       unmendable + failed, params)
