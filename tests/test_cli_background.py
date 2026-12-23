@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import _background, _entry as entry  # noqa: E402
 from lux_pipeline.cli._introspect import HIDDEN  # noqa: E402
-from lux_pipeline.progress import pid_alive, read_build, read_run, run_state  # noqa: E402
+from lux_pipeline.progress import Run, pid_alive  # noqa: E402
 from webui_fixtures import use_installation  # noqa: E402
 
 SLEEPER = '''
@@ -116,8 +116,8 @@ def test_a_quick_command_finishes_and_its_output_is_kept(install, capsys):
     out = capsys.readouterr().out
     [prefix] = runs(install)
     prefix = str(install / "data" / "logs" / prefix)
-    assert wait_until(lambda: (read_run(prefix) or {}).get("exit") is not None)
-    rec = read_run(prefix)
+    assert wait_until(lambda: (Run(prefix).record() or {}).get("exit") is not None)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0 and rec["background"] is True and "provisional" not in rec
     assert rec["stdout"] == os.path.join(prefix, "stdout.log") and os.path.getsize(os.path.join(prefix, "stdout.log")) > 0
     assert prefix in out
@@ -128,7 +128,7 @@ def test_a_mistake_is_reported_with_the_childs_status(install, capsys):
     err = capsys.readouterr().err
     assert "exit status 2" in err and "unrecognized arguments: --nonsense" in err
     [prefix] = runs(install)
-    assert read_run(str(install / "data" / "logs" / prefix))["exit"] == 2
+    assert Run(str(install / "data" / "logs" / prefix)).record()["exit"] == 2
 
 
 def test_a_long_run_carries_on_and_is_followed_like_any_other(install, tmp_path, capsys):
@@ -139,15 +139,15 @@ def test_a_long_run_carries_on_and_is_followed_like_any_other(install, tmp_path,
     [prefix] = runs(install)
     prefix = str(install / "data" / "logs" / prefix)
     assert f"lux watch {prefix}" in out
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] is None and not rec.get("provisional") and pid_alive(rec["pid"])
-    assert run_state(rec, read_build(prefix, 0)) == "running"
+    assert Run.state_of(rec, Run(prefix).progress(0)) == "running"
     assert wait_until(lambda: "sleeper started" in Path(os.path.join(prefix, "driver.log")).read_text()
                       if os.path.exists(os.path.join(prefix, "driver.log")) else False)
 
     release.touch()
-    assert wait_until(lambda: (read_run(prefix) or {}).get("exit") is not None)
-    assert read_run(prefix)["exit"] == 0
+    assert wait_until(lambda: (Run(prefix).record() or {}).get("exit") is not None)
+    assert Run(prefix).record()["exit"] == 0
     os.waitpid(rec["pid"], 0)       # our child here; the shell's would be init's
     assert "sleeper says hello" in Path(os.path.join(prefix, "stdout.log")).read_text()
     assert "sleeper done" in Path(os.path.join(prefix, "driver.log")).read_text()
@@ -169,7 +169,7 @@ def test_stopping_the_process_group_stops_its_workers(install, tmp_path, capsys)
     assert wait_until(lambda: not pid_alive(worker))
     [prefix] = runs(install)
     prefix = str(install / "data" / "logs" / prefix)
-    assert run_state(read_run(prefix), read_build(prefix, 0)) == "killed"
+    assert Run.state_of(Run(prefix).record(), Run(prefix).progress(0)) == "killed"
 
 
 def test_a_slice_writes_no_record_of_its_own(install, capsys):
@@ -178,7 +178,7 @@ def test_a_slice_writes_no_record_of_its_own(install, capsys):
                       "--prefix", prefix, "-b"]) == 0
     assert wait_until(lambda: "sleeper done" in Path(os.path.join(prefix, "w1.out")).read_text()
                       if os.path.exists(os.path.join(prefix, "w1.out")) else False)
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     # the one-shot command's own record (_entry.start_record), not a provisional one
     assert rec is None or not rec.get("provisional")
 
@@ -187,4 +187,4 @@ def test_the_background_process_never_starts_itself_again(install, monkeypatch, 
     monkeypatch.setenv(_background.CHILD_ENV, "1")
     prefix = str(install / "data" / "logs" / "inproc")
     assert entry.run(["bgtests.sleeper", "--prefix", prefix, "-b"]) == 0
-    assert read_run(prefix)["exit"] == 0 and not os.path.exists(os.path.join(prefix, "stdout.log"))
+    assert Run(prefix).record()["exit"] == 0 and not os.path.exists(os.path.join(prefix, "stdout.log"))

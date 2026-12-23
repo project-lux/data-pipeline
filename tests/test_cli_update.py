@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli import _handler, update
-from lux_pipeline.progress import RunRecord, read_run
+from lux_pipeline.progress import Run, RunRecord
 from lux_pipeline.storage.qlever import refgraph
 
 
@@ -148,7 +148,7 @@ def test_to_identify_runs_the_three_steps_and_records_them(tmp_path):
     prefix = str(tmp_path / "u")
     run(hdlr, ["--to", "identify", "--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify"]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["command"] == "update" and rec["exit"] == 0
     assert rec["phases"] == ["changes", "reconcile", "identify"]
     assert [s["phase"] for s in rec["steps"]] == ["changes", "reconcile", "identify"]
@@ -183,7 +183,7 @@ def test_an_empty_change_set_ends_the_run_at_once(tmp_path, capsys):
     prefix = str(tmp_path / "u")
     run(hdlr, ["--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == ["changes"]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0 and rec["result"] == "nothing to do"
     assert "Nothing to do" in capsys.readouterr().out
 
@@ -193,7 +193,7 @@ def test_deletes_the_map_does_not_hold_are_nothing_to_do(tmp_path):
                                    "taken": []})
     run(hdlr, ["--prefix", str(tmp_path / "u")])
     assert [name_of(a) for a in hdlr.ran] == ["changes"]
-    assert read_run(str(tmp_path / "u"))["result"] == "nothing to do"
+    assert Run(str(tmp_path / "u")).record()["result"] == "nothing to do"
 
 
 def test_a_failed_step_stops_the_update(tmp_path):
@@ -202,7 +202,7 @@ def test_a_failed_step_stops_the_update(tmp_path):
     with pytest.raises(RuntimeError, match="update stopped in reconcile"):
         run(hdlr, ["--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile"]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 1 and rec["steps"][-1]["exit"] == 3
 
 
@@ -211,7 +211,7 @@ def test_a_whole_update_records_the_export(tmp_path):
     prefix = str(tmp_path / "u")
     run(hdlr, ["--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == list(update.STEPS)
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0 and rec["phases"] == list(update.STEPS)
     assert rec["exports"] == {"marklogic": "/e/update_T.jsonl.gz",
                               "deletes": "/e/update_T_deletes.txt",
@@ -233,7 +233,7 @@ def test_a_failed_export_fails_the_update(tmp_path):
     with pytest.raises(RuntimeError, match="update stopped in export"):
         run(hdlr, ["--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == list(update.STEPS)
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 1 and "exports" not in rec
     assert "done" not in rec["change_logs"]
 
@@ -244,7 +244,7 @@ def test_to_cascade_records_the_clusters_built_and_the_cascade(tmp_path):
     run(hdlr, ["--to", "cascade", "--prefix", prefix])
     assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify", "merge",
                                               "cascade"]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0 and rec["phases"][-1] == "cascade"
     counts = rec["counts"]
     assert counts["clusters_built"] == 3
@@ -299,7 +299,7 @@ def test_refuses_without_a_usable_reference_graph(tmp_path, graph, problems, ans
     hdlr = make(tmp_path)
     with pytest.raises(RuntimeError, match=match):
         run(hdlr, ["--prefix", str(tmp_path / "u")])
-    assert hdlr.ran == [] and read_run(str(tmp_path / "u")) is None
+    assert hdlr.ran == [] and Run(str(tmp_path / "u")).record() is None
 
 
 def test_a_server_not_running_is_one_refusal(tmp_path, graph):
@@ -390,7 +390,7 @@ def test_lux_build_refuses_to_start_while_an_update_runs(tmp_path, monkeypatch):
 def test_a_finished_or_dead_driver_does_not_refuse(tmp_path):
     cfgs = Cfgs(tmp_path)
     done = running(cfgs.log_dir, "update", "update-1")
-    rec = read_run(done)
+    rec = Run(done).record()
     RunRecord(done, "update", ["lux"]).finish(exit=0)
     from webui_fixtures import dead_pid
     running(cfgs.log_dir, "build", "build-2", pid=dead_pid())
@@ -422,7 +422,7 @@ def test_the_export_step_fails_without_the_cascades_result(tmp_path, monkeypatch
     work.mkdir(parents=True)
     code = entry.run(["update", "--step", "export", "--work-dir", str(work), "--prefix", prefix])
     assert code == 1
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["step"] == "export" and rec["exit"] == 1
     assert "cascade.json" in capsys.readouterr().err
     assert not (work / "export.json").exists()
@@ -480,7 +480,7 @@ def test_the_changes_step_writes_the_change_set_and_empties_the_queues(tmp_path)
     assert result["changed"] == {"ycba": ["o/1"]}
     assert json.loads((work / "changes.json").read_text())["changed"] == {"ycba": ["o/1"]}
     assert log == [("release", "all_refs"), ("clear", "all_refs"), ("clear", "done_refs")]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["command"] == "update" and rec["step"] == "changes" and rec["exit"] == 0
 
 
@@ -530,7 +530,7 @@ def test_the_uploads_run_after_identify_and_export(tmp_path):
     assert first[first.index("--prefix") + 1] == str(tmp_path / "u" / "upload-identify")
     assert second[second.index("--type") + 1] == "patch"
     assert second[second.index("--prefix") + 1] == str(tmp_path / "u" / "upload-export")
-    rec = read_run(str(tmp_path / "u"))
+    rec = Run(str(tmp_path / "u")).record()
     assert [(s["phase"], s["command"]) for s in rec["steps"]][3] == ("identify", "upload")
     assert [(s["phase"], s["command"]) for s in rec["steps"]][-1] == ("export", "upload")
     assert rec["exit"] == 0 and rec["counts"]["exported"] == 2
@@ -546,7 +546,7 @@ def test_a_failed_upload_carries_on_and_fails_the_update(tmp_path):
     # every step ran, the uploads included, and the export's counts are there
     assert [name_of(a) for a in hdlr.ran] == ["changes", "reconcile", "identify", "upload",
                                               "merge", "cascade", "export", "upload"]
-    rec = read_run(str(tmp_path / "u"))
+    rec = Run(str(tmp_path / "u")).record()
     assert rec["exit"] == 1 and rec["counts"]["exported"] == 2
     assert [s["exit"] for s in rec["steps"] if s["command"] == "upload"] == [3, 3]
 
@@ -579,3 +579,10 @@ def test_a_dry_run_lists_the_check_and_the_upload_steps(tmp_path, capsys):
     assert out[0].startswith("[check] ") and "upload --build-check --phases update" in out[0]
     assert out[-1].startswith("[export] ") and "upload --type patch" in out[-1]
     assert hdlr.ran == []
+
+
+def test_profile_goes_to_the_worker_steps(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    steps = run(hdlr, ["--profile", "--dry-run"])
+    assert [s for s, argv in steps if "--profile" in argv] == ["reconcile", "merge"]

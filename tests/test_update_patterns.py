@@ -51,7 +51,7 @@ from lux_pipeline.cli import update
 from lux_pipeline.process.base.file_feed import activity, write_feed
 from lux_pipeline.process.phases import reconcile as reconcile_phase
 from lux_pipeline.process.reference_manager import RecordGraph
-from lux_pipeline.progress import read_run
+from lux_pipeline.progress import Run
 from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import server  # noqa: E402,F401
@@ -243,7 +243,7 @@ class Instance:
             ["update", "--to", "cascade", "--prefix", prefix, "--engine", "null", "--max-workers", "1", "--no-ui"])
         args.log = "INFO"
         hdlr.process(args, rest)
-        rec = read_run(prefix)
+        rec = Run(prefix).record()
         assert rec["exit"] == 0, rec
         work = Path(prefix) / "work"
         casc = work / "cascade.json"

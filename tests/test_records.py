@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import records
-from lux_pipeline.records import Ref, journey, record_keys, resolve
+from lux_pipeline.records import Journey, Ref, record_keys, resolve
 from webui_fixtures import INTERNAL_URI, make_configs, seed_records
 
 AAT = "http://vocab.getty.edu/aat/"
@@ -131,7 +131,7 @@ def test_record_keys_put_the_likely_form_first(plain):
 def test_an_internal_records_journey(built):
     cfgs, seeded = built
     s = seeded["ycba"]
-    j = journey(cfgs, resolve(cfgs, s["uri"]))
+    j = Journey(cfgs, resolve(cfgs, s["uri"])).look()
     assert j["datacache"]["key"] == "object/1" and j["recordcache"]["key"] == "object/1"
     assert j["datacache"]["row"]["data"]["id"] == s["uri"]
     assert j["mapped"] is None
@@ -144,7 +144,7 @@ def test_an_internal_records_journey(built):
 
 def test_an_external_record_is_found_under_its_typed_key(built):
     cfgs, seeded = built
-    j = journey(cfgs, resolve(cfgs, "aat:300033618"))
+    j = Journey(cfgs, resolve(cfgs, "aat:300033618")).look()
     assert j["recordcache"]["key"] == "300033618##quaType"
     assert "recordcache: found under the typed key 300033618##quaType" in j["notes"]
     assert j["identity"]["yuid"] == seeded["aat"]["yuid"]
@@ -154,7 +154,7 @@ def test_a_yuid_finds_its_merged_record_and_members(built):
     cfgs, seeded = built
     s = seeded["aat"]
     for text in (s["uuid"], s["yuid"], f"merged:{s['uuid']}"):
-        j = journey(cfgs, resolve(cfgs, text))
+        j = Journey(cfgs, resolve(cfgs, text)).look()
         assert j["merged"]["key"] == s["uuid"]
         assert j["identity"]["yuid"] == s["yuid"]
         assert j["identity"]["members"] == [s["uri"] + "##quaType"]
@@ -163,11 +163,11 @@ def test_a_yuid_finds_its_merged_record_and_members(built):
 
 def test_a_record_that_is_nowhere(built):
     cfgs, _ = built
-    j = journey(cfgs, resolve(cfgs, "aat:999"))
+    j = Journey(cfgs, resolve(cfgs, "aat:999")).look()
     assert all(j[k] is None for k in ("datacache", "recordcache", "identity",
                                       "merged", "marklogic"))
     assert j["notes"] == ["identity: not in the identity map"]
-    j = journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12"))
+    j = Journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12")).look()
     assert j["merged"] is None and j["identity"] is None
 
 
@@ -179,7 +179,7 @@ def test_a_store_that_fails_is_a_note(built):
             raise ConnectionError("server gone")
 
     cfgs.external["aat"]["datacache"] = Broken()
-    j = journey(cfgs, resolve(cfgs, "aat:300033618"))
+    j = Journey(cfgs, resolve(cfgs, "aat:300033618")).look()
     assert j["datacache"] is None
     assert "datacache: ConnectionError: server gone" in j["notes"]
     assert j["recordcache"] is not None
@@ -199,7 +199,7 @@ def test_mapping_stores_nothing_and_leaves_the_row_alone(built, monkeypatch):
     stored = []
     monkeypatch.setattr(cfg["mapper"], "transform", transform)
     monkeypatch.setattr(cfg["recordcache"], "set", lambda *a, **kw: stored.append(a))
-    j = journey(cfgs, resolve(cfgs, "ycba:object/1"), mapped=True)
+    j = Journey(cfgs, resolve(cfgs, "ycba:object/1"), mapped=True).look()
     assert [r["data"]["_label"] for r in j["mapped"]["records"]] == ["mapped"]
     assert seen["rectype"] == "HumanMadeObject"
     assert stored == []

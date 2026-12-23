@@ -188,7 +188,7 @@ def test_the_journey_has_the_identitys_standing(installation):
     cfgs, seeded = installation
     key = cfgs.make_qua(seeded["aat"]["uri"], "Type")
     sub = Subsidiary(cfgs.get_idmap(), {key: standing_of()})
-    j = records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]), idmap=sub)
+    j = records.Journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]), idmap=sub).look()
     assert j["identity"]["key"] == key
     assert sub.asked == [key]
     assert j["subsidiary"] == dict(standing_of(), key=key)
@@ -199,17 +199,17 @@ def test_a_removed_mapping_is_found_without_an_identity(installation):
     uri = "http://vocab.getty.edu/aat/300999999"
     removed = cfgs.make_qua(uri, "Place")
     sub = Subsidiary(cfgs.get_idmap(), {removed: standing_of("removed", local_yuid=None)})
-    j = records.journey(cfgs, records.resolve(cfgs, uri), idmap=sub)
+    j = records.Journey(cfgs, records.resolve(cfgs, uri), idmap=sub).look()
     assert j["identity"] is None
     assert (j["subsidiary"]["key"], j["subsidiary"]["state"]) == (removed, "removed")
 
 
 def test_no_subsidiary_section_for_a_plain_idmap_or_a_yuid(installation):
     cfgs, seeded = installation
-    j = records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]))
+    j = records.Journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"])).look()
     assert j["subsidiary"] is None
     sub = Subsidiary(cfgs.get_idmap(), {})
-    j = records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["yuid"]), idmap=sub)
+    j = records.Journey(cfgs, records.resolve(cfgs, seeded["aat"]["yuid"]), idmap=sub).look()
     assert j["subsidiary"] is None and sub.asked == []
 
 
@@ -217,8 +217,8 @@ def test_lux_show_prints_the_standing_and_the_trail(installation):
     cfgs, seeded = installation
     key = cfgs.make_qua(seeded["aat"]["uri"], "Type")
     sub = Subsidiary(cfgs.get_idmap(), {key: standing_of()})
-    lines = show.summary_lines(records.journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]),
-                                               idmap=sub))
+    lines = show.summary_lines(records.Journey(cfgs, records.resolve(cfgs, seeded["aat"]["uri"]),
+                                               idmap=sub).look())
     at = next(i for i, line in enumerate(lines) if line.lstrip().startswith("subsidiary"))
     assert lines[at].split(None, 1)[1] == (f"swapped: idmap said {YUID}, this map says {OTHER} "
                                            f"(minted here)")

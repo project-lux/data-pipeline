@@ -16,8 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._view import BuildView, LogPanel, LogTailer, clamp_level
-from lux_pipeline.cli.watch import count_workers, latest_prefix
-from lux_pipeline.progress import DRIVER, StatusWriter, log_path, status_path
+from lux_pipeline.progress import DRIVER, Run, StatusWriter
 
 LOGGER = logging.getLogger("lux_pipeline")
 
@@ -41,12 +40,12 @@ def make_build(tmp_path, done=(False, False)):
     """Two workers with status and log files under tmp_path."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     prefix = str(tmp_path / "reconcile-2026-10-24-101500")
-    w0 = StatusWriter(status_path(prefix, 0), 0, throttle=0)
+    w0 = StatusWriter(Run(prefix).status_path(0), 0, throttle=0)
     w0(phase="reconcile", description="ycba", total=100, completed=40, done=done[0])
-    w1 = StatusWriter(status_path(prefix, 1), 1, throttle=0)
+    w1 = StatusWriter(Run(prefix).status_path(1), 1, throttle=0)
     w1(phase="references", total=50, completed=50, done=done[1])
-    Path(log_path(prefix, 0)).write_text("10:15:01 INFO     starting ycba\n10:15:02 INFO     40 done\n")
-    Path(log_path(prefix, 1)).write_text("10:15:01 INFO     references\n")
+    Path(Run(prefix).log_path(0)).write_text("10:15:01 INFO     starting ycba\n10:15:02 INFO     40 done\n")
+    Path(Run(prefix).log_path(1)).write_text("10:15:01 INFO     references\n")
     return prefix
 
 
@@ -77,7 +76,7 @@ def test_worker_lines_land_in_the_panel_prefixed(tmp_path):
     # only new lines next time
     view.refresh()
     assert len(view.log_panel.snapshot()) == 3
-    with open(log_path(prefix, 1), "a") as fh:
+    with open(Run(prefix).log_path(1), "a") as fh:
         fh.write("10:15:09 INFO     more\npartial line without newline")
     view.refresh()
     lines = view.log_panel.snapshot()
@@ -102,7 +101,7 @@ def test_missing_status_shows_waiting_and_is_not_done(tmp_path):
 
 def test_torn_status_file_is_tolerated(tmp_path):
     prefix = make_build(tmp_path)
-    Path(status_path(prefix, 1)).write_text('{"wor')
+    Path(Run(prefix).status_path(1)).write_text('{"wor')
     view = BuildView(prefix, 2, console=console(), auto_refresh=False)
     assert view.refresh() is False
     assert view._task(view.tasks[0]).completed == 40
@@ -110,8 +109,8 @@ def test_torn_status_file_is_tolerated(tmp_path):
 
 def test_all_workers_total_is_unknown_until_every_total_is(tmp_path):
     prefix = str(tmp_path / "x")
-    StatusWriter(status_path(prefix, 0), 0, throttle=0)(completed=5, total=10)
-    StatusWriter(status_path(prefix, 1), 1, throttle=0)(completed=3)
+    StatusWriter(Run(prefix).status_path(0), 0, throttle=0)(completed=5, total=10)
+    StatusWriter(Run(prefix).status_path(1), 1, throttle=0)(completed=3)
     view = BuildView(prefix, 2, console=console(), auto_refresh=False)
     view.refresh()
     all_task = view._task(view.all_task)
@@ -177,20 +176,19 @@ def test_level_is_clamped_to_a_valid_name():
     assert clamp_level(None) == "INFO"
 
 
-def test_the_view_and_read_build_agree(tmp_path):
-    """BuildView renders what lux_pipeline.progress.read_build reads, so the
+def test_the_view_and_the_runs_progress_agree(tmp_path):
+    """BuildView renders what lux_pipeline.progress.Run.progress reads, so the
     console and any other view of a run report the same numbers."""
-    from lux_pipeline.progress import read_build
     prefix = make_build(tmp_path)
     view = BuildView(prefix, 3, console=console(), auto_refresh=False)
     view.set_visible(2, False)
     view.refresh()
-    build = read_build(prefix, 3, visible={0, 1})
+    build = Run(prefix).progress(3, visible={0, 1})
     all_task = view._task(view.all_task)
-    assert (all_task.completed, all_task.total) == (build["completed"], build["total"]) == (90, 150)
-    assert view.done is build["done"] is False
+    assert (all_task.completed, all_task.total) == (build.completed, build.total) == (90, 150)
+    assert view.done is build.done is False
     for n in (0, 1):
-        assert view._task(view.tasks[n]).description == f"w{n} {build['labels'][n]}"
+        assert view._task(view.tasks[n]).description == f"w{n} {build.labels[n]}"
 
 
 def test_log_panel_is_bounded():
@@ -203,22 +201,17 @@ def test_log_panel_is_bounded():
 def test_tailer_replaces_undecodable_bytes(tmp_path):
     prefix = str(tmp_path / "x")
     Path(prefix).mkdir()
-    Path(log_path(prefix, 0)).write_bytes(b"ok \xff bad\n")
+    Path(Run(prefix).log_path(0)).write_bytes(b"ok \xff bad\n")
     assert LogTailer(prefix, 1).read_new_lines() == [(0, "ok � bad")]
 
 
 # --- lux watch ---------------------------------------------------------------
 
 
-def test_count_workers_and_latest_prefix(tmp_path):
+def test_count_workers(tmp_path):
     a = make_build(tmp_path / "logs")
-    assert count_workers(a) == 2
-    assert count_workers(str(tmp_path / "logs" / "nothing")) == 0
-    time.sleep(0.01)
-    b = str(tmp_path / "logs" / "merge-2026-10-24-120000")
-    StatusWriter(status_path(b, 0), 0, throttle=0)(done=True)
-    assert latest_prefix(str(tmp_path / "logs")) == b
-    assert latest_prefix(str(tmp_path / "empty")) is None
+    assert Run(a).count_workers() == 2
+    assert Run(str(tmp_path / "logs" / "nothing")).count_workers() == 0
 
 
 def run(argv, monkeypatch):

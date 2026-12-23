@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.records import journey, resolve
+from lux_pipeline.records import Journey, resolve
 from webui_fixtures import FS, INTERNAL_URI, make_configs, make_installation, seed_records
 
 MARKLOGIC = {"name": "marklogic", "type": "results", "namespace": INTERNAL_URI,
@@ -78,7 +78,7 @@ def test_the_marklogic_stage_is_the_merged_record_mapped(seeded):
     mapper = StubMlMapper()
     cfgs.results["marklogic"]["mapper"] = mapper
     s = seeded["aat"]
-    j = journey(cfgs, resolve(cfgs, s["uuid"]))
+    j = Journey(cfgs, resolve(cfgs, s["uuid"])).look()
     merged = j["merged"]
     assert j["marklogic"]["key"] == s["uuid"]
     doc = j["marklogic"]["row"]["data"]
@@ -92,7 +92,7 @@ def test_the_marklogic_stage_is_the_merged_record_mapped(seeded):
 def test_a_mapper_that_fails_is_a_note(seeded):
     cfgs, seeded = seeded
     cfgs.results["marklogic"]["mapper"] = StubMlMapper(fail=True)
-    j = journey(cfgs, resolve(cfgs, seeded["aat"]["uuid"]))
+    j = Journey(cfgs, resolve(cfgs, seeded["aat"]["uuid"])).look()
     assert j["merged"] is not None
     assert j["marklogic"] is None
     assert "marklogic: ValueError: cannot map" in j["notes"]
@@ -102,7 +102,7 @@ def test_no_merged_record_no_marklogic_stage(seeded):
     cfgs, _ = seeded
     mapper = StubMlMapper()
     cfgs.results["marklogic"]["mapper"] = mapper
-    j = journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12"))
+    j = Journey(cfgs, resolve(cfgs, "0e59009d-ed65-45f8-be83-46be0984fd12")).look()
     assert j["merged"] is None and j["marklogic"] is None
     assert mapper.calls == []
 
@@ -110,5 +110,5 @@ def test_no_merged_record_no_marklogic_stage(seeded):
 def test_without_marklogic_results_there_is_no_stage(tmp_path):
     cfgs = make_configs(tmp_path / "inst", instantiate=True)
     s = seed_records(cfgs)["aat"]
-    j = journey(cfgs, resolve(cfgs, s["uuid"]))
+    j = Journey(cfgs, resolve(cfgs, s["uuid"])).look()
     assert j["merged"] is not None and j["marklogic"] is None

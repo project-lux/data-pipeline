@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("fastapi")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.progress import RunRecord, StatusWriter, log_path, status_path
+from lux_pipeline.progress import Run, RunRecord, StatusWriter
 from lux_pipeline.web.api import runs as runs_api
 from lux_pipeline.web.api.runs import parse_line, tail
 from lux_pipeline.web.settings import Settings
@@ -65,7 +65,7 @@ def test_latest_goes_to_the_newest_run(web):
 def test_worker_rows_follow_the_console_view(web):
     client, _, logs = web
     p = write_fake_run(logs, "reconcile", 3, totals=(100, None, 50), visible=[0, 1])
-    os.remove(status_path(p, 1))                          # w1 has not reported yet
+    os.remove(Run(p).status_path(1))                          # w1 has not reported yet
     rec = json.loads(Path(p, "run.json").read_text())
     rec["workers"] = 3
     Path(p, "run.json").write_text(json.dumps(rec))
@@ -185,15 +185,15 @@ def test_tail_ignores_a_line_still_being_written(tmp_path):
 def test_the_log_interleaves_workers_and_keeps_tracebacks_together(web):
     client, _, logs = web
     p = write_fake_run(logs, "reconcile", 2)
-    with open(log_path(p, 0), "a") as fh:
+    with open(Run(p).log_path(0), "a") as fh:
         fh.write("14:16:00 ERROR    boom\nTraceback (most recent call last):\n  File x\n")
-    with open(log_path(p, 1), "a") as fh:
+    with open(Run(p).log_path(1), "a") as fh:
         fh.write("14:15:30 WARNING  slow\n")
     d = client.get(f"/api/runs/{rel(p)}/log").json()
     assert [(l["worker"], l["level"], l["text"][:9]) for l in d["lines"]] == [
         (0, "INFO", "worker 0 "), (1, "INFO", "worker 1 "), (1, "WARNING", "slow"),
         (0, "ERROR", "boom"), (0, "ERROR", "Traceback"), (0, "ERROR", "  File x")]
-    assert d["offsets"] == {"0": os.path.getsize(log_path(p, 0)), "1": os.path.getsize(log_path(p, 1))}
+    assert d["offsets"] == {"0": os.path.getsize(Run(p).log_path(0)), "1": os.path.getsize(Run(p).log_path(1))}
     only = client.get(f"/api/runs/{rel(p)}/log?worker=1&level=WARNING").json()
     assert [l["text"] for l in only["lines"]] == ["slow"]
 
@@ -256,15 +256,15 @@ def test_the_page_follows_a_run_until_it_ends(web):
             seen.append(name)
             if name == "status" and step == 0:
                 assert data["state"] == "running" and data["all"]["completed"] == 20
-                with open(log_path(p, 1), "a") as fh:
+                with open(Run(p).log_path(1), "a") as fh:
                     fh.write("14:20:00 WARNING  disk filling\n")
-                StatusWriter(status_path(p, 0), 0, throttle=0)(completed=55, total=100)
+                StatusWriter(Run(p).status_path(0), 0, throttle=0)(completed=55, total=100)
                 step = 1
             elif name == "log":
                 assert [(l["worker"], l["level"], l["text"]) for l in data] == [
                     (1, "WARNING", "disk filling")]
                 for n in (0, 1):
-                    StatusWriter(status_path(p, n), n, throttle=0)(completed=100, total=100, done=True)
+                    StatusWriter(Run(p).status_path(n), n, throttle=0)(completed=100, total=100, done=True)
                 rec = json.loads(Path(p, "run.json").read_text())
                 rec.update(finished=time.time(), exit=0)
                 Path(p, "run.json").write_text(json.dumps(rec))
@@ -358,7 +358,7 @@ def test_a_builds_page_shows_the_step_it_is_on_and_its_log(web):
     assert '<span class="w">reconcile driver</span> <span class="msg">Resolving the identity map</span>' in html
     page = json.loads(html.split('id="run-page">')[1].split("</script>")[0])
     assert page["child"]["rel"] == rel(child)
-    assert page["child"]["offsets"] == {"0": os.path.getsize(log_path(child, 0)),
+    assert page["child"]["offsets"] == {"0": os.path.getsize(Run(child).log_path(0)),
                                         "driver": os.path.getsize(os.path.join(child, "driver.log"))}
 
 

@@ -19,7 +19,7 @@ from lux_pipeline.process.tasks._task_manager import (
     LogStream, MpEngine, NullEngine, TaskManager, WorkerFailed,
     attach_worker_log_handler, make_engine, _run_worker,
 )
-from lux_pipeline.progress import log_path, null_progress, read_status, status_path
+from lux_pipeline.progress import Run, null_progress, read_status
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -147,11 +147,11 @@ def test_run_worker_writes_status_and_log_and_flushes_done(tmp_path):
     prefix = str(tmp_path / "count-1")
     m = CountingManager(None, max_workers=1)
     assert _run_worker(m, 0, prefix, "INFO") == 0
-    st = read_status(status_path(prefix, 0))
+    st = read_status(Run(prefix).status_path(0))
     assert (st["completed"], st["total"], st["done"]) == (10, 10, True)
     assert st["description"] == "worker 0"
     assert st["phase"] == "count"
-    log = Path(log_path(prefix, 0)).read_text()
+    log = Path(Run(prefix).log_path(0)).read_text()
     assert "INFO     counted to ten in worker 0" in log
     assert "not at INFO" not in log
 
@@ -161,8 +161,8 @@ def test_run_worker_marks_done_and_logs_on_failure(tmp_path):
     m = CountingManager(None, max_workers=1, fail=(0,))
     with pytest.raises(ValueError):
         _run_worker(m, 0, prefix, "INFO")
-    assert read_status(status_path(prefix, 0))["done"] is True
-    assert "worker 0 failed: ValueError" in Path(log_path(prefix, 0)).read_text()
+    assert read_status(Run(prefix).status_path(0))["done"] is True
+    assert "worker 0 failed: ValueError" in Path(Run(prefix).log_path(0)).read_text()
 
 
 def test_run_worker_without_a_prefix_keeps_the_handlers(tmp_path):
@@ -181,7 +181,7 @@ def test_run_worker_captures_prints_into_the_log_when_asked(tmp_path, capsys):
     before = (sys.stdout, sys.stderr)
     assert _run_worker(PrintingManager(None, max_workers=1), 0, prefix, "INFO", True) == 0
     assert (sys.stdout, sys.stderr) == before
-    log = Path(log_path(prefix, 0)).read_text()
+    log = Path(Run(prefix).log_path(0)).read_text()
     assert "INFO     10000 in 1.8s from worker 0" in log
     assert "WARNING  partial line" in log
     # what was still buffered at the end is flushed, not lost
@@ -195,7 +195,7 @@ def test_run_worker_leaves_stdout_alone_by_default(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert "10000 in 1.8s from worker 0" in out and "partial line" in err
     # nothing was logged either, so the (delayed) log file was never opened
-    assert not Path(log_path(prefix, 0)).exists()
+    assert not Path(Run(prefix).log_path(0)).exists()
 
 
 def test_run_worker_capture_needs_a_prefix(capsys):
@@ -281,9 +281,9 @@ def test_mp_engine_runs_every_worker_in_its_own_process(tmp_path):
     view = FakeView()
     assert m.process("mp", prefix, view) == [0, 1, 2]
     for n in range(3):
-        st = read_status(status_path(prefix, n))
+        st = read_status(Run(prefix).status_path(n))
         assert (st["completed"], st["total"], st["done"]) == (10, 10, True)
-        assert f"counted to ten in worker {n}" in Path(log_path(prefix, n)).read_text()
+        assert f"counted to ten in worker {n}" in Path(Run(prefix).log_path(n)).read_text()
         assert (tmp_path / str(n)).read_text() == str(n)
     assert view.refreshes >= 1
 
@@ -297,7 +297,7 @@ def test_mp_engine_raises_after_every_worker_finished(tmp_path):
     assert "worker 1 was told to fail" in str(ex.value)
     # the others still ran to completion
     assert (tmp_path / "0").exists() and (tmp_path / "2").exists()
-    assert read_status(status_path(prefix, 1))["done"] is True
+    assert read_status(Run(prefix).status_path(1))["done"] is True
 
 
 def test_mp_engine_keeps_worker_prints_off_the_terminal(tmp_path, capfd):
@@ -309,7 +309,7 @@ def test_mp_engine_keeps_worker_prints_off_the_terminal(tmp_path, capfd):
     out, err = capfd.readouterr()
     assert "10000 in" not in out and "partial line" not in err
     for n in range(2):
-        log = Path(log_path(prefix, n)).read_text()
+        log = Path(Run(prefix).log_path(n)).read_text()
         assert f"INFO     10000 in 1.8s from worker {n}" in log
         assert "WARNING  partial line" in log
 
@@ -350,7 +350,7 @@ def test_ray_engine_runs_every_worker(tmp_path):
     finally:
         ray.shutdown()
     for n in range(2):
-        assert read_status(status_path(prefix, n))["done"] is True
+        assert read_status(Run(prefix).status_path(n))["done"] is True
         assert (tmp_path / str(n)).read_text() == str(n)
 
 

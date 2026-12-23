@@ -12,11 +12,9 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts.stores import entity_judgments
 from lux_pipeline.artifacts.stores.entity_judgments import apply, record_ids, retype
 from webui_fixtures import make_configs, make_installation
 
@@ -24,11 +22,6 @@ AAT = "http://vocab.getty.edu/aat/"
 ULAN = "http://vocab.getty.edu/ulan/"
 OLD, NEW = AAT + "300281837", AAT + "300140808"
 SOURCES = ("ycba", "aat", "ulan")
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(entity_judgments, "_stores", {})
 
 
 def ref(uri, typ="Type", label="x"):

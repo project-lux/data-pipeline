@@ -5,7 +5,7 @@ compiled, read and applied.
 judgment}``, the judgment ``{"id": replacement or None, "type": class,
 "replaces": class, "via": [the URIs a chain of replacements passed
 through], "origin": [{"artifact": member, ...}]}``; `JudgmentStore` reads
-it, and `judgment_store` opens it once per process.
+it (`JudgmentStore.opened`).
 
 `Mapper.apply_judgments` (in `post_mapping`, after `fix_links` and
 `trash_different_from`, before the rules and the record fixes) calls
@@ -25,13 +25,12 @@ A judgment's class applies to a node when it has no ``replaces`` or
 language becomes ``Language``; nothing else changes).
 """
 
-import datetime
 import logging
 
 from cromulent import model
 
 from ..base import ArtifactError
-from .base import CompiledStore, StoreReader, class_problem, opened_store, where, write_store
+from .base import CompiledStore, StoreReader, class_problem, where, write_store
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -111,6 +110,7 @@ class EntityJudgments(CompiledStore):
     Chains are followed (`resolve_chains`)."""
 
     compiles = "judgments"
+    kind = "entity judgments"
     db_name = b"judgments"
 
     def compile(self):
@@ -171,13 +171,10 @@ class EntityJudgments(CompiledStore):
     def generate(self, out_dir):
         rel = self.one_file()
         judgments, counts = self.compile()
-        meta = {"store": self.name, "kind": "entity judgments",
-                "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                **counts}
+        meta = self.meta(counts)
         written = write_store(self.out_path(out_dir, rel), self.db_name, judgments, meta)
         logger.info(f"{self.name}: {written['entries']:,} judgments; "
-                    + "; ".join(f"{m} " + ", ".join(f"{k} {v:,}" for k, v in c.items() if v)
-                                for m, c in counts["members"].items())
+                    + self.member_counts(counts)
                     + (f"; {counts['chains']:,} chains followed" if counts["chains"] else "")
                     + (f"; {written['too long']:,} URIs too long for LMDB left out"
                        if written["too long"] else ""))
@@ -187,13 +184,14 @@ class EntityJudgments(CompiledStore):
 class JudgmentStore(StoreReader):
     """The entity judgments store's file (`EntityJudgments`), read."""
 
+    artifact = "entity_judgments"
+    file = "entity_judgments.lmdb"
+    without = ("replaced Getty ids, language types and other entity judgments are not applied "
+               "(docs/artifacts.md)")
     db_name = EntityJudgments.db_name
 
 
 # --- applied as a record is mapped --------------------------------------------------------------
-
-STORE = "entity_judgments"
-STORE_FILE = "entity_judgments.lmdb"
 
 # keys walked for nested references; equivalents are handled on their own,
 # access points and conformance are documents, not entities (as fix_links)
@@ -206,24 +204,11 @@ PARENT_PROPERTY = {"Place": "part_of", "Group": "member_of", "Type": "broader",
                    "Language": "broader", "Material": "broader", "MeasurementUnit": "broader",
                    "Currency": "broader"}
 
-# {(pid, path): (mtime, JudgmentStore)}: one reader per process and file
-_stores = {}
 _class_properties = {}
 
 
-def judgment_store(configs):
-    """The entity judgments store `configs` has made, opened on first use in
-    this process (reopened when the file changes), or None: no
-    ``entity_judgments`` record (a warning once per process), not made
-    (`Config.artifact_path` warns), or a configuration with no artifacts (a
-    test's stub)."""
-    return opened_store(configs, STORE, STORE_FILE, JudgmentStore, _stores,
-                        f"no {STORE} artifact in the configuration: replaced Getty ids, language "
-                        f"types and other entity judgments are not applied (docs/artifacts.md)")
-
-
 def describe(entry):
-    """A judgment `journey` found (``{"uri", "applies", "judgment"}``) as
+    """A judgment `Journey` found (``{"uri", "applies", "judgment"}``) as
     one line: what it does to the record and where it came from."""
     j = entry["judgment"]
     said = []

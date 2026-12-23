@@ -39,18 +39,18 @@ def last_build(state, lines=5):
 
 def run_summary(run):
     """A run as the dashboard shows it: no per-worker detail."""
-    p = run["progress"]
-    return {"prefix": run["prefix"], "command": run["command"], "state": run["state"],
-            "started": run["started"], "finished": run["finished"], "exit": run["exit"],
-            "workers": run["workers"], "parent": run["parent"],
-            "completed": p["completed"], "total": p["total"],
-            "labels": [p["labels"][n] for n in sorted(p["labels"])]}
+    p = run.progress
+    return {"prefix": run.prefix, "command": run.command, "state": run.state,
+            "started": run.started, "finished": run.finished, "exit": run.exit,
+            "workers": run.workers, "parent": run.parent,
+            "completed": p.completed, "total": p.total,
+            "labels": [p.labels[n] for n in sorted(p.labels)]}
 
 
 def linked(state, run):
     """`run_summary` with ``rel``, what its page's URL names it by (W09)."""
     from lux_pipeline.web.api.runs import rel_prefix
-    return dict(run_summary(run), rel=rel_prefix(state, run["prefix"]))
+    return dict(run_summary(run), rel=rel_prefix(state, run.prefix))
 
 
 def dashboard_data(state):
@@ -59,7 +59,7 @@ def dashboard_data(state):
     return {
         "installation": installation(state),
         "sources": {g: list(getattr(cfgs, g)) for g in SOURCE_TYPES},
-        "running": [linked(state, r) for r in runs if r["state"] == "running"],
+        "running": [linked(state, r) for r in runs if r.running],
         "recent": [linked(state, r) for r in runs[:10]],
         "last_build": last_build(state),
         "health": state.health if state.health["finished"] else None,

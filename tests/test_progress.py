@@ -10,9 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.progress import (
-    StatusWriter, Sliced, log_path, null_progress, read_status, status_path,
-)
+from lux_pipeline.progress import Run, Sliced, StatusWriter, null_progress, read_status
 from lux_pipeline.process.utils.timing import PhaseTimer
 
 
@@ -40,15 +38,15 @@ def test_null_progress_accepts_every_keyword_and_returns_none():
 
 def test_path_convention():
     """A run is a directory"""
-    assert status_path("/logs/merge-20261023", 3) == "/logs/merge-20261023/w3.status"
-    assert log_path("/logs/merge-20261023", 3) == "/logs/merge-20261023/w3.log"
+    assert Run("/logs/merge-20261023").status_path(3) == "/logs/merge-20261023/w3.status"
+    assert Run("/logs/merge-20261023").log_path(3) == "/logs/merge-20261023/w3.log"
 
 
 # --- StatusWriter ------------------------------------------------------------
 
 
 def test_unthrottled_writer_writes_after_every_call_and_round_trips(tmp_path):
-    path = status_path(str(tmp_path / "load"), 2)
+    path = Run(str(tmp_path / "load")).status_path(2)
     sw = StatusWriter(path, worker=2, throttle=0)
     sw(phase="load", description="ycba", total=10)
     st = read_status(path)
@@ -72,7 +70,7 @@ def test_unthrottled_writer_writes_after_every_call_and_round_trips(tmp_path):
 
 
 def test_throttled_writer_only_writes_on_flush(tmp_path):
-    path = status_path(str(tmp_path / "load"), 0)
+    path = Run(str(tmp_path / "load")).status_path(0)
     sw = StatusWriter(path, worker=0, throttle=10)
     sw(total=5)          # the first call writes: nothing was written before
     sw(advance=1)
@@ -99,7 +97,7 @@ def test_reset_starts_a_second_pass_from_zero(tmp_path):
 
 
 def test_writer_leaves_no_temp_file_behind(tmp_path):
-    path = status_path(str(tmp_path / "x"), 0)
+    path = Run(str(tmp_path / "x")).status_path(0)
     sw = StatusWriter(path, worker=0, throttle=0)
     sw(advance=1)
     sw.flush()

@@ -8,11 +8,13 @@ a section wrong corrects it in the same PR.
 
 ## `progress.py`
 
-`null_progress`, `StatusWriter`, `read_status`, `unfinished_workers`, `status_path`/`log_path`,
-`Sliced`; the one reader of a run's files (web UI item W01): `read_build` (every worker's status and
-the totals; `BuildView` renders from it), `LogTailer`, `count_workers`, `latest_prefix`,
-`RUNNING_WINDOW`; `PARENT_RUN_ENV` and `estimated_records` (a progress total); the run record `<prefix>/run.json` (`RunRecord`, `read_run`, `run_state`,
-`list_runs`), written by the driver, never a worker
+`null_progress`, `StatusWriter`, `read_status`, `Sliced`, `PARENT_RUN_ENV` and `estimated_records` (a progress total).
+The one reader of a run's files (web UI item W01): a `Run` is a run's directory, each file's path
+(`status_path`, `log_path`, `timing_path`, ...; `log_path()` is the driver's), its `record()` and its
+workers' `progress()` (`RunProgress`: every worker's status and the totals, which `BuildView` renders);
+`describe()` reads all of it once (`RunDescription`: `state`, by `Run.state_of`, `current_step`);
+`Runs(log_dir)` finds them (`describe`, `records`, `unfinished_workers`, `drivers`); `LogTailer`. The
+run record `<prefix>/run.json` (`RunRecord`) is written by the driver, never a worker
 
 ## `runtime.py`
 
@@ -33,7 +35,7 @@ problems each in its own file, not the run's log. `event(kind, message, level=, 
 problems so every call reports them; `walk_for_timespan`), `diffs` (identify's refused links,
 `refused_link`; `process/reconciler.py`: a reconciler's prediction refused by different-from,
 `blocked`, and two equivalents already different, `both_equivalent`; `Mapper.trash_different_from`,
-`own_id`; each with the pair's `origin` from the pairs store, `pairs.origin_text` /
+`own_id`; each with the pair's `origin` from the pairs store, `PairsStore.origin_text` /
 `GlobalReconciler.diff_origin`), `merges` (`merger.py`'s property failures, merge.py's final
 transform raising or returning None and references that cannot be built), `identity` (a record merge
 cannot place: no YUID, `idmap_gap`, a YUID with no members, `not_reidentified`, `cluster_escape`,
@@ -149,9 +151,9 @@ its `sys.path` never starts with the current directory (Python 3.11+)
 
 `BuildView` and `lux watch`. The view tails the driver's `driver.log` beside the workers' (lines
 prefixed `driver`), grows a row when a worker's status file appears (start it with 0 workers), and
-is over when the run's record says so (`run_state`), not when the workers are: reconcile's identify
+is over when the run's record says so (`Run.state_of`), not when the workers are: reconcile's identify
 / metatypes / write-refs tail stays on screen. `lux watch <build prefix>` follows a `lux build` step
-by step (`watch_build`: each step's prefix from the record's `steps`, `progress.current_step`);
+by step (`watch_build`: each step's prefix from the record's `steps`, `RunDescription.current_step`);
 `--latest` hands a phase of a running build over to the build. `uses_prefix = False`: `--prefix` is
 the run to watch
 
@@ -165,9 +167,10 @@ says so instead of running), `list.source_rows` / `map_rows` / `index_rows`
 ## `records.py`, `cli/show.py`
 
 web UI item W05: `resolve` any reference (URI, `##qua` key, curie, YUID, or identifier + source;
-works on an unbuilt configuration) and `journey` it through datacache, recordcache, identity
+works on an unbuilt configuration) and `Journey(cfgs, ref).look()` follows it through datacache, recordcache, identity
 (`get_cluster` where the map has it), merged and marklogic, trying every key form the pipeline
-writes; `mapped=True` maps the stored raw record without fetching or storing; `instantiate_source`
+writes; `mapped=True` maps the stored raw record without fetching or storing; a stage that fails is a
+note (`noting`), never an error; a new stage is a method, called in `look`; `instantiate_source`
 builds a source once (`Config.instantiate` rebuilds every call); `sample` (closes its iteration and
 rolls back the cache's `iterating_conn`, which `end_read` does not touch: otherwise a Postgres
 connection stays idle in transaction holding the read lock), `metadata`, `validate`. `lux show REF
@@ -184,11 +187,11 @@ Areas so far: dashboard, counts / timing / maintenance (W11: shaped from `cli/co
 `process/utils/timing_report`, `storage/postgres/pg_tune` and each cache's `bloat()`; counts and
 bloat stream rows over SSE on request via `static/streamtable.js`; other directories only inside the
 installation, `security.under`), records (W08: `/records/show?q=<any reference>[&source=]` from
-`records.journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
-`web/api/runs.py` run_data / log_data / run_events from `progress.describe_run`, `LogTailer`; a URL
+`records.Journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
+`web/api/runs.py` run_data / log_data / run_events from `progress.Run`, `LogTailer`; a URL
 names a run by its prefix relative to `log_dir`; `/log` returns file offsets the `/events?offsets=`
 stream continues from (the driver's log is worker `driver`); a `lux build`'s page shows the step it
-is on (`run_data["current"]`, `progress.current_step`) with that step's log tagged by phase, and its
+is on (`run_data["current"]`, `RunDescription.current_step`) with that step's log tagged by phase, and its
 stream sends `phase` when the step changes and the step's lines in `log` (`?child=&child_offsets=`
 continue the step the page rendered); test streams with `tests/web_client.LiveServer`, a real
 uvicorn server, since `TestClient` holds a stream until it ends), config (W07: Fields form saved
@@ -438,7 +441,7 @@ every file named by `export_path`:
 `stale_patterns`); `export_slice` (`run-export.py`'s body less the marklogic cache: every merged
 record through the MarkLogic mapper as it is read, nothing stored; the `marklogic` results record is
 the mapper's configuration, `"recordcacheClass": null` (a results record only:
-`Config.instantiate`), and `records.journey`'s `marklogic` stage maps the merged record when asked),
+`Config.instantiate`), and `records.Journey`'s `marklogic` stage maps the merged record when asked),
 `export_triples_slice` (N-Triples, `mappers` naming the `TripleFile`s one reading of the records is
 written to: `NtFile`, `manage-data.py --nt`, any Linked Art `targets`; `RefsFile`, always before it
 as the QLever mapper changes a Set, the merged records' reference graph,
@@ -523,7 +526,10 @@ shrink past `maxShrink` is `ShrinkError`; `lux list --artifacts`; testinstall's 
 stores (docs/artifacts.md, "Applied changes"): a record's `artifacts` lists its members in order; a
 member's generator gives `judgments` / `fix_rows` / `table_rows` / `pairs(files)`; the store's
 generator is a `CompiledStore` (`compiles` names the method) that writes one LMDB file
-(`write_store`, `StoreReader`; these and `opened_store` in `artifacts/stores/base.py`); each store
+(`write_store`, `StoreReader`, in `artifacts/stores/base.py`). Code reads a store through its
+reader class, `PairsStore.opened(cfgs)`: `Config.open_stores` (`OpenStores`) finds the file and
+keeps one reader of it per process, whichever configuration asks (LMDB refuses to open a file twice
+in a process); None when there is no record of it or it is not made. Each store
 is one module of `artifacts/stores/` holding how it is compiled, read and applied:
 `entity_judgments`, `record_fixes`, `rule_tables`, `pairs`; `ArtifactCache.generator` refuses a
 member not configured or an error (a disabled member is left out of its stores:
@@ -540,7 +546,7 @@ ordered and added like members (`needed_names`: `make_order`, `cannot_make`);
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members
 `getty_replacement_uris`, `type_overrides`. Applied as every record is mapped:
 `Mapper.apply_judgments` in `post_mapping` after `trash_different_from`
-(`artifacts/stores/entity_judgments.py`: `judgment_store` once per process, `record_ids` read in one
+(`artifacts/stores/entity_judgments.py`: `JudgmentStore`, `record_ids` read in one
 transaction, `apply`: own URI replaced or null drops the record, references renamed / unlinked
 (label and class kept) / retyped, equivalents renamed / removed / deduplicated, the record's class
 from its own judgment or an equivalent's, `retype` moves the parent property only for a parent
@@ -555,12 +561,11 @@ and listed in the manifest entry's `left_out` (the generator's `left_out`; `stal
 made without any); only a store with no good row is not made); operations `DELETE` (`/` drops the
 record), `UPDATE`, `APPEND`, `UNLINK` (`xpath_ops.unlink`: references to a URI, on the merged record
 through the idmap's YUID, `Cleaner.resolve_yuid`). Applied last in `post_mapping` by
-`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `rows_for` the record's identifier
+`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `FixesStore.rows_for` the record's identifier
 and its own and its equivalents' URIs, this source or `*`, its class), and at the end of the merged
-mapper's `transform` by YUID; `stores.base.opened_store` opens a store once per process for both
-appliers; `records.journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
+mapper's `transform` by YUID; `records.Journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
 `rules` the entity judgments and rule-table rows (looked up before each step with `--map`:
-`records._stages`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,
+`Journey.map_steps`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,
 docs/artifacts.md "Pairs"): `pairs.lmdb` with `equivs` / `diffs` (canonical URI -> partners, both
 ways) and `origins` (`pair_key` -> `[{artifact, row|line|file}]`), from members' `pairs(files)`
 (`(which, a, b[, origin])`); a pair not two http(s) URIs, with a LUX URI, or not canonical is left
@@ -596,9 +601,8 @@ Wikidata property}, one `query` with `{property}`, each answer's literal values 
 `sources/wikidata/base.property_uri`: two items Wikidata says are different with identifiers in one
 authority make those identifiers different). Read by `GlobalReconciler.reconcile` (`uri`, `diffs`;
 `trash_different_from` through it) and identify's `load_diff_pairs` via
-`artifacts/stores/pairs.pairs_store`; with no `pairs` record, the merged source's old
-`global_equivs` / `global_diffs` as they are (nothing writes them: `GlobalIndexLoader` is gone).
-`records.journey` `pairs`. A generator's `record_problems(record)` adds its own `lux config check`
+`artifacts/stores/pairs.PairsStore`; with no `pairs` record there are none (a warning).
+`records.Journey` `pairs`. A generator's `record_problems(record)` adds its own `lux config check`
 problems. `stores.base.store_path` remembers a store's path per configuration for a minute
 (`artifact_path` reads the manifest). The manifest keeps the first 100 `left_out` and
 `left_out_count`. `lux build`'s record has `artifacts` (`build.artifact_versions`). Canonical URIs
@@ -678,9 +682,20 @@ written last; `--all`, `--portable`, `--verify`, free-space check; restore resol
 everything first, needs `--force` for the idmap and non-empty stores; both refuse while building.
 Optional `backup_dir` (falls back to `<data_dir>/backups`)
 
+## `cli/_steps.py`
+
+`StepsHandler`, the base of `lux build` and `lux update`: a command whose steps are `lux` commands,
+each a process and a run in the command's directory. It has a step's argv (`lux`: which global
+options it is given), the parent it is told (`step_env`), the record's `steps`, the uploads' check
+before the first step (`check_uploads`) and the uploads after one (`upload_step`), and the loop
+(`run_steps`): a failed step stops it unless `carry_on`, a failed upload does not but the run ends
+failed. A subclass gives `steps` and `step_names`, checks what it must in `process` then calls
+`start` and `run_steps`, and adds to the loop through `before_step`, `step_ended`, `after_step`,
+`finished` and `status`.
+
 ## `cli/build.py`
 
-`lux build`: a whole build as one command. Phases `clear` (`--clear` only: `lux clear --source <the
+`lux build`, a `StepsHandler`: a whole build as one command. Phases `clear` (`--clear` only: `lux clear --source <the
 build's --source, default all>`, `--refs`, `new-token`), `artifacts` (`lux artifact --stale --type
 google_sheets`, prefix `P/artifacts`: every stale artifact and the curators' sheet, stale or not,
 each store compiled once; no `--type` without a `google_sheets` record (`sheet_configured`); a
@@ -711,7 +726,7 @@ the idmap
 ## `cli/update.py`, `process/update/`
 
 docs/update.md, docs/incremental-update-spec.md: `lux update`, an incremental update, a
-`BaseHandler` run like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
+`StepsHandler` like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
 `run.json` with `steps`, `current`, `changes` per source, `counts`, `change_logs`;
 `--from`/`--to`/`--dry-run`). Steps `STEPS`: `changes`, `identify` and `cascade` are `lux update
 --step S --work-dir P/work` (`process_step`, a record with `step`), `reconcile` is `lux reconcile
@@ -745,7 +760,7 @@ counts; renamed last, an earlier one removed first); `export.json`, read into th
 reference graph does not answer or `check` says error / stale (`check_ready`; `QLEVER_MISSING` only
 when it does not answer), with no update token; `_handler.refuse_while_building` also refuses while
 the driver of a `lux build` or `lux update` (`DRIVER_COMMANDS`) is alive with its record unfinished
-(`progress.running_drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
+(`progress.Runs.drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
 excluded), so build and update refuse each other. The uploads run as a build's (`uploads_after`):
 before the first step `lux upload --build-check --phases update` (`P/upload-check`, `run_check`,
 stubbed by conftest `_uploads_ready`; refuses unless `--force`), after identify the idmap backups
@@ -824,7 +839,7 @@ or changed. `AiProcessor` (`combine`, `items`, `origin`, the member methods; `re
 task): `{class, was, confidence?}` values, both in `RECORD_CLASSES` (checked by its `value_schema`
 as pulled), as `entity_judgments` judgments `{type, replaces: was}`, the newest at or above
 `minConfidence` (`ai.at_confidence`, `min_confidence_problems`, shared with `Links`).
-`ai_artifacts`, `ai_store`, `values_for`: `records.journey`'s `ai`, shown by `lux show`
+`ai_artifacts`, `ai_store`, `values_for`: `records.Journey`'s `ai`, shown by `lux show`
 
 ## `sources/japan/`, `artifacts/ndl.py`
 
@@ -981,7 +996,7 @@ outer join, so not in `lux counts`, which only labels a map `(subsidiary of <mas
 `counts.map_master` / `map_label`), `--diff` (`iter_divergence`), `--changes` (`iter_changes`);
 refuses a map that is not a subsidiary. One key's standing is the subsidiary's `standing(key)`
 (master's YUID, this map's, `minted_here`, `state`, its `changes(uri=)`; reads the tables, never the
-master), in `records.journey`'s `subsidiary`, `lux show` and the web record page
+master), in `records.Journey`'s `subsidiary`, `lux show` and the web record page
 
 ## `sources/wikidata/uploader.py`
 
@@ -1091,11 +1106,11 @@ path in it is named in `progress`, never built by hand). Worker status, log and
 timing files are `w<n>.status|.log|.timing` in it, its event logs
 `errors/<kind>-w<n>.jsonl` (`lux_pipeline/log.py`) (a reconcile worker also writes
 `w<n>.distance`, `dist<TAB>uri##qua<Class>` per reference dropped for being beyond
-`max_distance`, opened on the first drop: `progress.distance_log_path`), and the
-driver's own log is `driver.log` (`progress.driver_log_path`;
+`max_distance`, opened on the first drop: `Run.distance_path`), and the
+driver's own log is `driver.log` (`Run.log_path()`;
 `LogTailer` reads it as the worker `progress.DRIVER`, the web UI as worker
 `driver`). The first writer makes the directory (`progress.ensure_run_dir`);
-`list_runs` / `unfinished_workers` look for runs to `RUN_DEPTH` levels below
+`Runs` looks for runs to `RUN_DEPTH` levels below
 `log_dir`, so a build's steps too. Runs written flat in `log_dir` before
 (`<prefix>.run`, `<prefix>-w<n>.status`) are not read. Beside them the driver writes `run.json`: the command line, host and
 pid, planned and final worker count, sources, `parent` (a `lux build`'s

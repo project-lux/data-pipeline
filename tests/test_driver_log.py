@@ -36,8 +36,7 @@ from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli._handler import BaseHandler, CommandHandler, ensure_driver_log
 from lux_pipeline.cli._view import BuildView
 from lux_pipeline.process.tasks._task_manager import TaskManager, attach_worker_log_handler
-from lux_pipeline.progress import (DRIVER, LogTailer, RunRecord, StatusWriter, current_step,
-                                   driver_log_path, log_path, read_run, status_path)
+from lux_pipeline.progress import DRIVER, LogTailer, Run, RunRecord, StatusWriter
 
 LOGGER = logging.getLogger("lux_pipeline")
 
@@ -70,7 +69,7 @@ def test_the_driver_log_is_in_the_workers_format(tmp_path):
     LOGGER.info("Resolving the identity map")
     LOGGER.debug("not at INFO")
     h.flush()
-    lines = Path(driver_log_path(prefix)).read_text().splitlines()
+    lines = Path(Run(prefix).log_path()).read_text().splitlines()
     assert len(lines) == 1
     assert lines[0][8:] == " INFO     Resolving the identity map"
     assert ensure_driver_log(None) is None
@@ -79,12 +78,12 @@ def test_the_driver_log_is_in_the_workers_format(tmp_path):
 def test_the_tailer_reads_the_driver_as_its_own_worker(tmp_path):
     prefix = str(tmp_path / "x")
     Path(prefix).mkdir()
-    Path(log_path(prefix, 0)).write_text("10:00:00 INFO     w0 line\n")
-    Path(driver_log_path(prefix)).write_text("10:00:01 INFO     identify ...\n")
+    Path(Run(prefix).log_path(0)).write_text("10:00:00 INFO     w0 line\n")
+    Path(Run(prefix).log_path()).write_text("10:00:01 INFO     identify ...\n")
     t = LogTailer(prefix, 1)
     assert t.read_new_lines() == [(0, "10:00:00 INFO     w0 line"),
                                   (DRIVER, "10:00:01 INFO     identify ...")]
-    assert t.offsets[DRIVER] == os.path.getsize(driver_log_path(prefix))
+    assert t.offsets[DRIVER] == os.path.getsize(Run(prefix).log_path())
     assert LogTailer(prefix, 1, driver=False).read_new_lines() == [(0, "10:00:00 INFO     w0 line")]
 
 
@@ -94,8 +93,8 @@ def test_the_tailer_reads_the_driver_as_its_own_worker(tmp_path):
 def two_workers(tmp_path, done=True):
     prefix = str(tmp_path / "reconcile-2026-11-03-101500")
     for n in range(2):
-        StatusWriter(status_path(prefix, n), n, throttle=0)(total=10, completed=10, done=done)
-        Path(log_path(prefix, n)).write_text(f"10:15:0{n} INFO     worker {n}\n")
+        StatusWriter(Run(prefix).status_path(n), n, throttle=0)(total=10, completed=10, done=done)
+        Path(Run(prefix).log_path(n)).write_text(f"10:15:0{n} INFO     worker {n}\n")
     return prefix
 
 
@@ -103,7 +102,7 @@ def test_the_view_shows_the_driver_and_stays_until_the_record_is_finished(tmp_pa
     """Workers done, driver still identifying: not over."""
     prefix = two_workers(tmp_path)
     rec = RunRecord(prefix, "reconcile", ["lux", "reconcile"], workers=2).start()
-    Path(driver_log_path(prefix)).write_text("10:20:00 INFO     Resolving the identity map\n")
+    Path(Run(prefix).log_path()).write_text("10:20:00 INFO     Resolving the identity map\n")
     view = BuildView(prefix, 2, console=console(), auto_refresh=False)
     assert view.refresh() is False
     assert view.state == "running"
@@ -130,8 +129,8 @@ def test_rows_appear_as_workers_do(tmp_path):
     RunRecord(prefix, "load", ["lux", "load"], workers=0).start()
     view = BuildView(prefix, 0, console=console(), auto_refresh=False)
     assert view.refresh() is False and view.tasks == {}
-    StatusWriter(status_path(prefix, 0), 0, throttle=0)(total=5, completed=1)
-    StatusWriter(status_path(prefix, 1), 1, throttle=0)(total=5, completed=2)
+    StatusWriter(Run(prefix).status_path(0), 0, throttle=0)(total=5, completed=1)
+    StatusWriter(Run(prefix).status_path(1), 1, throttle=0)(total=5, completed=2)
     view.refresh()
     assert sorted(view.tasks) == [0, 1] and view.workers == 2
     assert view._task(view.tasks[1]).completed == 2
@@ -147,7 +146,7 @@ def test_the_view_leaves_the_driver_log_handler_in_place(tmp_path):
         assert h in LOGGER.handlers                    # the file stays
         LOGGER.info("from the driver")
     h.flush()
-    assert "from the driver" in Path(driver_log_path(prefix)).read_text()
+    assert "from the driver" in Path(Run(prefix).log_path()).read_text()
     assert any(l.endswith("from the driver") for l in view.log_panel.snapshot())
     assert stream in LOGGER.handlers and h in LOGGER.handlers
 
@@ -180,18 +179,18 @@ def test_a_one_shot_command_with_a_prefix_has_a_record_and_a_log(tmp_path, one_s
     prefix = str(tmp_path / "build-1-sheets")
     monkeypatch.setenv("LUX_PARENT_RUN", str(tmp_path / "build-1"))
     assert entry.run(["one-shot", "--prefix", prefix]) == 0
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["command"] == "one-shot" and rec["workers"] == 0 and rec["exit"] == 0
     assert rec["parent"] == str(tmp_path / "build-1")
     assert rec["argv"] == ["lux", "one-shot", "--prefix", prefix]
-    assert "doing the one thing" in Path(driver_log_path(prefix)).read_text()
+    assert "doing the one thing" in Path(Run(prefix).log_path()).read_text()
 
 
 def test_a_one_shot_failure_is_in_its_record(tmp_path, one_shot):
     OneShot.fail = True
     prefix = str(tmp_path / "sheets-1")
     assert entry.run(["one-shot", "--prefix", prefix]) == 1
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 1 and rec["error"] == "ValueError: it broke"
 
 
@@ -229,9 +228,9 @@ def test_a_command_that_is_always_a_run_gets_a_directory_without_a_prefix(tmp_pa
     assert entry.run(["always-run"]) == 0
     [run_dir] = list((tmp_path / "logs").iterdir())
     assert run_dir.name.startswith("always-run-")
-    rec = read_run(str(run_dir))
+    rec = Run(str(run_dir)).record()
     assert rec["command"] == "always-run" and rec["exit"] == 0
-    assert "resolving" in Path(driver_log_path(str(run_dir))).read_text()
+    assert "resolving" in Path(Run(str(run_dir)).log_path()).read_text()
     # its report is in the run's event log, nothing in the working directory
     [line] = (run_dir / "errors" / "diffs-driver.jsonl").read_text().splitlines()
     assert '"failure":"refused_link"' in line
@@ -241,7 +240,7 @@ def test_a_command_that_is_always_a_run_gets_a_directory_without_a_prefix(tmp_pa
 def test_given_a_prefix_it_uses_that_one(tmp_path, always_a_run):
     prefix = str(tmp_path / "build-1" / "identify")
     assert entry.run(["always-run", "--prefix", prefix]) == 0
-    assert read_run(prefix)["command"] == "always-run"
+    assert Run(prefix).record()["command"] == "always-run"
     assert (Path(prefix) / "errors" / "diffs-driver.jsonl").exists()
     assert not (tmp_path / "logs").exists()
 
@@ -289,9 +288,9 @@ def test_a_worker_command_keeps_its_own_record(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: None)
     prefix = str(tmp_path / "fake-phase-1")
     assert entry.run(["fake-phase", "--prefix", prefix, "--no-ui", "--max-workers", "2"]) == 0
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["workers"] == 2 and rec["sources"] == ["aat"] and rec["exit"] == 0
-    assert "workers ran" in Path(driver_log_path(prefix)).read_text()
+    assert "workers ran" in Path(Run(prefix).log_path()).read_text()
 
 
 # --- the null engine gives the driver its handlers back ---------------------------
@@ -314,20 +313,25 @@ def test_the_null_engine_restores_the_drivers_handlers(tmp_path):
     LOGGER.info("the driver's tail")
     h.flush()
     assert stream in LOGGER.handlers and h in LOGGER.handlers
-    assert "worker 0 working" in Path(log_path(prefix, 0)).read_text()
-    text = Path(driver_log_path(prefix)).read_text()
+    assert "worker 0 working" in Path(Run(prefix).log_path(0)).read_text()
+    text = Path(Run(prefix).log_path()).read_text()
     assert "the driver's tail" in text and "worker 0 working" not in text
 
 
 # --- lux watch follows a build --------------------------------------------------
 
 
-def test_current_step():
-    assert current_step(None) is None
-    assert current_step({"steps": []}) is None
+def test_current_step(tmp_path):
+    def step_of(prefix, **record):
+        if record:
+            RunRecord(str(tmp_path / prefix), "build", ["lux", "build"], extra=record).start()
+        return Run(str(tmp_path / prefix)).describe().current_step
+
+    assert step_of("none") is None
+    assert step_of("no-steps", steps=[]) is None
     rec = {"steps": [{"phase": "sheets", "finished": 2}, {"phase": "reconcile", "finished": None},
                      {"phase": "merge", "finished": None}]}
-    assert current_step(rec)["phase"] == "reconcile"
+    assert step_of("reconciling", **rec)["phase"] == "reconcile"
 
 
 def run_lux(argv, monkeypatch):
@@ -354,7 +358,7 @@ def drive_a_build(logs, pause=0.05):
         rec.data["steps"].append(step)
         rec.update(current="sheets")
         srec = RunRecord(sheets, "sheets", ["lux", "sheets"], workers=0, parent=build).start()
-        Path(driver_log_path(sheets)).write_text("12:00:01 INFO     read 3 tabs\n")
+        Path(Run(sheets).log_path()).write_text("12:00:01 INFO     read 3 tabs\n")
         time.sleep(pause)
         srec.finish(exit=0)
         step["finished"], step["exit"] = time.time(), 0
@@ -369,12 +373,12 @@ def drive_a_build(logs, pause=0.05):
         rrec = RunRecord(recon, "reconcile", ["lux", "reconcile"], workers=2, parent=build).start()
         time.sleep(pause)
         for n in range(2):
-            StatusWriter(status_path(recon, n), n, throttle=0)(total=4, completed=4, done=True)
-            Path(log_path(recon, n)).write_text(f"12:00:1{n} INFO     worker {n} done\n")
+            StatusWriter(Run(recon).status_path(n), n, throttle=0)(total=4, completed=4, done=True)
+            Path(Run(recon).log_path(n)).write_text(f"12:00:1{n} INFO     worker {n} done\n")
         time.sleep(pause)
-        Path(driver_log_path(recon)).write_text("12:00:20 INFO     Resolving the identity map\n")
+        Path(Run(recon).log_path()).write_text("12:00:20 INFO     Resolving the identity map\n")
         time.sleep(pause * 3)
-        with open(driver_log_path(recon), "a") as fh:
+        with open(Run(recon).log_path(), "a") as fh:
             fh.write("12:00:30 INFO     Done, ready to merge\n")
         rrec.finish(exit=0, workers=2)
         step["finished"], step["exit"] = time.time(), 0
@@ -428,7 +432,7 @@ def test_watch_a_one_shot_run_with_no_workers(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(runtime, "get_configs", lambda *a, **kw: None)
     prefix = str(tmp_path / "sheets-1")
     RunRecord(prefix, "sheets", ["lux", "sheets"], workers=0).start().finish(exit=0)
-    Path(driver_log_path(prefix)).write_text("12:00:01 INFO     read 3 tabs\n")
+    Path(Run(prefix).log_path()).write_text("12:00:01 INFO     read 3 tabs\n")
     assert run_lux(["watch", prefix, "--interval", "0.01"], monkeypatch) == 0
     out = capsys.readouterr().out
     assert f"{prefix}: 0 worker(s), finished" in out and "read 3 tabs" in out

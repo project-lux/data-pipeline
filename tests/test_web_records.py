@@ -194,18 +194,18 @@ def test_recent_lookups_and_links_from_elsewhere(web):
 def test_the_judgments_and_rules_a_record_gets(web, monkeypatch):
     client, _, s = web
     from lux_pipeline import records as records_mod
-    real = records_mod.journey
+    real = records_mod.Journey.look
     gone = "http://vocab.getty.edu/aat/300000009"
 
-    def journey(*a, **kw):
-        j = real(*a, **kw)
+    def look(self):
+        j = real(self)
         j["judgments"] = [{"uri": gone, "applies": "equivalent",
                            "judgment": {"id": None, "origin": [{"artifact": "sheet", "row": 7}]}}]
         j["rules"] = [{"rule": "places", "table": "parenthetical_places",
                        "rows": {"France": "http://id.loc.gov/authorities/names/n79058874"}}]
         return j
 
-    monkeypatch.setattr(records_mod, "journey", journey)
+    monkeypatch.setattr(records_mod.Journey, "look", look)
     j = client.get("/api/records/journey?q=aat:300033618").json()
     assert j["judgments"][0]["text"] == f"equivalent {gone} removed (sheet row 7)"
     assert j["rules"][0]["text"] == "France -> http://id.loc.gov/authorities/names/n79058874"

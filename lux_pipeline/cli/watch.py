@@ -21,11 +21,7 @@ import time
 
 from lux_pipeline.cli._handler import BaseHandler
 from lux_pipeline.cli._view import BuildView
-# the readers of a run's files live in lux_pipeline.progress; imported here
-# too, where they used to be defined
-from lux_pipeline.progress import (count_workers, current_step, latest_prefix,  # noqa: F401
-                                   list_runs, read_run, run_exists, run_path, run_state, read_build,
-                                   status_path)
+from lux_pipeline.progress import Run, Runs
 
 
 class CommandHandler(BaseHandler):
@@ -56,30 +52,26 @@ class CommandHandler(BaseHandler):
             return prefix
         if not args.latest:
             raise ValueError("give a run (lux watch <log_dir>/<command>-<timestamp>) or --latest")
-        log_dir = self.log_dir()
+        runs = Runs(self.log_dir())
         # the newest run by its record or files; a phase of a build that
         # is still going hands over to the build, which passes from phase
         # to phase
-        runs = list_runs(log_dir)
-        if runs:
-            newest = runs[0]
-            parent = newest.get("parent")
-            if parent and run_exists(parent):
-                rec = read_run(parent)
-                if rec is not None and rec.get("exit") is None:
-                    return parent
-            return newest["prefix"]
-        prefix = latest_prefix(log_dir)
-        if prefix is None:
-            raise ValueError(f"no runs (run.json or w*.status files) under {log_dir}")
-        return prefix
+        found = runs.describe()
+        if not found:
+            raise ValueError(f"no runs (run.json or w*.status files) under {runs.log_dir}")
+        newest = found[0]
+        if newest.parent:
+            rec = Run(newest.parent).record()
+            if rec is not None and rec.get("exit") is None:
+                return newest.parent
+        return newest.prefix
 
     # --- one run -----------------------------------------------------------
 
     def watch_run(self, prefix, args, until=None, title=None):
         """Show `prefix` until its run is over (`BuildView.refresh`), or
         `until()` says so. Returns the view."""
-        workers = args.workers or count_workers(prefix)
+        workers = args.workers or Run(prefix).count_workers()
         view = BuildView(prefix, workers, args.log, interval=args.interval, auto_refresh=False,
                          title=title)
         with view:
@@ -97,10 +89,11 @@ class CommandHandler(BaseHandler):
     def watch_build(self, prefix, args):
         """Follow a ``lux build``: each step as it starts, as its own run,
         until the build's record is finished. Returns the steps followed."""
+        build = Run(prefix)
         followed = []
         seen = 0
         while True:
-            record = read_run(prefix) or {}
+            record = build.record() or {}
             steps = record.get("steps") or []
             if len(steps) > seen:
                 i = seen
@@ -114,24 +107,23 @@ class CommandHandler(BaseHandler):
                     continue
 
                 def step_over(i=i):
-                    rec = read_run(prefix) or {}
+                    rec = build.record() or {}
                     mine = (rec.get("steps") or [])
                     return i >= len(mine) or mine[i].get("finished") is not None \
                         or rec.get("exit") is not None
                 # wait for the step's own files; a step may fail before it
                 # writes any, which step_over catches
-                while not run_exists(sp) and not step_over():
+                while not Run(sp).exists() and not step_over():
                     time.sleep(args.interval)
-                if run_exists(sp):
+                if Run(sp).exists():
                     view = self.watch_run(sp, args, until=step_over, title=label)
                     print(f"{sp}: {view.workers} worker(s), {view.state}", flush=True)
                 continue
             if record.get("exit") is not None:
                 return followed
             if not record:
-                raise ValueError(f"no record at {run_path(prefix)}")
-            build = read_build(prefix, 0)
-            if run_state(record, build) != "running":
+                raise ValueError(f"no record at {build.record_path}")
+            if not build.describe().running:
                 return followed
             time.sleep(args.interval)
 
@@ -144,20 +136,19 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         args.prefix = args.prefix or global_prefix
         prefix = self.resolve_prefix(args)
-        record = read_run(prefix)
+        run = Run(prefix)
+        record = run.record()
         if record is not None and record.get("phases") is not None:
             try:
                 steps = self.watch_build(prefix, args)
             except KeyboardInterrupt:
                 print(f"{prefix}: still running")
                 return None
-            record = read_run(prefix) or {}
-            state = run_state(record, read_build(prefix, 0))
-            print(f"{prefix}: {len(steps)} step(s), {state}")
+            print(f"{prefix}: {len(steps)} step(s), {run.describe().state}")
             return steps
-        if record is None and (args.workers or count_workers(prefix)) < 1:
-            raise ValueError(f"no run found at {prefix} (expected {run_path(prefix)} or "
-                             f"{status_path(prefix, 0)} ...)")
+        if record is None and (args.workers or run.count_workers()) < 1:
+            raise ValueError(f"no run found at {prefix} (expected {run.record_path} or "
+                             f"{run.status_path(0)} ...)")
         try:
             view = self.watch_run(prefix, args)
         except KeyboardInterrupt:

@@ -90,21 +90,16 @@ idmap changed since its latest backup: ``lux upload --type idmap_backup``
 first); another upload the build runs that cannot write is a warning.
 """
 
-import glob
 import logging
 import os
-import shlex
-import subprocess
-import time
 from datetime import datetime
 
 from lux_pipeline import runtime
 from lux_pipeline.process.utils.timing_report import TimingReport
-from lux_pipeline.progress import RUN_DEPTH, RunRecord, read_run
+from lux_pipeline.progress import Runs
 
-from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv, default_prefix,
-                       ensure_driver_log, finish_record, lux_argv, refuse_while_building,
-                       run_extra)
+from ._handler import default_prefix, refuse_while_building
+from ._steps import StepsHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -213,23 +208,17 @@ def full_clear(args):
 
 
 def previous_build(log_dir, exclude=None):
-    """``(prefix, record)`` of the newest build under `log_dir` (to
-    `RUN_DEPTH`; not `exclude`) whose reconcile phase started, or None:
+    """``(prefix, record)`` of the newest build under `log_dir` (`Runs`; not
+    `exclude`) whose reconcile phase started, or None:
     the last build that mapped records."""
     found = []
-    for depth in range(1, RUN_DEPTH + 1):
-        pattern = os.path.join(glob.escape(log_dir), *(["*"] * depth), "run.json")
-        for fn in glob.glob(pattern):
-            prefix = os.path.dirname(fn)
-            if exclude and os.path.abspath(prefix) == os.path.abspath(exclude):
-                continue
-            rec = read_run(prefix)
-            if not rec or rec.get("command") != "build":
-                continue
-            started = [s.get("started") for s in rec.get("steps") or []
-                       if s.get("phase") == "reconcile" and s.get("started")]
-            if started:
-                found.append((max(started), prefix, rec))
+    for prefix, rec in Runs(log_dir).records():
+        if rec.get("command") != "build" or (exclude and os.path.abspath(prefix) == os.path.abspath(exclude)):
+            continue
+        started = [s.get("started") for s in rec.get("steps") or []
+                   if s.get("phase") == "reconcile" and s.get("started")]
+        if started:
+            found.append((max(started), prefix, rec))
     if not found:
         return None
     _, prefix, rec = max(found, key=lambda f: f[0])
@@ -287,12 +276,11 @@ def check_mapped_versions(cfgs, args, versions, exclude=None):
     return changed
 
 
-class CommandHandler(BaseHandler):
-    # the phases load their own configuration; this process only needs the
-    # directories, and must not hold the idmap open while identify rewrites it
-    needs_configs = False
-    # writes its own record, with its phases and steps
-    own_record = True
+class CommandHandler(StepsHandler):
+    command = "build"
+    # where success and failure are appended, once it runs
+    status_file = None
+    skip_indexes = False
 
     def add_args(self, ap):
         ap.add_argument("--clear", action="store_true",
@@ -350,13 +338,6 @@ class CommandHandler(BaseHandler):
             raise ValueError("--clear, but the clear phase is outside --from / --to / --skip")
         return out
 
-    def uploads_after(self, phase):
-        """The upload records the build runs when `phase` is done (their
-        ``after``), by name."""
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
-        return sorted(name for name, rec in (getattr(cfgs, "uploads", None) or {}).items()
-                      if rec.get("after") == phase)
-
     def sheet_configured(self):
         """Whether the configuration has the sheet's artifact record
         (``google_sheets``): none, no sheet, so the artifacts phase makes
@@ -364,59 +345,31 @@ class CommandHandler(BaseHandler):
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         return SHEET_ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
 
-    def lux(self, args, command, *opts, phase=None, workers=True, prefix=None, name=None):
-        """argv for one ``lux`` step, with the global options passed on:
-        all of them to a phase run by workers, only the log level to a
-        one-shot step, and to ``portal`` (its own process pool),
-        ``artifact`` (index artifacts are made over every worker) and the
-        uploads the worker count too. Every step is a run, the directory
-        ``<prefix>/<name>`` in the build's (`name` defaults to the phase,
-        then the command), so each is a run to follow: a worker phase's
-        workers write their files in it, and every step's driver logs to
-        its ``driver.log`` and has a record. `prefix` is the build's own
-        (default ``--prefix``)."""
-        prefix = prefix or args.prefix
-        argv = [*lux_argv(), command, *opts]
-        if args.log:
-            argv += ["--log", args.log]
-        if args.debug:
-            argv.append("--debug")
-        if workers == "count":
-            if args.max_workers > 0:
-                argv += ["--max-workers", str(args.max_workers)]
-        elif workers:
-            if args.max_workers > 0:
-                argv += ["--max-workers", str(args.max_workers)]
-            if args.max_records > -1:
-                argv += ["--max-records", str(args.max_records)]
-            if args.engine:
-                argv += ["--engine", args.engine]
-            if args.no_ui:
-                argv.append("--no-ui")
-            if args.profile:
-                argv.append("--profile")
-        if prefix:
-            argv += ["--prefix", os.path.join(prefix, name or phase or command)]
-        return argv
+    def upload_phases(self, args):
+        return self.phases(args)
 
-    def steps(self, args, prefix=None):
-        """``[(phase, argv)]`` for the whole run; `prefix` is the build's
-        status/log prefix (default ``--prefix``)."""
+    step_names = upload_phases
+
+    def steps(self, args, prefix):
+        """``[(phase, argv)]`` for the whole run. Each step runs in the
+        directory of its name in the build's, the phase's unless the phase
+        has several."""
         source = args.source or "all"
         # --force goes only where it means nothing but "even though a build
         # looks to be running": artifact's, metatypes' and write-refs' also
         # override checks of their own output
         force = ["--force"] if getattr(args, "force", False) else []
         out = []
+
+        def add(phase, command, *opts, name=None, workers=False):
+            out.append((phase, self.lux(args, os.path.join(prefix, name or command), command,
+                                        *opts, workers=workers)))
+
         for phase in self.phases(args):
             if phase == "clear":
-                out += [
-                    (phase, self.lux(args, "clear", "--source", source, "--force", workers=False,
-                                     prefix=prefix)),
-                    (phase, self.lux(args, "clear", "--refs", "--force", workers=False,
-                                     prefix=prefix, name="clear-refs")),
-                    (phase, self.lux(args, "new-token", *force, workers=False, prefix=prefix)),
-                ]
+                add(phase, "clear", "--source", source, "--force")
+                add(phase, "clear", "--refs", "--force", name="clear-refs")
+                add(phase, "new-token", *force)
             elif phase == "artifacts":
                 # the sheet whether or not it is stale: the curators change it
                 # between builds. One lux artifact, so a store compiled from the
@@ -427,128 +380,46 @@ class CommandHandler(BaseHandler):
                 # count: index artifacts are made over every worker
                 # (IndexManager)
                 sheet = ["--type", SHEET_ARTIFACT] if self.sheet_configured() else []
-                out.append((phase, self.lux(args, "artifact", "--stale", *sheet,
-                                            workers="count", prefix=prefix, name="artifacts")))
+                add(phase, "artifact", "--stale", *sheet, name="artifacts", workers="count")
             elif phase == "reconcile":
+                # identify is the next phase, a process of its own
                 opts = ["--source", source, "--no-finish"]
                 if args.clear:
-                    # this build's clear phase emptied these sources' recordcaches
+                    # the clear phase emptied the recordcaches: map without
+                    # looking a record up first
                     opts.append("--fresh")
                 if getattr(args, "skip_missing_indexes", False):
                     opts.append("--skip-missing-indexes")
-                out.append((phase, self.lux(args, "reconcile", *opts, prefix=prefix)))
+                add(phase, "reconcile", *opts, workers=True)
             elif phase == "identify":
-                opts = [*force]
-                if getattr(args, "no_vacuum", False):
-                    opts.append("--no-vacuum")
-                out += [(phase, self.lux(args, "identify", *opts, workers=False, prefix=prefix))]
-                out += [(phase, self.lux(args, command, workers=False, prefix=prefix))
-                        for command in ("metatypes", "write-refs")]
+                vacuum = ["--no-vacuum"] if getattr(args, "no_vacuum", False) else []
+                add(phase, "identify", *force, *vacuum)
+                add(phase, "metatypes")
+                add(phase, "write-refs")
             elif phase == "merge":
-                opts = ["--source", source]
-                if getattr(args, "resume", False):
-                    opts.append("--resume")
-                out.append((phase, self.lux(args, "merge", *opts, prefix=prefix)))
+                resume = ["--resume"] if getattr(args, "resume", False) else []
+                add(phase, "merge", "--source", source, *resume, workers=True)
             elif phase == "portal":
-                out.append((phase, self.lux(args, "portal", *force, workers="count",
-                                            prefix=prefix)))
+                add(phase, "portal", *force, workers="count")
             elif phase == "export":
-                out.append((phase, self.lux(args, "export", "--type", "marklogic",
-                                            prefix=prefix)))
+                add(phase, "export", "--type", "marklogic", workers=True)
                 # the reference graph an incremental update reads, and the
                 # discovery QLever's N-Triples, from one reading of the
                 # merged records
-                out.append((phase, self.lux(args, "export", "--type", "refs,nt",
-                                            prefix=prefix, name="export-triples")))
+                add(phase, "export", "--type", "refs,nt", name="export-triples", workers=True)
                 # the LMDB distribution store: with the N-Triples, what the
                 # uploads after this phase send
-                out.append((phase, self.lux(args, "export", "--format", "lmdb",
-                                            prefix=prefix, name="export-lmdb")))
-            names = self.uploads_after(phase)
-            if names:
-                out.append((phase, self.lux(args, "upload", "--type", ",".join(names),
-                                            workers="count", prefix=prefix,
-                                            name=f"upload-{phase}")))
+                add(phase, "export", "--format", "lmdb", name="export-lmdb", workers=True)
+            out += self.upload_step(args, prefix, phase)
         return out
-
-    def upload_check(self, args, prefix=None):
-        """argv of the check before the first phase (`cli/upload.build_check`)."""
-        return self.lux(args, "upload", "--build-check", "--phases", ",".join(self.phases(args)),
-                        workers=False, prefix=prefix, name="upload-check")
-
-    @staticmethod
-    def is_upload(argv):
-        n = len(lux_argv())
-        return len(argv) > n and argv[n] == "upload"
-
-    @staticmethod
-    def step_prefix(argv):
-        """The ``--prefix`` a step was given, or None (a one-shot step)."""
-        return argv[argv.index("--prefix") + 1] if "--prefix" in argv else None
-
-    # --- running -----------------------------------------------------------
-
-    def step_env(self):
-        """The environment a step runs in: this one, plus the build's prefix
-        as ``LUX_PARENT_RUN``, which each phase records as its parent."""
-        env = dict(os.environ)
-        # the build's own record says who started it; its phases' do not
-        env.pop(RUN_EXTRA_ENV, None)
-        if getattr(self, "build_prefix", None):
-            env[PARENT_RUN_ENV] = self.build_prefix
-        return env
-
-    def run_step(self, argv):
-        """Run one step in the foreground; its exit status."""
-        return subprocess.run(argv, env=self.step_env()).returncode
-
-    def run_check(self, argv):
-        """Run the uploads' check (`upload_check`); its exit status."""
-        return subprocess.run(argv, env=self.step_env()).returncode
-
-    def check_uploads(self, args, prefix, status_file):
-        """Refuse the build, unless ``--force``, when the uploads are not
-        ready for it (`cli/upload.build_check`)."""
-        check = self.upload_check(args, prefix)
-        logger.info(f"checking the uploads: {shlex.join(check)}")
-        if self.run_check(check) == 0:
-            return
-        where = os.path.join(prefix, "upload-check", "driver.log")
-        if not args.force:
-            self.record(status_file, "[Error] The uploads are not ready (the idmap backup)")
-            raise RuntimeError(f"the uploads are not ready for this build ({where} says why: "
-                               f"no idmap backup configured, the idmap changed since its latest "
-                               f"backup, or a destination this machine cannot write to); "
-                               f"--force builds anyway")
-        logger.warning(f"the uploads are not ready for this build ({where}); --force, so it "
-                       f"goes on")
-
-    def record_step(self, phase, argv):
-        """Add a step to the build's record as it starts; returns its entry."""
-        n = len(lux_argv())            # python -P -m lux_pipeline.cli._entry
-        entry = {"phase": phase, "command": argv[n] if len(argv) > n else None,
-                 "argv": ["lux", *argv[n:]], "prefix": self.step_prefix(argv),
-                 "started": time.time(), "finished": None, "exit": None}
-        if self.run_record is not None:
-            self.run_record.data["steps"].append(entry)
-            self.run_record.update(current=phase)
-        return entry
-
-    def end_step(self, entry, code):
-        entry["finished"] = time.time()
-        entry["exit"] = code
-        if self.run_record is not None:
-            self.run_record.update()
 
     def artifacts_usable(self, cfgs, force, step):
         """After an artifacts phase that failed: True when every artifact
         is usable (stale only at the warning level) or `force`, so the
         build carries on with what there is; False to stop it."""
-        where = self.step_prefix(step)
-        where = f" ({os.path.join(where, 'driver.log')} says why)" if where else ""
+        where = f" ({os.path.join(self.step_prefix(step), 'driver.log')} says why)"
         try:
-            rows = check_artifacts(cfgs, force,
-                                   skip_indexes=getattr(self, "skip_indexes", False))
+            rows = check_artifacts(cfgs, force, skip_indexes=self.skip_indexes)
         except ValueError as e:
             logger.error(f"{e}{where}")
             return False
@@ -557,14 +428,45 @@ class CommandHandler(BaseHandler):
                        f"build carries on with the versions there are")
         return True
 
-    def record(self, path, line):
-        if not path:
+    def status(self, line):
+        """Append `line` to the status file."""
+        if not self.status_file:
             return
         try:
-            with open(path, "a") as fh:
+            with open(self.status_file, "a") as fh:
                 fh.write(f"{datetime.now().strftime('%a %b %d %H:%M:%S %Y')} {line}\n")
         except OSError as e:
-            logger.warning(f"could not write the status file {path}: {e}")
+            logger.warning(f"could not write the status file {self.status_file}: {e}")
+
+    # --- as the steps run --------------------------------------------------
+
+    def cfgs(self):
+        return self.configs or runtime.get_configs(instantiate=False)
+
+    def before_step(self, args, step):
+        """Before reconcile, the stores' versions again when the artifacts
+        phase may have made them again."""
+        if step != "reconcile" or ALL_ARTIFACTS not in self.phases(args):
+            return
+        try:
+            check_mapped_versions(self.cfgs(), args, self.run_record.data.get("artifacts") or {},
+                                  exclude=self.own_prefix)
+        except ValueError:
+            self.status("[Error] Stores changed since the last build mapped the records")
+            raise
+
+    def step_ended(self, step):
+        # the versions the artifacts phase made are the ones the build reads
+        if step == ALL_ARTIFACTS and self.run_record is not None:
+            self.run_record.data["artifacts"] = artifact_versions(self.cfgs())
+
+    def carry_on(self, args, step, argv):
+        return step == ALL_ARTIFACTS and self.artifacts_usable(self.cfgs(), args.force, argv)
+
+    def finished(self):
+        log_dir = getattr(self.cfgs(), "log_dir", None)
+        if log_dir:
+            self.write_timing_report(log_dir)
 
     def write_timing_report(self, log_dir):
         """What ``lux --no-ui timing-report`` prints, to `TIMING_REPORT` in
@@ -596,17 +498,15 @@ class CommandHandler(BaseHandler):
             logger.info(f"no {SHEET_ARTIFACT} record in the configuration: no sheet to fetch")
         prefix = args.prefix or default_prefix(cfgs, "build")
         steps = self.steps(args, prefix)
-        status_file = args.status_file
-        if status_file is None and getattr(cfgs, "log_dir", None):
-            status_file = os.path.join(cfgs.log_dir, "pipeline_process_status.txt")
 
         if args.dry_run:
-            print(f"[check] {shlex.join(self.upload_check(args, prefix))}")
-            for phase, step in steps:
-                print(f"[{phase}] {shlex.join(step)}")
+            self.print_steps(args, prefix, steps)
             return steps
 
         refuse_while_building(cfgs, "build", args.force)
+        self.status_file = args.status_file
+        if self.status_file is None and getattr(cfgs, "log_dir", None):
+            self.status_file = os.path.join(cfgs.log_dir, "pipeline_process_status.txt")
         self.skip_indexes = bool(getattr(args, "skip_missing_indexes", False))
         check_artifacts(cfgs, args.force, made_by_phases(cfgs, self.phases(args)),
                         skip_indexes=self.skip_indexes)
@@ -614,63 +514,6 @@ class CommandHandler(BaseHandler):
         # phase may have made the stores again
         if "reconcile" in self.phases(args):
             check_mapped_versions(cfgs, args, artifact_versions(cfgs), exclude=prefix)
-        self.check_uploads(args, prefix, status_file)
-        self.build_prefix = prefix
-        self.run_prefix = None      # a build has no workers of its own to count
-        # <prefix>/driver.log: which step is running, and when one failed
-        ensure_driver_log(prefix, args.log)
-        self.run_record = RunRecord(prefix, "build", command_argv(args), engine=args.engine,
-                                    workers=0, sources=[args.source or "all"],
-                                    extra={**run_extra(), "phases": self.phases(args),
-                                           "current": None, "steps": [],
-                                           "artifacts": artifact_versions(cfgs)}).start()
-        failed_uploads = []
-        try:
-            current = None
-            for phase, step in steps:
-                if phase != current:
-                    if phase == "reconcile" and ALL_ARTIFACTS in self.phases(args):
-                        try:
-                            check_mapped_versions(cfgs, args,
-                                                  self.run_record.data.get("artifacts") or {},
-                                                  exclude=prefix)
-                        except ValueError:
-                            self.record(status_file, "[Error] Stores changed since the last "
-                                                     "build mapped the records")
-                            raise
-                    current = phase
-                    print(f"=== {phase} ===", flush=True)
-                logger.info(f"running: {shlex.join(step)}")
-                entry = self.record_step(phase, step)
-                code = self.run_step(step)
-                if self.run_record is not None and phase == ALL_ARTIFACTS:
-                    # the versions this phase made are the ones the build reads
-                    self.run_record.data["artifacts"] = artifact_versions(cfgs)
-                self.end_step(entry, code)
-                if code != 0 and phase == ALL_ARTIFACTS and self.artifacts_usable(cfgs, args.force,
-                                                                                  step):
-                    continue
-                if code != 0 and self.is_upload(step):
-                    # what the phase built is good: carry on, end failed
-                    logger.error(f"the uploads after {phase} failed ({shlex.join(step)} exited "
-                                 f"with {code}); the build carries on and will end failed")
-                    self.record(status_file, f"[Error] Upload after {phase} failed")
-                    failed_uploads.append(phase)
-                    continue
-                if code != 0:
-                    self.record(status_file, f"[Error] Error in {phase}")
-                    raise RuntimeError(f"build stopped in {phase}: {shlex.join(step)} "
-                                       f"exited with {code}")
-            if getattr(cfgs, "log_dir", None):
-                self.write_timing_report(cfgs.log_dir)
-            if failed_uploads:
-                raise RuntimeError(f"build finished, but the uploads after "
-                                   f"{', '.join(failed_uploads)} failed: lux upload --type ... "
-                                   f"again (see each upload-<phase>/driver.log)")
-        except BaseException as e:
-            finish_record(self.run_record, e)
-            raise
-        finish_record(self.run_record)
-        self.record(status_file, "[Success] Build was successful")
-        print("Build finished")
-        return steps
+        self.check_uploads(args, prefix)
+        self.start(args, prefix, steps, [args.source or "all"], artifacts=artifact_versions(cfgs))
+        return self.run_steps(args, prefix, steps)

@@ -5,7 +5,7 @@ type, followed through every cache and the identity map.
     ref = resolve(cfgs, "aat:300033618")             # a curie
     ref = resolve(cfgs, "obj/12345", source="ycba")  # a bare identifier
     ref = resolve(cfgs, "7f3a...")                    # a YUID (bare UUID or full URI)
-    j = journey(cfgs, ref)        # datacache, recordcache, identity, merged, marklogic
+    j = Journey(cfgs, ref).look()    # datacache, recordcache, identity, merged, marklogic
     keys = sample(cfgs.external["aat"]["recordcache"], n=20, typ="Type")
 
 What `lux interactive`, `lux viz` and ``manage-data.py --debug-record``
@@ -15,7 +15,7 @@ idmap's lookups, so the filesystem stores of a test installation and the
 Postgres stores of the build machine answer the same way.
 
 A look never changes anything: nothing here stores a record, and
-`journey(..., mapped=True)` maps the stored raw record with the source's
+`Journey` with ``mapped=True`` maps the stored raw record with the source's
 own mapper without fetching or storing (what that mapper reads of other
 sources it reads as in a build).
 
@@ -30,20 +30,21 @@ Keys, as the pipeline writes them:
 * the merged cache by the YUID's bare UUID.
 
 The marklogic stage is not stored anywhere: it is the merged record through
-the MarkLogic mapper, as the export makes it (`_marklogic`).
+the MarkLogic mapper, as the export makes it (`Journey.exported`).
 """
 
 import copy
 import itertools
 import logging
 import re
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
 from lux_pipeline.config_schema import SOURCE_TYPES
 
 logger = logging.getLogger("lux_pipeline")
 
-# where a record may be, in the order it gets there (`journey`)
+# where a record may be, in the order it gets there (`Journey`)
 STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
 
 # curie prefixes that name LUX's own records (Config.split_curie)
@@ -90,12 +91,6 @@ def instantiate_source(cfgs, name):
 
 
 # --- resolving ----------------------------------------------------------------------------
-
-
-def _clean_identifier(cfgs, cfg, ident):
-    """The identifier as the source keys it: `Config.fix_identifier`, which
-    uses the mapper class's fix when the source is not built."""
-    return cfgs.fix_identifier(cfg, ident)
 
 
 def _yuid_ref(text, tail):
@@ -147,7 +142,7 @@ def resolve(cfgs, text, source=None):
         group = group_of(cfgs, prefix)
         if group is not None:
             cfg = getattr(cfgs, group)[prefix]
-            ident = _clean_identifier(cfgs, cfg, rest)
+            ident = cfgs.fix_identifier(cfg, rest)
             return Ref(kind="curie", text=text, source=prefix, group=group, identifier=ident,
                        uri=f"{cfg.get('namespace', '')}{ident}")
     if source:
@@ -155,7 +150,7 @@ def resolve(cfgs, text, source=None):
         if group is None:
             raise ValueError(f"Unknown source: {source}")
         cfg = getattr(cfgs, group)[source]
-        ident = _clean_identifier(cfgs, cfg, text)
+        ident = cfgs.fix_identifier(cfg, text)
         return Ref(kind="identifier", text=text, source=source, group=group, identifier=ident,
                    uri=f"{cfg.get('namespace', '')}{ident}")
     raise ValueError(f"{text!r} is neither a URI, a curie (source:identifier) nor a YUID; "
@@ -165,142 +160,41 @@ def resolve(cfgs, text, source=None):
 # --- looking ------------------------------------------------------------------------------
 
 
-def _types(cfgs):
+def record_types(cfgs):
     """Every type a key can carry (``make_qua`` folds Material, Language,
     ... into Type), in configuration order."""
-    out = []
-    for t in cfgs.ok_record_types:
-        t2 = cfgs.parent_record_types.get(t, t)
-        if t2 not in out:
-            out.append(t2)
-    return out
+    return list(dict.fromkeys(cfgs.parent_record_types.get(t, t) for t in cfgs.ok_record_types))
 
 
-def _record_type(row):
-    data = (row or {}).get("data")
-    typ = data.get("type") if isinstance(data, dict) else None
+def row_data(row):
+    """A cache row's record, or None when it has none."""
+    data = row.get("data") if isinstance(row, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def row_type(row):
+    """The class a row's record says it is, or None."""
+    typ = (row_data(row) or {}).get("type")
     return typ if isinstance(typ, str) else None
 
 
-def _lookup(cache, keys, notes, label):
-    """``(key, row)`` for the first of `keys` the cache holds, or None.
-    One query for several keys where the cache has ``get_multi``."""
-    keys = [k for k in dict.fromkeys(keys) if k]
-    if cache is None or not keys:
-        return None
-    try:
-        if len(keys) == 1:
-            row = cache.get(keys[0])
-            return (keys[0], row) if row is not None else None
-        found = cache.get_multi(keys)
-        for k in keys:
-            if found.get(k) is not None:
-                return k, found[k]
-    except Exception as e:
-        notes.append(f"{label}: {type(e).__name__}: {e}")
-    return None
-
-
-def _entry(hit):
-    return None if hit is None else {"key": hit[0], "row": hit[1]}
+def record_type(hit):
+    """`row_type` of a cache's ``{"key", "row"}``, or None."""
+    return row_type(hit["row"]) if hit else None
 
 
 def record_keys(cfgs, ref, group, rectype=None):
     """The recordcache keys to try for `ref`, most likely first: the bare
     identifier for an internal (or results) source, the typed one for an
     external; every type when the type is not known."""
-    typed = [cfgs.make_qua(ref.identifier, t) for t in ([rectype] if rectype else _types(cfgs))]
+    typed = [cfgs.make_qua(ref.identifier, t)
+             for t in ([rectype] if rectype else record_types(cfgs))]
     return [*typed, ref.identifier] if group == "external" else [ref.identifier, *typed]
 
 
-def _identity(cfgs, idmap, uri, types, notes):
-    """``(yuid, members, typed uri)`` from the idmap, trying each of
-    `types` until one is known."""
-    keys = [cfgs.make_qua(uri, t) for t in types]
-    try:
-        if hasattr(idmap, "get_cluster"):
-            for k in keys:
-                yuid, members = idmap.get_cluster(k)
-                if yuid:
-                    return yuid, members, k
-            return None
-        if len(keys) > 1 and hasattr(idmap, "get_multi"):
-            found = idmap.get_multi(keys)
-            keys = [k for k in keys if found.get(k)]
-        for k in keys:
-            yuid = idmap.get(k)
-            if yuid:
-                return yuid, idmap.get(yuid), k
-    except Exception as e:
-        notes.append(f"identity: {type(e).__name__}: {e}")
-    return None
-
-
-def _subsidiary(cfgs, idmap, uri, identity, types, notes):
-    """A subsidiary idmap's `standing` of the record's typed URI, with the
-    ``key`` looked at: the identity's key, else the first typed key the
-    master was asked about or the map has (a removed mapping has no
-    identity), else the first tried. None when the idmap is not a
-    subsidiary."""
-    if not hasattr(idmap, "standing"):
-        return None
-    keys = [identity["key"]] if identity else [cfgs.make_qua(uri, t) for t in types]
-    first = None
-    try:
-        for k in keys:
-            found = dict(idmap.standing(k), key=k)
-            if found["asked"] or found["local_yuid"]:
-                return found
-            first = first or found
-    except Exception as e:
-        notes.append(f"subsidiary: {type(e).__name__}: {e}")
-    return first
-
-
-def _members(members):
-    """A cluster's members, sorted, without the update token."""
-    return sorted(m for m in (members or ()) if not (m.startswith("__") and m.endswith("__")))
-
-
-def _yuid_for_uuid(cfgs, idmap, uuid, merged_row, notes):
-    """The full YUID URI for a bare UUID: the merged record's id, else
-    each record kind's slug tried in the idmap."""
-    rid = (merged_row or {}).get("data", {}).get("id") if merged_row else None
-    if isinstance(rid, str) and rid.endswith(uuid):
-        return rid
-    base = cfgs.internal_uri
-    for slug in dict.fromkeys(cfgs.ok_record_types.values()):
-        cand = f"{base}{slug}/{uuid}"
-        try:
-            if idmap.get(cand):
-                return cand
-        except Exception as e:
-            notes.append(f"identity: {type(e).__name__}: {e}")
-            return None
-    return None
-
-
-def map_record(cfgs, cfg, row, rectype=None):
-    """Map a stored raw record with the source's mapper, as the acquirer
-    does after fetching, and return the record(s): a list. Nothing is
-    fetched (the row is given) or stored (``store=False``)."""
-    acquirer = cfg["acquirer"]
-    row = copy.deepcopy(row)
-    if acquirer.returns_multiple(row):
-        recs = cfg["mapper"].transform_all(row)
-        return [r for r in (acquirer.do_post_map(r, r["data"]["type"], store=False) for r in recs) if r]
-    rectype = rectype if rectype in cfgs.ok_record_types else _record_type(row)
-    rectype = rectype if rectype in cfgs.ok_record_types else None
-    mapped = cfg["mapper"].transform(row, rectype)
-    if mapped is None:
-        return []
-    mapped["identifier"] = row.get("identifier")
-    out = acquirer.do_post_map(mapped, mapped["data"]["type"], store=False)
-    return [out] if out else []
-
-
-def journey(cfgs, ref, *, mapped=False, idmap=None):
-    """Where `ref` is in the pipeline::
+class Journey:
+    """Where the record `ref` names is in the pipeline: each stage looked
+    at in turn, `look` giving them all::
 
         {"ref": ref.as_dict(),
          "datacache", "recordcache": {"key", "row"} | None,                 # the source's caches
@@ -317,345 +211,432 @@ def journey(cfgs, ref, *, mapped=False, idmap=None):
          "ai": [{"artifact", "uri", "values": [{"id", "value"}]}] | None,  # AI artifacts' values
          "notes": [...]}
 
-    A store that cannot answer becomes a note and a None, so this never
+    A store that cannot answer becomes a note and a None, so looking never
     raises once `ref` is resolved. The source must be built
     (`instantiate_source`), and the results for merged / marklogic; a
     cache that is not there is None. `idmap` defaults to
     ``cfgs.get_idmap()``; a long-lived process passes one with its memory
     cache off. Rows are as the caches return them (times as datetimes:
-    ``json.dumps(..., default=str)``). ``fixes`` are the record fixes
-    (`record_fixes_for`) the source's record and the merged record get,
-    None with no store; ``pairs`` the same-as and different-from pairs of
-    the record's URI and its equivalents (`pairs_for`), with where each
-    came from, None with no store; ``judgments`` and ``rules`` the entity
-    judgments and the record rules' table rows the source's record gets
-    (`judgments_for`, `rules_for`), None with no store or for a YUID;
-    ``ai`` every AI artifact's values for the record's URI and its
-    equivalents (`ai_values_for`), None with no AI artifact.
-    ``subsidiary``, when the idmap is a subsidiary of another
-    (`storage.idmap.subsidiary`), is what it and its master say about the
-    record's typed URI and the URI's changes there (`IdMap.standing`); None
-    otherwise and for a YUID.
-    Those two are applied as the record is mapped, so the stored record
-    has lost what they looked up (a renamed reference, a filled period):
-    with `mapped` they are looked up as the mapper does, on the record
-    just before each step (`_stages`), else on the stored record, with a
-    note."""
-    out = {"ref": ref.as_dict(), "datacache": None, "mapped": None, "recordcache": None,
-           "identity": None, "merged": None,
-           "marklogic": None, "fixes": None, "pairs": None, "judgments": None, "rules": None,
-           "ai": None, "subsidiary": None, "notes": []}
-    notes = out["notes"]
-    if idmap is None:
+    ``json.dumps(..., default=str)``).
+
+    The judgments and rules are applied as the record is mapped, so the
+    stored record has lost what they looked up (a renamed reference, a
+    filled period): with `mapped` they are looked up as the mapper does, on
+    the record just before each step (`map_steps`), else on the stored
+    record, with a note."""
+
+    def __init__(self, cfgs, ref, *, mapped=False, idmap=None):
+        self.cfgs = cfgs
+        self.ref = ref
+        self.map_it = mapped
+        self.idmap = idmap
+        self.notes = []
+        # the source's configuration; None for a YUID
+        self.cfg = None if ref.kind == "yuid" else getattr(cfgs, ref.group)[ref.source]
+        # the record's class, once a stage says it, and the YUID's UUID
+        self.rectype = None
+        self.uuid = ref.uuid
+        self.steps = None
+        self.datacache = self.recordcache = self.mapped = None
+        self.identity = self.subsidiary = self.merged = self.marklogic = None
+
+    @contextmanager
+    def noting(self, label):
+        """What goes wrong inside is a note about `label`, not an error."""
         try:
-            idmap = cfgs.get_idmap()
+            yield
         except Exception as e:
-            notes.append(f"identity: no idmap: {type(e).__name__}: {e}")
-    cfg = None
-    stages = None
-    uuid = ref.uuid
-    if ref.kind != "yuid":
-        cfg = getattr(cfgs, ref.group)[ref.source]
-        dc = _lookup(cfg.get("datacache"), [ref.identifier], notes, "datacache")
-        out["datacache"] = _entry(dc)
-        hint = ref.rectype or _record_type(dc[1] if dc else None)
+            self.notes.append(f"{label}: {type(e).__name__}: {e}")
+
+    def look(self):
+        """Every stage, as the dict above."""
+        if self.idmap is None:
+            with self.noting("identity: no idmap"):
+                self.idmap = self.cfgs.get_idmap()
+        if self.cfg is not None:
+            self.look_in_source()
+            if self.map_it:
+                self.look_at_mapping()
+            if self.idmap is not None:
+                self.look_in_idmap()
+        self.look_in_results()
+        if self.identity is None and self.idmap is not None:
+            self.notes.append("identity: not in the identity map")
+        out = {"ref": self.ref.as_dict(), "datacache": self.datacache, "mapped": self.mapped,
+               "recordcache": self.recordcache, "identity": self.identity, "merged": self.merged,
+               "marklogic": self.marklogic, "fixes": self.fixes(), "pairs": self.pairs(),
+               "ai": self.ai_values(), "judgments": None, "rules": None,
+               "subsidiary": self.subsidiary, "notes": self.notes}
+        if self.cfg is not None:
+            out["judgments"] = self.judgments()
+            out["rules"] = self.rules()
+            if self.steps is None and (out["judgments"] is not None or out["rules"] is not None):
+                self.notes.append("judgments, rules: looked up on the stored record, after they "
+                                  "were applied; mapping it (--map) shows what they found as it "
+                                  "was mapped")
+        return out
+
+    # --- the source's caches ----------------------------------------------------------
+
+    def lookup(self, cache, keys, label):
+        """``{"key", "row"}`` for the first of `keys` the cache holds, or
+        None. One query for several keys where the cache has
+        ``get_multi``."""
+        keys = [k for k in dict.fromkeys(keys) if k]
+        if cache is None or not keys:
+            return None
+        with self.noting(label):
+            if len(keys) == 1:
+                row = cache.get(keys[0])
+                return {"key": keys[0], "row": row} if row is not None else None
+            found = cache.get_multi(keys)
+            for k in keys:
+                if found.get(k) is not None:
+                    return {"key": k, "row": found[k]}
+        return None
+
+    def look_in_source(self):
+        """The source's datacache and recordcache, and the record's class
+        as they give it."""
+        cfgs, ref = self.cfgs, self.ref
+        self.datacache = self.lookup(self.cfg.get("datacache"), [ref.identifier], "datacache")
+        hint = ref.rectype or record_type(self.datacache)
         hint = hint if hint in cfgs.ok_record_types else None
-        rc = _lookup(cfg.get("recordcache"), record_keys(cfgs, ref, ref.group, hint), notes,
-                     "recordcache")
-        out["recordcache"] = _entry(rc)
-        if rc and "##qua" in rc[0]:
-            notes.append(f"recordcache: found under the typed key {rc[0]}")
-        rectype = ref.rectype or _record_type(rc[1] if rc else None) or hint
+        self.recordcache = self.lookup(self.cfg.get("recordcache"),
+                                       record_keys(cfgs, ref, ref.group, hint), "recordcache")
+        if self.recordcache and "##qua" in self.recordcache["key"]:
+            self.notes.append(f"recordcache: found under the typed key {self.recordcache['key']}")
+        rectype = ref.rectype or record_type(self.recordcache) or hint
         if rectype is not None:
             rectype = cfgs.parent_record_types.get(rectype, rectype)
-        if mapped:
-            if dc is None:
-                notes.append("mapped: no datacache record to map")
-            elif cfg.get("acquirer") is None or cfg.get("mapper") is None:
-                notes.append("mapped: the source has no acquirer or mapper")
-            else:
-                try:
-                    out["mapped"] = {"records": map_record(cfgs, cfg, dc[1], rectype)}
-                    if not out["mapped"]["records"]:
-                        notes.append("mapped: the mapper made no record of it")
-                except Exception as e:
-                    notes.append(f"mapped: {type(e).__name__}: {e}")
-                stages = _stages(cfgs, cfg, dc[1], rectype, notes)
-        if idmap is not None:
-            types = [rectype] if rectype in _types(cfgs) else _types(cfgs)
-            found = _identity(cfgs, idmap, ref.uri, types, notes)
-            if found:
-                yuid, members, key = found
-                uuid = yuid.rstrip("/").rsplit("/", 1)[-1]
-                out["identity"] = {"yuid": yuid, "uuid": uuid, "key": key,
-                                   "members": _members(members)}
-            out["subsidiary"] = _subsidiary(cfgs, idmap, ref.uri, out["identity"], types, notes)
-    results = getattr(cfgs, "results", {})
-    merged_cache = (results.get("merged") or {}).get("recordcache")
-    if uuid:
-        out["merged"] = _entry(_lookup(merged_cache, [uuid], notes, "merged"))
-        if ref.kind == "yuid" and idmap is not None:
-            row = out["merged"]["row"] if out["merged"] else None
-            yuid = _yuid_for_uuid(cfgs, idmap, uuid, row, notes)
-            if yuid:
-                try:
-                    members = idmap.get(yuid)
-                except Exception as e:
-                    members = None
-                    notes.append(f"identity: {type(e).__name__}: {e}")
-                out["identity"] = {"yuid": yuid, "uuid": uuid, "key": yuid,
-                                   "members": _members(members)}
-        out["marklogic"] = _marklogic(results, out["merged"], notes)
-    if out["identity"] is None and idmap is not None:
-        notes.append("identity: not in the identity map")
-    out["fixes"] = record_fixes_for(cfgs, ref, out, notes)
-    out["pairs"] = pairs_for(cfgs, ref, out, notes)
-    out["ai"] = ai_values_for(cfgs, ref, out, notes)
-    if ref.kind != "yuid":
-        out["judgments"] = judgments_for(cfgs, ref, out, stages, notes)
-        out["rules"] = rules_for(cfgs, ref, out, stages, notes)
-        if stages is None and (out["judgments"] is not None or out["rules"] is not None):
-            notes.append("judgments, rules: looked up on the stored record, after they were "
-                         "applied; mapping it (--map) shows what they found as it was mapped")
-    return out
+        self.rectype = rectype
 
+    # --- mapping it again -------------------------------------------------------------
 
-def _marklogic(results, merged, notes):
-    """``{"key", "row": {"data": <document>}}``: the merged record as the
-    export writes it, the marklogic results' mapper over a copy of the
-    merged row (nothing stores the documents); None with no merged record
-    or no mapper, or when the mapper fails (a note)."""
-    mapper = (results.get("marklogic") or {}).get("mapper")
-    if merged is None or mapper is None:
-        return None
-    row = copy.deepcopy(merged["row"])
-    data = row.get("data") if isinstance(row, dict) else None
-    if not isinstance(data, dict):
-        return None
-    try:
-        doc = mapper.transform(row, data.get("type"))
-    except Exception as e:
-        notes.append(f"marklogic: {type(e).__name__}: {e}")
-        return None
-    return None if doc is None else {"key": merged["key"], "row": {"data": doc}}
-
-
-def _stages(cfgs, cfg, row, rectype, notes):
-    """``[(before_judgments, before_rules)]``, the record's data as
-    `Mapper.post_mapping` has it just before the entity judgments and just
-    before the record rules, for each record the mapper makes of the stored
-    raw `row` (``before_rules`` None when a judgment drops it); None when it
-    cannot be mapped (a note). Nothing is fetched or stored."""
-    mapper = cfg["mapper"]
-    try:
-        row = copy.deepcopy(row)
-        if cfg["acquirer"].returns_multiple(row):
-            recs = mapper.transform_all(row)
+    def look_at_mapping(self):
+        """The stored raw record mapped as it would be now, and what each
+        step was given."""
+        if self.datacache is None:
+            self.notes.append("mapped: no datacache record to map")
+            return
+        if self.cfg.get("acquirer") is None or self.cfg.get("mapper") is None:
+            self.notes.append("mapped: the source has no acquirer or mapper")
         else:
-            rectype = rectype if rectype in cfgs.ok_record_types else _record_type(row)
-            rectype = rectype if rectype in cfgs.ok_record_types else None
-            recs = [mapper.transform(row, rectype)]
+            with self.noting("mapped"):
+                recs = self.map_record()
+                self.mapped = {"records": recs}
+                if not recs:
+                    self.notes.append("mapped: the mapper made no record of it")
+            self.steps = self.map_steps()
+
+    def raw_records(self, row):
+        """What the source's mapper makes of the raw `row`, before
+        `Mapper.post_mapping`: ``(records, whether it may make several)``."""
+        mapper = self.cfg["mapper"]
+        if self.cfg["acquirer"].returns_multiple(row):
+            return mapper.transform_all(row), True
+        ok = self.cfgs.ok_record_types
+        rectype = self.rectype if self.rectype in ok else row_type(row)
+        return [mapper.transform(row, rectype if rectype in ok else None)], False
+
+    def map_record(self):
+        """The stored raw record mapped as the acquirer does after
+        fetching: a list. Nothing is fetched (the row is given) or stored
+        (``store=False``)."""
+        row = copy.deepcopy(self.datacache["row"])
+        recs, several = self.raw_records(row)
         out = []
         for rec in recs:
-            rec = mapper.fix_links(rec) if rec else None
-            rec = mapper.trash_different_from(rec) if rec else None
-            if not rec or not isinstance(rec.get("data"), dict):
-                continue
-            before = copy.deepcopy(rec["data"])
-            rec = mapper.apply_judgments(rec)
-            out.append((before, copy.deepcopy(rec["data"]) if rec else None))
+            if not several:
+                if rec is None:
+                    continue
+                rec["identifier"] = row.get("identifier")
+            rec = self.cfg["acquirer"].do_post_map(rec, rec["data"]["type"], store=False)
+            if rec:
+                out.append(rec)
         return out
-    except Exception as e:
-        notes.append(f"judgments, rules: could not map the record: {type(e).__name__}: {e}")
+
+    def map_steps(self):
+        """``[(before_judgments, before_rules)]``, the record's data as
+        `Mapper.post_mapping` has it just before the entity judgments and
+        just before the record rules, for each record the mapper makes of
+        the stored raw one (``before_rules`` None when a judgment drops
+        it); None when it cannot be mapped (a note). Nothing is fetched or
+        stored."""
+        mapper = self.cfg["mapper"]
+        with self.noting("judgments, rules: could not map the record"):
+            out = []
+            for rec in self.raw_records(copy.deepcopy(self.datacache["row"]))[0]:
+                rec = mapper.fix_links(rec) if rec else None
+                rec = mapper.trash_different_from(rec) if rec else None
+                if not rec or not isinstance(rec.get("data"), dict):
+                    continue
+                before = copy.deepcopy(rec["data"])
+                rec = mapper.apply_judgments(rec)
+                out.append((before, copy.deepcopy(rec["data"]) if rec else None))
+            return out
         return None
 
+    # --- the identity map -------------------------------------------------------------
 
-def _stored_data(out):
-    """The source's record data as stored (the recordcache's), or None."""
-    row = out["recordcache"]["row"] if out.get("recordcache") else None
-    data = row.get("data") if isinstance(row, dict) else None
-    return data if isinstance(data, dict) else None
+    def look_in_idmap(self):
+        """The record's identity and, in a subsidiary map, its standing
+        with the master."""
+        types = record_types(self.cfgs)
+        if self.rectype in types:
+            types = [self.rectype]
+        keys = [self.cfgs.make_qua(self.ref.uri, t) for t in types]
+        with self.noting("identity"):
+            found = self.find_cluster(keys)
+            if found:
+                self.set_identity(*found)
+        # the identity's key, else the first typed key the master was asked
+        # about or the map has (a removed mapping has no identity)
+        self.subsidiary = self.standing([self.identity["key"]] if self.identity else keys)
 
+    def find_cluster(self, keys):
+        """``(key, yuid, members)`` for the first of `keys` the idmap
+        knows, or None."""
+        idmap = self.idmap
+        if hasattr(idmap, "get_cluster"):
+            for k in keys:
+                yuid, members = idmap.get_cluster(k)
+                if yuid:
+                    return k, yuid, members
+            return None
+        if len(keys) > 1 and hasattr(idmap, "get_multi"):
+            found = idmap.get_multi(keys)
+            keys = [k for k in keys if found.get(k)]
+        for k in keys:
+            yuid = idmap.get(k)
+            if yuid:
+                return k, yuid, idmap.get(yuid)
+        return None
 
-def judgments_for(cfgs, ref, out, stages, notes):
-    """``[{"uri", "applies", "judgment"}]``: the entity judgments of the ids
-    in the source's record, each saying what it applies to (``record``,
-    ``equivalent`` or ``reference``), the record's own URI first; None when
-    there is no store. Looked up on the record as the mapper has it before
-    the judgments (`stages`), else on the stored record and the record's
-    own URI."""
-    from lux_pipeline.artifacts.stores import entity_judgments
-    if entity_judgments.STORE not in (getattr(cfgs, "artifacts", None) or {}):
-        return None
-    try:
-        store = entity_judgments.judgment_store(cfgs)
-    except Exception as e:
-        notes.append(f"judgments: {type(e).__name__}: {e}")
-        return None
-    if store is None:
-        return None
-    if stages is not None:
-        records = [before for before, _ in stages]
-    else:
-        records = [d for d in [_stored_data(out)] if d is not None]
-    canon = getattr(cfgs, "canonicalize", None)
-    own = {d.get("id") for d in records}
-    if ref.uri:
-        own.add((canon(ref.uri) if callable(canon) else None) or ref.uri)
-    own.discard(None)
-    ids, equivs = set(own), set()
-    for d in records:
-        ids |= entity_judgments.record_ids(d)
-        for eq in d.get("equivalent") or []:
-            if isinstance(eq, dict) and isinstance(eq.get("id"), str):
-                equivs.add(eq["id"])
-    try:
-        found = store.get_many(sorted(ids))
-    except Exception as e:
-        notes.append(f"judgments: {type(e).__name__}: {e}")
-        return None
-    rows = []
-    for uri, j in found.items():
-        applies = "record" if uri in own else "equivalent" if uri in equivs else "reference"
-        rows.append({"uri": uri, "applies": applies, "judgment": j})
-    order = {"record": 0, "equivalent": 1, "reference": 2}
-    return sorted(rows, key=lambda r: (order[r["applies"]], r["uri"]))
+    def set_identity(self, key, yuid, members):
+        """The identity found at `key`: its members sorted, without the
+        update token."""
+        self.uuid = yuid.rstrip("/").rsplit("/", 1)[-1]
+        self.identity = {"yuid": yuid, "uuid": self.uuid, "key": key,
+                         "members": sorted(m for m in (members or ())
+                                           if not (m.startswith("__") and m.endswith("__")))}
 
+    def standing(self, keys):
+        """What a subsidiary idmap (`storage.idmap.subsidiary`) and its
+        master say about the first of `keys` either knows, else the first
+        tried, with the ``key`` looked at (`IdMap.standing`). None when the
+        idmap is not a subsidiary."""
+        if not hasattr(self.idmap, "standing"):
+            return None
+        first = None
+        with self.noting("subsidiary"):
+            for k in keys:
+                found = dict(self.idmap.standing(k), key=k)
+                if found["asked"] or found["local_yuid"]:
+                    return found
+                first = first or found
+        return first
 
-def rules_for(cfgs, ref, out, stages, notes):
-    """``[{"rule", "table", "rows": {key: value}}]``: for each record rule
-    of the source and the record's class, the rows of its table the record
-    finds, rules finding none left out; None when there is no
-    ``rule_tables`` store. Looked up on the record as the mapper has it
-    before the rules (`stages`), else on the stored record. What a rule
-    does with its rows is its own (`Rule.apply`)."""
-    from lux_pipeline.artifacts.stores import rule_tables
-    if rule_tables.STORE not in (getattr(cfgs, "artifacts", None) or {}):
-        return None
-    try:
-        store = rule_tables.tables_store(cfgs)
-        rule_set = rule_tables.RuleSet(cfgs, ref.source)
-    except Exception as e:
-        notes.append(f"rules: {type(e).__name__}: {e}")
-        return None
-    if store is None:
-        return None
-    if stages is not None:
-        records = [after for _, after in stages if after is not None]
-    else:
-        records = [d for d in [_stored_data(out)] if d is not None]
-    found = []
-    try:
-        for d in records:
-            for rule in rule_set.for_class(d.get("type")):
-                keys = rule.keys(copy.deepcopy(d))
-                rows = store.lookup([(rule.table, k) for k in keys]) if keys else {}
-                if rows:
-                    found.append({"rule": rule.name, "table": rule.table,
-                                  "rows": {k: v for (_, k), v in sorted(rows.items())}})
-    except Exception as e:
-        notes.append(f"rules: {type(e).__name__}: {e}")
-    return found
+    # --- the merged record ------------------------------------------------------------
 
+    def look_in_results(self):
+        """The merged record of the YUID's UUID and, for a reference that
+        was a YUID, its identity; then the merged record as the export
+        writes it."""
+        results = getattr(self.cfgs, "results", {})
+        if not self.uuid:
+            return
+        merged_cache = (results.get("merged") or {}).get("recordcache")
+        self.merged = self.lookup(merged_cache, [self.uuid], "merged")
+        if self.cfg is None and self.idmap is not None:
+            yuid = self.find_yuid()
+            if yuid:
+                members = None
+                with self.noting("identity"):
+                    members = self.idmap.get(yuid)
+                self.set_identity(yuid, yuid, members)
+        self.marklogic = self.exported((results.get("marklogic") or {}).get("mapper"))
 
-def record_uris(cfgs, ref, out):
-    """The record's URI and its equivalents' (the mapped record's, else the
-    recordcache's, else the merged record's), canonical where they can be
-    made so, each once: what the pairs and the AI values are keyed by."""
-    uris = [ref.uri] if ref.kind != "yuid" and ref.uri else []
-    recs = (out["mapped"] or {}).get("records") or []
-    for stage in ("recordcache", "merged"):
-        if not recs and out.get(stage):
-            recs = [out[stage]["row"]]
-    for rec in recs:
-        data = rec.get("data") if isinstance(rec, dict) else None
+    def find_yuid(self):
+        """The full YUID URI for the bare UUID: the merged record's id,
+        else each record kind's slug tried in the idmap."""
+        rid = (self.merged["row"].get("data") or {}).get("id") if self.merged else None
+        if isinstance(rid, str) and rid.endswith(self.uuid):
+            return rid
+        with self.noting("identity"):
+            for slug in dict.fromkeys(self.cfgs.ok_record_types.values()):
+                cand = f"{self.cfgs.internal_uri}{slug}/{self.uuid}"
+                if self.idmap.get(cand):
+                    return cand
+        return None
+
+    def exported(self, mapper):
+        """``{"key", "row": {"data": <document>}}``: the merged record as
+        the export writes it, the marklogic results' `mapper` over a copy
+        of the merged row (nothing stores the documents); None with no
+        merged record or no mapper, or when the mapper fails (a note)."""
+        if self.merged is None or mapper is None:
+            return None
+        row = copy.deepcopy(self.merged["row"])
+        data = row.get("data") if isinstance(row, dict) else None
         if not isinstance(data, dict):
-            continue
-        equivs = data.get("equivalent") or []
-        uris += [e.get("id") for e in (equivs if isinstance(equivs, list) else [equivs])
-                 if isinstance(e, dict)]
-    canon = getattr(cfgs, "canonicalize", None)
-    keys = []
-    for u in uris:
-        if isinstance(u, str) and u:
-            c = canon(u) if callable(canon) else u
-            keys.append(c or u)
-    return list(dict.fromkeys(keys))
+            return None
+        doc = None
+        with self.noting("marklogic"):
+            doc = mapper.transform(row, data.get("type"))
+        return None if doc is None else {"key": self.merged["key"], "row": {"data": doc}}
 
+    # --- what the compiled stores say of it -------------------------------------------
 
-def ai_values_for(cfgs, ref, out, notes):
-    """Every AI artifact's values (`artifacts.ai.values_for`) for the
-    record's URI and its equivalents; None when no AI artifact is
-    configured."""
-    from lux_pipeline.artifacts import ai
-    if not ai.ai_artifacts(cfgs):
-        return None
-    try:
-        return ai.values_for(cfgs, record_uris(cfgs, ref, out))
-    except Exception as e:
-        notes.append(f"ai: {type(e).__name__}: {e}")
+    def store(self, reader, label):
+        """The open store `reader` (a `StoreReader` class) reads, or None:
+        no record of it (a look: the build says it once), not made, or one
+        that will not open (a note about `label`)."""
+        if not reader.configured(self.cfgs):
+            return None
+        with self.noting(label):
+            return reader.opened(self.cfgs)
         return None
 
+    def source_records(self):
+        """The rows of the source's record: as mapped now, else as
+        stored."""
+        recs = (self.mapped or {}).get("records") or []
+        return recs or ([self.recordcache["row"]] if self.recordcache else [])
 
-def pairs_for(cfgs, ref, out, notes):
-    """The ``pairs`` store's pairs of the record's URI and of its
-    equivalents (the mapped record's, else the recordcache's, else the
-    merged record's), each with its origins; None when there is no
-    store."""
-    from lux_pipeline.artifacts.stores import pairs
-    if not pairs.has_store(cfgs):
-        return None  # a look: reconcile says it once a build runs with none
-    try:
-        store = pairs.pairs_store(cfgs)
-    except Exception as e:
-        notes.append(f"pairs: {type(e).__name__}: {e}")
-        return None
-    if store is None:
-        return None
-    keys = record_uris(cfgs, ref, out)
-    try:
-        return pairs.pairs_for(store, keys)
-    except Exception as e:
-        notes.append(f"pairs: {type(e).__name__}: {e}")
-        return None
+    def step_data(self, step):
+        """The record's data as the mapper has it before `step` (0 the
+        entity judgments, 1 the rules), else the stored record's."""
+        if self.steps is not None:
+            return [s[step] for s in self.steps if s[step] is not None]
+        data = row_data(self.recordcache["row"]) if self.recordcache else None
+        return [] if data is None else [data]
 
+    def uris(self):
+        """The record's URI and its equivalents' (the mapped record's, else
+        the recordcache's, else the merged record's), canonical where they
+        can be made so, each once: what the pairs and the AI values are
+        keyed by."""
+        uris = [self.ref.uri] if self.cfg is not None and self.ref.uri else []
+        recs = self.source_records() or ([self.merged["row"]] if self.merged else [])
+        for rec in recs:
+            equivs = (row_data(rec) or {}).get("equivalent") or []
+            uris += [e.get("id") for e in (equivs if isinstance(equivs, list) else [equivs])
+                     if isinstance(e, dict)]
+        return list(dict.fromkeys(self.canonical(u) for u in uris if isinstance(u, str) and u))
 
-def record_fixes_for(cfgs, ref, out, notes):
-    """``{name: rows}``: the ``record_fixes`` rows the source's mapper
-    applies to the record (the mapped record's, else the recordcache's)
-    and the merged mapper to the merged record, the names with none left
-    out; None when there is no store. The rows are looked up by the
-    record as stored, after its fixes: a fix that removed an equivalent
-    no longer finds the rows filed under it."""
-    from lux_pipeline.artifacts.stores import record_fixes
-    if record_fixes.STORE not in (getattr(cfgs, "artifacts", None) or {}):
-        return None  # a look: the mapper says it once a build maps with none
-    try:
-        store = record_fixes.fixes_store(cfgs)
-    except Exception as e:
-        notes.append(f"fixes: {type(e).__name__}: {e}")
-        return None
-    if store is None:
-        return None
-    found = {}
-    try:
-        if ref.kind != "yuid":
-            recs = (out["mapped"] or {}).get("records") or \
-                ([out["recordcache"]["row"]] if out["recordcache"] else [])
-            for rec in recs:
-                data = rec.get("data") if isinstance(rec, dict) else None
-                if isinstance(data, dict):
-                    rows = record_fixes.rows_for(store, ref.source, ref.identifier, data)
-                    if rows:
-                        found.setdefault(ref.source, []).extend(rows)
-        merged = out["merged"]
-        if merged and isinstance(merged["row"].get("data"), dict):
-            rows = record_fixes.rows_for(store, "merged", merged["key"], merged["row"]["data"])
+    def canonical(self, uri):
+        """`uri` made canonical, or as it is when it cannot be."""
+        canon = getattr(self.cfgs, "canonicalize", None)
+        return (canon(uri) if callable(canon) else None) or uri
+
+    def fixes(self):
+        """``{name: rows}``: the ``record_fixes`` rows the source's mapper
+        applies to the record and the merged mapper to the merged record,
+        the names with none left out; None when there is no store. The rows
+        are looked up by the record as stored, after its fixes: a fix that
+        removed an equivalent no longer finds the rows filed under it."""
+        from lux_pipeline.artifacts.stores.record_fixes import FixesStore
+        store = self.store(FixesStore, "fixes")
+        if store is None:
+            return None
+        found = {}
+
+        def add(name, identifier, row):
+            data = row_data(row)
+            rows = store.rows_for(name, identifier, data) if data is not None else None
             if rows:
-                found["merged"] = rows
-    except Exception as e:
-        notes.append(f"fixes: {type(e).__name__}: {e}")
-    return found
+                found.setdefault(name, []).extend(rows)
+
+        with self.noting("fixes"):
+            if self.cfg is not None:
+                for rec in self.source_records():
+                    add(self.ref.source, self.ref.identifier, rec)
+            if self.merged:
+                add("merged", self.merged["key"], self.merged["row"])
+        return found
+
+    def pairs(self):
+        """The ``pairs`` store's same-as and different-from pairs of the
+        record's `uris`, each with its origins; None when there is no
+        store."""
+        from lux_pipeline.artifacts.stores.pairs import PairsStore
+        store = self.store(PairsStore, "pairs")
+        if store is None:
+            return None
+        with self.noting("pairs"):
+            return store.pairs_of(self.uris())
+        return None
+
+    def ai_values(self):
+        """Every AI artifact's values (`artifacts.ai.values_for`) for the
+        record's `uris`; None when no AI artifact is configured."""
+        from lux_pipeline.artifacts import ai
+        if not ai.ai_artifacts(self.cfgs):
+            return None
+        with self.noting("ai"):
+            return ai.values_for(self.cfgs, self.uris())
+        return None
+
+    def judgments(self):
+        """``[{"uri", "applies", "judgment"}]``: the entity judgments of the
+        ids in the source's record, each saying what it applies to
+        (``record``, ``equivalent`` or ``reference``), the record's own URI
+        first; None when there is no store. Looked up on the record as the
+        mapper has it before the judgments (`step_data`) and the record's
+        own URI."""
+        from lux_pipeline.artifacts.stores import entity_judgments
+        store = self.store(entity_judgments.JudgmentStore, "judgments")
+        if store is None:
+            return None
+        records = self.step_data(0)
+        own = {d.get("id") for d in records}
+        if self.ref.uri:
+            own.add(self.canonical(self.ref.uri))
+        own.discard(None)
+        ids, equivs = set(own), set()
+        for d in records:
+            ids |= entity_judgments.record_ids(d)
+            for eq in d.get("equivalent") or []:
+                if isinstance(eq, dict) and isinstance(eq.get("id"), str):
+                    equivs.add(eq["id"])
+        found = None
+        with self.noting("judgments"):
+            found = store.get_many(sorted(ids))
+        if found is None:
+            return None
+        rows = [{"uri": uri, "judgment": j,
+                 "applies": "record" if uri in own else "equivalent" if uri in equivs else "reference"}
+                for uri, j in found.items()]
+        order = {"record": 0, "equivalent": 1, "reference": 2}
+        return sorted(rows, key=lambda r: (order[r["applies"]], r["uri"]))
+
+    def rules(self):
+        """``[{"rule", "table", "rows": {key: value}}]``: for each record
+        rule of the source and the record's class, the rows of its table
+        the record finds, rules finding none left out; None when there is
+        no ``rule_tables`` store. Looked up on the record as the mapper has
+        it before the rules (`step_data`). What a rule does with its rows is
+        its own (`Rule.apply`)."""
+        from lux_pipeline.artifacts.stores.rule_tables import RuleSet, TableStore
+        store = self.store(TableStore, "rules")
+        if store is None:
+            return None
+        rule_set = None
+        with self.noting("rules"):
+            rule_set = RuleSet(self.cfgs, self.ref.source)
+        if rule_set is None:
+            return None
+        found = []
+        with self.noting("rules"):
+            for d in self.step_data(1):
+                for rule in rule_set.for_class(d.get("type")):
+                    keys = rule.keys(copy.deepcopy(d))
+                    rows = store.lookup([(rule.table, k) for k in keys]) if keys else {}
+                    if rows:
+                        found.append({"rule": rule.name, "table": rule.table,
+                                      "rows": {k: v for (_, k), v in sorted(rows.items())}})
+        return found
 
 
 def metadata(cache, key):

@@ -33,7 +33,7 @@ from lux_pipeline import runtime
 from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.tasks._task_manager import TaskManager
 from lux_pipeline.process.utils.io import size_text
-from lux_pipeline.progress import read_status, status_path
+from lux_pipeline.progress import Run, read_status
 
 from . import _services
 from ._handler import BaseHandler
@@ -307,7 +307,7 @@ class CommandHandler(BaseHandler):
         if results != list(range(n)):
             raise RuntimeError(f"expected {n} workers to report, got {results}")
         for i in range(n):
-            st = read_status(status_path(prefix, i))
+            st = read_status(Run(prefix).status_path(i))
             if not st or not st.get("done"):
                 raise RuntimeError(f"worker {i} wrote no status file under {prefix}")
         return f"{n} workers spawned and reported in {time.time() - start:.1f}s"

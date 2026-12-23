@@ -61,6 +61,7 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | keeps triples in a QLever index of its own | a QLever storage | `storage/qlever/base.py` `QleverStorage` |
 | spreads work over the workers | a manager, with its command | `process/tasks/_task_manager.py` `TaskManager`, `cli/_handler.py` `CommandHandler` |
 | is one step in one process | a command | `cli/_handler.py` `BaseHandler` |
+| runs other `lux` commands in turn | a command | `cli/_steps.py` `StepsHandler` |
 | is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |
 
 If nothing here fits, or two things do, ask the system architect (Rob) before writing it.
@@ -134,7 +135,7 @@ kind that does not set them itself. An instance without them keeps using the sin
 * `runtime.get_configs()` builds the process's `Config` once (from `LUX_BASEPATH`, read from the environment, `./.env` or `~/.lux/.env`), and `configure_logging()` sets up the shared `lux_pipeline` logger. Every worker process builds its own; connections are never shared between processes.
 * Library code logs through `logging.getLogger("lux_pipeline")` and never prints.
 * Components report progress through a `progress=` callable (`progress.null_progress` by default). A worker gets a `StatusWriter`, which rewrites `w<n>.status` in the run's directory, `<log_dir>/<command>-<timestamp>/`; the worker's log goes to the matching `w<n>.log`. `lux watch` and the console view read those files, so no component knows whether, or how, it is being displayed.
-* `progress.py` is also the one reader of a run's files: `read_build` (every worker's status and the totals, which the console view renders), `LogTailer`, and `list_runs`. The driver of a run (never a worker) writes `run.json` in the run's directory, the run record: command line, process, worker count, parent build, and how it ended; `run_state` turns it into running / finished / failed / interrupted / killed.
+* `progress.py` is also the one reader of a run's files: a `Run` (its paths, its record, and `progress()`: every worker's status and the totals, which the console view renders), `Runs` (the ones under `log_dir`) and `LogTailer`. The driver of a run (never a worker) writes `run.json` in the run's directory, the run record: command line, process, worker count, parent build, and how it ended; `Run.state_of` turns it into running / finished / failed / interrupted / killed.
 
 
 ### cli/
