@@ -620,23 +620,18 @@ def test_the_real_pipeline_configs_checkout_installs_and_loads(tmp_path):
 
 
 def tuned_server(monkeypatch, pending=(), srv=True, seen=None):
-    """`pg_tune.analyse` and `pending_changes` stubbed: a server (or none)
-    whose settings differ from the recommendation by `pending`."""
-    from lux_pipeline.storage.postgres import pg_tune
+    """`Tuning.measure` and `pending` stubbed: a server (or none) whose
+    settings differ from the recommendation by `pending`."""
+    from lux_pipeline.storage.postgres.pg_tune import Machine, Server, Tuning
 
-    def analyse(db, no_db=False, idmap_table="idmap", unreadable=None):
+    def measure(cls, db, workers, idmap_table="idmap"):
         if seen is not None:
-            seen.update(db=db, idmap_table=idmap_table)
-        return ({"ram": {"total": 1}}, {"version": "PostgreSQL 16.4"} if srv else None,
-                "could not connect (connection refused)")
+            seen.update(db=db, idmap_table=idmap_table, workers=workers)
+        return cls(Machine(1, 1), Server({}, version="PostgreSQL 16.4") if srv else None,
+                   "could not connect (connection refused)", workers, idmap_table)
 
-    def pending_changes(m, s, workers):
-        if seen is not None:
-            seen["workers"] = workers
-        return list(pending)
-
-    monkeypatch.setattr(pg_tune, "analyse", analyse)
-    monkeypatch.setattr(pg_tune, "pending_changes", pending_changes)
+    monkeypatch.setattr(Tuning, "measure", classmethod(measure))
+    monkeypatch.setattr(Tuning, "pending", lambda self: list(pending))
 
 
 def stub_build(monkeypatch):
@@ -866,7 +861,7 @@ def test_testinstall_skip_pg_tune(installed, monkeypatch, capsys):
     def boom(*a, **kw):
         raise AssertionError("pg-tune ran")
     from lux_pipeline.storage.postgres import pg_tune
-    monkeypatch.setattr(pg_tune, "analyse", boom)
+    monkeypatch.setattr(pg_tune.Tuning, "measure", boom)
     assert run_testinstall(["--skip-workers", "--skip-pg-tune"], cwd=installed,
                            monkeypatch=monkeypatch) is True
     assert "postgres tuned" not in capsys.readouterr().out

@@ -183,14 +183,16 @@ def test_counts_stream_row_by_row(web):
 # --- maintenance -----------------------------------------------------------------------------
 
 
-MACHINE = {"cpus": {"logical": 8, "physical": 4, "limited_by": None},
-           "ram": {"total": 32 * 1024 ** 3, "limited_by": None},
-           "storage": {"kind": "ssd", "why": "test"}}
+def tuned(monkeypatch, server=None, why=None):
+    """`Tuning.measure` without measuring anything: a made-up machine."""
+    machine = pg_tune.Machine(8, 32 * 1024 ** 3, "ssd", physical=4, storage_why="test")
+    monkeypatch.setattr(pg_tune.Tuning, "measure", classmethod(
+        lambda cls, db, workers, table: cls(machine, server, why, workers, table)))
 
 
 def test_tuning_without_a_server(web, monkeypatch):
     client, _ = web
-    monkeypatch.setattr(pg_tune, "analyse", lambda db, no_db, table: (MACHINE, None, "connection refused"))
+    tuned(monkeypatch, why="connection refused")
     d = client.get("/api/maintenance/tune").json()
     assert d["server"] is None and d["why"] == "connection refused" and d["pending"] is None
     assert d["machine"]["cpus"] == 8 and d["machine"]["ram_gb"] == 32.0 and d["workers"] == 2
@@ -200,11 +202,9 @@ def test_tuning_without_a_server(web, monkeypatch):
 
 def test_tuning_with_settings_to_change(web, monkeypatch):
     client, _ = web
-    monkeypatch.setattr(pg_tune, "analyse",
-                        lambda db, no_db, table: (MACHINE, {"version": "PostgreSQL 18", "data_dir": "/pg"}, None))
-    monkeypatch.setattr(pg_tune, "report", lambda m, srv, why, args: (["ALTER SYSTEM SET x = 1;"], 0))
-    monkeypatch.setattr(pg_tune, "pending_changes",
-                        lambda m, srv, workers: [("shared_buffers", "128MB", "8GB")])
+    tuned(monkeypatch, pg_tune.Server({}, version="PostgreSQL 18", data_dir="/pg"))
+    monkeypatch.setattr(pg_tune.Tuning, "report", lambda self: (["ALTER SYSTEM SET x = 1;"], 0))
+    monkeypatch.setattr(pg_tune.Tuning, "pending", lambda self: [("shared_buffers", "128MB", "8GB")])
     d = client.get("/api/maintenance/tune?workers=24").json()
     assert d["workers"] == 24 and d["pending"] == [
         {"name": "shared_buffers", "current": "128MB", "recommended": "8GB"}]
@@ -218,14 +218,14 @@ def test_a_tuning_failure_is_a_message(web, monkeypatch):
     def boom(*a):
         raise OSError("no /proc")
 
-    monkeypatch.setattr(pg_tune, "analyse", boom)
+    monkeypatch.setattr(pg_tune.Tuning, "measure", boom)
     r = client.get("/maintenance")
     assert r.status_code == 200 and "OSError: no /proc" in r.text
 
 
 def test_bloat(web, monkeypatch):
     client, state = web
-    monkeypatch.setattr(pg_tune, "analyse", lambda db, no_db, table: (MACHINE, None, "stub"))
+    tuned(monkeypatch, why="stub")
     d = client.get("/api/maintenance/bloat?source=aat").json()
     assert d["rows"] == [] and "aat datacache" in d["skipped"]          # filesystem caches
     ended = []
@@ -252,7 +252,7 @@ def test_bloat(web, monkeypatch):
 
 def test_the_pages_are_in_the_navigation(web, monkeypatch):
     client, _ = web
-    monkeypatch.setattr(pg_tune, "analyse", lambda db, no_db, table: (MACHINE, None, "stub"))
+    tuned(monkeypatch, why="stub")
     html = client.get("/").text
     for label, href in (("Counts", "/counts"), ("Timing", "/timing"), ("Maintenance", "/maintenance")):
         assert f'<a href="{href}">{label}</a>' in html

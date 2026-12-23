@@ -27,26 +27,26 @@ GB, MB = pg.GB, pg.MB
 
 
 def machine(ram_gb=128, cpus=32, storage="nvme"):
-    return {"cpus": {"logical": cpus, "physical": cpus // 2, "limited_by": None},
-            "ram": {"total": ram_gb * GB, "limited_by": None},
-            "storage": {"kind": storage, "why": "test"}}
+    return pg.Machine(cpus, ram_gb and ram_gb * GB, storage, physical=cpus // 2, storage_why="test")
+
+
+def tuning(m=None, srv=None, workers=24, table="idmap"):
+    return pg.Tuning(m or machine(), srv, None, workers, table)
 
 
 def recs(m=None, srv=None, workers=24):
     out = {}
-    for _title, group in pg.recommend(m or machine(), srv, workers):
+    for _title, group in tuning(m, srv, workers).groups():
         for r in group:
             out[r.name] = r
     return out
 
 
-def server(**settings):
+def server(version_num=150000, idmap_rels=None, data_dir=None, **settings):
     """A pg_settings snapshot: name -> (setting, unit)."""
-    return {"version_num": 150000, "version": "PostgreSQL 15.0",
-            "settings": {n: {"setting": v, "unit": u, "context": "sighup",
-                             "source": "default"}
-                         for n, (v, u) in settings.items()},
-            "ref_tables": {}, "total_bytes": 0, "data_dir": None}
+    return pg.Server({n: {"setting": v, "unit": u, "context": "sighup", "source": "default"}
+                      for n, (v, u) in settings.items()},
+                     version_num, "PostgreSQL 15.0", data_dir, idmap_rels=idmap_rels)
 
 
 # --- units ------------------------------------------------------------------
@@ -60,7 +60,7 @@ def test_pg_settings_units_are_normalised():
     """shared_buffers comes back in 8kB pages, not bytes."""
     srv = server(shared_buffers=("4194304", "8kB"))
     rec = pg.Rec("shared_buffers", "32GB", "", kind="bytes")
-    norm, text = pg.current_value(srv, rec)
+    norm, text = srv.current(rec)
     assert norm == 32 * GB
     assert text == "32GB"
 
@@ -68,9 +68,9 @@ def test_pg_settings_units_are_normalised():
 def test_time_units_are_normalised():
     srv = server(checkpoint_timeout=("300", "s"))
     rec = pg.Rec("checkpoint_timeout", "30min", "", kind="ms")
-    norm, _ = pg.current_value(srv, rec)
+    norm, _ = srv.current(rec)
     assert norm == 300_000
-    assert pg.wanted_value(rec) == 1_800_000
+    assert rec.wanted() == 1_800_000
 
 
 # --- the anchor -------------------------------------------------------------
@@ -160,13 +160,13 @@ def test_parallel_query_is_turned_off_for_the_build():
 
 
 def test_wal_compression_respects_the_server_version():
-    old = dict(server()); old["version_num"] = 140000
+    old = server(version_num=140000)
     assert recs(srv=old)["wal_compression"].value == "on"
     assert recs(srv=server())["wal_compression"].value == "zstd"
 
 
 def test_maintenance_io_concurrency_is_skipped_before_pg13():
-    old = dict(server()); old["version_num"] = 120000
+    old = server(version_num=120000)
     assert "maintenance_io_concurrency" not in recs(srv=old)
 
 
@@ -198,31 +198,29 @@ def test_an_uninspected_server_assumes_the_fourth_connection():
     assert recs(srv=None, workers=24)["max_connections"].value == "125"
 
 
-# --- pending_changes (lux testinstall) --------------------------------------
+# --- pending (lux testinstall) --------------------------------------
 
 
-def test_pending_changes_names_what_differs_as_alter_system_writes_it():
+def test_pending_names_what_differs_as_alter_system_writes_it():
     m = machine()
     srv = server(max_connections=("100", None), shared_buffers=("16384", "8kB"))
-    pending = {name: (cur, want) for name, cur, want in pg.pending_changes(m, srv, 24)}
+    pending = {name: (cur, want) for name, cur, want in tuning(m, srv).pending()}
     assert pending["max_connections"] == ("100", recs(m, srv)["max_connections"].value)
     want_sb = recs(m, srv)["shared_buffers"].value
     assert pending["shared_buffers"][1] == want_sb and want_sb.endswith("GB")
 
 
-def test_pending_changes_leaves_out_what_is_already_set():
+def test_pending_leaves_out_what_is_already_set():
     m = machine()
     r = recs(m, server())
     srv = server(max_connections=(r["max_connections"].value, None))
-    names = [n for n, _, _ in pg.pending_changes(m, srv, 24)]
+    names = [n for n, _, _ in tuning(m, srv).pending()]
     assert "max_connections" not in names
 
 
-def test_pending_changes_needs_a_server_and_memory():
-    assert pg.pending_changes(machine(), None, 24) is None
-    m = machine()
-    m["ram"]["total"] = 0
-    assert pg.pending_changes(m, server(), 24) is None
+def test_pending_needs_a_server_and_memory():
+    assert tuning().pending() is None
+    assert tuning(machine(ram_gb=None), server()).pending() is None
 
 
 # --- the command ------------------------------------------------------------
@@ -243,13 +241,14 @@ def run_cmd(monkeypatch, cfgs, *argv):
 
 @pytest.fixture
 def no_server(monkeypatch):
-    """analyse without probing this machine's database: record its arguments."""
+    """measure without probing this machine's database: record its arguments."""
     seen = {}
 
-    def analyse(db, no_db=False, idmap_table="idmap", unreadable=None):
+    def measure(cls, db, workers, idmap_table="idmap", no_db=False, unreadable=None):
         seen.update(db=db, no_db=no_db, idmap_table=idmap_table, unreadable=unreadable)
-        return machine(), None, unreadable or ("skipped (--no-db)" if no_db else "stub")
-    monkeypatch.setattr(pg, "analyse", analyse)
+        return cls(machine(), None, unreadable or ("skipped (--no-db)" if no_db else "stub"),
+                   workers, idmap_table)
+    monkeypatch.setattr(pg.Tuning, "measure", classmethod(measure))
     return seen
 
 
@@ -298,9 +297,8 @@ def test_command_without_a_configuration_sizes_the_machine(monkeypatch, capsys, 
 
 
 def test_command_without_memory_exits_1(monkeypatch, capsys):
-    m = machine()
-    m["ram"]["total"] = 0
-    monkeypatch.setattr(pg, "analyse", lambda *a, **kw: (m, None, "stub"))
+    monkeypatch.setattr(pg.Tuning, "measure",
+                        lambda *a, **kw: tuning(machine(ram_gb=None)))
     cfgs = Namespace(caches={}, max_workers=4, map_stores={})
     with pytest.raises(SystemExit) as info:
         run_cmd(monkeypatch, cfgs)
@@ -315,10 +313,6 @@ def test_command_is_listed():
 
 # --- --sql: the statements as files, and how to run them ----------------------
 
-def sql_args(**kw):
-    return Namespace(workers=24, all=False, idmap_table="idmap", **kw)
-
-
 def statements(text):
     """The statements of a script, comments dropped; every one must end in ;
     -- a stray report line (a header, `machine`) would be glued onto the
@@ -330,9 +324,10 @@ def statements(text):
 
 
 def test_the_files_hold_only_comments_and_statements():
-    srv = server(shared_preload_libraries=("auth_permission_dialog", ""))
-    srv["idmap_rels"] = {"idmap": 1, "idmap_yuid": 1}
-    scripts, restart = pg.sql_scripts(machine(), srv, sql_args())
+    srv = server(shared_preload_libraries=("auth_permission_dialog", ""),
+                 idmap_rels={"idmap": 1, "idmap_yuid": 1})
+    sql = tuning(srv=srv).scripts()
+    scripts, restart = sql.texts, sql.plan.restart_needed
     assert set(scripts) == {pg.SETTINGS_SQL, pg.AFTER_RESTART_SQL, pg.DATABASE_SQL}
     first = statements(scripts[pg.SETTINGS_SQL])
     assert all(s.startswith("ALTER SYSTEM SET ") for s in first[:-1]) and first[-1] == "SELECT pg_reload_conf()"
@@ -351,10 +346,7 @@ def test_the_files_hold_only_comments_and_statements():
 def test_without_the_database_the_assumed_index_names_are_the_schemas():
     """--no-db cannot read pg_index: the names prewarmed are the ones a
     postgres idmap is created with, the covering index included."""
-    args = sql_args()
-    args.idmap_table = "idmap_sam"
-    scripts, _ = pg.sql_scripts(machine(), None, args)
-    db = scripts[pg.DATABASE_SQL]
+    db = tuning(table="idmap_sam").scripts().texts[pg.DATABASE_SQL]
     for name in ("idmap_sam_pkey", "idmap_sam_yuid_pkey", "idmap_sam_yuid_uri_idx",
                  "idmap_sam_yuid_token_idx"):
         assert f"pg_prewarm('{name}')" in db
@@ -363,17 +355,22 @@ def test_without_the_database_the_assumed_index_names_are_the_schemas():
 
 
 def test_nothing_to_change_writes_no_settings_and_removes_an_old_one(tmp_path, monkeypatch):
-    scripts, _ = pg.sql_scripts(machine(), server(), sql_args())
-    paths = pg.write_sql(tmp_path / "sql", scripts)
-    assert set(paths) == set(scripts)
+    sql = tuning(srv=server()).scripts()
+    assert set(sql.write(tmp_path / "sql")) == set(sql.texts) == set(sql.NAMES)
     # later, every setting already as recommended
-    monkeypatch.setattr(pg, "plan", lambda m, srv, args: ([], [], []))
-    scripts, restart = pg.sql_scripts(machine(), server(), sql_args())
-    assert set(scripts) == {pg.DATABASE_SQL} and restart == []
-    paths = pg.write_sql(tmp_path / "sql", scripts)
+    monkeypatch.setattr(pg.Tuning, "plan", lambda self, everything=False: pg.Plan())
+    sql = tuning(srv=server()).scripts()
+    assert set(sql.texts) == {pg.DATABASE_SQL} and sql.plan.restart_needed == []
+    paths = sql.write(tmp_path / "sql")
     assert sorted(p.name for p in (tmp_path / "sql").iterdir()) == [pg.DATABASE_SQL]
-    lines = "\n".join(pg.sql_instructions(paths, restart, {"dbname": "lux2"}, platform_name="darwin"))
+    lines = "\n".join(sql.instructions(paths, {"dbname": "lux2"}, platform_name="darwin"))
     assert "1. In the pipeline's database (lux2)" in lines and "Restart" not in lines
+
+
+def instructions(paths, restart_needed, db, srv=None, platform_name=None):
+    sql = tuning(srv=srv).scripts()
+    sql.plan.restart_needed = restart_needed
+    return "\n".join(sql.instructions(paths, db, platform_name))
 
 
 def all_paths(d="/x"):
@@ -383,8 +380,8 @@ def all_paths(d="/x"):
 def test_instructions_on_a_mac_use_postgres_apps_psql(monkeypatch):
     monkeypatch.setattr(pg.shutil, "which", lambda name: None)
     monkeypatch.setattr(pg.os.path, "exists", lambda p: p == pg.POSTGRES_APP_PSQL)
-    lines = "\n".join(pg.sql_instructions(all_paths(), ["shared_buffers"], {"dbname": "lux2"},
-                                          {"data_dir": "/pg/var-18"}, platform_name="darwin"))
+    lines = instructions(all_paths(), ["shared_buffers"], {"dbname": "lux2"},
+                         server(data_dir="/pg/var-18"), platform_name="darwin")
     app = pg.POSTGRES_APP_PSQL
     assert f"1. The server settings" in lines
     assert f"{app} -v ON_ERROR_STOP=1 -d postgres -f /x/{pg.SETTINGS_SQL}" in lines
@@ -398,13 +395,12 @@ def test_instructions_on_a_mac_use_postgres_apps_psql(monkeypatch):
 
 
 def test_instructions_on_linux_run_as_postgres_and_remote_servers_get_the_connection():
-    lines = "\n".join(pg.sql_instructions(all_paths("/home/me/pg tune"), ["shared_buffers"],
-                                          {"dbname": "lux"}, platform_name="linux"))
+    lines = instructions(all_paths("/home/me/pg tune"), ["shared_buffers"], {"dbname": "lux"},
+                         platform_name="linux")
     assert f"sudo -u postgres psql -v ON_ERROR_STOP=1 -d postgres < '/home/me/pg tune/{pg.SETTINGS_SQL}'" in lines
     assert "sudo systemctl restart postgresql" in lines
-    remote = "\n".join(pg.sql_instructions(all_paths(), [], {"dbname": "lux", "host": "db.example.org",
-                                                              "port": 5433, "user": "admin"},
-                                           platform_name="linux"))
+    remote = instructions(all_paths(), [], {"dbname": "lux", "host": "db.example.org",
+                                            "port": 5433, "user": "admin"}, platform_name="linux")
     assert f"psql -h db.example.org -p 5433 -U admin -v ON_ERROR_STOP=1 -d lux -f /x/{pg.DATABASE_SQL}" in remote
     assert "sudo" not in remote and "-U must be a superuser" in remote
 
