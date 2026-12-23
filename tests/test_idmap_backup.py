@@ -226,7 +226,7 @@ def test_an_upload_that_cannot_write_makes_nothing(tmp_path, monkeypatch):
 def test_no_boto3_is_found_before_the_backup_is_made(tmp_path, monkeypatch):
     """What happened on prod: the real S3 transfer with boto3 missing. The
     write check says so, and no backup is made."""
-    from lux_pipeline.process.base.transfers import S3Transfer
+    from lux_pipeline.process.network.s3 import S3Transfer
     cfgs = Cfgs(tmp_path)
     cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup when it cannot be sent")
     monkeypatch.setitem(sys.modules, "boto3", None)

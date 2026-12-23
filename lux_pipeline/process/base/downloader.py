@@ -5,7 +5,7 @@ A downloader answers two questions for the download manager
 (process/tasks/download_task.py): *which* files does this source need
 (`get_urls`), and *how* is one of them fetched (`process`, which hands
 each to the transfer for its protocol: `HttpTransfer`, `RsyncTransfer`
-or `S3Transfer`, in `lux_pipeline.process.base.transfers`). Sources whose dump lives behind a "splash page" (a
+or `S3Transfer`, in `lux_pipeline.process.network`). Sources whose dump lives behind a "splash page" (a
 Zenodo record, a GitHub release, a page with a "latest" link) subclass this
 and override `get_urls`, using `get_value_from_json` and friends to discover
 the real URL.
@@ -38,7 +38,7 @@ Configuration keys, all per source and all optional:
     list: ``{"source": "rsync://host/module/path/", "path": "subdir",
     "include": [...], "exclude": [...], "options": [...], "delete": false,
     "type": "records"}`` or just the source string. See
-    `lux_pipeline.process.base.transfers.RsyncTransfer`. Each entry is one download, run by
+    `lux_pipeline.process.network.rsync.RsyncTransfer`. Each entry is one download, run by
     one worker, with the bar following rsync's progress.
 
 ``s3``
@@ -46,7 +46,7 @@ Configuration keys, all per source and all optional:
     entry or a list: ``{"source": "s3://bucket/prefix/", "path": "subdir",
     "include": [...], "exclude": [...], "delete": false, "unsigned":
     false, "region": "...", "type": "records"}`` or just the ``s3://``
-    string. See `lux_pipeline.process.base.transfers.S3Transfer` (boto3,
+    string. See `lux_pipeline.process.network.s3.S3Transfer` (boto3,
     the ``.[s3]`` extra). Inside AWS the transfer stays in the region. Each entry is one
     download, run by one worker.
 
@@ -82,7 +82,8 @@ import re
 
 import requests
 
-from lux_pipeline.process.base.transfers import DECOMPRESS, ENTRY_TRANSFERS, HttpTransfer
+from lux_pipeline.process.network.http import DECOMPRESS, HttpTransfer
+from lux_pipeline.process.network.base import entry_transfers
 from lux_pipeline.progress import Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -145,7 +146,7 @@ class BaseDownloader(Sliced):
         if url and path and type in ("all", "records"):
             urls.append({"url": url, "path": self.resolve_path(path)})
 
-        for transfer in ENTRY_TRANSFERS:
+        for transfer in entry_transfers():
             for spec in transfer.specs(self.config):
                 if type in ("all", spec.get("type") or "records"):
                     urls.append({"url": spec["source"], "path": self.resolve_path(spec.get("path") or ""),
@@ -275,7 +276,7 @@ class BaseDownloader(Sliced):
         Raises on any transfer error, or a ``checksum`` mismatch, after
         removing the partial file."""
         dest = download["path"]
-        for transfer in ENTRY_TRANSFERS:
+        for transfer in entry_transfers():
             spec = download.get(transfer.key)
             if spec:
                 label = f"{self.name}/{os.path.basename(dest.rstrip('/')) or self.name}"

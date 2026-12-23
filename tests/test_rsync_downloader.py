@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.base.transfers import RsyncProgress, RsyncTransfer, lines
+from lux_pipeline.process.network.rsync import RsyncProgress, RsyncTransfer, lines
 from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.progress import read_status
 

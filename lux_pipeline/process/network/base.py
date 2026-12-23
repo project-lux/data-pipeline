@@ -1,0 +1,110 @@
+"""Transfers: moving files over one protocol (`lux_pipeline.process.network`).
+
+A downloader (`lux_pipeline.process.base.downloader`) decides *which*
+files a source needs, and an uploader *which* files go where (an idmap
+backup, export files, distribution stores, each to its own place); a
+transfer is *how* one of them moves, and knows nothing of sources or
+uploads:
+
+* `http.HttpTransfer`: one URL streamed to one file (``remoteDumpFile``,
+  ``input_files``);
+* `rsync.RsyncTransfer`: a directory or files from an rsync mirror (a source's
+  ``rsync`` key);
+* `s3.S3Transfer`: a bucket prefix or one object, as ``aws s3 sync`` copies
+  it (a source's ``s3`` key).
+
+Every transfer's ``download`` brings its destination up to date, reports
+to a progress callable as an HTTP download does (``progress(total=,
+completed=, advance=, description=)``), and returns ``(files, bytes)``
+fetched. Nothing a loader could read is left half written: a file arrives
+under a temporary name and is renamed into place when complete.
+
+A transfer that can write gives ``upload`` beside ``download``: S3 so far
+(`transfer_for` picks one for a destination URL), for an uploader to hand
+its files to.
+
+The entry transfers (`entry_transfers`) are named by a source key
+(`Transfer.key`): `Transfer.specs` reads and checks a source's entries
+there, one entry or a list, each a source string or an object.
+
+Each protocol is a module of this package, with its entry keys described
+there.
+"""
+
+# a file still arriving (HTTP, S3)
+PART = ".part"
+
+
+class Transfer:
+    """One protocol. `key` is the source key naming its entries (None: the
+    downloader builds its downloads itself, as for HTTP); `spec_keys` the
+    keys an entry may have, `list_keys` those that are lists of strings."""
+
+    key = None
+    spec_keys = frozenset()
+    list_keys = ()
+
+    @classmethod
+    def specs(cls, config):
+        """The source's entries under `key` as dicts with a ``source``; a
+        bad entry raises ValueError naming the source."""
+        raw = config.get(cls.key) if cls.key else None
+        if not raw:
+            return []
+        name = config.get("name", "")
+        out = []
+        for item in raw if isinstance(raw, list) else [raw]:
+            if isinstance(item, str):
+                item = {"source": item}
+            if not isinstance(item, dict) or not item.get("source"):
+                raise ValueError(f"{name}: each {cls.key} entry needs a source")
+            unknown = set(item) - cls.spec_keys
+            if unknown:
+                raise ValueError(f"{name}: unknown {cls.key} keys {sorted(unknown)}")
+            cls.check_spec(item, name)
+            for key in cls.list_keys:
+                value = item.get(key, [])
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                    raise ValueError(f"{name}: {cls.key} {key} should be a list of strings")
+            out.append(item)
+        return out
+
+    @classmethod
+    def check_spec(cls, item, name):
+        """Raise ValueError when entry `item` of source `name` cannot be
+        used; nothing more to check by default."""
+
+    def download(self, *args, **kw):
+        """Bring the destination up to date; ``(files, bytes)`` fetched."""
+        raise NotImplementedError
+
+    def upload(self, *args, **kw):
+        """Copy local files to the destination; ``(files, bytes)`` sent.
+        Only a transfer that can write has one (`transfer_for`)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot upload")
+
+    @classmethod
+    def for_configs(cls, cfgs):
+        """The transfer as this machine's settings (`cfgs`, a `Config` or
+        None) have it: a plain one here; S3's takes the AWS profile."""
+        return cls()
+
+
+def transfer_for(dest, cfgs=None):
+    """The transfer that can upload to the URL `dest`, as this machine's
+    settings (`cfgs`) have it (`Transfer.for_configs`); ValueError for one
+    no transfer can write to (only ``s3://`` so far)."""
+    if isinstance(dest, str) and dest.startswith("s3://"):
+        # imported here: s3.py imports this module
+        from lux_pipeline.process.network.s3 import S3Transfer
+        return S3Transfer.for_configs(cfgs)
+    raise ValueError(f"cannot upload to {dest!r}: only s3:// destinations are supported")
+
+
+def entry_transfers():
+    """The transfers a source names entries for, in the order the
+    downloader lists them."""
+    # imported here: both modules import this one
+    from lux_pipeline.process.network.rsync import RsyncTransfer
+    from lux_pipeline.process.network.s3 import S3Transfer
+    return (RsyncTransfer, S3Transfer)

@@ -1,5 +1,5 @@
 """Downloads from S3: a source's ``s3`` entries become downloads of the base
-downloader, copied as ``aws s3 sync`` would (`process/base/transfers.S3Transfer`).
+downloader, copied as ``aws s3 sync`` would (`process/network/s3.S3Transfer`).
 The bucket here is a fake boto3 client over a dict, so no network and no
 credentials; boto3 itself is only needed by `make_client`."""
 
@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.artifacts.download import download_problems
 from lux_pipeline.process.base.downloader import BaseDownloader
-from lux_pipeline.process.base.transfers import S3Transfer
+from lux_pipeline.process.network.s3 import S3Transfer
 from lux_pipeline.progress import read_status
 
 from test_download_task import StubConfigs, run_command, stub_runtime  # noqa: F401 (fixture)
