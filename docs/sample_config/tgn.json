@@ -8,7 +8,7 @@
     "wikidata_property": ["P1667"],
     "merge_order": 12,
     
-    "harvesterClass": "sources.getty.harvester.GettyHarvester2",
+    "harvesterClass": "sources.getty.harvester.GettyHarvester",
     "fetcherClass": "sources.getty.fetcher.GettyFetcher",
     "mapperClass": "sources.getty.mapper.TgnMapper"
 }

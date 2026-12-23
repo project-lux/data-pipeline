@@ -9,11 +9,10 @@ the profile tables and stage trees.
 """
 
 import os
-import sys
 
 from rich import box
 from rich.bar import Bar
-from rich.console import Console, Group
+from rich.console import Group
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.table import Table
@@ -26,10 +25,6 @@ from lux_pipeline.process.utils.timing_report import (
     slice_rates, spread_note, stale_note)
 
 BAR_WIDTH = 20
-
-
-def make_console(file=None):
-    return Console(file=file or sys.stdout, highlight=False)
 
 
 # --- pieces -----------------------------------------------------------------

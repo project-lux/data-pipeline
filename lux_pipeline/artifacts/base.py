@@ -38,14 +38,15 @@ import time
 
 import requests
 
+from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
 
-# what a generator says it is to the services it asks (no contact details)
-USER_AGENT = "lux-pipeline (artifact generator)"
 # a SPARQL query longer than this is posted, not put in the URL
 MAX_URL_QUERY = 2000
+# the first row of an artifact of pairs
+PAIR_HEADER = ["from", "to"]
 
 
 class ArtifactError(Exception):

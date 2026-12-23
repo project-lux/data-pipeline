@@ -1,7 +1,5 @@
 import logging
 from lux_pipeline.process.base.harvester import ASHarvester, ASProtocol
-import ujson as json
-import sys
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -35,33 +33,3 @@ class GettyProtocol(ASProtocol):
 
 class GettyHarvester(ASHarvester):
     protocol_class = GettyProtocol
-
-
-class GettyHarvester2(ASHarvester):
-    """Not configured; not runnable (``Harvester`` and ``os`` are not
-    imported). Kept for reference: wrote this vocabulary's harvested ids
-    to ``<data_dir>/getty_<prefix>_uris.json``."""
-
-    def __init__(self, config):
-        ASHarvester.__init__(self, config)
-        self.uris = []
-
-    def process_items(self, items): 
-        for item in items:
-            try:
-                what = item['object']['id']  
-            except:
-                continue
-            # self.prefix is the name of the vocabulary
-            if f"/{self.prefix}/" in what:
-                self.uris.append(what.replace(f'https://data.getty.edu/vocab/{self.prefix}/', ''))
-
-    def crawl(self):
-        try:
-            Harvester.crawl(self)
-        except:
-            pass
-        jstr = json.dumps(self.uris)
-        fn = os.path.join(self.config['all_configs'].data_dir, f'getty_{self.prefix}_uris.json')
-        with open(fn, 'w') as fh:
-            fh.write(jstr)

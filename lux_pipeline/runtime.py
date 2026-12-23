@@ -22,6 +22,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from lux_pipeline.config import Config
+from lux_pipeline.log import warn_once
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -44,7 +45,6 @@ def find_dotenvs():
 # or LD_PRELOAD in a .env another user left in a directory the operator
 # ran `lux` from ran their code as the operator
 ENV_PREFIX = "LUX_"
-_ignored_warned = set()
 
 
 def dotenv_problem(path):
@@ -64,10 +64,9 @@ def read_dotenv(path):
     other is ignored, with a warning once per file."""
     values = dotenv_values(path)
     ignored = sorted(k for k in values if not k.startswith(ENV_PREFIX))
-    if ignored and str(path) not in _ignored_warned:
-        _ignored_warned.add(str(path))
-        logger.warning(f"{path}: only {ENV_PREFIX} variables are read from a .env; ignored "
-                       f"{', '.join(ignored)}")
+    if ignored:
+        warn_once(f"{path}: only {ENV_PREFIX} variables are read from a .env; ignored "
+                  f"{', '.join(ignored)}", key=(".env", str(path)))
     return {k: v for k, v in values.items() if k.startswith(ENV_PREFIX) and v is not None}
 
 
@@ -147,9 +146,7 @@ def get_basepath():
     for fn in find_dotenvs():
         problem = dotenv_problem(fn)
         if problem:
-            if fn not in _ignored_warned:
-                _ignored_warned.add(fn)
-                logger.warning(f"not reading {problem}")
+            warn_once(f"not reading {problem}", key=(".env", str(fn)))
             continue
         files.append((fn, read_dotenv(fn)))
     basepath = os.getenv("LUX_BASEPATH") or next(
@@ -165,10 +162,10 @@ def get_basepath():
                 skipped.append(k)
                 continue
             os.environ.setdefault(k, v)
-        if skipped and fn not in _ignored_warned:
-            _ignored_warned.add(fn)
-            logger.warning(f"{fn}: its LUX_BASEPATH is {other}, not {basepath}: its machine "
-                           f"settings ({', '.join(sorted(skipped))}) are not used")
+        if skipped:
+            warn_once(f"{fn}: its LUX_BASEPATH is {other}, not {basepath}: its machine "
+                      f"settings ({', '.join(sorted(skipped))}) are not used",
+                      key=(".env", str(fn)))
     return os.getenv("LUX_BASEPATH", "")
 
 

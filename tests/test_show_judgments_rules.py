@@ -7,7 +7,6 @@ import json
 import pytest
 
 from lux_pipeline import records
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.artifacts.stores import entity_judgments, rule_tables
 from webui_fixtures import make_configs, make_installation, seed_records
@@ -24,7 +23,6 @@ ARTIST, RENAMED, GONE = ULAN + "500000001", ULAN + "500000002", AAT + "300000009
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(entity_judgments, "_stores", {})
     monkeypatch.setattr(rule_tables, "_stores", {})
 

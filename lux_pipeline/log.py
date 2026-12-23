@@ -207,6 +207,26 @@ class LoopProgress:
                     + (f"; {note}" if note else ""))
 
 
+# --- once ------------------------------------------------------------------
+
+_warned = set()
+
+
+def warn_once(message, level="warning", key=None):
+    """Log `message` as a warning (`level` ``error``: an error) once per
+    process: several mappers in each of many workers find the same thing
+    wrong. `key` says what makes it the same when its text may differ (the
+    file it is about); without one, the message does."""
+    key = message if key is None else key
+    if key in _warned:
+        return
+    _warned.add(key)
+    if level == "error":
+        logger.error(message)
+    else:
+        logger.warning(message)
+
+
 # --- events ----------------------------------------------------------------
 
 # the record being mapped, reconciled or merged: {"source", "record"}

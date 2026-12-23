@@ -37,7 +37,7 @@ import csv
 import json
 import logging
 
-from .base import ArtifactError, ArtifactGenerator, sparql_json
+from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_json
 from .copied import CopiedFile, judgment_record_problems, uri_judgments
 
 logger = logging.getLogger("lux_pipeline")
@@ -55,7 +55,6 @@ DISTINGUISHED_FROM = {"aat": GVP + "aat2100_distinguished_from",
                       "tgn": GVP + "tgn3001_distinguished_from",
                       "ulan": GVP + "ulan1007_distinguished_from"}
 # the header of each file DistinguishedFrom writes (csv_pairs skips it)
-PAIR_HEADER = ["from", "to"]
 
 
 class ReplacementUris(ArtifactGenerator):

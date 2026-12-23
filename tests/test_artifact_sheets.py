@@ -41,11 +41,6 @@ TABS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
-
-
 def install(tmp_path, record=RECORD):
     root = make_installation(tmp_path)
     if record is not None:

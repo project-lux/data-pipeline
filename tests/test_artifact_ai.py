@@ -119,7 +119,6 @@ def chai(monkeypatch):
     monkeypatch.setenv("LUX_CHAI_DSN", "host=nowhere dbname=chai")
     monkeypatch.setattr(AiResults, "open_chai",
                         lambda self, connect_timeout=30: StubSource(state, self.task))
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield state
     LOGGER.handlers[:], LOGGER.level = saved
@@ -566,7 +565,6 @@ def dump_rows():
 def no_chai(monkeypatch):
     """chai unreachable and no connection string: only a dump can make it."""
     monkeypatch.delenv("LUX_CHAI_DSN", raising=False)
-    monkeypatch.setattr(artifact_cache, "_warned", set())
 
     def down(self, connect_timeout=30):
         raise AssertionError("chai was asked")

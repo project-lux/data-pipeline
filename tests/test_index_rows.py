@@ -18,7 +18,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.indexes import LoadRows, latest_load_rows, rows_root
 from lux_pipeline.cli import _entry as entry
@@ -40,7 +39,6 @@ DUMP = [("500000003", ["isni:1", "lcnaf:n2"]), ("500000001", ["isni:1"]),
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved

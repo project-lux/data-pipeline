@@ -19,17 +19,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_store
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError, file_rows
 from lux_pipeline.artifacts.download import GENERATOR, download_problems, is_download
 from webui_fixtures import make_configs, make_installation
 
 NT = "".join(f"<http://example.org/{n}> <http://example.org/p> \"{n}\" .\n" for n in range(10))
-
-
-@pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
 
 
 @pytest.fixture

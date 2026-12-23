@@ -4,6 +4,7 @@ report, both read only."""
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli.pg_maintain import RESULT_CACHES, SOURCE_CACHES
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.api.maintenance import bloat_rows, tune_data
 from lux_pipeline.web.app import page
@@ -36,4 +37,4 @@ def maintenance(request: Request, workers: int | None = None, bloat: bool = Fals
     return page(request, "maintenance/index.html", tune=tune, tune_error=tune_error, rows=rows,
                 skipped=skipped, error=error, asked={"source": source, "cache": cache},
                 caches=sorted(set(SOURCE_CACHES) | set(RESULT_CACHES)),
-                groups={g: list(getattr(cfgs, g)) for g in ("internal", "external", "results")})
+                groups={g: list(getattr(cfgs, g)) for g in SOURCE_TYPES})

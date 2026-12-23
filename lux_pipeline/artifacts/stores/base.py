@@ -36,6 +36,7 @@ import json
 import logging
 import os
 
+from lux_pipeline.log import warn_once
 from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 from ..base import ArtifactError, ArtifactGenerator
@@ -196,7 +197,6 @@ def opened_store(configs, name, rel, reader, opened, missing):
     if not callable(getattr(configs, "artifact_path", None)):
         return None
     if name not in (getattr(configs, "artifacts", None) or {}):
-        from ..cache import warn_once
         warn_once(missing)
         return None
     path = store_path(configs, name, rel)

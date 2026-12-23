@@ -59,18 +59,16 @@ import os
 import re
 from datetime import datetime
 
-from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, _estimate, cache_records,
+from lux_pipeline.process.phases.export import (CHUNK, GZIP_LEVEL, cache_records,
                                                 export_cache_slice, export_lmdb_runs,
                                                 export_slice, export_stem,
                                                 export_triples_slice, export_used, stale_patterns, used_records)
+from lux_pipeline.progress import PARENT_RUN_ENV, estimated_records
 from lux_pipeline.storage.lmdb.distribution import KEY_FORMATS, StoreRuns, build_store
 from ._task_manager import TaskManager, remove_stale
 
 # a run's label at the end of its prefix: <log_dir>/<command>-<label>
 RUN_LABEL = re.compile(r"-(\d{4}-\d{2}-\d{2}-\d{6})$")
-# the build a step belongs to (cli/_handler.PARENT_RUN_ENV, not imported: the
-# cli is not read by the process layer)
-PARENT_RUN_ENV = "LUX_PARENT_RUN"
 
 
 def run_label(prefix):
@@ -338,11 +336,11 @@ class ExportManager(TaskManager):
                 if not mine:
                     continue
                 recs = used_records(cfgs, mine, self.chunk_size)
-                total = sum(_estimate(getattr(cfgs, g)[nm]["recordcache"]) for g, nm in mine)
+                total = sum(estimated_records(getattr(cfgs, g)[nm]["recordcache"]) for g, nm in mine)
             else:
                 targets = [(g, nm, st["cache"]) for g, nm in sources]
                 recs = cache_records(cfgs, targets, sl, ms)
-                total = sum(_estimate(getattr(cfgs, g)[nm][c]) for g, nm, c in targets) \
+                total = sum(estimated_records(getattr(cfgs, g)[nm][c]) for g, nm, c in targets) \
                     // max(mx, 1)
             out.append(export_lmdb_runs(cfgs, recs, st["runs"], n, st["keys"], total=total,
                                         progress=progress, description=st["name"]))

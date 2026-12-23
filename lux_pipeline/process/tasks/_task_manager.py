@@ -38,6 +38,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, wait as wait_futures
 
 from lux_pipeline import runtime
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.log import (event_summary, logs_state, restore_logs, send_events_to,
                               send_timing_to)
 from lux_pipeline.progress import (StatusWriter, ensure_run_dir, log_path, null_progress, status_path,
@@ -258,7 +259,7 @@ class TaskManager:
 
     def prepare_single(self, name):
         cfgs = self.configs
-        for which in ("internal", "external", "results"):
+        for which in SOURCE_TYPES:
             group = getattr(cfgs, which, {})
             if name in group:
                 self.maybe_add(which, group[name])
@@ -271,6 +272,20 @@ class TaskManager:
                 self.maybe_add(which, cfg)
 
     # ----------------------------------------------------------- running
+
+    @property
+    def unsliced(self):
+        """True for a run one worker does whole: over an explicit record
+        list, which a phase walks wherever it is given, so sharing it out
+        would do every record once per worker."""
+        return False
+
+    def slice_for(self, n):
+        """``(my_slice, max_slice)`` for worker `n`: its share of every
+        cache, or ``(-1, -1)``, all of it, for an `unsliced` run."""
+        if self.unsliced:
+            return -1, -1
+        return n, self.max_workers
 
     def _distributed(self, n, cfgs, progress):
         """Worker `n`'s share of the work. `cfgs` is this process's Config,

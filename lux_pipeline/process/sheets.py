@@ -53,6 +53,7 @@ import logging
 import os
 import shutil
 
+from lux_pipeline.log import warn_once
 from lux_pipeline.process.utils.io import md5_file
 
 logger = logging.getLogger("lux_pipeline")
@@ -76,11 +77,6 @@ SHEET_FILES = {"equivs": "sameAs/google.csv", "diffs": "differentFrom/google.csv
                "places": "parenthetical_places.json"}
 # what an empty file of each is
 EMPTY = {"equivs": "", "diffs": "", "fixes": "[]", "judgments": "[]", "places": "[]"}
-
-
-def has_artifact(cfgs):
-    """Whether the configuration has the ``google_sheets`` record."""
-    return ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
 
 
 def configured_sheet_id(cfgs):
@@ -464,7 +460,6 @@ class GoogleSheetImport(SheetImport):
 # and their old names in data_dir
 TOKEN, CREDENTIALS = "google-token.json", "google-credentials.json"
 OLD_NAMES = {TOKEN: "token.json", CREDENTIALS: "credentials.json"}
-_moved_warned = set()
 
 
 def lux_home_file(name):
@@ -483,10 +478,8 @@ def oauth_paths(data_dir):
         home = lux_home_file(name)
         old = os.path.join(data_dir, OLD_NAMES[name])
         if not os.path.exists(home) and os.path.exists(old):
-            if old not in _moved_warned:
-                _moved_warned.add(old)
-                logger.warning(f"{old}: Google credentials belong in ~/.lux, not data_dir: "
-                               f"mv {old} {home} && chmod 600 {home}")
+            warn_once(f"{old}: Google credentials belong in ~/.lux, not data_dir: "
+                      f"mv {old} {home} && chmod 600 {home}", key=("credentials", old))
             out.append(old)
         else:
             out.append(home)

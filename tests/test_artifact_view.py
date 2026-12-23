@@ -16,7 +16,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli.artifact import remakes_only, row_steps, status_lines
 from webui_fixtures import make_configs, make_installation, use_installation
@@ -27,7 +26,6 @@ PAIRS = "lux_pipeline.artifacts.stores.pairs.Pairs"
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved
@@ -132,7 +130,8 @@ def test_lux_artifact_lists_the_tree(tmp_path, monkeypatch, capsys):
 
 
 def test_the_rich_view_draws_the_same(tmp_path):
-    from lux_pipeline.cli._artifact_view import make_console, render_status, render_summary
+    from lux_pipeline.cli._artifact_view import render_status, render_summary
+    from lux_pipeline.cli._view import make_console
     from lux_pipeline.cli.artifact import failed_result, make_summary
     install(tmp_path, record(sources=["aat"]), store("pairs", ["lines"]), record("other"))
     rows = make_configs(tmp_path).artifacts_cache.status()

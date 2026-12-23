@@ -73,6 +73,8 @@ import tempfile
 import time
 
 from lux_pipeline.config import importObject
+from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.log import warn_once
 from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.progress import null_progress
 
@@ -93,20 +95,6 @@ DEFAULT_MAX_SHRINK = 0.5
 CODE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 ERROR, WARNING = "error", "warning"
-GROUPS = ("internal", "external", "results")
-
-_warned = set()
-
-def warn_once(message, level=WARNING):
-    """Log `message` as a warning (`level` ``error``: an error) once per
-    process: several mappers in each of many workers read the same
-    artifact."""
-    if message not in _warned:
-        _warned.add(message)
-        if level == ERROR:
-            logger.error(message)
-        else:
-            logger.warning(message)
 
 
 def generator_path(record):
@@ -165,7 +153,7 @@ def needed_names(record):
 def source_group(cfgs, name):
     """The group (``internal``, ``external``, ``results``) source `name` is
     configured in, or None."""
-    for group in GROUPS:
+    for group in SOURCE_TYPES:
         if name in (getattr(cfgs, group, None) or {}):
             return group
     return None

@@ -446,12 +446,6 @@ PROFILE_TITLES = {"cumtime": "cumulative (the function and all it calls)",
                   "tottime": "internal (the function's own code)"}
 
 
-def profile_lines(phase, paths, stages=(), n=DEFAULT_TOP):
-    """The top `n` functions of one phase's profiles, added up across its
-    slices, and what each stage's same-named function spends its time on."""
-    return profile_data_lines(phase, profile_data(paths, stages, n))
-
-
 def profile_data_lines(phase, p):
     """`profile_data`'s result `p` for one phase, as lines."""
     if p is None:

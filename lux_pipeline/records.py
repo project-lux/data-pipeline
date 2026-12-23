@@ -39,9 +39,13 @@ import logging
 import re
 from dataclasses import asdict, dataclass
 
+from lux_pipeline.config_schema import SOURCE_TYPES
+
 logger = logging.getLogger("lux_pipeline")
 
-GROUPS = ("internal", "external", "results")
+# where a record may be, in the order it gets there (`journey`)
+STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
+
 # curie prefixes that name LUX's own records (Config.split_curie)
 YUID_PREFIXES = ("yuid", "final", "merged", "ml", "marklogic")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?"
@@ -66,7 +70,7 @@ class Ref:
 
 
 def group_of(cfgs, name):
-    for g in GROUPS:
+    for g in SOURCE_TYPES:
         if name in getattr(cfgs, g):
             return g
     return None

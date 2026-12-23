@@ -55,7 +55,7 @@ from lux_pipeline.log import event
 from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
-from lux_pipeline.progress import null_progress
+from lux_pipeline.progress import estimated_records, null_progress
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
 from lux_pipeline.storage.cache.postgres import PoolManager
 
@@ -160,7 +160,7 @@ def export_slice(cfgs, my_slice, max_slice, *, no_ml=False, gz=True, chunk_size=
     timer = PhaseTimer("export", slice_n=my_slice, max_slice=max_slice,
                        out_dir=timing_out_dir(cfgs),
                        progress=progress)
-    progress(total=_estimate(merged) // max(max_slice, 1))
+    progress(total=estimated_records(merged) // max(max_slice, 1))
 
     logger.info(f"writing {fn}" + (" (merged records, no marklogic mapping)" if no_ml else ""))
     written = 0
@@ -333,7 +333,7 @@ def export_triples_slice(cfgs, my_slice, max_slice, mappers=("nt",), targets=Non
     timer = PhaseTimer(f"export-{kinds[0].mapper}" if len(kinds) == 1 else "export-triples",
                        slice_n=my_slice, max_slice=max_slice, out_dir=timing_out_dir(cfgs),
                        progress=progress)
-    progress(total=sum(_estimate(rc) for rc in caches) // max(max_slice, 1))
+    progress(total=sum(estimated_records(rc) for rc in caches) // max(max_slice, 1))
     done = []
 
     for target, rc in zip(targets, caches):
@@ -418,7 +418,7 @@ def export_used(cfgs, name, group="external", fmt="tabjson", out_dir=None, chunk
     os.makedirs(out_dir, exist_ok=True)
     fn = export_path(out_dir, export_stem(name, "datacache", used=True), fmt, gz)
 
-    progress(description=name, total=_estimate(rc))
+    progress(description=name, total=estimated_records(rc))
 
     written = missing = 0
     with _open(fn, gz, gzip_level) as fh:
@@ -530,7 +530,7 @@ def export_cache_slice(cfgs, targets, my_slice=-1, max_slice=-1, fmt="jsonl", ou
         cache = getattr(cfgs, group)[name][ctype]
         fn = export_path(out_dir, export_stem(name, ctype), fmt, gz,
                          my_slice if sliced else -1, max_slice)
-        total = _estimate(cache)
+        total = estimated_records(cache)
         progress(description=f"{name} {ctype}",
                  total=total // max_slice if sliced and max_slice > 0 else total, completed=0)
         records = (cache.iter_records_slice(my_slice, max_slice, raw=True) if sliced
@@ -568,11 +568,3 @@ def _fetch_multi(cache, keys):
         if rec is not None:
             got[k] = rec
     return got
-
-
-def _estimate(cache):
-    """How many records `cache` holds, for the progress total: Postgres
-    estimates, FsCache counts its files; ``0`` for a store without
-    len_estimate (progress is advisory)."""
-    est = getattr(cache, "len_estimate", None)
-    return est() if est is not None else 0

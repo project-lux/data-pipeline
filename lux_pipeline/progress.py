@@ -76,6 +76,8 @@ __all__ = [
     "unfinished_workers",
     "Sliced",
     "RUNNING_WINDOW",
+    "PARENT_RUN_ENV",
+    "estimated_records",
     "WORKER_STATUS_RE",
     "LogTailer",
     "count_workers",
@@ -97,6 +99,9 @@ logger = logging.getLogger("lux_pipeline")
 # A worker that has not reported done but wrote its status this recently is
 # taken to be running; an older one was killed without reporting
 RUNNING_WINDOW = 3600
+# set by `lux build` and `lux update` in each step's environment: their own
+# prefix, the parent the step's record names
+PARENT_RUN_ENV = "LUX_PARENT_RUN"
 # A worker's status file in a run's directory: <prefix>/w<n>.status
 WORKER_STATUS_RE = re.compile(r"^w(?P<n>\d+)\.status$")
 # How far below log_dir runs are looked for: a run, a build's step, and one
@@ -114,6 +119,14 @@ Progress = Callable[..., None]
 def null_progress(**kw):
     """The default listener: accepts everything, does nothing."""
     return None
+
+
+def estimated_records(cache):
+    """How many records `cache` holds, for a progress total: Postgres
+    estimates, FsCache counts its files; ``0`` for a store without
+    len_estimate (progress is advisory)."""
+    est = getattr(cache, "len_estimate", None)
+    return est() if est is not None else 0
 
 
 # --------------------------------------------------------------- a run's files

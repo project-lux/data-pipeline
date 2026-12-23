@@ -19,7 +19,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import records
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.record_fixes import FixesStore, fix_row_problem, typed_argument
 from lux_pipeline.cli.show import summary_lines
@@ -39,7 +38,6 @@ NAME = "/identified_by[classified_as/id='http://vocab.getty.edu/aat/300404670']/
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     monkeypatch.setattr(record_fixes, "_stores", {})
 
 

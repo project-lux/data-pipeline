@@ -243,14 +243,6 @@ class ReconcileManager(TaskManager):
 
     # ----------------------------------------------------------- workers
 
-    def slice_for(self, n):
-        """``(my_slice, max_slice)`` for worker `n`: its share of every
-        datacache, or ``(-1, -1)`` -- unsliced, as the script ran them --
-        for a record list or the baseline."""
-        if self.unsliced:
-            return -1, -1
-        return n, self.max_workers
-
     def _distributed(self, n, cfgs, progress):
         """Worker `n`'s slice of every selected source, then its share of
         the references. Returns the phase's ``{"records", "references"}``

@@ -446,7 +446,8 @@ class CommandHandler(BaseHandler):
             if args.json:
                 print(json.dumps(rows, indent=2))
             elif rich:
-                from ._artifact_view import make_console, render_status
+                from ._artifact_view import render_status
+                from ._view import make_console
                 render_status(make_console(), rows)
             else:
                 print("\n".join(status_lines(rows)))
@@ -465,7 +466,8 @@ class CommandHandler(BaseHandler):
     @staticmethod
     def show_summary(summary, rich):
         if rich:
-            from ._artifact_view import make_console, render_summary
+            from ._artifact_view import render_summary
+            from ._view import make_console
             render_summary(make_console(), summary)
         else:
             print("\n".join(summary_lines(summary)))

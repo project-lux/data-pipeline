@@ -20,6 +20,7 @@ import datetime
 import json
 import logging
 
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.utils.xpath_ops import process_operation, split_last_step
 
 from ..base import ArtifactError
@@ -154,7 +155,7 @@ class RecordFixes(CompiledStore):
     def known_source(self, name):
         cfgs = self.configs
         return name == ANY_SOURCE or any(
-            name in (getattr(cfgs, g, None) or {}) for g in ("internal", "external", "results"))
+            name in (getattr(cfgs, g, None) or {}) for g in SOURCE_TYPES)
 
     def check(self, member, item):
         """``(row, None)``: the member's `item` as a compiled row (without

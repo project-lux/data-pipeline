@@ -17,8 +17,7 @@ from rich.text import Text
 
 from lux_pipeline.cli._handler import BaseHandler
 from lux_pipeline.config import INDEX_LABELS
-
-GROUPS = ("internal", "external", "results")
+from lux_pipeline.config_schema import SOURCE_TYPES
 
 # Classes that are interesting enough to display (in priority order)
 _CLASS_KEYS = [
@@ -88,19 +87,19 @@ def source_rows(cfgs, which=None):
     `source_row` dicts. Named sources come in group order and, within a
     group, in the order named; unknown names follow, ``found`` False."""
     if not which or which == "all":
-        return [source_row(g, n, c) for g in GROUPS for n, c in getattr(cfgs, g).items()]
-    if which in GROUPS:
+        return [source_row(g, n, c) for g in SOURCE_TYPES for n, c in getattr(cfgs, g).items()]
+    if which in SOURCE_TYPES:
         return [source_row(which, n, c) for n, c in getattr(cfgs, which).items()]
-    binned = {g: [] for g in GROUPS}
+    binned = {g: [] for g in SOURCE_TYPES}
     unknown = []
     for name in which.split(","):
-        for g in GROUPS:
+        for g in SOURCE_TYPES:
             if name in getattr(cfgs, g):
                 binned[g].append(name)
                 break
         else:
             unknown.append(name)
-    rows = [source_row(g, n, getattr(cfgs, g)[n]) for g in GROUPS for n in binned[g]]
+    rows = [source_row(g, n, getattr(cfgs, g)[n]) for g in SOURCE_TYPES for n in binned[g]]
     return rows + [source_row(None, n, None) for n in unknown]
 
 
@@ -129,12 +128,12 @@ def artifact_rows(cfgs):
 def index_rows(cfgs, which):
     """``(group, source, label, path)`` for every configured index of the
     sources `which` selects (``all``, a group, or names)."""
-    if which in GROUPS:
+    if which in SOURCE_TYPES:
         groups, names = (which,), None
     elif not which or which == "all":
-        groups, names = GROUPS, None
+        groups, names = SOURCE_TYPES, None
     else:
-        groups, names = GROUPS, set(which.split(","))
+        groups, names = SOURCE_TYPES, set(which.split(","))
     rows = []
     for group in groups:
         for name, cfg in getattr(cfgs, group).items():
@@ -291,7 +290,7 @@ class CommandHandler(BaseHandler):
         found = [r for r in rows if r["found"]]
         # every table shares the widths measured across all of them
         col_widths = _measure_col_widths(found)
-        for group in GROUPS:
+        for group in SOURCE_TYPES:
             shown = [r for r in found if r["group"] == group]
             if not shown:
                 continue

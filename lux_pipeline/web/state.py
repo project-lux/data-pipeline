@@ -17,6 +17,7 @@ from contextlib import contextmanager
 
 from lux_pipeline import runtime
 from lux_pipeline.config import Config
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.progress import list_runs
 
 logger = logging.getLogger("lux_pipeline")
@@ -79,7 +80,7 @@ class AppState:
         again on every call."""
         cfgs = self.configs()
         with self.lock:
-            for group in ("internal", "external", "results"):
+            for group in SOURCE_TYPES:
                 for name in list(getattr(cfgs, group)):
                     self.source(name)
             if not getattr(self, "_globals_cached", False):
@@ -105,7 +106,7 @@ class AppState:
             self._globals_cached = False
         if cfgs is None:
             return
-        for group in ("internal", "external", "results"):
+        for group in SOURCE_TYPES:
             for cfg in getattr(cfgs, group, {}).values():
                 for key in ("datacache", "recordcache"):
                     shutdown = getattr(cfg.get(key), "shutdown", None)

@@ -20,7 +20,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import config_store
-from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build, _entry as entry, testinstall
 from webui_fixtures import make_configs, make_installation, use_installation
@@ -31,7 +30,6 @@ NOW = datetime.datetime.now(datetime.timezone.utc)
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_cache, "_warned", set())
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved

@@ -6,9 +6,8 @@ its level's colour: a stand-in waiting for a load is a warning, not an
 error), the steps under an artifact in cyan; `make_summary` in a panel. ``--no-ui`` prints the same
 plain (`status_lines`, `summary_lines`)."""
 
-import sys
 
-from rich.console import Console, Group
+from rich.console import Group
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
@@ -25,10 +24,6 @@ BLOCKED_WARNING = "bold yellow"
 OUTCOME_STYLE = {MADE: "", FAILED: "red", LEFT: "yellow"}
 STEP_STYLE = "cyan"
 AGE, MAX = 5, 4
-
-
-def make_console(file=None):
-    return Console(file=file or sys.stdout, highlight=False)
 
 
 def _grid(widths):

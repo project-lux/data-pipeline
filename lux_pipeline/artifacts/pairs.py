@@ -40,7 +40,7 @@ import os
 import re
 import tarfile
 
-from .base import ArtifactError, ArtifactGenerator, sparql_rows, tsv_iri
+from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_rows, tsv_iri
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
 from .stores.pairs import RELATIONS
@@ -117,7 +117,6 @@ def file_pairs(which, files):
             yield which, a, b, ({"file": rel, "line": n} if several else {"line": n})
 
 
-PAIR_HEADER = ["from", "to"]
 
 
 class SparqlPairs(ArtifactGenerator):

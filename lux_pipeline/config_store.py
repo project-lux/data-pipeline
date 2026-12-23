@@ -580,7 +580,7 @@ def rule_problems(key, data, cfgs=None):
         problems.append(f"sources should be a list of source names, not {sources!r}")
     elif isinstance(sources, list) and cfgs is not None:
         missing = [s for s in sources if not any(
-            s in (getattr(cfgs, g, None) or {}) for g in ("internal", "external", "results"))]
+            s in (getattr(cfgs, g, None) or {}) for g in schema.SOURCE_TYPES)]
         if missing:
             problems.append(f"warning: sources {', '.join(missing)} not configured: the rule "
                             f"runs in no mapper of theirs")

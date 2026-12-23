@@ -65,7 +65,7 @@ class CommandHandler(BaseHandler):
         if not which:
             return [], False
         cfgs = [cfg for _, cfg in targets.sources(self.configs, which)]
-        return cfgs, which in ("all", *targets.GROUPS) or len(cfgs) > 1
+        return cfgs, which in ("all", *targets.SOURCE_TYPES) or len(cfgs) > 1
 
     def resolve_caches(self, args):
         which = getattr(args, "cache", None)

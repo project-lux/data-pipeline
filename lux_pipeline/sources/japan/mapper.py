@@ -6,6 +6,7 @@ import logging
 import re
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
+from lux_pipeline.sources.japan.loader import FAMILY
 from cromulent import model, vocab
 
 logger = logging.getLogger("lux_pipeline")
@@ -34,7 +35,6 @@ class NdlMapper(Mapper):
                           self.process_langs.get("ja") if japanese else None)
 
 
-FAMILY = "http://RDVocab.info/uri/schema/FRBRentitiesRDA/Family"
 TOPIC_CLASSES = {
     "http://xmlns.com/foaf/0.1/Person": model.Person,
     "http://xmlns.com/foaf/0.1/Organization": model.Group,

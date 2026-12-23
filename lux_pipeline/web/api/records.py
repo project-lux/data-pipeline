@@ -19,11 +19,11 @@ from lux_pipeline import records
 from lux_pipeline.cli import show
 from lux_pipeline.cli.show import SAMPLE_CACHES
 from lux_pipeline.artifacts.stores import entity_judgments, pairs, record_fixes
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.web.security import from_this_server
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
-STAGES = ("datacache", "recordcache", "mapped", "identity", "merged", "marklogic")
 # the stages a YUID has: no source of its own
 YUID_STAGES = ("identity", "merged", "marklogic")
 RECENT = 20
@@ -72,7 +72,7 @@ def journey_data(state, q, source=None, mapped=False):
     j = records.journey(cfgs, ref, mapped=mapped, idmap=idmap)
     j["notes"] = pre + j["notes"]
     stages = {}
-    for stage in STAGES:
+    for stage in records.STAGES:
         entry = j.get(stage)
         applies = stage in YUID_STAGES or ref.kind != "yuid"
         if stage in ("merged", "marklogic") and stage not in cfgs.results:
@@ -142,7 +142,7 @@ def validate_data(state, q, source, stage):
 
 def browse_options(state):
     cfgs = state.configs()
-    return {"groups": {g: list(getattr(cfgs, g)) for g in ("internal", "external", "results")},
+    return {"groups": {g: list(getattr(cfgs, g)) for g in SOURCE_TYPES},
             "caches": list(SAMPLE_CACHES), "types": [*cfgs.ok_record_types, "Concept"]}
 
 

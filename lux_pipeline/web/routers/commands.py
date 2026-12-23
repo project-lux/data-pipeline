@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 
 from lux_pipeline.cli.build import PHASES as BUILD_PHASES
 from lux_pipeline.cli._introspect import listed_command_spec
+from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.web.api.commands import (build_values, catalogue, command_line, form_values,
                                            preview, shown)
 from lux_pipeline.web.api.runs import full_prefix, rel_prefix
@@ -20,9 +21,9 @@ NAV = ("Commands", "/commands")
 def sources(state):
     """What a source field offers: the groups, then every source's name."""
     cfgs = state.configs_or_none()
-    names = [n for g in ("internal", "external", "results") for n in getattr(cfgs, g, {})] \
+    names = [n for g in SOURCE_TYPES for n in getattr(cfgs, g, {})] \
         if cfgs is not None else []
-    return ["all", "internal", "external", "results", *names]
+    return ["all", *SOURCE_TYPES, *names]
 
 
 def running(state):
