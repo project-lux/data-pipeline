@@ -579,3 +579,10 @@ def test_a_dry_run_lists_the_check_and_the_upload_steps(tmp_path, capsys):
     assert out[0].startswith("[check] ") and "upload --build-check --phases update" in out[0]
     assert out[-1].startswith("[export] ") and "upload --type patch" in out[-1]
     assert hdlr.ran == []
+
+
+def test_profile_goes_to_the_worker_steps(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hdlr = make(tmp_path)
+    steps = run(hdlr, ["--profile", "--dry-run"])
+    assert [s for s, argv in steps if "--profile" in argv] == ["reconcile", "merge"]

@@ -63,16 +63,13 @@ fails is reported, the update carries on, and ends failed.
 
 import logging
 import os
-import shlex
-import subprocess
-import time
 
 from lux_pipeline import runtime
 from lux_pipeline.progress import RunRecord
 
-from ._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, BaseHandler, command_argv, default_prefix,
-                       ensure_driver_log, finish_record, lux_argv, refuse_while_building,
-                       run_extra)
+from ._handler import (PARENT_RUN_ENV, add_profile_arg, command_argv, default_prefix,
+                       finish_record, refuse_while_building, run_extra)
+from ._steps import StepsHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -130,12 +127,8 @@ def check_ready(cfgs):
         raise RuntimeError("not updating: " + "; ".join(problems))
 
 
-class CommandHandler(BaseHandler):
-    # the steps load their own configuration; the driver reads it, never
-    # instantiates it, and never holds the idmap open
-    needs_configs = False
-    # writes its own record, with its steps (a --step run: the step's)
-    own_record = True
+class CommandHandler(StepsHandler):
+    command = "update"
 
     def add_args(self, ap):
         ap.add_argument("--from", dest="start", choices=STEPS,
@@ -148,6 +141,7 @@ class CommandHandler(BaseHandler):
                         help="Print the steps and run nothing")
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build or another update looks to be running")
+        add_profile_arg(ap)
         # what the update runs as its own steps; not for typing
         ap.add_argument("--step", choices=OWN_STEPS,
                         help="(lux update runs this) Run one step of an update in this "
@@ -157,33 +151,13 @@ class CommandHandler(BaseHandler):
 
     # --- planning ----------------------------------------------------------
 
-    def phases(self, args):
+    def step_names(self, args):
         """The steps to run, in order, from --from and --to."""
         start = STEPS.index(args.start) if args.start else 0
         stop = STEPS.index(args.stop) if args.stop else len(STEPS) - 1
         if start > stop:
             raise ValueError(f"--from {args.start} comes after --to {args.stop}")
         return list(STEPS[start:stop + 1])
-
-    def lux(self, args, prefix, step, *opts, workers=False):
-        """argv for one step, a ``lux`` command run in ``<prefix>/<step>``;
-        the global options a worker phase takes go to `workers` steps
-        only, the log level to every one."""
-        argv = [*lux_argv(), *opts]
-        if args.log:
-            argv += ["--log", args.log]
-        if args.debug:
-            argv.append("--debug")
-        if workers:
-            if args.max_workers > 0:
-                argv += ["--max-workers", str(args.max_workers)]
-            if args.max_records > -1:
-                argv += ["--max-records", str(args.max_records)]
-            if args.engine:
-                argv += ["--engine", args.engine]
-            if args.no_ui:
-                argv.append("--no-ui")
-        return argv + ["--prefix", os.path.join(prefix, step)]
 
     def uploads_after(self, step):
         """The upload records the update runs when `step` is done, by name:
@@ -193,97 +167,39 @@ class CommandHandler(BaseHandler):
         cfgs = self.configs or runtime.get_configs(instantiate=False)
         if step == "identify":
             return sorted(idmap_backups(cfgs))
-        if step == "export":
-            return sorted(name for name, rec in (getattr(cfgs, "uploads", None) or {}).items()
-                          if rec.get("after") == UPDATE_PHASE)
-        return []
+        return super().uploads_after(UPDATE_PHASE) if step == "export" else []
+
+    def upload_phases(self, args):
+        from lux_pipeline.process.base.uploader import UPDATE_PHASE
+        return [UPDATE_PHASE]
 
     def steps(self, args, prefix):
         """``[(step, argv)]`` for the run, the upload steps included."""
         work = work_dir(prefix)
         out = []
-        for step in self.phases(args):
+        for step in self.step_names(args):
+            here = os.path.join(prefix, step)
             if step == "reconcile":
-                opts = ["reconcile", "--work-dir", work, "--no-finish"]
-                if args.skip_missing_indexes:
-                    opts.append("--skip-missing-indexes")
-                out.append((step, self.lux(args, prefix, step, *opts, workers=True)))
+                indexes = ["--skip-missing-indexes"] if args.skip_missing_indexes else []
+                argv = self.lux(args, here, "reconcile", "--work-dir", work, "--no-finish",
+                                *indexes, workers=True)
             elif step == "merge":
-                out.append((step, self.lux(args, prefix, step, "merge", "--work-dir", work,
-                                           "--live-idmap", workers=True)))
+                argv = self.lux(args, here, "merge", "--work-dir", work, "--live-idmap",
+                                workers=True)
             else:
-                out.append((step, self.lux(args, prefix, step, "update", "--step", step,
-                                           "--work-dir", work)))
-            names = self.uploads_after(step)
-            if names:
-                out.append((step, self.lux(args, prefix, f"upload-{step}", "upload", "--type",
-                                           ",".join(names), workers=True)))
+                argv = self.lux(args, here, "update", "--step", step, "--work-dir", work)
+            out += [(step, argv), *self.upload_step(args, prefix, step)]
         return out
 
-    def upload_check(self, args, prefix):
-        """argv of the uploads' check before the first step
-        (`cli/upload.build_check` with the phase ``update``)."""
-        from lux_pipeline.process.base.uploader import UPDATE_PHASE
-        return self.lux(args, prefix, "upload-check", "upload", "--build-check", "--phases",
-                        UPDATE_PHASE)
-
-    @staticmethod
-    def is_upload(argv):
-        n = len(lux_argv())
-        return len(argv) > n and argv[n] == "upload"
-
-    def run_check(self, argv):
-        """Run the uploads' check (`upload_check`); its exit status."""
-        return self.run_step(argv)
-
-    def check_uploads(self, args, prefix):
-        """Refuse the update, unless ``--force``, when the uploads are not
-        ready for it (`cli/upload.build_check`): no idmap backup, or a
-        required upload that cannot write or is stale."""
-        check = self.upload_check(args, prefix)
-        logger.info(f"checking the uploads: {shlex.join(check)}")
-        if self.run_check(check) == 0:
-            return
-        where = os.path.join(prefix, "upload-check", "driver.log")
-        if not args.force:
-            raise RuntimeError(f"the uploads are not ready for this update ({where} says why: "
-                               f"no idmap backup, or a required upload that cannot write or is "
-                               f"stale); --force runs it anyway")
-        logger.warning(f"the uploads are not ready for this update ({where}); --force, so it "
-                       f"runs anyway")
+    def upload_again(self, prefix):
+        return f"lux upload --type ... --file {prefix} again"
 
     # --- running -----------------------------------------------------------
 
-    def step_env(self):
-        env = dict(os.environ)
-        env.pop(RUN_EXTRA_ENV, None)
-        if getattr(self, "update_prefix", None):
-            env[PARENT_RUN_ENV] = self.update_prefix
-        return env
-
-    def run_step(self, argv):
-        """Run one step in the foreground; its exit status."""
-        return subprocess.run(argv, env=self.step_env()).returncode
-
-    def record_step(self, step, argv):
-        n = len(lux_argv())
-        entry = {"phase": step, "command": argv[n] if len(argv) > n else None,
-                 "argv": ["lux", *argv[n:]], "prefix": argv[argv.index("--prefix") + 1],
-                 "started": time.time(), "finished": None, "exit": None}
-        if self.run_record is not None:
-            self.run_record.data["steps"].append(entry)
-            self.run_record.update(current=step)
-        return entry
-
-    def end_step(self, entry, code):
-        entry["finished"] = time.time()
-        entry["exit"] = code
-        if self.run_record is not None:
-            self.run_record.update()
-
-    def after_step(self, step, work):
+    def after_step(self, step, prefix):
         """What a finished step left for the record; True when the update
         has nothing more to do."""
+        work = work_dir(prefix)
         from lux_pipeline.process.update.cascade import CASCADE_FILE
         from lux_pipeline.process.update.changes import CHANGES_FILE, DELETED_FILE, read_json
         from lux_pipeline.process.update.identify import IDENTITY_FILE
@@ -304,6 +220,8 @@ class CommandHandler(BaseHandler):
                                                    "note": CHANGE_LOG_NOTE})
             if not data["changed"] and not deleted:
                 rec.update(result="nothing to do", current=None)
+                logger.info("nothing to do: the change logs hold no change to act on")
+                print("Nothing to do")
                 return True
         elif step == "identify":
             ident = read_json(os.path.join(work, IDENTITY_FILE))
@@ -354,9 +272,7 @@ class CommandHandler(BaseHandler):
         work = work_dir(prefix)
         steps = self.steps(args, prefix)
         if args.dry_run:
-            print(f"[check] {shlex.join(self.upload_check(args, prefix))}")
-            for step, argv in steps:
-                print(f"[{step}] {shlex.join(argv)}")
+            self.print_steps(args, prefix, steps)
             return steps
         if steps[0][0] != "changes" and not os.path.exists(os.path.join(work, "changes.json")):
             raise ValueError(f"--from {steps[0][0]}: {work} has no changes.json; give the "
@@ -364,49 +280,10 @@ class CommandHandler(BaseHandler):
 
         refuse_while_building(cfgs, "update", args.force)
         check_ready(cfgs)
-        self.update_prefix = prefix
-        self.run_prefix = None      # no workers of its own to count
-        ensure_driver_log(prefix, args.log)
         self.check_uploads(args, prefix)
-        self.run_record = RunRecord(prefix, "update", command_argv(args), engine=args.engine,
-                                    workers=0, sources=["internal"],
-                                    extra={**run_extra(), "phases": [s for s, _ in steps],
-                                           "current": None, "steps": [], "work_dir": work,
-                                           "changes": None, "counts": {},
-                                           "change_logs": {"taken": [],
-                                                           "note": CHANGE_LOG_NOTE}}).start()
-        failed_uploads = []
-        try:
-            for step, argv in steps:
-                upload = self.is_upload(argv)
-                print(f"=== {step}{' uploads' if upload else ''} ===", flush=True)
-                logger.info(f"running: {shlex.join(argv)}")
-                entry = self.record_step(step, argv)
-                code = self.run_step(argv)
-                self.end_step(entry, code)
-                if code != 0 and upload:
-                    # the step's work is done; what it sends can be sent again
-                    logger.error(f"the uploads after {step} failed ({shlex.join(argv)} exited "
-                                 f"with {code}); carrying on")
-                    failed_uploads.append(step)
-                    continue
-                if code != 0:
-                    raise RuntimeError(f"update stopped in {step}: {shlex.join(argv)} exited "
-                                       f"with {code}")
-                if not upload and self.after_step(step, work):
-                    logger.info("nothing to do: the change logs hold no change to act on")
-                    print("Nothing to do")
-                    break
-            if failed_uploads:
-                raise RuntimeError(f"update finished, but the uploads after "
-                                   f"{', '.join(failed_uploads)} failed: lux upload --type ... "
-                                   f"--file {prefix} again (see each upload-<step>/driver.log)")
-        except BaseException as e:
-            finish_record(self.run_record, e)
-            raise
-        finish_record(self.run_record)
-        print("Update finished")
-        return steps
+        self.start(args, prefix, steps, ["internal"], work_dir=work, changes=None, counts={},
+                   change_logs={"taken": [], "note": CHANGE_LOG_NOTE})
+        return self.run_steps(args, prefix, steps)
 
     # --- one step, in this process ----------------------------------------------
 

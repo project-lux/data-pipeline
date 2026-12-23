@@ -752,6 +752,7 @@ lux update --from reconcile --prefix P     # take up the update at P again
 | `--from STEP` | Start at this step, with the `--prefix` of the update to take up. |
 | `--to STEP` | Stop after this step. |
 | `--skip-missing-indexes` | Pass it to reconcile. |
+| `--profile` | Pass `--profile` to reconcile and merge. |
 | `--dry-run` | Print the steps and run nothing. |
 | `--force` | Run although a build or another update looks to be running. |
 

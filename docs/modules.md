@@ -681,9 +681,20 @@ written last; `--all`, `--portable`, `--verify`, free-space check; restore resol
 everything first, needs `--force` for the idmap and non-empty stores; both refuse while building.
 Optional `backup_dir` (falls back to `<data_dir>/backups`)
 
+## `cli/_steps.py`
+
+`StepsHandler`, the base of `lux build` and `lux update`: a command whose steps are `lux` commands,
+each a process and a run in the command's directory. It has a step's argv (`lux`: which global
+options it is given), the parent it is told (`step_env`), the record's `steps`, the uploads' check
+before the first step (`check_uploads`) and the uploads after one (`upload_step`), and the loop
+(`run_steps`): a failed step stops it unless `carry_on`, a failed upload does not but the run ends
+failed. A subclass gives `steps` and `step_names`, checks what it must in `process` then calls
+`start` and `run_steps`, and adds to the loop through `before_step`, `step_ended`, `after_step`,
+`finished` and `status`.
+
 ## `cli/build.py`
 
-`lux build`: a whole build as one command. Phases `clear` (`--clear` only: `lux clear --source <the
+`lux build`, a `StepsHandler`: a whole build as one command. Phases `clear` (`--clear` only: `lux clear --source <the
 build's --source, default all>`, `--refs`, `new-token`), `artifacts` (`lux artifact --stale --type
 google_sheets`, prefix `P/artifacts`: every stale artifact and the curators' sheet, stale or not,
 each store compiled once; no `--type` without a `google_sheets` record (`sheet_configured`); a
@@ -714,7 +725,7 @@ the idmap
 ## `cli/update.py`, `process/update/`
 
 docs/update.md, docs/incremental-update-spec.md: `lux update`, an incremental update, a
-`BaseHandler` run like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
+`StepsHandler` like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
 `run.json` with `steps`, `current`, `changes` per source, `counts`, `change_logs`;
 `--from`/`--to`/`--dry-run`). Steps `STEPS`: `changes`, `identify` and `cascade` are `lux update
 --step S --work-dir P/work` (`process_step`, a record with `step`), `reconcile` is `lux reconcile
