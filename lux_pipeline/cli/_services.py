@@ -10,6 +10,8 @@ import os
 
 import psycopg2
 
+from lux_pipeline.storage.postgres.base import PostgresStorage
+
 PLACEHOLDERS = ("USERNAME", "PASSWORD", "DBNAME")
 
 
@@ -36,13 +38,7 @@ def describe_postgres(s):
 
 def probe_postgres(settings, timeout=5):
     """Connect and ask the server its version; raises on failure."""
-    kw = {"user": settings["user"], "dbname": settings["dbname"], "connect_timeout": timeout}
-    if settings.get("host"):
-        kw["host"] = settings["host"]
-        kw["port"] = settings["port"]
-    if settings.get("password"):
-        kw["password"] = settings["password"]
-    conn = psycopg2.connect(**kw)
+    conn = _pg_connect(settings, timeout=timeout)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT version()")
@@ -53,13 +49,8 @@ def probe_postgres(settings, timeout=5):
 
 
 def _pg_connect(settings, dbname=None, timeout=5):
-    kw = {"user": settings["user"], "dbname": dbname or settings["dbname"], "connect_timeout": timeout}
-    if settings.get("host"):
-        kw["host"] = settings["host"]
-        kw["port"] = settings["port"]
-    if settings.get("password"):
-        kw["password"] = settings["password"]
-    return psycopg2.connect(**kw)
+    kw = PostgresStorage.connection_settings(settings, {"pgDbname": dbname})
+    return psycopg2.connect(connect_timeout=timeout, **kw)
 
 
 def postgres_database_status(settings, name, timeout=5):

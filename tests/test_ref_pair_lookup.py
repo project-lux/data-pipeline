@@ -94,7 +94,7 @@ def test_it_chunks_like_get_multi_does():
 
 
 def test_maps_on_different_connections_fall_back_to_two_queries():
-    """_refs_connection keeps them apart when their session settings differ;
+    """_queue_connection keeps them apart when their session settings differ;
     no single statement can span two connections."""
     ca, cd = Conn(), Conn()
     a, d = refmap("all_refs", ca), refmap("done_refs", cd)

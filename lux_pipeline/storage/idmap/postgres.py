@@ -17,7 +17,7 @@ correctly configured buffer pool solve the same problem, and the buffer pool
 wins. See docs/idmap-migration.md.
 
 The connection is shared with the reference queues when the server already
-defaults to synchronous_commit off -- see _refs_connection(). It is in
+defaults to synchronous_commit off -- see ReferenceMap._queue_connection(). It is in
 autocommit. Identity is low-volume
 next to the record caches and has to be visible to the other workers
 immediately, so it deliberately does not join their deferred batches; it also
@@ -28,7 +28,6 @@ lock.
 import datetime
 import functools
 import logging
-import os
 import time
 
 import psycopg2
@@ -45,150 +44,6 @@ from lux_pipeline.process.utils.uricache import URICache
 
 logger = logging.getLogger("lux_pipeline")
 
-
-# One connection per process per target, shared by every map store in this
-# module. Each worker already opens two for the record caches (PoolManager);
-# a connection per map on top of that would be five a worker, or 240 at 48
-# workers against a max_connections of 200. Sharing is safe here because every
-# statement these stores issue runs in autocommit -- there is no transaction to
-# interleave -- and streaming iteration opens a connection of its own.
-#
-# Not thread-safe, which matches the pipeline: one thread per process.
-_SHARED_CONNECTIONS = {}
-
-# What the server's own synchronous_commit is, per target. Asked once per
-# process: it is a server setting, not something that moves under us
-# mid-build.
-_SERVER_SYNC_COMMIT = {}
-_SHARE_NOTED = set()
-
-
-def _cache_defaults(configs):
-    """The caches' settings, which the maps in Postgres share."""
-    defaults = getattr(configs, "defaults", None) or {}
-    return dict(defaults.get("cache") or getattr(configs, "caches", {}) or {})
-
-
-def _connect_kwargs(config, configs):
-    """Where to find postgres.
-
-    Deliberately not from the map record's ``host``/``port``: those were
-    for maps kept in Redis (legacy), and an old record that still has them
-    would point here at Redis' port. The cache defaults are the postgres the pipeline already
-    talks to: the "default"/"cache" record, which Config fills from the
-    single "caches" record when an instance has only that. Reading `caches`
-    alone sent the maps to $USER's database whenever the defaults were in
-    default_cache.json. pgHost/pgPort/pgUser/pgDbname override per map."""
-    db = _cache_defaults(configs)
-    kw = {"user": config.get("pgUser") or db.get("user") or os.getenv("USER"),
-          "dbname": config.get("pgDbname") or db.get("dbname") or os.getenv("USER"),
-          "keepalives": 1, "keepalives_idle": 30}
-    host = config.get("pgHost", db.get("host", ""))
-    if host:
-        kw["host"] = host
-        kw["port"] = int(config.get("pgPort") or db.get("port", 5432))
-        if db.get("password"):
-            kw["password"] = db["password"]
-    return kw
-
-
-def _connect(kw, tag="", async_commit=False):
-    """A shared connection, one per (target, tag) per process.
-
-    `tag` separates pools that need different session settings -- the
-    reference queues want synchronous_commit off, which must not apply to the
-    identity map sharing the same database. A tag is therefore only worth a
-    connection when the setting would actually differ from the server's own;
-    see _refs_connection()."""
-    key = (tuple(sorted(kw.items())), tag)
-    conn = _SHARED_CONNECTIONS.get(key)
-    if conn is None or conn.closed:
-        conn = psycopg2.connect(**kw)
-        # Every statement its own transaction: writes have to be visible to the
-        # other workers immediately, and a read must not leave a transaction or
-        # a lock behind.
-        conn.autocommit = True
-        if async_commit:
-            # In autocommit every merge is its own transaction, and its row
-            # locks are held until the commit's WAL sync completes -- so on a
-            # server where fsync costs milliseconds, 24 workers merging a
-            # converging reference graph queue behind each other's syncs
-            # rather than behind the work. These tables are rebuilt from
-            # nothing every build, so their durability is worth nothing: a
-            # crash loses a queue that gets refilled anyway.
-            with conn.cursor() as cur:
-                cur.execute("SET synchronous_commit = off")
-        _SHARED_CONNECTIONS[key] = conn
-    return conn
-
-
-def _server_sync_commit(kw):
-    """The server's own synchronous_commit, read from a fresh session.
-
-    Asked on the untagged connection, which never SETs it, so what comes back
-    is the effective default -- postgresql.conf, ALTER SYSTEM, ALTER DATABASE
-    or ALTER ROLE, whichever applies to these credentials. That is exactly
-    what a second connection would inherit."""
-    target = tuple(sorted(kw.items()))
-    if target not in _SERVER_SYNC_COMMIT:
-        try:
-            conn = _connect(kw)
-            with conn.cursor() as cur:
-                cur.execute("SHOW synchronous_commit")
-                _SERVER_SYNC_COMMIT[target] = cur.fetchone()[0]
-        except Exception as e:
-            # Unknown: assume the server wants durability, which keeps the
-            # separate connection -- the conservative answer either way.
-            logger.error(f"could not read synchronous_commit ({e}); assuming 'on'")
-            _SERVER_SYNC_COMMIT[target] = "on"
-    return _SERVER_SYNC_COMMIT[target]
-
-
-def _refs_connection(kw, config):
-    """The connection the reference queues should use.
-
-    The queues have always taken a connection of their own, for one reason:
-    they run with `synchronous_commit = off` and that must not leak onto the
-    identity map. When the server already defaults to off the SET is a no-op,
-    the separation protects nothing, and the connection is pure overhead --
-    one of four per worker, 96 of them across a 24-way build.
-
-    So the tag is claimed only when the session setting would actually differ
-    from the server's. Set `"asyncCommit": false` in the map config to never
-    want it; point the map at a server with synchronous_commit on and the
-    separate connection comes back on its own.
-
-    Sharing is safe because both stores run every statement in autocommit:
-    there is no transaction to interleave, each psycopg2 cursor buffers its
-    own result at execute time, and the pipeline is one thread per process.
-    The one place that briefly is not true is IdMap._set_once, which turns
-    autocommit off for a multi-statement merge -- do not add a reference-queue
-    call inside it.
-    """
-    want_async = config.get("asyncCommit", True)
-    if want_async and _server_sync_commit(kw) == "off":
-        want_async = False
-        key = tuple(sorted(kw.items()))
-        if key not in _SHARE_NOTED:
-            _SHARE_NOTED.add(key)
-            logger.warning("refs: sharing the idmap connection "
-                  "(server synchronous_commit is already off)")
-    return _connect(kw, tag="refs" if want_async else "", async_commit=want_async)
-
-
-TABLES = """
-CREATE TABLE IF NOT EXISTS {idmap} (
-    uri   TEXT PRIMARY KEY,
-    yuid  TEXT NOT NULL,
-    missing_since TEXT
-);
-CREATE TABLE IF NOT EXISTS {yuids} (
-    yuid    TEXT PRIMARY KEY,
-    token   TEXT,
-    minted  TIMESTAMP DEFAULT now(),
-    missing_since TEXT
-);
-"""
 
 # The registry's presence column. Identify assigns every YUID its clusters
 # hold, and a YUID it did not assign has lost every record that carried it
@@ -216,16 +71,6 @@ CREATE TABLE IF NOT EXISTS {yuids} (
 # come back into the merged record's `equivalent`. The cluster of a key
 # with no current member reads as having none.
 PRESENCE_COLUMN = "missing_since"
-
-# (yuid, uri), not (yuid): get_cluster()'s member scan reads uri for every
-# member, so the second column is what makes that scan index-only instead of
-# a random heap fetch per member. See IdMap.ensure_covering_indexes(), which
-# is how an existing map gets here.
-INDEXES = """
-CREATE INDEX IF NOT EXISTS {idmap}_yuid_uri_idx ON {idmap} (yuid, uri);
-CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
-"""
-
 
 def _changes_members(method):
     """Mark an `IdMap` method that writes the member table: the map's
@@ -278,9 +123,8 @@ class IdMap(AbstractIdmap, PostgresStorage):
 
         self.update_token = self.read_update_token(self.configs)
 
-        self._read_settings(config, _cache_defaults(self.configs))
-        self._conn_kw = _connect_kwargs(config, self.configs)
-        self.conn = _connect(self._conn_kw)
+        self._read_connection(config)
+        self.conn = self.shared_connection(self._conn_kw)
         self._ensure_schema()
         # One cursor, reused: these calls run millions of times per build and
         # a fresh cursor per lookup is pure overhead in autocommit
@@ -290,8 +134,35 @@ class IdMap(AbstractIdmap, PostgresStorage):
 
     # ------------------------------------------------------------------ setup
 
+    TABLES = """
+CREATE TABLE IF NOT EXISTS {idmap} (
+    uri   TEXT PRIMARY KEY,
+    yuid  TEXT NOT NULL,
+    missing_since TEXT
+);
+CREATE TABLE IF NOT EXISTS {yuids} (
+    yuid    TEXT PRIMARY KEY,
+    token   TEXT,
+    minted  TIMESTAMP DEFAULT now(),
+    missing_since TEXT
+);
+"""
+
+    # (yuid, uri), not (yuid): get_cluster()'s member scan reads uri for every
+    # member, so the second column is what makes that scan index-only instead of
+    # a random heap fetch per member. See ensure_covering_indexes(), which is
+    # how an existing map gets here.
+    INDEXES = """
+CREATE INDEX IF NOT EXISTS {idmap}_yuid_uri_idx ON {idmap} (yuid, uri);
+CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
+"""
+
+    def _schema_names(self):
+        return {"idmap": self.table, "yuids": self.yuid_table}
+
     def _ensure_schema(self):
-        """Tables always; indexes only on a table this call just created.
+        """The tables, and the indexes only on a table this call just
+        created.
 
         Every process that opens the map runs this, and merge opens 24 of
         them within a few seconds. `CREATE INDEX IF NOT EXISTS` is a cheap
@@ -303,40 +174,28 @@ class IdMap(AbstractIdmap, PostgresStorage):
 
         A map that is missing the yuid index still answers every query, just
         by sequential scan, so this says so rather than fixing it."""
-        fmt = {"idmap": self.table, "yuids": self.yuid_table}
-        with self.conn.cursor() as cur:
-            cur.execute("SELECT to_regclass(%s)", (self.table,))
-            existed = cur.fetchone()[0] is not None
-            cur.execute(TABLES.format(**fmt))
-            if not existed:
-                # empty table: the builds are instant and nothing can be
-                # waiting on them
-                cur.execute(INDEXES.format(**fmt))
-                if self._table_from_name and self.table != "idmap":
-                    # Before the name became the default, a map with no
-                    # tableName used "idmap": say so if that is what this
-                    # installation has, rather than start empty in silence
-                    cur.execute("SELECT to_regclass('idmap')")
-                    if cur.fetchone()[0] is not None:
-                        logger.warning(
-                            f"idmap: created an empty table {self.table!r} (the map's "
-                            f"name). A table 'idmap' exists; if this map should use it, "
-                            f'set "tableName": "idmap" on the map record')
-                return
-            # A map from before the presence column (the registry's, then
-            # the members'). ADD COLUMN of a nullable column with no default
-            # is a catalog change, but it still takes the table's ACCESS
-            # EXCLUSIVE lock for a moment, so it is only attempted when the
-            # catalog says it is missing -- the 24 merge workers must not
-            # all queue on it.
-            for table in (self.yuid_table, self.table):
-                cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) "
-                            "AND attname = %s AND NOT attisdropped",
-                            (table, PRESENCE_COLUMN))
-                if cur.fetchone() is None:
-                    logger.info(f"{table}: adding the {PRESENCE_COLUMN} column")
+        if super()._ensure_schema():
+            # Before the name became the default, a map with no tableName
+            # used "idmap": say so if that is what this installation has,
+            # rather than start empty in silence
+            if self._table_from_name and self.table != "idmap" and self._has_table("idmap"):
+                logger.warning(
+                    f"idmap: created an empty table {self.table!r} (the map's "
+                    f"name). A table 'idmap' exists; if this map should use it, "
+                    f'set "tableName": "idmap" on the map record')
+            return True
+        # A map from before the presence column (the registry's, then the
+        # members'). ADD COLUMN of a nullable column with no default is a
+        # catalog change, but it still takes the table's ACCESS EXCLUSIVE
+        # lock for a moment, so it is only attempted when the catalog says
+        # it is missing -- the 24 merge workers must not all queue on it.
+        for table in (self.yuid_table, self.table):
+            if not self._has_column(table, PRESENCE_COLUMN):
+                logger.info(f"{table}: adding the {PRESENCE_COLUMN} column")
+                with self.conn.cursor() as cur:
                     cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
                                 f"{PRESENCE_COLUMN} TEXT")
+        with self.conn.cursor() as cur:
             cur.execute("SELECT 1 FROM pg_index x JOIN pg_class i "
                         "ON i.oid = x.indexrelid JOIN pg_class t "
                         "ON t.oid = x.indrelid WHERE t.relname = %s "
@@ -346,6 +205,7 @@ class IdMap(AbstractIdmap, PostgresStorage):
                 logger.error(f"*** {self.table} has no index on yuid: every cluster "
                       f"lookup is a sequential scan. Run "
                       f"lux pg-maintain --idmap-indexes")
+        return False
 
     def _cursor(self):
         return self.conn.cursor()
@@ -1707,15 +1567,6 @@ REF_STORAGE = """fillfactor = 70,
     autovacuum_vacuum_cost_delay = 0,
     autovacuum_analyze_scale_factor = 0.05"""
 
-REF_SCHEMA = """
-CREATE TABLE IF NOT EXISTS {table} (
-    uri    TEXT PRIMARY KEY,
-    dist   INTEGER,
-    ctype  TEXT,
-    claimed BOOLEAN
-) WITH (""" + REF_STORAGE + """);
-"""
-
 # The queue's claim order (ReferenceMap.popitems): nearest first, then by
 # URI, so a claim can carry on from where the last one ended.
 REF_CLAIM_INDEX = "{table}_dist_uri_idx"
@@ -1755,19 +1606,87 @@ class ReferenceMap(AbstractMap, PostgresStorage):
     as the comment in process/phases/reconcile.py about not deferring commits.
     """
 
+    TABLES = """
+CREATE TABLE IF NOT EXISTS {table} (
+    uri    TEXT PRIMARY KEY,
+    dist   INTEGER,
+    ctype  TEXT,
+    claimed BOOLEAN
+) WITH (""" + REF_STORAGE + """);
+"""
+
+    # What the server's own synchronous_commit is, per target. Asked once per
+    # process: it is a server setting, not something that moves under us
+    # mid-build.
+    _server_sync_commits = {}
+    _share_noted = set()
+
+    @classmethod
+    def _server_sync_commit(cls, kw):
+        """The server's own synchronous_commit, read from a fresh session.
+
+        Asked on the untagged connection, which never SETs it, so what comes back
+        is the effective default -- postgresql.conf, ALTER SYSTEM, ALTER DATABASE
+        or ALTER ROLE, whichever applies to these credentials. That is exactly
+        what a second connection would inherit."""
+        target = tuple(sorted(kw.items()))
+        if target not in cls._server_sync_commits:
+            try:
+                conn = cls.shared_connection(kw)
+                with conn.cursor() as cur:
+                    cur.execute("SHOW synchronous_commit")
+                    cls._server_sync_commits[target] = cur.fetchone()[0]
+            except Exception as e:
+                # Unknown: assume the server wants durability, which keeps the
+                # separate connection -- the conservative answer either way.
+                logger.error(f"could not read synchronous_commit ({e}); assuming 'on'")
+                cls._server_sync_commits[target] = "on"
+        return cls._server_sync_commits[target]
+
+    @classmethod
+    def _queue_connection(cls, kw, config):
+        """The connection the reference queues should use.
+
+        The queues have always taken a connection of their own, for one reason:
+        they run with `synchronous_commit = off` and that must not leak onto the
+        identity map. When the server already defaults to off the SET is a no-op,
+        the separation protects nothing, and the connection is pure overhead --
+        one of four per worker, 96 of them across a 24-way build.
+
+        So the tag is claimed only when the session setting would actually differ
+        from the server's. Set `"asyncCommit": false` in the map config to never
+        want it; point the map at a server with synchronous_commit on and the
+        separate connection comes back on its own.
+
+        Sharing is safe because both stores run every statement in autocommit:
+        there is no transaction to interleave, each psycopg2 cursor buffers its
+        own result at execute time, and the pipeline is one thread per process.
+        The one place that briefly is not true is IdMap._set_once, which turns
+        autocommit off for a multi-statement merge -- do not add a reference-queue
+        call inside it.
+        """
+        want_async = config.get("asyncCommit", True)
+        if want_async and cls._server_sync_commit(kw) == "off":
+            want_async = False
+            key = tuple(sorted(kw.items()))
+            if key not in cls._share_noted:
+                cls._share_noted.add(key)
+                logger.warning("refs: sharing the idmap connection "
+                      "(server synchronous_commit is already off)")
+        return cls.shared_connection(kw, tag="refs" if want_async else "",
+                                     async_commit=want_async)
+
     def __init__(self, config):
         self.configs = config["all_configs"]
         self.table = config.get("tableName") or config["name"]
-        self._read_settings(config, _cache_defaults(self.configs))
-        self._conn_kw = _connect_kwargs(config, self.configs)
+        self._read_connection(config)
         # Both reference maps share one connection per process, kept apart
         # from the identity map's so their synchronous_commit = off does not
         # leak onto it -- unless the server already has it off or the map
         # config sets "asyncCommit": false, when they share the identity
-        # map's connection instead (_refs_connection).
-        self.conn = _refs_connection(self._conn_kw, config)
-        with self.conn.cursor() as cur:
-            cur.execute(REF_SCHEMA.format(table=self.table))
+        # map's connection instead (_queue_connection).
+        self.conn = self._queue_connection(self._conn_kw, config)
+        self._ensure_schema()
         # where this process's next claim starts: (dist, uri) of the last
         # reference it claimed, None for the beginning (popitems)
         self._claim_after = None
@@ -1837,20 +1756,13 @@ class ReferenceMap(AbstractMap, PostgresStorage):
         return getattr(self, "_marking", None) is True
 
     def _has_claim_index(self):
-        with self.conn.cursor() as cur:
-            cur.execute("SELECT to_regclass(%s)",
-                        (REF_CLAIM_INDEX.format(table=self.table),))
-            return cur.fetchone()[0] is not None
+        return self._has_table(REF_CLAIM_INDEX.format(table=self.table))
 
     def _has_claimed_column(self):
-        with self.conn.cursor() as cur:
-            cur.execute("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = "
-                        "to_regclass(%s) AND attname = %s AND NOT attisdropped)",
-                        (self.table, REF_CLAIMED))
-            return bool(cur.fetchone()[0])
+        return self._has_column(self.table, REF_CLAIMED)
 
     def shutdown(self):
-        # shared connection: left open deliberately, see _connect()
+        # shared connection: left open deliberately, see shared_connection()
         self.conn = None
 
     # The redis backend leaves its prefix maps empty for this class, so these
@@ -2140,7 +2052,7 @@ class ReferenceMap(AbstractMap, PostgresStorage):
         already handles well.
         """
         if other.conn is not self.conn:
-            # different servers, or session settings that made _refs_connection
+            # different servers, or session settings that made _queue_connection
             # keep them apart: no single statement can span them
             return self.get_multi(keys, chunk), other.get_multi(keys, chunk)
         keys = list(keys)
@@ -2269,14 +2181,6 @@ class ReferenceMap(AbstractMap, PostgresStorage):
 # are kept.
 NETWORK_ERROR_TTL = 7 * 24 * 3600
 
-NETWORK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS {table} (
-    key      TEXT PRIMARY KEY,
-    value    TEXT NOT NULL,
-    expires  TIMESTAMPTZ
-);
-"""
-
 
 class NetworkOperationMap(AbstractMap, PostgresStorage):
     """The fetchers' record of what a URL answered, on postgres.
@@ -2293,17 +2197,23 @@ class NetworkOperationMap(AbstractMap, PostgresStorage):
     caches use; every statement in autocommit on the shared connection, like
     the other maps here."""
 
+    TABLES = """
+CREATE TABLE IF NOT EXISTS {table} (
+    key      TEXT PRIMARY KEY,
+    value    TEXT NOT NULL,
+    expires  TIMESTAMPTZ
+);
+"""
+
     def __init__(self, config):
         self.configs = config["all_configs"]
         self.table = config.get("tableName") or config["name"]
-        self._read_settings(config, _cache_defaults(self.configs))
-        self._conn_kw = _connect_kwargs(config, self.configs)
-        self.conn = _connect(self._conn_kw)
-        with self.conn.cursor() as cur:
-            cur.execute(NETWORK_SCHEMA.format(table=self.table))
+        self._read_connection(config)
+        self.conn = self.shared_connection(self._conn_kw)
+        self._ensure_schema()
 
     def shutdown(self):
-        # shared connection: left open deliberately, see _connect()
+        # shared connection: left open deliberately, see shared_connection()
         self.conn = None
 
     LIVE = "(expires IS NULL OR expires > now())"

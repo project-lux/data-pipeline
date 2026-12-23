@@ -76,7 +76,7 @@ def ddl(conn):
 
 def test_a_new_table_gets_its_indexes_immediately():
     """Nothing can be waiting on a build against an empty table."""
-    conn = Conn(answers=[(None,)])            # to_regclass: does not exist
+    conn = Conn(answers=[(None,), (None,)])   # to_regclass: neither table exists
     idmap(conn)._ensure_schema()
     assert any(q.startswith("CREATE TABLE") for q in ddl(conn))
     assert any("idmap_yuid_uri_idx" in q for q in ddl(conn))
@@ -85,15 +85,16 @@ def test_a_new_table_gets_its_indexes_immediately():
 def test_an_existing_table_is_left_alone():
     """The 24-worker hazard: a missing index here would be built 24 times
     over, non-concurrently, with 23 of them queued on the lock."""
-    conn = Conn(answers=[("idmap",), (1,)])   # exists; and has an index
+    # both tables exist; each has the presence column; and there is an index
+    conn = Conn(answers=[("idmap",), ("idmap_yuid",), (True,), (True,), (1,)])
     idmap(conn)._ensure_schema()
     assert not any(q.startswith("CREATE INDEX") for q in ddl(conn))
-    # tables are still asserted -- they are genuine no-ops
-    assert any(q.startswith("CREATE TABLE") for q in ddl(conn))
+    assert ddl(conn) == []
 
 
 def test_a_map_with_no_yuid_index_says_so_rather_than_building_one(caplog):
-    conn = Conn(answers=[("idmap",), None])   # exists; no non-pkey index
+    # both exist, with their columns; no non-pkey index
+    conn = Conn(answers=[("idmap",), ("idmap_yuid",), (True,), (True,), None])
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         idmap(conn)._ensure_schema()
     out = caplog.text
@@ -104,8 +105,8 @@ def test_a_map_with_no_yuid_index_says_so_rather_than_building_one(caplog):
 
 def test_the_schema_index_is_the_covering_one():
     """(yuid) alone is what made the member scan hit the heap."""
-    assert "(yuid, uri)" in pgmap.INDEXES
-    assert "ON {idmap} (yuid);" not in pgmap.INDEXES
+    assert "(yuid, uri)" in IdMap.INDEXES
+    assert "ON {idmap} (yuid);" not in IdMap.INDEXES
 
 
 # --- ensure_covering_indexes ------------------------------------------------
@@ -149,7 +150,7 @@ def test_the_index_is_named_for_the_table():
     assert [q for q in conn.executed if q.startswith(("CREATE INDEX", "DROP INDEX"))] == [
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS idmap_sam_yuid_uri_idx ON idmap_sam (yuid, uri)",
         "DROP INDEX CONCURRENTLY IF EXISTS idmap_sam_yuid_idx"]
-    assert pgmap.INDEXES.format(idmap="idmap_sam", yuids="y").split("\n")[1].startswith(
+    assert IdMap.INDEXES.format(idmap="idmap_sam", yuids="y").split("\n")[1].startswith(
         f"CREATE INDEX IF NOT EXISTS {m.covering_yuid_index} ")
 
 

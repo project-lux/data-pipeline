@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 from lux_pipeline.config import importObject
-from lux_pipeline.storage.idmap import postgres as pgmap
 from lux_pipeline.storage.idmap.postgres import NETWORK_ERROR_TTL, NetworkOperationMap
 
 from test_idmap_indexes import Conn
@@ -20,9 +19,8 @@ from test_idmap_indexes import Conn
 
 @pytest.fixture
 def conn(monkeypatch):
-    c = Conn()
-    monkeypatch.setattr(pgmap, "_connect_kwargs", lambda config, cfgs: {})
-    monkeypatch.setattr(pgmap, "_connect", lambda kw: c)
+    c = Conn(answers=[("networkmap",)])       # its table is there
+    monkeypatch.setattr(NetworkOperationMap, "shared_connection", lambda self, kw: c)
     return c
 
 
@@ -31,8 +29,9 @@ def make(**record):
 
 
 def test_the_table_is_created_and_named_for_the_map(conn):
+    conn.answers = [(None,), (None,)]        # neither is there
     make()
-    assert conn.executed[0].startswith("CREATE TABLE IF NOT EXISTS networkmap (")
+    assert conn.executed[1].startswith("CREATE TABLE IF NOT EXISTS networkmap (")
     m = make(tableName="netmap_scratch")
     assert m.table == "netmap_scratch" and "netmap_scratch" in conn.executed[-1]
 
