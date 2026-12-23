@@ -636,7 +636,7 @@ running.
 | `--type NAMES` | The upload records to run, separated by commas. |
 | `--all` | Every upload record, but those checked before they are sent. |
 | `--list` | Say what would be sent where, and send nothing. |
-| `--check` | Write one small object at each destination to check this machine can, and say whether what each upload sends changed since it was last sent. Exit 1 if not writable or stale. |
+| `--check` | Write one small object at each destination to check this machine can, and say whether what each upload sends has changed since it was last sent (the idmap backup's; the others cannot tell). Exit 1 if not writable or stale. |
 | `--build-check` | What `lux build` checks before starting: an upload backs up the idmap, and each `required` upload can write and is not stale. Others that `--phases` run are warnings. Exit 1 on an error. |
 | `--phases P,...` | With `--build-check`: the build's phases. |
 | `--file PATH` | With one `--type`: send what that upload made before (the backup directory a failed upload left) instead of making it again. |
