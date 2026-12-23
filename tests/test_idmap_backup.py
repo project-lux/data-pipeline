@@ -335,6 +335,18 @@ def test_check_lines_report_stale_as_a_failure(tmp_path, s3):
     assert "never been backed up" in lines[1]
 
 
+def test_check_lines_say_a_current_backup_needs_no_upload(tmp_path, s3):
+    cfgs = Cfgs(tmp_path)
+    latest = {"url": "s3://b/x/", "uploaded": "2026-12-18T10:00:00+00:00",
+              "change_marker": cfgs.idmap.marker}
+    url = make_uploader(cfgs, "idmap_backup").latest_url()
+    s3.objects[url] = json.dumps(latest)
+    lines, failed = check_lines(cfgs, ["idmap_backup"])
+    assert failed == 0 and len(lines) == 2
+    assert lines[1] == ("✓ idmap_backup: idmap has not changed since its latest backup, "
+                        "s3://b/x/ (2026-12-18T10:00:00+00:00): nothing to upload")
+
+
 # --- the build ---------------------------------------------------------------------------
 
 

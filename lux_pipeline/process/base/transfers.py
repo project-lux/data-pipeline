@@ -705,7 +705,7 @@ class S3Transfer(Transfer):
         / ``AWS_SESSION_TOKEN`` or ``AWS_PROFILE`` are in the environment
         (botocore leaves its environment provider out of the chain for a
         profile named explicitly); a profile it does not have raises.
-        Writing logs where the credentials came from (botocore's
+        It logs where the credentials for writing came from (botocore's
         ``method``: ``env``, ``shared-credentials-file``, ``iam-role``,
         ...)."""
         try:
@@ -728,7 +728,7 @@ class S3Transfer(Transfer):
                          else "an instance role, ~/.aws, AWS_* variables or LUX_AWS_PROFILE")
                 raise RuntimeError(f"no AWS credentials on this machine, so nothing can be "
                                    f"written to {spec['source']} ({where})")
-            logger.info(f"writing to {spec['source']} with AWS credentials from "
+            logger.info(f"{spec['source']}: AWS credentials from "
                         f"{getattr(creds, 'method', None) or 'an unknown source'}"
                         + (f" (LUX_AWS_PROFILE {profile})" if profile else ""))
             return session.client("s3", region_name=spec.get("region"))
