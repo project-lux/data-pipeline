@@ -28,11 +28,10 @@ def test_loader_keys_articles_by_title_and_drops_untitled(tmp_path):
                     "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                     "input_files": {"records": [{"path": "article-texts.json.gz", "type": "lines.gz/json"}]}})
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     assert ldr.process() == 2
     assert set(ldr.out_cache) == {"Alba Fucens", "Athens"}
     assert ldr.out_cache["Athens"]["text"] == "A city."
-    assert WpLoader.load is Loader.load
+    assert not hasattr(WpLoader, "load")
 
 
 def test_class_names_the_repository_record_uses_resolve():

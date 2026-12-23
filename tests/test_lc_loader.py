@@ -76,7 +76,7 @@ def test_the_links_are_merged_from_the_nt_or_the_zip(tmp_path, links):
     ldr = setup(tmp_path, links)
     ldr.prepare(0, 1)
     # the DSL reads the dump; the links are a download under their own key
-    assert ldr.uses_dsl and [f["path"] for f in ldr.my_files] == [ldr.config["dumpFilePath"]]
+    assert [f["path"] for f in ldr.my_files] == [ldr.config["dumpFilePath"]]
     assert ldr.process() == 2
     cache = ldr.out_cache
     assert sorted(cache) == ["sh1", "sh2"]
@@ -146,7 +146,7 @@ def test_a_file_given_on_the_command_line(tmp_path):
         for ident in ("sh8", "sh9"):
             fh.write(json.dumps(record(ident)) + "\n")
     ldr.prepare(0, 1, path=str(other))
-    assert ldr.uses_dsl and ldr.my_files[0]["path"] == str(other)
+    assert ldr.my_files[0]["path"] == str(other)
     ldr.process()
     assert sorted(ldr.out_cache) == ["sh8", "sh9"]
 

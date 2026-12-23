@@ -87,7 +87,7 @@ def rows_of(cfgs):
 def test_items_are_stored_as_the_fetcher_stores_them_and_properties_dropped(tmp_path):
     dump = dump_of(tmp_path, [entity("Q1", viaf="111"), entity("P214", typ="property"), entity("Q2")])
     ldr, cfgs = loader(tmp_path, dump)
-    assert ldr.uses_dsl and ldr.process() == 2
+    assert ldr.process() == 2
     assert ldr.out_cache == {
         "Q1": {"id": "Q1", "prefLabel": {"en": "label Q1"}, "altLabel": {}, "description": {},
                "P214": ["111"]},
@@ -143,4 +143,4 @@ def test_an_item_that_cannot_be_read_fails_the_load(tmp_path):
 
 
 def test_it_has_no_load_of_its_own():
-    assert WdLoader.load is Loader.load
+    assert not hasattr(WdLoader, "load")

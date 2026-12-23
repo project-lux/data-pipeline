@@ -32,7 +32,7 @@ def loader(tmp_path, my_slice=0, max_slice=1, **extra):
 
 def test_the_archive_is_read_when_it_has_not_been_split(tmp_path):
     ldr = loader(tmp_path)
-    assert ldr.uses_dsl and [os.path.basename(f["path"]) for f in ldr.my_files] == ["orcid.tgz"]
+    assert [os.path.basename(f["path"]) for f in ldr.my_files] == ["orcid.tgz"]
     assert ldr.process() == 4
     assert sorted(ldr.out_cache) == WITH_DATA
     assert ldr.out_cache[IDS[2]] == {"xml": FULL.format(id=IDS[2])}
@@ -107,4 +107,4 @@ def test_lux_load_file_names_another_archive_and_its_shards(tmp_path):
 
 def test_it_has_no_load_of_its_own():
     from lux_pipeline.process.base.loader import Loader
-    assert OrcidLoader.load is Loader.load
+    assert not hasattr(OrcidLoader, "load")
