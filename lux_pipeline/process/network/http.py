@@ -1,4 +1,21 @@
-"""HTTP: one URL streamed to one file (`HttpTransfer`).
+"""HTTP: asking a URL (`HttpClient`), and one URL streamed to one file
+(`HttpTransfer`).
+
+The client
+----------
+
+`HttpClient` is how the pipeline asks anything of a web server, so that who
+it says it is (`USER_AGENT`: some hosts, Zenodo among them, refuse a client
+that names none), how long it waits, whether it checks certificates and how
+it asks again are decided in one place. ``get`` and ``post`` are one
+request with those settings; `retrying` asks again, waiting longer each
+time. A client made with ``session=True`` keeps its connections open
+between requests, for one that asks the same server many times; without
+it each request is its own, as a download's is. `sparql.SparqlClient` and
+the Wikidata API's client are HTTP clients.
+
+The transfer
+------------
 
 The body is streamed to ``<path>.part``. An entry may carry a
 ``checksum`` (``"md5:<hex>"`` or ``"sha256:<hex>"``; a bare hex is MD5),
@@ -26,6 +43,7 @@ import hashlib
 import logging
 import os
 import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,6 +53,72 @@ import requests
 from lux_pipeline.process.network.base import PART, Transfer
 
 logger = logging.getLogger("lux_pipeline")
+
+# who we say we are
+USER_AGENT = "lux-pipeline/0.1 (+https://github.com/project-lux/data-pipeline)"
+
+
+class HttpClient:
+    """Requests with one set of settings: `headers` beside the
+    ``User-Agent`` (`user_agent`), `timeout` (seconds, or ``(connect,
+    read)``), `verify` (whether certificates are checked), and for
+    `retrying`, `attempts` in all with `pause` seconds before the second,
+    doubling. A setting left out is the class's. With `session`, one
+    `requests.Session` carries every request."""
+
+    user_agent = USER_AGENT
+    timeout = (10, 60)
+    attempts = 3
+    pause = 10
+
+    def __init__(self, timeout=None, verify=True, headers=None, user_agent=None, session=False,
+                 attempts=None, pause=None):
+        self.timeout = self.timeout if timeout is None else timeout
+        self.verify = verify
+        self.headers = {"User-Agent": user_agent or self.user_agent, **(headers or {})}
+        self.attempts = self.attempts if attempts is None else attempts
+        self.pause = self.pause if pause is None else pause
+        self.session = None
+        if session:
+            self.session = requests.Session()
+            self.session.headers.update(self.headers)
+
+    def request(self, method, url, headers=None, timeout=None, **kw):
+        """One ``get`` or ``post`` of `url`: the response, whatever its
+        status. `headers` are added to the client's and `timeout` replaces
+        it, for this request; the rest goes to `requests` as it is."""
+        if self.session is None:
+            kw["headers"] = {**self.headers, **(headers or {})}
+        elif headers:
+            kw["headers"] = headers
+        kw.setdefault("verify", self.verify)
+        return getattr(self.session or requests, method)(
+            url, timeout=self.timeout if timeout is None else timeout, **kw)
+
+    def get(self, url, **kw):
+        return self.request("get", url, **kw)
+
+    def post(self, url, **kw):
+        return self.request("post", url, **kw)
+
+    def retrying(self, ask, what, errors=(requests.RequestException,), wait_for=None):
+        """``ask()``'s answer. When it raises one of `errors` it is asked
+        again, `attempts` times in all, after `pause` seconds doubling each
+        time (or the seconds ``wait_for(error)`` gives, when more: a
+        server's ``Retry-After``); the last error is raised. `what` names
+        what is being asked in the warning."""
+        for attempt in range(1, self.attempts + 1):
+            try:
+                return ask()
+            except errors as e:
+                if attempt == self.attempts:
+                    raise
+                wait = self.pause * 2 ** (attempt - 1)
+                if wait_for is not None:
+                    wait = max(wait, wait_for(e) or 0)
+                logger.warning(f"{what}: {e}; asking again in {wait}s "
+                               f"({attempt} of {self.attempts})")
+                time.sleep(wait)
 
 DECOMPRESS = ("bz2", "gz")
 
@@ -74,9 +158,9 @@ class Decompressor:
 
 
 class HttpTransfer(Transfer):
-    """One URL streamed to one file. `timeout`, `chunk_size`, `verify`
-    (TLS certificates) and `headers` are the requests settings;
-    `connections` how many to fetch a big file over."""
+    """One URL streamed to one file, asked through `client` (an
+    `HttpClient`: its timeout, certificates and headers), `chunk_size`
+    bytes at a time; `connections` how many to fetch a big file over."""
 
     # a smaller file comes over one connection
     SPLIT_OVER = 256 * 1024 * 1024
@@ -85,13 +169,10 @@ class HttpTransfer(Transfer):
     ATTEMPTS = 5
     PAUSE = 5
 
-    def __init__(self, timeout=(10, 60), chunk_size=64 * 1024, verify=True, headers=None,
-                 connections=1):
+    def __init__(self, client=None, chunk_size=64 * 1024, connections=1):
+        self.client = client or HttpClient()
         self.connections = connections
-        self.timeout = timeout
         self.chunk_size = chunk_size
-        self.verify = verify
-        self.headers = headers or {}
 
     @staticmethod
     def parse_checksum(value):
@@ -142,8 +223,7 @@ class HttpTransfer(Transfer):
             return 1, whole["size"]
         written = 0
         try:
-            with requests.get(url, stream=True, timeout=self.timeout, verify=self.verify,
-                              headers=self.headers) as response:
+            with self.client.get(url, stream=True) as response:
                 response.raise_for_status()
                 total = int(response.headers.get("content-length") or 0)
                 if total:
@@ -181,11 +261,10 @@ class HttpTransfer(Transfer):
     def ask_range(self, url, first, last, version=None):
         """The response to a request for bytes `first` to `last` of `url`;
         with `version`, only of that version of the file."""
-        headers = {**self.headers, "Accept-Encoding": "identity", "Range": f"bytes={first}-{last}"}
+        headers = {"Accept-Encoding": "identity", "Range": f"bytes={first}-{last}"}
         if version:
             headers["If-Range"] = version
-        return requests.get(url, stream=True, timeout=self.timeout, verify=self.verify,
-                            headers=headers)
+        return self.client.get(url, stream=True, headers=headers)
 
     def byte_ranges(self, url):
         """``{size, version}`` of the file at `url` when its server gives

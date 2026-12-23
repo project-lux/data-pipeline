@@ -21,6 +21,7 @@ from lux_pipeline import config_schema
 from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.artifacts import getty
 from lux_pipeline.artifacts.base import ArtifactError, json_rows, line_rows
 from lux_pipeline.artifacts.cache import file_problem
@@ -41,7 +42,7 @@ ROWS = [("http://vocab.getty.edu/aat/300281837", "http://vocab.getty.edu/aat/300
 def _fresh(monkeypatch):
     """Each test starts with no warning already given and the logger as
     it was, and a SPARQL endpoint asked again is asked at once."""
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     saved = (list(LOGGER.handlers), LOGGER.level)
     yield
     LOGGER.handlers[:], LOGGER.level = saved
@@ -79,10 +80,10 @@ class Answer:
 def getty_answers(monkeypatch, text, status=200):
     seen = []
 
-    def get(url, params=None, timeout=None, headers=None):
+    def get(url, params=None, timeout=None, headers=None, verify=True):
         seen.append((url, params))
         return Answer(text, status)
-    monkeypatch.setattr(artifact_base.requests, "get", get)
+    monkeypatch.setattr(network_http.requests, "get", get)
     return seen
 
 
@@ -486,7 +487,7 @@ def test_the_getty_generator_uses_the_records_endpoint_and_query(tmp_path, monke
 def test_a_bad_answer_is_asked_again(tmp_path, monkeypatch):
     install(tmp_path, getty_record())
     answers = [Answer(""), Answer("busy", 429), Answer(sparql())]
-    monkeypatch.setattr(artifact_base.requests, "get", lambda *a, **kw: answers.pop(0))
+    monkeypatch.setattr(network_http.requests, "get", lambda *a, **kw: answers.pop(0))
     entry = make_configs(tmp_path).artifacts_cache.make("getty_replacement_uris")
     assert entry["files"][0]["rows"] == 2 and answers == []
 
@@ -642,9 +643,10 @@ def test_a_long_sparql_query_is_posted(monkeypatch, tmp_path):
                 status_code=200, iter_content=lambda chunk_size: [b"?a\n<x>\n"]))
         return ask
     for how in ("get", "post"):
-        monkeypatch.setattr(artifact_base.requests, how, answer(how))
-    long = "SELECT ?a" + " " * artifact_base.MAX_URL_QUERY
+        monkeypatch.setattr(network_http.requests, how, answer(how))
+    from lux_pipeline.process.network import sparql
+    long = "SELECT ?a" + " " * sparql.MAX_URL_QUERY
     for query in ("SELECT ?a", long):
-        assert list(artifact_base.sparql_rows("https://x", query, str(tmp_path / "t"), ("a",))) \
+        assert list(sparql.SparqlClient("https://x").rows(query, str(tmp_path / "t"), ("a",))) \
             == [("<x>",)]
     assert asked == [("get", {"query": "SELECT ?a"}), ("post", {"query": long})]

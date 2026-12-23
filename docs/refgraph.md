@@ -73,7 +73,8 @@ Over HTTP: a query is a POST with the form field `query` and
 `Accept: application/sparql-results+json`; an update is a POST of the
 update text as `application/sparql-update` to `<url>/?access-token=<token>`,
 several operations separated by `;` in one request. All of it is in
-`SparqlClient`, so another SPARQL store could replace QLever.
+`QleverClient` (a `process/network/sparql.py` `SparqlClient`), so another
+SPARQL store could replace QLever.
 
 | Method | Query |
 |---|---|

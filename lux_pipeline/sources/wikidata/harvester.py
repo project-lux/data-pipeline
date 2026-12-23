@@ -21,7 +21,8 @@ import datetime
 import logging
 import os
 
-from lux_pipeline.artifacts.base import sparql_rows, tsv_iri, tsv_literal
+from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.process.network.sparql import SparqlClient, tsv_iri, tsv_literal
 from lux_pipeline.process.base.harvester import HarvestProtocol, OwnFeedHarvester
 from lux_pipeline.process.phases.export import used_identifiers
 from lux_pipeline.process.utils.batches import in_batches
@@ -53,6 +54,11 @@ class WikidataProtocol(HarvestProtocol):
         # what rows without Wikidata's own time are as of (``--until``)
         self.as_of = None
 
+    def sparql(self):
+        """The client of Wikidata's query service; a failure is an
+        `ArtifactError`."""
+        return SparqlClient(SPARQL_ENDPOINT, error=ArtifactError)
+
     def used(self):
         """The Q ids the last build used, in number order."""
         found = used_identifiers(self.config["all_configs"], self.config["recordcache"])
@@ -68,7 +74,7 @@ class WikidataProtocol(HarvestProtocol):
                  + " } ?item schema:dateModified ?modified }")
         path = os.path.join(self.config["all_configs"].temp_dir, f"modified_{self.prefix}.tsv")
         out = {}
-        for item, when in sparql_rows(SPARQL_ENDPOINT, query, path, ("item", "modified")):
+        for item, when in self.sparql().rows(query, path, ("item", "modified")):
             uri = tsv_iri(item)
             when = tsv_literal(when) or when
             if uri and when:

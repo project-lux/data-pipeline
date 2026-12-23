@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.artifacts.base import ArtifactError
 from webui_fixtures import make_configs, make_installation
 
@@ -68,7 +68,7 @@ def endpoints(monkeypatch, items=ITEMS, identifiers=IDENTIFIERS, aat=AAT_LANGUAG
     asked, as (host, query)."""
     asked = []
 
-    def get(url, params=None, timeout=None, headers=None):
+    def get(url, params=None, timeout=None, headers=None, verify=True):
         query = params["query"]
         host = urlparse(url).netloc
         asked.append((host, query))
@@ -83,13 +83,13 @@ def endpoints(monkeypatch, items=ITEMS, identifiers=IDENTIFIERS, aat=AAT_LANGUAG
                 return Answer(bindings([{"old": uri(o), "new": uri(n)} for o, n in replaced]))
             return Answer(bindings([{"s": uri(s)} for s in aat]))
         raise AssertionError(url)
-    monkeypatch.setattr(artifact_base.requests, "get", get)
+    monkeypatch.setattr(network_http.requests, "get", get)
     return asked
 
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
 
 
 def install(tmp_path, record=RECORD):

@@ -370,7 +370,7 @@ def test_pair_key_is_either_way_round():
 
 # --- Getty's distinguished-from pairs -----------------------------------------------------------
 
-from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.artifacts import getty
 
 GETTY_FILES = ["differentFrom/aat_different_from.csv", "differentFrom/ulan_different_from.csv"]
@@ -392,7 +392,7 @@ def getty_answers(monkeypatch, answers):
         def __init__(self, text):
             self.text = text
 
-    def get(url, params=None, timeout=None, headers=None):
+    def get(url, params=None, timeout=None, headers=None, verify=True):
         asked.append(params["query"])
         pred = next((p for p in answers if f"<{p}>" in params["query"]), None)
         rows = [r if isinstance(r, dict) else {"from": {"type": "uri", "value": r[0]},
@@ -400,8 +400,8 @@ def getty_answers(monkeypatch, answers):
                 for r in answers.get(pred, [])]
         return Answer(json.dumps({"head": {"vars": ["from", "to"]},
                                   "results": {"bindings": rows}}))
-    monkeypatch.setattr(artifact_base.requests, "get", get)
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.requests, "get", get)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     return asked
 
 
@@ -550,12 +550,12 @@ def tsv_answers(monkeypatch, answers, status=200):
             for k in range(0, len(data), 7):
                 yield data[k:k + 7]
 
-    def get(url, params=None, timeout=None, headers=None, stream=False):
+    def get(url, params=None, timeout=None, headers=None, stream=False, verify=True):
         asked.append((params["query"], headers["Accept"]))
         word = params["query"].split("{ ", 1)[1].split(" }", 1)[0]
         return Answer(answers[word])
-    monkeypatch.setattr(artifact_base.requests, "get", get)
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.requests, "get", get)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     return asked
 
 

@@ -34,17 +34,12 @@ import gzip
 import json
 import logging
 import os
-import time
 
-import requests
-
-from lux_pipeline.process.base.downloader import USER_AGENT
+from lux_pipeline.process.network.sparql import SparqlClient
 from lux_pipeline.progress import null_progress
 
 logger = logging.getLogger("lux_pipeline")
 
-# a SPARQL query longer than this is posted, not put in the URL
-MAX_URL_QUERY = 2000
 # the first row of an artifact of pairs
 PAIR_HEADER = ["from", "to"]
 
@@ -110,6 +105,11 @@ class ArtifactGenerator:
         if value is None:
             value = self.optional_keys.get(key)
         return value
+
+    def sparql(self, endpoint):
+        """The `SparqlClient` this generator asks `endpoint` with: its
+        ``timeout`` option, a failure an `ArtifactError`."""
+        return SparqlClient(endpoint, error=ArtifactError, timeout=self.option("timeout"))
 
     def out_path(self, out_dir, rel):
         """Where file `rel` (one of the record's `files`) is written under
@@ -179,141 +179,6 @@ class ArtifactGenerator:
         in `record` beyond their being there (`required_keys`): ``[]``, or
         problems as `config_checks.ArtifactCheck` gives them."""
         return []
-
-
-# --- asking SPARQL endpoints --------------------------------------------------------------------
-
-
-def _sparql_once(endpoint, query, timeout):
-    resp = requests.get(endpoint, params={"query": query}, timeout=timeout,
-                        headers={"Accept": "application/sparql-results+json",
-                                 "User-Agent": USER_AGENT})
-    if resp.status_code != 200:
-        raise ArtifactError(f"{endpoint} answered {resp.status_code}: {resp.text[:200]}")
-    try:
-        js = json.loads(resp.text)
-        bindings = js["results"]["bindings"]
-    except (ValueError, KeyError, TypeError):
-        raise ArtifactError(f"{endpoint} did not answer with a SPARQL JSON result: {resp.text[:200]}")
-    if not isinstance(bindings, list):
-        raise ArtifactError(f"{endpoint}: results.bindings is not a list")
-    return resp.text, bindings
-
-
-def sparql_json(endpoint, query, timeout=600, attempts=3, pause=10):
-    """``(text, bindings)``: the SPARQL JSON result of `query` at `endpoint`
-    as text, checked to be one (an endpoint in trouble answers with an HTML
-    page, a Java stack trace or nothing at all, with a 200), and its
-    bindings. Tried `attempts` times, `pause` seconds apart (doubling), on
-    a bad answer or a network error; the last one's error is raised."""
-    for attempt in range(1, attempts + 1):
-        try:
-            return _sparql_once(endpoint, query, timeout)
-        except (ArtifactError, requests.RequestException) as e:
-            if attempt == attempts:
-                if isinstance(e, ArtifactError):
-                    raise
-                raise ArtifactError(f"{endpoint}: {type(e).__name__}: {e}")
-            wait = pause * 2 ** (attempt - 1)
-            logger.warning(f"{endpoint}: {e}; asking again in {wait}s ({attempt} of {attempts})")
-            time.sleep(wait)
-
-
-def _sparql_tsv_once(endpoint, query, path, timeout):
-    headers = {"Accept": "text/tab-separated-values", "User-Agent": USER_AGENT}
-    if len(query) > MAX_URL_QUERY:
-        asked = requests.post(endpoint, data={"query": query}, timeout=timeout, stream=True,
-                              headers=headers)
-    else:
-        asked = requests.get(endpoint, params={"query": query}, timeout=timeout, stream=True,
-                             headers=headers)
-    with asked as resp:
-        if resp.status_code != 200:
-            raise ArtifactError(f"{endpoint} answered {resp.status_code}: {resp.text[:200]}")
-        with open(path, "wb") as fh:
-            for chunk in resp.iter_content(chunk_size=1 << 20):
-                fh.write(chunk)
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        head = fh.readline().rstrip("\r\n")
-    names = head.split("\t") if head else []
-    if not names or not all(n.startswith("?") and len(n) > 1 for n in names):
-        raise ArtifactError(f"{endpoint} did not answer with a SPARQL TSV result: {head[:200]!r}")
-    return [n[1:] for n in names]
-
-
-def sparql_tsv(endpoint, query, path, timeout=600, attempts=3, pause=10):
-    """The variables of the SPARQL TSV result of `query` at `endpoint`,
-    streamed to the file at `path` (header line first), for an answer too
-    big to hold as JSON (Wikidata's different-from pairs: a million rows).
-    The first line is checked to be a header of ``?variables``; tried as
-    `sparql_json` is. `tsv_iri` reads a cell."""
-    for attempt in range(1, attempts + 1):
-        try:
-            return _sparql_tsv_once(endpoint, query, path, timeout)
-        except (ArtifactError, requests.RequestException) as e:
-            if attempt == attempts:
-                if isinstance(e, ArtifactError):
-                    raise
-                raise ArtifactError(f"{endpoint}: {type(e).__name__}: {e}")
-            wait = pause * 2 ** (attempt - 1)
-            logger.warning(f"{endpoint}: {e}; asking again in {wait}s ({attempt} of {attempts})")
-            time.sleep(wait)
-
-
-def sparql_rows(endpoint, query, path, names, timeout=600):
-    """Yield the cells of the variables `names` in each row of the SPARQL TSV
-    answer to `query` (`sparql_tsv`; `tsv_iri` / `tsv_literal` read one),
-    None for one a row is too short to have. The answer is streamed to the
-    file at `path`, removed at the end; one without those variables is an
-    `ArtifactError`."""
-    try:
-        got = sparql_tsv(endpoint, query, path, timeout=timeout)
-        if not set(names) <= set(got):
-            raise ArtifactError(f"{endpoint}: the answer has {', '.join(got)}, "
-                                f"not {' and '.join(names)}")
-        at = [got.index(n) for n in names]
-        with open(path, encoding="utf-8") as fh:
-            next(fh)
-            for line in fh:
-                cells = line.rstrip("\r\n").split("\t")
-                yield tuple(cells[i] if i < len(cells) else None for i in at)
-    finally:
-        if os.path.exists(path):
-            os.remove(path)
-
-
-_TSV_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", '"': '"', "'": "'", "\\": "\\"}
-
-
-def tsv_literal(cell):
-    """The lexical form of the literal a SPARQL TSV cell holds
-    (``"7000084"``, ``"x"@en``, ``"1"^^<...>``; escapes undone), else None
-    (an IRI, a blank node, nothing)."""
-    cell = cell.strip()
-    if len(cell) < 2 or cell[0] != '"':
-        return None
-    end = cell.rfind('"')
-    if end == 0:
-        return None
-    body, out, k = cell[1:end], [], 0
-    while k < len(body):
-        c = body[k]
-        if c == "\\" and k + 1 < len(body):
-            out.append(_TSV_ESCAPES.get(body[k + 1], body[k + 1]))
-            k += 2
-        else:
-            out.append(c)
-            k += 1
-    return "".join(out)
-
-
-def tsv_iri(cell):
-    """The IRI a SPARQL TSV cell holds (``<iri>``), else None (a literal,
-    a blank node, nothing)."""
-    cell = cell.strip()
-    if len(cell) > 2 and cell[0] == "<" and cell[-1] == ">":
-        return cell[1:-1]
-    return None
 
 
 # --- counting rows, for the manifest and the shrink check -------------------------------------

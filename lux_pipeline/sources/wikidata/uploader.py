@@ -15,7 +15,8 @@ import os
 import re
 from collections import Counter
 
-from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
+from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.process.network.sparql import SparqlClient, tsv_iri, tsv_literal
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader
 from lux_pipeline.process.update.cascade import uuid_of
@@ -284,12 +285,17 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
                            f"records are not an item's, left out: "
                            f"{', '.join(sorted(broken)[:20])}")
 
+    def sparql(self):
+        """The client of Wikidata's query service; a failure is an
+        `ArtifactError`."""
+        return SparqlClient(SPARQL_ENDPOINT, error=ArtifactError)
+
     def ask(self, query, names, path):
         """The rows of `query`'s answer, its items (IRIs in the wikidata
         source's namespace) as their ids. A broken row is an error: a value
         missed here would be added again."""
         namespace = self.configs.external["wikidata"]["namespace"]
-        for cells in sparql_rows(SPARQL_ENDPOINT, query, path, names):
+        for cells in self.sparql().rows(query, path, names):
             if None in cells:
                 raise ArtifactError(f"{SPARQL_ENDPOINT}: a broken row in the answer: {cells}")
             yield tuple((tsv_iri(c) or "").removeprefix(namespace) or tsv_literal(c)

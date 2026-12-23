@@ -379,7 +379,8 @@ idmap, what)` is a `SnapshotIdMap` (the read calls, same answers as live, writes
 
 `QleverStorage`: a store in a QLever index of its own (a subclass says `name`, `command`, `dataset`,
 `input_pattern`, `input_command`, `docs`, `prefix`; `server_settings`, `batch_size`), its HTTP
-client `SparqlClient`, `QleverError`, `iri`; the HTTP, writing, lifecycle and token of the next row
+client `QleverClient` (a `process/network/sparql.py` `SparqlClient` that words its errors for the
+store and sends the token), `QleverError`, `iri`; the HTTP, writing, lifecycle and token of the next row
 are its
 
 ## `storage/qlever/refgraph.py`, `cli/refgraph.py`
@@ -387,7 +388,7 @@ are its
 docs/refgraph.md: the reference graph incremental updates read, the `lux export --type refs` triples
 (`NS` `recordType`, `refs`, `member`, `internal`) in a QLever index of its own, a build intermediate
 in `refgraph_dir` (`LUX_REFGRAPH_DIR`), served at `refgraph_url` (`LUX_REFGRAPH_URL`).
-`ReferenceGraph(cfgs)`: HTTP only through `SparqlClient` (`query` / `ask` / `select` / `update`,
+`ReferenceGraph(cfgs)`: HTTP only through `QleverClient` (`query` / `ask` / `select` / `update`,
 `QleverError`, `available`); `outbound`, `inbound`, `members`, `record_type`, `is_internal`,
 `record`, `exists`; `reachable(yuid, max_distance)` the orphan rule (internal itself or a direct
 internal referrer, else `refs{1,N}` from an internal record; `reachable_many` one at a time);
@@ -517,7 +518,8 @@ if one is left (`build.check_artifacts`, `artifacts_usable`; `--force`), or befo
 without that phase; and fails testinstall's check; `artifact_path` only logs it.
 `Config.artifact_path(name, file)` is how code reads one: the made file (stale: a warning once per
 process), else `<data_dir>/<file>` with a warning (once per process: `log.warn_once`).
-`artifacts/base.py` `sparql_json` (three tries on a bad answer). `artifacts/getty.py`
+`ArtifactGenerator.sparql(endpoint)` is a generator's `SparqlClient` (`process/network/sparql.py`:
+three tries on a bad answer, its `timeout` option, a failure an `ArtifactError`). `artifacts/getty.py`
 `ReplacementUris` (`getty_replacement_uris`); `artifacts/languages.py` `LanguageTypes`
 (`type_overrides`: Wikidata items with an ISO 639 code (a property path, never a VALUES list:
 Blazegraph ignores it) and their AAT (kept only under aat:300389739, a replaced id with its
@@ -595,7 +597,7 @@ asked by `ArtifactCache.stale` when it checks inputs; `csv_pairs` skips an `s,o`
 `from,to` CSVs, a predicate with no pair an error; `wikidata_differents` too: `artifacts/pairs.py`
 `SparqlPairs`, `relation`, `endpoint` (query-next.wikidata.org, QLever), `queries` {file: SPARQL
 selecting ?from ?to} (P1889 between items; the items a disambiguation page lists, pairwise), fetched
-as TSV streamed to disk (`base.sparql_tsv`, `tsv_iri`), each pair once either way round, a row not
+as TSV streamed to disk (`SparqlClient.rows`, `tsv_iri`), each pair once either way round, a row not
 two IRIs left out with a warning, a query with no pair an error; `wikidata_merged` the same
 (`relation` sameAs): every Wikidata redirect (`owl:sameAs`, 5M), which reconcile follows from a
 merged item to the current one, the collector dropping the merged one when its record is gone;
@@ -641,6 +643,30 @@ uploader which go where; a transfer is how one moves.
 
 Each module's docstring describes its entry keys. `.part` (`base.PART`) marks
 a file still arriving over HTTP or S3.
+
+The clients ask; they move no files:
+
+- `http.py` `HttpClient`: every request to a web server that is not a
+  source's own fetcher or feed walk. It owns `USER_AGENT`, a default timeout
+  (`(10, 60)`), `verify`, and `retrying(ask, what, errors, wait_for)`:
+  `attempts` in all, `pause` seconds doubling, or longer when `wait_for`
+  says (a `Retry-After`). `get`/`post` are one request; one request's
+  `headers` are added to the client's and its `timeout` replaces it.
+  `session=True` keeps one `requests.Session`; without it each request is
+  `requests.get`/`post` itself, which is what tests stub. `HttpTransfer`
+  holds one (the downloader's `http_client()`); its own retry of a piece
+  stays, since a piece is resumed, not asked for again.
+- `sparql.py` `SparqlClient(HttpClient)`: one endpoint. `select` (JSON:
+  text and bindings), `tsv` and `rows` (TSV streamed to a file), each asked
+  again on a bad answer as on a network error; `send` and `update` (one
+  POST, the whole JSON answer). A query over `MAX_URL_QUERY` is POSTed.
+  Failures are the client's `error` class, worded by `unreachable`,
+  `refused` and `malformed`, which `QleverClient` overrides. `tsv_iri` and
+  `tsv_literal` read a TSV cell.
+
+Still to move onto `HttpClient`: `Fetcher` and `HarvestProtocol` (their own
+sessions), and a few bare `requests.get` calls in sources
+(`docs/duplication-2026-12-23.md`, 3.2).
 
 ## `process/base/uploader.py`, `process/tasks/upload_task.py`, `cli/upload.py`
 
@@ -1083,7 +1109,7 @@ no last-harvest time is kept and a stopped harvest resumes. Changed ones are fet
 `WdFetcher.fetch_many`; a deleted one, and a merged one's old id, is a `delete` (every `##qua` class
 in the recordcache: `UpdateManager.process_change` for raw data with no Linked Art type), the
 merge's target stored. One worker's work: in two-phase, all of it in phase 2's worker 0.
-`WikidataApi` is the one client of Wikidata's API (pace shared by its threads, `Retry-After`,
+`WikidataApi` is the one client of Wikidata's API (an `HttpClient` with a session; pace shared by its threads, `Retry-After`,
 `USER_AGENT` with the repository's address; `entities`), `BotEdits`' too.
 `AbstractCache.metadata_multi`: one metadata field of many rows in one query
 

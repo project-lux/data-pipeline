@@ -9,7 +9,7 @@ subclass says what it is called, which files it is built from and which
 command runs it, and has the questions asked of it
 (`storage/qlever/refgraph.ReferenceGraph`).
 
-Every HTTP request goes through `SparqlClient` (SPARQL 1.1 protocol: a
+Every HTTP request goes through `QleverClient` (a `process.network.sparql.SparqlClient`; SPARQL 1.1 protocol: a
 query as the form field ``query``, an update as an
 ``application/sparql-update`` body), so another SPARQL store could replace
 QLever by replacing the lifecycle methods alone. The access token for
@@ -30,8 +30,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-import requests
-
+from lux_pipeline.process.network.sparql import SparqlClient
 from lux_pipeline.process.utils.batches import in_batches
 
 logger = logging.getLogger("lux_pipeline")
@@ -76,49 +75,43 @@ def _write_private(path, text):
         fh.write(text)
 
 
-class SparqlClient:
+class QleverClient(SparqlClient):
     """The one place a QLever store talks HTTP: SPARQL queries and
     updates against `url`, updates carrying `token` (a callable, read when
-    the first update is sent). Every failure to get an answer is a
-    `QleverError`, which calls the store `name` and says `hint` when nothing
-    answers."""
+    the first update is sent). Each is asked once. Every failure to get an
+    answer is a `QleverError`, which calls the store `name` and says `hint`
+    when nothing answers."""
+
+    error = QleverError
 
     def __init__(self, url, token=None, timeout=600, name="QLever", hint=""):
-        self.url = url.rstrip("/") + "/"
+        super().__init__(url.rstrip("/") + "/", timeout=timeout)
+        self.url = self.endpoint
         self.token = token
-        self.timeout = timeout
         self.what = f"{name} at {self.url}"
         self.hint = f"; {hint}" if hint else ""
 
-    def _post(self, what, timeout=None, **kw):
-        try:
-            r = requests.post(self.url, timeout=timeout or self.timeout, **kw)
-        except requests.RequestException as e:
-            raise QleverError(f"{self.what} is not answering "
-                              f"({type(e).__name__}){self.hint}") from e
-        if r.status_code != 200:
-            raise QleverError(f"{self.what} refused the {what} "
-                              f"(HTTP {r.status_code}): {r.text[:300]}")
-        try:
-            return r.json()
-        except ValueError as e:
-            raise QleverError(f"{self.what} answered the {what} "
-                              f"with something not JSON: {r.text[:300]}") from e
+    def unreachable(self, e):
+        return QleverError(f"{self.what} is not answering ({type(e).__name__}){self.hint}")
+
+    def refused(self, kind, resp):
+        return QleverError(f"{self.what} refused the {kind} "
+                           f"(HTTP {resp.status_code}): {resp.text[:300]}")
+
+    def malformed(self, kind, what, text):
+        return QleverError(f"{self.what} answered the {kind} with something not JSON: {text}")
 
     def query(self, sparql, timeout=None):
         """The JSON answer to a SPARQL query."""
-        return self._post("query", timeout, data={"query": sparql},
-                          headers={"Accept": "application/sparql-results+json"})
+        return self.send("query", timeout, data={"query": sparql},
+                         headers={"Accept": "application/sparql-results+json"})
 
     def update(self, sparql, timeout=None):
         """Send a SPARQL update (several operations separated by ``;`` are
         one request); its JSON answer (QLever's has ``operations[]`` with
         their ``delta-triples``)."""
         token = self.token() if callable(self.token) else self.token
-        return self._post("update", timeout, params={"access-token": token} if token else None,
-                          data=sparql.encode("utf-8"),
-                          headers={"Content-Type": "application/sparql-update",
-                                   "Accept": "application/json"})
+        return super().update(sparql, timeout, params={"access-token": token} if token else None)
 
 
 class QleverStorage:
@@ -156,7 +149,7 @@ class QleverStorage:
         self.directory = directory
         self.url = url
         self.nt_dir = nt_dir
-        self.client = SparqlClient(self.url, token=self.token, name=f"the {self.name}",
+        self.client = QleverClient(self.url, token=self.token, name=f"the {self.name}",
                                    hint=f"{self.command} start starts it")
 
     # --- paths and settings ---------------------------------------------------------

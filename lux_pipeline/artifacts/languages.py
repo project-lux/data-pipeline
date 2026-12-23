@@ -38,7 +38,7 @@ import json
 import logging
 import os
 
-from .base import ArtifactError, ArtifactGenerator, sparql_json
+from .base import ArtifactError, ArtifactGenerator
 from lux_pipeline.process.utils.io import md5_file
 from .copied import PACKAGE, is_uri, package_path, uri_lines
 
@@ -153,7 +153,7 @@ class LanguageTypes(ArtifactGenerator):
         return None
 
     def ask(self, endpoint, query):
-        return sparql_json(endpoint, query, timeout=self.option("timeout"))[1]
+        return self.sparql(endpoint).select(query)[1]
 
     def language_items(self):
         """The Wikidata items with an ISO 639 code: ``{item URI}``."""

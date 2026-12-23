@@ -37,7 +37,7 @@ import csv
 import json
 import logging
 
-from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_json
+from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator
 from .copied import CopiedFile, judgment_record_problems, uri_judgments
 
 logger = logging.getLogger("lux_pipeline")
@@ -68,7 +68,7 @@ class ReplacementUris(ArtifactGenerator):
         if len(files) != 1:
             raise ArtifactError(f"{self.name}: ReplacementUris writes one file, not {len(files)}")
         endpoint = self.option("endpoint")
-        text, bindings = sparql_json(endpoint, self.option("query"), timeout=self.option("timeout"))
+        text, bindings = self.sparql(endpoint).select(self.option("query"))
         for b in bindings:
             if "from" not in b or "to" not in b:
                 raise ArtifactError(f"{endpoint}: a row without from and to: {b}")
@@ -156,7 +156,7 @@ class SparqlUriJudgments(ArtifactGenerator):
             raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
         rel = self.config["files"][0]
         endpoint = self.option("endpoint")
-        _, bindings = sparql_json(endpoint, self.config["query"], timeout=self.option("timeout"))
+        _, bindings = self.sparql(endpoint).select(self.config["query"])
         uris = set()
         for b in bindings:
             cell = b.get("uri") or {}
@@ -226,8 +226,7 @@ class DistinguishedFrom(ArtifactGenerator):
         rows = {}
         for rel in self.config.get("files") or []:
             predicate = self.config["predicates"][rel]
-            _, bindings = sparql_json(endpoint, self.query(predicate),
-                                      timeout=self.option("timeout"))
+            _, bindings = self.sparql(endpoint).select(self.query(predicate))
             pairs = set()
             for b in bindings:
                 a, z = b.get("from") or {}, b.get("to") or {}
