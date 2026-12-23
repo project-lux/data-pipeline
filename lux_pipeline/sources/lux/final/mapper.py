@@ -1,6 +1,7 @@
 import logging
 import os
-from urllib.parse import quote, urlparse, urlunparse
+import re
+from urllib.parse import quote, unquote, urlparse, urlunparse
 
 import ujson as json
 
@@ -84,12 +85,21 @@ class Cleaner(Mapper):
         la2 = self.reidentifier._reidentify(la, "DigitalObject", True)
         return la2
 
+    # what says in a Commons file's name that it is a crop of another:
+    # Name_(cropped).jpg, Name_(cropped_1).jpg, Name_[cropped].jpg, Name_cropped.jpg
+    CROPPED = re.compile(r"_*(?:[(\[][^()\[\]]*cropped[^()\[\]]*[)\]]|cropped)")
+
+    @staticmethod
+    def commons_name(fn):
+        """The file name in a Commons URL as names are compared."""
+        return unquote(fn).strip().replace(" ", "_").lower()
+
     def process_images(self, data):
         if "representation" in data:
             # Try and manage wikimedia images all at once
 
             all_reps = data["representation"][:]
-            wd_aps = []
+            commons = {}    # a Commons file's name -> the access points kept for it
             ap_reps = {}
             for rep in all_reps:
                 try:
@@ -100,7 +110,6 @@ class Cleaner(Mapper):
 
                 # Munge stupid wikimedia image URLs
                 if "commons.wikimedia.org/wiki/special:filepath" in apid.lower():
-                    wd_aps.append(apid.lower())
                     if apid.startswith("http:"):
                         apid = apid.replace("http://", "https://")
                     url, fn = apid.rsplit("/", 1)
@@ -130,6 +139,7 @@ class Cleaner(Mapper):
                             rep["digitally_shown_by"] = [do["data"]]
                         else:
                             continue
+                        commons.setdefault(self.commons_name(fn), []).append(apid)
                 elif self.trash_non_yale_images and not "yale.edu" in apid.lower():
                     # Trash them as we can't validate licenses
                     continue
@@ -137,19 +147,12 @@ class Cleaner(Mapper):
                 if not apid in ap_reps:
                     ap_reps[apid] = rep
 
-            # Prefer a cropped image: drop its uncropped original. The base is
-            # made from the lower-cased URL as given, while ap_reps keeps the
-            # case (and http becomes https), so only lower-case https URLs match
-            for w in wd_aps:
-                cidx = w.find("cropped")
-                if cidx > -1:
-                    # Try to find base
-                    w = w.replace("cropped", "")
-                    w = w.replace("%28%29", "")  # ()
-                    w = w.replace("%5B%5D", "")  # []
-                    w = w.replace("_.", ".")
-                    if w in ap_reps:
-                        del ap_reps[w]
+            # Prefer a cropped image: drop its uncropped original
+            for name in commons:
+                original = self.CROPPED.sub("", name)
+                if original != name:
+                    for apid in commons.get(original, ()):
+                        ap_reps.pop(apid, None)
 
             data["representation"] = []
             for v in ap_reps.values():
