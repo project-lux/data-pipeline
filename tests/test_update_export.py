@@ -31,7 +31,7 @@ from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.update import export as upd_export
 from lux_pipeline.process.update.cascade import built_lines
 from lux_pipeline.process.update.export import EXPORT_FILE, export_update
-from lux_pipeline.progress import read_run
+from lux_pipeline.progress import Run
 from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
 from lux_pipeline.storage.qlever.refgraph import PREFIX, ReferenceGraph
 
@@ -427,7 +427,7 @@ def test_lux_update_step_export(world, monkeypatch):
     code = entry.run(["update", "--step", "export", "--work-dir", str(world.work),
                       "--prefix", prefix])
     assert code == 0
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["step"] == "export" and rec["exit"] == 0
     assert rec["counts"]["exported"] == 3
     assert rec["exports"]["refs"] == str(world.path("_refs.ru.gz"))

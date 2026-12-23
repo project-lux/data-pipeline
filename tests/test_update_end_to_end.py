@@ -23,7 +23,7 @@ from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli import update
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases import reconcile as reconcile_phase
-from lux_pipeline.progress import read_run
+from lux_pipeline.progress import Run
 from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
 from test_refgraph import INTERNAL, MEMBER, REFS, TRUE, TYPE, server  # noqa: E402,F401
@@ -136,7 +136,7 @@ def test_lux_update(tmp_path, monkeypatch, server):
     assert [a[0] if a[0] != "update" else a[2] for a in ran] == [
         "changes", "reconcile", "identify", "merge", "cascade", "export"]
     assert ran[3][:4] == ["merge", "--work-dir", str(work), "--live-idmap"]
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0, rec
 
     # identify: object/1's concept a new cluster; the deleted members gone

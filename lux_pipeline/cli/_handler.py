@@ -24,11 +24,8 @@ from datetime import datetime
 # reporting. Defined with the other readers of a run's files.
 from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.log import events_target, send_events_to, send_timing_to, timing_logger
-from lux_pipeline.progress import (PARENT_RUN_ENV, RUNNING_WINDOW, RunRecord, count_workers,
-                                   driver_log_path,
-                                   driver_timing_path, ensure_run_dir, read_run, run_exists,
-                                   running_drivers, status_file_run, stdout_path,
-                                   unfinished_workers)
+from lux_pipeline.progress import (PARENT_RUN_ENV, RUNNING_WINDOW, Run, RunRecord, Runs,
+                                   ensure_run_dir)
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -63,17 +60,10 @@ def free_prefix(cfgs, command, taken=()):
     started in the same second never share a directory."""
     prefix = default_prefix(cfgs, command)
     base, n = prefix, 1
-    while os.path.exists(prefix) or run_exists(prefix) or os.path.exists(out_path(prefix)) \
-            or prefix in taken:
+    while os.path.exists(prefix) or prefix in taken:
         n += 1
         prefix = f"{base}-{n}"
     return prefix
-
-
-def out_path(prefix):
-    """``<prefix>/stdout.log``: the output of a run started detached (`lux
-    --background`, the web UI); `progress.stdout_path`."""
-    return stdout_path(prefix)
 
 
 def lux_argv(python=None):
@@ -122,7 +112,7 @@ def finish_file(prefix, exit, error=None):
     driver may have replaced the starter's), unless it is finished
     already: for whoever started a run detached and saw it end. True when
     it wrote."""
-    data = read_run(prefix)
+    data = Run(prefix).record()
     if data is not None and data.get("exit") is not None:
         return False
     rec = RunRecord(prefix, (data or {}).get("command") or "?", (data or {}).get("argv") or [])
@@ -130,7 +120,7 @@ def finish_file(prefix, exit, error=None):
         rec.data = dict(data)
     # the starter's record, never replaced by the driver's (`_background`)
     rec.data.pop("provisional", None)
-    rec.finish(exit=exit, error=error, workers=count_workers(prefix))
+    rec.finish(exit=exit, error=error, workers=Run(prefix).count_workers())
     return True
 
 
@@ -159,8 +149,9 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     """
     now = time.time() if now is None else now
     running, stale = {}, {}
-    for fn, st in unfinished_workers(getattr(cfgs, "log_dir", None)):
-        got = status_file_run(fn)
+    runs = Runs(getattr(cfgs, "log_dir", None))
+    for fn, st in runs.unfinished_workers():
+        got = Run.of_status_file(fn)
         prefix = got[0] if got else fn
         age = now - (st.get("updated") or 0)
         group = running if age <= window else stale
@@ -171,8 +162,7 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
                          f"{int(min(ages) // 60)} min ago" for p, ages in builds.items())
 
     parent = os.environ.get(PARENT_RUN_ENV)
-    drivers = [(p, rec) for p, rec in running_drivers(getattr(cfgs, "log_dir", None),
-                                                      DRIVER_COMMANDS, exclude=[parent])
+    drivers = [(p, rec) for p, rec in runs.drivers(DRIVER_COMMANDS, exclude=[parent])
                # a step of a run that is a step itself (the parent's parent)
                if not (parent and os.path.abspath(parent).startswith(os.path.abspath(p) + os.sep))]
 
@@ -225,7 +215,7 @@ def finish_record(record, exc=None, prefix=None):
     if record is None:
         return
     try:
-        workers = count_workers(prefix) if prefix else 0
+        workers = Run(prefix).count_workers() if prefix else 0
         if exc is None:
             record.finish(exit=0, workers=workers)
         else:
@@ -243,7 +233,7 @@ def driver_log_handler(prefix, log_level="INFO"):
     lvl = (log_level or "INFO").upper()
     if not hasattr(logging, lvl):
         lvl = "INFO"
-    handler = logging.FileHandler(ensure_run_dir(driver_log_path(prefix)), delay=True)
+    handler = logging.FileHandler(ensure_run_dir(Run(prefix).log_path()), delay=True)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(message)s",
                                            datefmt="%H:%M:%S"))
     handler.setLevel(getattr(logging, lvl))
@@ -263,7 +253,7 @@ def ensure_driver_log(prefix, log_level="INFO"):
     a prefix."""
     if not prefix:
         return None
-    timing = driver_timing_path(prefix)
+    timing = Run(prefix).timing_path()
     if not any(getattr(h, "lux_timing_file", None) == timing for h in timing_logger.handlers):
         send_timing_to(timing)
     if not events_target(prefix, "driver"):
@@ -381,7 +371,7 @@ class CommandHandler(BaseHandler):
             if getattr(manager, "hide_idle_workers", False):
                 hidden = set(range(len(manager.sources), workers))
             # the null engine runs worker 0 only; otherwise the manager's
-            # count, which list_runs replaces by the status files' once
+            # count, which RunDescription replaces by the status files' once
             # there are any (some managers run fewer than they were given)
             planned = 1 if args.engine == "null" else max(1, int(manager.max_workers))
             names = []
@@ -423,7 +413,7 @@ class CommandHandler(BaseHandler):
             manager.prepare_single(s)
 
         # <prefix>/run.json: the command, its options and its outcome, beside the
-        # workers' status and log files (lux_pipeline.progress.list_runs);
+        # workers' status and log files (lux_pipeline.progress.Runs);
         # <prefix>/driver.log: what this process logs before, between and after
         # the workers (a defaulted prefix: entry attached one given)
         self.run_prefix = prefix

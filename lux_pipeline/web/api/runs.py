@@ -33,9 +33,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from lux_pipeline.process.utils.timing_report import timing_files
-from lux_pipeline.progress import (DRIVER, LogTailer, current_step, describe_run, driver_log_path,
-                                   driver_timing_path, list_runs, log_path, run_exists,
-                                   stdout_path, timing_log_path)
+from lux_pipeline.progress import DRIVER, LogTailer, Run, Runs
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
@@ -78,7 +76,7 @@ def full_prefix(state, rel):
     if not rel or os.path.isabs(rel) or "\\" in rel or "\x00" in rel:
         raise HTTPException(status_code=404, detail=f"no run {rel!r}")
     full = os.path.normpath(os.path.join(base, rel))
-    if os.path.commonpath([base, full]) != base or full == base or not run_exists(full):
+    if os.path.commonpath([base, full]) != base or full == base or not Run(full).exists():
         raise HTTPException(status_code=404, detail=f"no run {rel!r} under {base}")
     return full
 
@@ -94,13 +92,13 @@ def _eta(elapsed, completed, total, active):
 
 def worker_rows(run, now):
     """The console view's rows, as data."""
-    p = run["progress"]
-    started = run["started"]
-    visible = run["visible_workers"]
-    running = run["state"] == "running"
+    p = run.progress
+    started = run.started
+    visible = run.visible_workers
+    running = run.running
     rows = []
-    for n in range(run["workers"]):
-        st = p["workers"].get(n)
+    for n in range(run.workers):
+        st = p.workers.get(n)
         completed = (st or {}).get("completed") or 0
         total = (st or {}).get("total")
         done = bool((st or {}).get("done"))
@@ -108,7 +106,7 @@ def worker_rows(run, now):
         end = now if running and not done else (updated or now)
         elapsed = max(0.0, end - started) if started and st else None
         rows.append({
-            "n": n, "label": p["labels"][n], "completed": completed, "total": total,
+            "n": n, "label": p.labels[n], "completed": completed, "total": total,
             "percent": min(100.0, 100.0 * completed / total) if total else None,
             "done": done, "waiting": st is None, "phase": (st or {}).get("phase"),
             "visible": visible is None or n in visible, "updated": updated,
@@ -118,21 +116,21 @@ def worker_rows(run, now):
 
 
 def all_row(run, rows, now):
-    p = run["progress"]
-    started = run["started"]
-    running = run["state"] == "running"
-    if run["finished"]:
-        end = run["finished"]
+    p = run.progress
+    started = run.started
+    running = run.running
+    if run.finished:
+        end = run.finished
     elif running:
         end = now
     else:
         end = max([r["updated"] for r in rows if r["updated"]] or [started or now])
     elapsed = max(0.0, end - started) if started else None
-    total = p["total"]
-    return {"completed": p["completed"], "total": total,
-            "percent": min(100.0, 100.0 * p["completed"] / total) if total else None,
+    total = p.total
+    return {"completed": p.completed, "total": total,
+            "percent": min(100.0, 100.0 * p.completed / total) if total else None,
             "workers": len([r for r in rows if r["visible"]]), "elapsed": elapsed,
-            "eta": _eta(elapsed, p["completed"], total, running)}
+            "eta": _eta(elapsed, p.completed, total, running)}
 
 
 def link(state, prefix):
@@ -141,18 +139,18 @@ def link(state, prefix):
     if not prefix:
         return None
     rel = rel_prefix(state, prefix)
-    return {"prefix": prefix, "rel": rel if rel and run_exists(prefix) else None}
+    return {"prefix": prefix, "rel": rel if rel and Run(prefix).exists() else None}
 
 
 def phase_strip(state, run):
     """For a `lux build`: each phase's state, from its record's steps
     (W01): ``[{"phase", "state", "steps", "run": link}]``."""
-    record = run["record"] or {}
+    record = run.record or {}
     phases = record.get("phases")
     if not phases:
         return None
     steps = record.get("steps") or []
-    building = run["state"] == "running"
+    building = run.running
     out = []
     for phase in phases:
         mine = [s for s in steps if s.get("phase") == phase]
@@ -175,7 +173,7 @@ def current_link(state, run):
     """For a `lux build` that is on a step: ``{"phase", "command",
     "argv", "run": link}`` of that step, the run its page follows while
     the build is on it; else None."""
-    step = current_step(run["record"])
+    step = run.current_step
     if step is None:
         return None
     return {"phase": step.get("phase"), "command": step.get("command"),
@@ -185,47 +183,47 @@ def current_link(state, run):
 def run_data(state, prefix, now=None, children=True):
     """One run, everything its page shows."""
     now = time.time() if now is None else now
-    run = describe_run(prefix, now)
+    run = Run(prefix).describe(now)
     rows = worker_rows(run, now)
     out = {
-        "rel": rel_prefix(state, prefix), "prefix": prefix, "command": run["command"],
-        "state": run["state"], "started": run["started"], "finished": run["finished"],
-        "exit": run["exit"], "error": run["error"], "argv": run["argv"], "workers": run["workers"],
-        "engine": (run["record"] or {}).get("engine"), "sources": (run["record"] or {}).get("sources"),
+        "rel": rel_prefix(state, prefix), "prefix": prefix, "command": run.command,
+        "state": run.state, "started": run.started, "finished": run.finished,
+        "exit": run.exit, "error": run.error, "argv": run.argv, "workers": run.workers,
+        "engine": (run.record or {}).get("engine"), "sources": (run.record or {}).get("sources"),
         "rows": rows, "all": all_row(run, rows, now),
-        "parent": link(state, run["parent"]), "phases": phase_strip(state, run),
+        "parent": link(state, run.parent), "phases": phase_strip(state, run),
         "current": current_link(state, run),
-        "driver_log": os.path.exists(driver_log_path(prefix)),
-        "stdout": os.path.exists(stdout_path(prefix)), "now": now,
+        "driver_log": os.path.exists(Run(prefix).log_path()),
+        "stdout": os.path.exists(Run(prefix).stdout_path), "now": now,
         # its PhaseTimer JSON, in it or (a build) in its steps' directories
         "timing": bool(timing_files(prefix)),
     }
     if children:
-        out["children"] = [{"command": r["command"], "state": r["state"],
-                            "run": link(state, r["prefix"])}
-                           for r in list_runs(log_dir(state), now) if r["parent"] == prefix]
+        out["children"] = [{"command": r.command, "state": r.state,
+                            "run": link(state, r.prefix)}
+                           for r in Runs(log_dir(state)).describe(now) if r.parent == prefix]
     return out
 
 
 def run_summary(state, run):
     """A run in the list."""
-    p = run["progress"]
-    return {"rel": rel_prefix(state, run["prefix"]), "prefix": run["prefix"],
-            "command": run["command"], "state": run["state"], "started": run["started"],
-            "finished": run["finished"], "exit": run["exit"], "workers": run["workers"],
-            "completed": p["completed"], "total": p["total"],
-            "parent": rel_prefix(state, run["parent"]) if run["parent"] else None,
-            "duration": (run["finished"] or time.time()) - run["started"]
-            if run["started"] and (run["finished"] or run["state"] == "running") else None}
+    p = run.progress
+    return {"rel": rel_prefix(state, run.prefix), "prefix": run.prefix,
+            "command": run.command, "state": run.state, "started": run.started,
+            "finished": run.finished, "exit": run.exit, "workers": run.workers,
+            "completed": p.completed, "total": p.total,
+            "parent": rel_prefix(state, run.parent) if run.parent else None,
+            "duration": (run.finished or time.time()) - run.started
+            if run.started and (run.finished or run.running) else None}
 
 
 def runs_data(state, command=None, run_state=None, limit=500):
-    runs = list_runs(log_dir(state))
-    commands = sorted({r["command"] for r in runs})
+    runs = Runs(log_dir(state)).describe()
+    commands = sorted({r.command for r in runs})
     if command:
-        runs = [r for r in runs if r["command"] == command]
+        runs = [r for r in runs if r.command == command]
     if run_state:
-        runs = [r for r in runs if r["state"] == run_state]
+        runs = [r for r in runs if r.state == run_state]
     return {"runs": [run_summary(state, r) for r in runs[:limit]], "commands": commands,
             "log_dir": log_dir(state)}
 
@@ -285,10 +283,6 @@ def worker_key(worker):
     return int(worker)
 
 
-def log_file(prefix, worker):
-    return driver_log_path(prefix) if worker == DRIVER else log_path(prefix, worker)
-
-
 def log_data(state, prefix, worker=None, before=None, limit=LOG_LINES, level=None, phase=None):
     """The last lines of the run's logs, oldest first, with where each
     file was read up to (``offsets``: what the event stream goes on from)
@@ -297,17 +291,18 @@ def log_data(state, prefix, worker=None, before=None, limit=LOG_LINES, level=Non
     the driver interleaved by time. `level`: that level and above.
     `phase` tags every line (the current step of a build, shown on the
     build's page)."""
-    workers = describe_run(prefix)["workers"]
+    run = Run(prefix)
+    workers = run.describe().workers
     if worker not in (None, ""):
         which = [worker_key(worker)]
     else:
         which = list(range(workers))
-        if os.path.exists(driver_log_path(prefix)):
+        if os.path.exists(run.log_path()):
             which.append(DRIVER)
     lines, offsets, starts = [], {}, {}
     floor = LEVELS.index(level) if level in LEVELS else 0
     for n in which:
-        raw, start, end = tail(log_file(prefix, n), limit, before if len(which) == 1 else None)
+        raw, start, end = tail(run.log_path(n), limit, before if len(which) == 1 else None)
         # string keys, as JSON has them and as the stream's ?offsets= names them
         offsets[str(n)], starts[str(n)] = end, start
         last = None
@@ -338,15 +333,14 @@ def log_data(state, prefix, worker=None, before=None, limit=LOG_LINES, level=Non
 def stdout_data(prefix, limit=LOG_LINES):
     """The end of the driver's own output, ``stdout.log`` (a run the web
     UI started keeps it, W10)."""
-    lines, start, end = tail(stdout_path(prefix), limit)
+    lines, start, end = tail(Run(prefix).stdout_path, limit)
     return {"lines": lines, "start": start, "end": end}
 
 
 def timing_data(prefix, worker, limit=LOG_LINES):
     """The end of a worker's (or the driver's) PhaseTimer reports,
     ``w<n>.timing`` / ``driver.timing``: kept out of the log."""
-    path = driver_timing_path(prefix) if worker == DRIVER else timing_log_path(prefix, worker)
-    lines, start, end = tail(path, limit)
+    lines, start, end = tail(Run(prefix).timing_path(worker), limit)
     return {"worker": worker, "lines": lines, "start": start, "end": end}
 
 
@@ -410,7 +404,8 @@ async def run_events(state, prefix, offsets=None, tick=None, request=None, child
         raw = await asyncio.to_thread(tailer.read_new_lines)
         batch = _parsed(raw, last) if raw else []
         current = data.get("current")
-        step_prefix = (current or {}).get("run", {}).get("prefix") if current else None
+        # a step's run is None in a record that gave the step no prefix
+        step_prefix = ((current or {}).get("run") or {}).get("prefix")
         if step_prefix != following:
             following = step_prefix
             child_tailer = None
@@ -422,7 +417,7 @@ async def run_events(state, prefix, offsets=None, tick=None, request=None, child
             yield sse("phase", current)
         if child_tailer is not None:
             child_tailer.workers = await asyncio.to_thread(
-                lambda: describe_run(child_tailer.prefix)["workers"])
+                lambda: Run(child_tailer.prefix).describe().workers)
             raw = await asyncio.to_thread(child_tailer.read_new_lines)
             if raw:
                 batch += _parsed(raw, child_last, current.get("phase"))

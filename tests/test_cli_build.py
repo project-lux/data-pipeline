@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.artifacts.cache import ArtifactCache
 from lux_pipeline.cli import build, _entry as entry
-from lux_pipeline.progress import read_run
+from lux_pipeline.progress import Run
 from lux_pipeline.cli._handler import BaseHandler
 
 
@@ -277,7 +277,7 @@ def test_the_build_records_its_phases_and_steps(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
     run(hdlr, ["--skip", "artifacts,portal", "--prefix", str(tmp_path / "logs" / "b1")])
-    rec = read_run(str(tmp_path / "logs" / "b1"))
+    rec = Run(str(tmp_path / "logs" / "b1")).record()
     assert rec["command"] == "build" and rec["exit"] == 0 and rec["workers"] == 0
     assert rec["phases"] == ["reconcile", "identify", "merge", "export"] and rec["current"] == "export"
     assert [(s["phase"], s["command"], s["exit"]) for s in rec["steps"]] == [
@@ -299,7 +299,7 @@ def test_a_failed_step_is_in_the_record(tmp_path, monkeypatch):
     hdlr = make(tmp_path, {"merge": 3})
     with pytest.raises(RuntimeError):
         run(hdlr, ["--skip", "artifacts", "--prefix", str(tmp_path / "logs" / "b2")])
-    rec = read_run(str(tmp_path / "logs" / "b2"))
+    rec = Run(str(tmp_path / "logs" / "b2")).record()
     assert rec["exit"] == 1 and "build stopped in merge" in rec["error"]
     assert [(s["phase"], s["exit"]) for s in rec["steps"]] == [
         ("reconcile", 0), ("identify", 0), ("identify", 0), ("identify", 0), ("merge", 3)]
@@ -312,7 +312,7 @@ def test_every_worker_phase_gets_a_prefix_without_one_given(tmp_path, monkeypatc
     run(hdlr, ["--clear"])
     base = hdlr.own_prefix
     assert base.startswith(os.path.join(hdlr.configs.log_dir, "build-"))
-    assert read_run(base)["exit"] == 0
+    assert Run(base).record()["exit"] == 0
     by = {}
     for a in hdlr.ran:
         by.setdefault(name_of(a), a)
@@ -322,13 +322,13 @@ def test_every_worker_phase_gets_a_prefix_without_one_given(tmp_path, monkeypatc
     assert stale[stale.index("--prefix") + 1] == os.path.join(base, "artifacts")
     # every step has a prefix, so `lux watch <build>` can follow each in
     # turn; the clear phase's three steps each get their own
-    clears = [s for s in read_run(base)["steps"] if s["phase"] == "clear"]
+    clears = [s for s in Run(base).record()["steps"] if s["phase"] == "clear"]
     assert [s["command"] for s in clears] == ["clear", "clear", "new-token"]
     assert [s["prefix"] for s in clears] == [os.path.join(base, "clear"), os.path.join(base, "clear-refs"), os.path.join(base, "new-token")]
-    assert all(s["prefix"] for s in read_run(base)["steps"])
+    assert all(s["prefix"] for s in Run(base).record()["steps"])
     # so do the identify phase's, and the build's record says identify
     # while they run, not reconcile
-    idents = [s for s in read_run(base)["steps"] if s["phase"] == "identify"]
+    idents = [s for s in Run(base).record()["steps"] if s["phase"] == "identify"]
     assert [s["command"] for s in idents] == ["identify", "metatypes", "write-refs"]
     assert [s["prefix"] for s in idents] == [os.path.join(base, "identify"), os.path.join(base, "metatypes"),
                                              os.path.join(base, "write-refs")]
@@ -355,7 +355,7 @@ def test_the_web_tags_the_build_not_its_phases(tmp_path, monkeypatch):
     seen = []
     hdlr.run_step = lambda argv: seen.append(hdlr.step_env().get("LUX_RUN_EXTRA")) or 0
     run(hdlr, ["--to", "reconcile", "--prefix", str(tmp_path / "logs" / "b4")])
-    rec = read_run(str(tmp_path / "logs" / "b4"))
+    rec = Run(str(tmp_path / "logs" / "b4")).record()
     assert rec["web"] is True and rec["stdout"] == "x.out" and rec["phases"] == ["artifacts", "reconcile"]
     assert seen == [None, None]
 
@@ -526,7 +526,7 @@ def test_the_artifacts_phase_changing_a_store(tmp_path, monkeypatch, now_reads):
         run(hdlr, ["--status-file", str(status)])
     assert [name_of(a) for a in hdlr.ran] == ["artifact"]
     assert "[Error] Stores changed since the last build mapped the records" in status.read_text()
-    assert read_run(hdlr.own_prefix)["exit"] not in (None, 0)
+    assert Run(hdlr.own_prefix).record()["exit"] not in (None, 0)
 
 
 NO_CONTENT = {n: {k: v for k, v in e.items() if k != "content"} for n, e in V1.items()}
@@ -603,7 +603,7 @@ def test_a_failed_refs_export_fails_the_build(tmp_path, monkeypatch):
     hdlr.run_step = run_step
     with pytest.raises(RuntimeError, match=r"build stopped in export: .* exited with 4"):
         run(hdlr, ["--from", "export", "--prefix", str(tmp_path / "logs" / "b3")])
-    rec = read_run(str(tmp_path / "logs" / "b3"))
+    rec = Run(str(tmp_path / "logs" / "b3")).record()
     assert [(s["phase"], s["prefix"].rsplit(os.sep, 1)[-1], s["exit"]) for s in rec["steps"]] == [
         ("export", "export", 0), ("export", "export-triples", 4)]
 
@@ -658,7 +658,7 @@ def test_no_timing_to_report_is_only_a_warning(tmp_path, caplog):
     hdlr = make(tmp_path)
     run(hdlr, [])
     assert "could not write the timing report" in caplog.text
-    assert read_run(hdlr.own_prefix)["exit"] == 0
+    assert Run(hdlr.own_prefix).record()["exit"] == 0
 
 
 def test_an_upload_after_the_artifacts_that_fails_is_a_failed_upload(tmp_path, monkeypatch):

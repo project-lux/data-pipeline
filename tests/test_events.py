@@ -14,7 +14,7 @@ from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.process.tasks._task_manager import TaskManager, _run_worker
 from lux_pipeline.process.utils.mapper_utils import make_datetime
-from lux_pipeline.progress import log_path
+from lux_pipeline.progress import Run
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -103,7 +103,7 @@ def test_a_worker_writes_its_events_and_counts_them_in_its_log(tmp_path):
     prefix = str(tmp_path / "load-2")
     assert _run_worker(Dating(None, max_workers=1), 0, prefix, "INFO") == 0
     assert lines(Path(prefix, "errors", "dates-w0.jsonl"))
-    log = Path(log_path(prefix, 0)).read_text()
+    log = Path(Run(prefix).log_path(0)).read_text()
     assert "dates: 1 unparseable dates, in errors/dates-w0.jsonl" in log
     assert JUNK not in log
 

@@ -28,7 +28,7 @@ from webui_fixtures import write_fake_run  # noqa: E402
 from lux_pipeline.cli.help import list_commands  # noqa: E402
 from lux_pipeline.cli._introspect import (HIDDEN, all_command_specs, argv_from_values,  # noqa: E402
                                          command_spec)
-from lux_pipeline.progress import read_run  # noqa: E402
+from lux_pipeline.progress import Run  # noqa: E402
 from lux_pipeline.web.api.commands import build_values, form_values, run_again_url  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
 
@@ -242,9 +242,9 @@ def test_a_real_run_from_the_form(web):
     rel = r.headers["location"].removeprefix("/runs/")
     prefix = str(Path(state.configs().log_dir) / rel)
     end = time.time() + 60
-    while (read_run(prefix) or {}).get("exit") is None and time.time() < end:
+    while (Run(prefix).record() or {}).get("exit") is None and time.time() < end:
         time.sleep(0.1)
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     assert rec["exit"] == 0 and rec["web"] is True
     assert "idmap" in Path(prefix, "stdout.log").read_text()
     html = client.get(r.headers["location"]).text
@@ -344,7 +344,7 @@ def test_a_shell_run_cannot_be_cancelled_here(web):
 def test_a_run_page_links_to_run_it_again(web):
     client, state = web
     prefix = write_fake_run(state.configs().log_dir, "reconcile", 1, exit=0)
-    rec = read_run(prefix)
+    rec = Run(prefix).record()
     rec["argv"] = ["lux", "reconcile", "--source", "ycba", "--no-refs", "--no-ui", "--prefix", prefix]
     Path(prefix, "run.json").write_text(json.dumps(rec))
     html = client.get(f"/runs/{Path(prefix).name}").text

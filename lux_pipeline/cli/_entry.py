@@ -249,7 +249,7 @@ def start_background(mod, args):
 
 def start_record(hdlr, args):
     """``<prefix>/run.json`` for a command with no workers and no record of its
-    own, so it is a run like the others (`lux_pipeline.progress.list_runs`);
+    own, so it is a run like the others (`lux_pipeline.progress.Runs`);
     set on the handler so a failure finishes it. Never raises."""
     try:
         record = RunRecord(args.prefix, args.command, command_argv(args), engine=None, workers=0,
