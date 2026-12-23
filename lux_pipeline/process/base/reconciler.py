@@ -375,7 +375,7 @@ def reconciler_indexes(cfgs):
             r = cfg.get("reconciler")
             cls = type(r) if r is not None else None
             if cls is None and cfg.get("reconcilerClass"):
-                cls, _err, _modern = resolve_object(cfg["reconcilerClass"])
+                cls, _err = resolve_object(cfg["reconcilerClass"])
             if not isinstance(cls, type) or not issubclass(cls, LazyIndexes):
                 continue
             for which, index in INDEX_KINDS:

@@ -122,7 +122,7 @@ def rule_class(record):
     path = record.get("ruleClass")
     if not path:
         return None, "no ruleClass"
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if error:
         return None, error
     if not (isinstance(cls, type) and issubclass(cls, Rule)):

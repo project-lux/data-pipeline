@@ -31,54 +31,17 @@ def match_at_start(uri, m):
     i = uri.find(m)
     return i >= 0 and MATCH_PREFIX.fullmatch(uri, 0, i) is not None
 
-# Object paths from configs written before the package was renamed from
-# `pipeline` to `lux_pipeline` and the category level (`sources.authorities.lc`
-# -> `sources.lc`) was removed. Each distinct legacy path is warned about once.
-_LEGACY_PACKAGE_PREFIX = "pipeline."
-_LEGACY_SOURCE_CATEGORY = re.compile(
-    r"^((?:lux_pipeline\.)?sources\.)(?:archives|authorities|general|libraries|museums)\.(.+)$"
-)
-
-
-def _warn_legacy_once(old, new):
-    warn_once(f"Config refers to '{old}'; update it to '{new}'", key=("legacy path", old))
-
-
-def modern_object_path(path):
-    """`path` rewritten from the pre-rename layout: ``pipeline.`` became
-    ``lux_pipeline.``, and ``sources.<category>.`` lost its category.
-    No logging."""
-    new = path
-    if new.startswith(_LEGACY_PACKAGE_PREFIX):
-        new = "lux_pipeline." + new[len(_LEGACY_PACKAGE_PREFIX):]
-    m = _LEGACY_SOURCE_CATEGORY.match(new)
-    if m:
-        new = m.group(1) + m.group(2)
-    return new
-
-
-def _modernize_object_type(objectType):
-    """`modern_object_path`, warning once per path when it rewrites."""
-    new = modern_object_path(objectType)
-    if new != objectType:
-        _warn_legacy_once(objectType, new)
-    return new
-
-
 def _resolve(path):
-    """``(object, exception, message, modern)`` for a dotted object path,
-    without logging or raising: the object or None; when it cannot be
-    had, the exception importObject raises and a sentence for people;
-    and the path to write instead when `path` uses the pre-rename layout
-    (else None). A path not under ``lux_pipeline.`` is tried as given and
-    then under it; a module that exists but fails to import (a missing
-    dependency, say) is that module's error, not "no module"."""
-    modern = modern_object_path(path)
-    legacy = modern if modern != path else None
-    if "." not in modern:
-        return (None, ValueError(f"Need module.class instead of {modern}"),
-                f"{path!r} is not a module.Class path", legacy)
-    candidates = [modern] if modern.startswith("lux_pipeline.") else [modern, f"lux_pipeline.{modern}"]
+    """``(object, exception, message)`` for a dotted object path, without
+    logging or raising: the object or None; when it cannot be had, the
+    exception importObject raises and a sentence for people. A path not
+    under ``lux_pipeline.`` is tried as given and then under it; a module
+    that exists but fails to import (a missing dependency, say) is that
+    module's error, not "no module"."""
+    if "." not in path:
+        return (None, ValueError(f"Need module.class instead of {path}"),
+                f"{path!r} is not a module.Class path")
+    candidates = [path] if path.startswith("lux_pipeline.") else [path, f"lux_pipeline.{path}"]
     first, message = None, None
     for cand in candidates:
         modname, _, clsname = cand.rpartition(".")
@@ -89,40 +52,36 @@ def _resolve(path):
                 first = first or e
                 message = f"no module {modname}"
                 continue
-            return None, e, f"importing {modname}: {e}", legacy
+            return None, e, f"importing {modname}: {e}"
         except Exception as e:
-            return None, e, f"importing {modname}: {type(e).__name__}: {e}", legacy
+            return None, e, f"importing {modname}: {type(e).__name__}: {e}"
         if not hasattr(module, clsname):
             return (None, AttributeError(f"module {modname!r} has no attribute {clsname!r}"),
-                    f"{modname} has no {clsname}", legacy)
-        return getattr(module, clsname), None, None, legacy
-    return None, first, message, legacy
+                    f"{modname} has no {clsname}")
+        return getattr(module, clsname), None, None
+    return None, first, message
 
 
 def resolve_object(path):
-    """``(object or None, error or None, modern path or None)`` for a
-    dotted object path, resolved exactly as `importObject` resolves it but
-    without logging or raising: for checking a configuration (the error
-    is a sentence, the modern path is what to write instead of a
-    pre-rename one)."""
-    obj, _, message, modern = _resolve(path)
-    return obj, message, modern
+    """``(object or None, error or None)`` for a dotted object path,
+    resolved exactly as `importObject` resolves it but without logging or
+    raising: for checking a configuration (the error is a sentence)."""
+    obj, _, message = _resolve(path)
+    return obj, message
 
 
 # c.f. https://github.com/cheshire3/cheshire3/blob/develop/cheshire3/dynamic.py#L43
 def importObject(objectType):
     """The object a dotted path names (a ``*Class`` value, say); None for
-    an empty one. A pre-rename path works, with a warning once. Raises
-    ValueError (no dot), ModuleNotFoundError, AttributeError (no such
-    class), or the module's own import error, logged as critical."""
+    an empty one. Raises ValueError (no dot), ModuleNotFoundError,
+    AttributeError (no such class), or the module's own import error, logged
+    as critical."""
     if not objectType:
         return None
-    obj, exc, _, modern = _resolve(objectType)
-    if modern:
-        _warn_legacy_once(objectType, modern)
+    obj, exc, _ = _resolve(objectType)
     if exc is not None:
         if not isinstance(exc, (ValueError, AttributeError)):
-            logger.critical(f"Could not import {modern or objectType}: {exc}")
+            logger.critical(f"Could not import {objectType}: {exc}")
         raise exc
     return obj
 

@@ -43,8 +43,7 @@ class RecordCheck:
         return []
 
     def class_problems(self):
-        """Each ``*Class`` value has to import; a pre-rename path is a
-        warning."""
+        """Each ``*Class`` value has to import."""
         problems = []
         for k, value in self.data.items():
             if not k.endswith("Class") or not isinstance(value, str):
@@ -52,11 +51,9 @@ class RecordCheck:
             if not value:
                 problems.append(f"{k} is empty (null switches the component off)")
                 continue
-            _, error, modern = _config.resolve_object(value)
+            _, error = _config.resolve_object(value)
             if error:
                 problems.append(f"{k}: {error}")
-            elif modern:
-                problems.append(f"warning: {k} uses the old path {value}; write {modern}")
         return problems
 
     # --- what more than one type checks
@@ -207,7 +204,7 @@ class SourceCheck(RecordCheck):
         path = self.data.get("mapperClass")
         if not isinstance(path, str) or not path:
             return False
-        cls, error, _ = _config.resolve_object(path)
+        cls, error = _config.resolve_object(path)
         if error or cls is None:
             return False
         from lux_pipeline.process.base.mapper import Mapper
@@ -394,7 +391,7 @@ class ArtifactCheck(RecordCheck):
         download with more to it (`artifacts.pairs.NtPairs`), whose download
         keys are used."""
         from lux_pipeline.artifacts.download import Download
-        cls, error, _ = _config.resolve_object(self.data.get("generatorClass"))
+        cls, error = _config.resolve_object(self.data.get("generatorClass"))
         return not error and isinstance(cls, type) and issubclass(cls, Download)
 
     def member_problems(self, cls):

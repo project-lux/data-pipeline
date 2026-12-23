@@ -40,7 +40,7 @@ class ArtifactRecord:
         import."""
         if not self.generator:
             return None
-        cls, error, _ = resolve_object(self.generator)
+        cls, error = resolve_object(self.generator)
         return None if error else cls
 
     @property

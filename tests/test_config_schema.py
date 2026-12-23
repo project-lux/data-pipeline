@@ -27,8 +27,8 @@ def test_every_record_type_has_a_catalogue_and_every_key_a_known_type():
 @pytest.mark.parametrize("typ", ["internal", "external", "results", "map", "config"])
 def test_every_default_class_imports(typ):
     for key, path in schema.class_defaults(typ).items():
-        cls, error, legacy = resolve_object(path)
-        assert error is None and legacy is None, (typ, key, error)
+        cls, error = resolve_object(path)
+        assert error is None, (typ, key, error)
 
 
 def test_class_defaults_depend_on_the_role():

@@ -101,16 +101,16 @@ def test_a_records_data(web):
     assert client.get("/api/config/nope").status_code == 404
 
 
-def test_an_old_class_path_is_shown_as_such(web):
+def test_a_class_path_that_does_not_import_is_shown_as_an_error(web):
     client, _, root = web
     data = json.loads(aat(root).read_text())
     data["mapperClass"] = "pipeline.sources.authorities.getty.mapper.AatMapper"
     aat(root).write_text(json.dumps(data, indent=2) + "\n")
     f = {x["key"]: x for x in client.get("/api/config/aat").json()["fields"]}
-    assert f["mapperClass"]["class_state"]["state"] == "legacy"
-    assert "lux_pipeline.sources.getty.mapper.AatMapper" in f["mapperClass"]["class_state"]["detail"]
+    assert f["mapperClass"]["class_state"]["state"] == "error"
+    assert f["mapperClass"]["class_state"]["detail"].startswith("no module ")
     page = client.get("/config/aat").text
-    assert '<li class="warning">mapperClass uses the old path' in page
+    assert "mapperClass: no module " in page
 
 
 def test_paths_are_shown_resolved(web):

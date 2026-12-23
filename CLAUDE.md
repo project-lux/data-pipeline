@@ -108,7 +108,10 @@ Leave the local instance, `/Users/rs2668/Development/lux/instance`, alone.
 
 - Python 3.14 virtualenv at `/Users/rs2668/Development/ENV`; the repo is
   installed editable, so `lux` is on the path. The local `.env` points at
-  the old instance: ~40 legacy-path warnings from `lux help` are expected.
+  the old instance, whose records name classes by paths from before the
+  package was renamed: a `lux` command that reads the configuration fails
+  there ("No module named 'pipeline'"). Set `LUX_BASEPATH` to
+  `../pipeline-configs/system` to run one.
 - `python -m pytest tests/ -q` must pass. `test_identity_streaming.py::
   test_stream_partition_matches_reference` (a known failure) and
   `test_web_runs.py::test_a_builds_stream_passes_to_the_next_step` (timing)

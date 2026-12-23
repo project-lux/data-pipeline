@@ -40,7 +40,7 @@
         {% if f.required %}<span class="badge">required</span>{% endif %}
         {% if f.unused %}<span class="badge state-unknown">not read</span>{% endif %}
         {% if f.planned %}<span class="badge state-running">planned</span>{% endif %}
-        {% if f.class_state %}<span class="badge state-{{ {'ok': 'ok', 'off': 'unknown', 'legacy': 'warn', 'error': 'fail'}[f.class_state.state] }}">{{ f.class_state.state }}</span>{% endif %}
+        {% if f.class_state %}<span class="badge state-{{ {'ok': 'ok', 'off': 'unknown', 'error': 'fail'}[f.class_state.state] }}">{{ f.class_state.state }}</span>{% endif %}
       </label>
       {% if f.type == "bool" %}
       <select id="f-{{ f.key }}" name="{{ name }}">

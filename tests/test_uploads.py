@@ -163,7 +163,7 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
     import lux_pipeline.config as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
-                        lambda p: (Finishing, None, None) if p == path else real(p))
+                        lambda p: (Finishing, None) if p == path else real(p))
     sent = []
     bad = os.path.join(cfgs.exports_dir, "export_merged_2.jsonl.gz")
     monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer(sent, fail=(bad,)))

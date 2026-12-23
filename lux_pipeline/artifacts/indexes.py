@@ -68,7 +68,7 @@ def source_loader_class(cfg):
     path = cfg.get("loaderClass")
     if not path:
         return None
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     return None if error else cls
 
 
@@ -154,7 +154,7 @@ def loader_class(cfg):
     path = cfg.get("indexLoaderClass")
     if not path:
         raise ArtifactError(f"source {cfg.get('name')} has indexes but no indexLoaderClass")
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if error:
         raise ArtifactError(f"source {cfg.get('name')}: indexLoaderClass {path}: {error}")
     return cls
