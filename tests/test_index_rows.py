@@ -358,3 +358,15 @@ def test_an_error_stale_cannot_mend_fails_after_the_rest(tmp_path, monkeypatch, 
     assert "not made: ulan.reconcile_id" in capsys.readouterr().err
     manifest = json.loads((Path(root) / "data/files/artifacts/manifest.json").read_text())
     assert "other" in manifest and IDS not in manifest
+
+
+def test_a_key_at_the_limit_is_kept(tmp_path):
+    from lux_pipeline.storage.lmdb.base import MAX_KEY_BYTES
+
+    cfgs = configs(tmp_path)
+    run = {"run": "load-1", "prefix": None, "started": "2026-12-11T01"}
+    with LoadRows(cfgs, "ulan", ["reconcile_id"], run) as rows:
+        rows.add("reconcile_id", "x" * MAX_KEY_BYTES, "1")
+        rows.add("reconcile_id", "y" * (MAX_KEY_BYTES + 1), "2")
+    latest_load_rows(cfgs, "ulan", "reconcile_id").merge(str(tmp_path / "x.lmdb"), 2**30)
+    assert read(tmp_path / "x.lmdb") == {"x" * MAX_KEY_BYTES: "1"}

@@ -143,12 +143,22 @@ def test_order_of_records_and_slicing_do_not_change_the_winner(tmp_path):
 
 def test_long_names_are_dropped_by_byte_length(caplog):
     cjk = "名" * 200                  # 200 chars, 600 bytes: over the limit
-    ascii_ok = "x" * (MAX_KEY_BYTES - 1)
-    recs = [{"id": "a", "type": "Type", "names": [cjk, ascii_ok, ""], "uris": [""]}]
+    ascii_ok = "x" * MAX_KEY_BYTES    # at the limit: kept
+    over = "y" * (MAX_KEY_BYTES + 1)
+    recs = [{"id": "a", "type": "Type", "names": [cjk, ascii_ok, over, ""], "uris": [""]}]
     with caplog.at_level("WARNING", logger="lux_pipeline"):
         rows = list(make_loader(recs).rows())
     assert rows == [("names", ascii_ok, "a", "Type")]
-    assert "Dropping name as too long (200>500)" in caplog.text
+    assert "Dropping name as too long (600 bytes > 500)" in caplog.text
+    assert "Dropping name as too long (501 bytes > 500)" in caplog.text
+
+
+def test_one_key_limit_for_the_loaders_and_the_store():
+    from lux_pipeline.artifacts import indexes
+    from lux_pipeline.process.base import index_loader
+    from lux_pipeline.storage.lmdb import base
+
+    assert index_loader.MAX_KEY_BYTES is base.MAX_KEY_BYTES is indexes.MAX_KEY_BYTES == 500
 
 
 def test_unacquirable_and_untyped_records_are_skipped_and_types_are_guessed():
