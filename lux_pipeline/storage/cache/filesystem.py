@@ -445,10 +445,6 @@ class FsCache(AbstractCache):
         for file in self._since(timestamp):
             yield self._file_to_key(file)
 
-    def iter_records_since(self, timestamp=None):
-        for file in self._since(timestamp):
-            yield self.get(self._file_to_key(file))
-
 
 class DataCache(FsCache):
     def __init__(self, config):

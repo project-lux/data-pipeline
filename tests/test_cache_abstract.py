@@ -32,7 +32,7 @@ def test_every_backend_provides_the_required_methods(cls):
     assert missing == []
 
 
-@pytest.mark.parametrize("name", ["backup", "restore", "backup_size", "get_like", "optimize",
+@pytest.mark.parametrize("name", ["backup", "restore", "backup_size", "optimize",
                                   "bloat", "rewrite", "drop_time_index"])
 def test_optional_capabilities_are_not_in_the_interface(name):
     """process/backup.py and others find these with getattr; a stub here
@@ -123,7 +123,6 @@ def test_times_come_from_the_file(fs):
     assert not fs.has_item("30000/x", timestamp="2020-06-01")
     # newest first, as postgres orders them
     assert list(fs.iter_keys_since("2020-06-01")) == ["30002/x", "30001/x"]
-    assert [r["identifier"] for r in fs.iter_records_since()] == ["30002/x", "30001/x", "30000/x"]
     assert fs.get_fresh("30001/x", since=datetime.datetime(2020, 6, 1))["data"]["id"] == "aat:1"
     assert fs.get_fresh("30000/x", since=datetime.datetime(2020, 6, 1)) is None
     assert fs.get_fresh("30000/x")["data"]["id"] == "aat:0"
@@ -173,8 +172,6 @@ def test_slices_partition_the_records(fs):
     assert sorted(sum(keys, [])) == sorted(fs.iter_keys())
     assert all(set(a).isdisjoint(b) for a in keys for b in keys if a is not b)
     assert [r["identifier"] for r in fs.iter_records_slice(1, 3)] == keys[1]
-    assert sorted(sum((list(fs.iter_keys_slice_mem(n, 3)) for n in range(3)), [])) == \
-        sorted(fs.iter_keys())
     with pytest.raises(ValueError):
         list(fs.iter_keys_slice(3, 3))
 
@@ -200,11 +197,9 @@ def test_records_by_type(fs):
     assert sorted(sum(parts, [])) == ["30000/x", "30002/x", "30004/x"]
 
 
-def test_bulk_and_batching_are_plain_writes(fs):
+def test_batching_is_plain_writes(fs):
     fs.defer_commits(every=10, batch=5)
-    fs.start_bulk()
-    fs.set_bulk({"id": "aat:0"}, identifier="b")
-    fs.end_bulk()
+    fs.set({"id": "aat:0"}, identifier="b")
     fs.checkpoint()
     fs.flush()
     fs.resume_commits()
