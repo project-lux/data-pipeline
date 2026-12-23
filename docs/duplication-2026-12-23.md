@@ -107,7 +107,7 @@ ask about before deleting.
 
 | # | What | Lines | Evidence |
 |---|---|---|---|
-| 2.1 | **[checked]** `sources/lux/qlever/mapper.py`. Then rename `mapper2.py` to `mapper.py` (imports in `process/phases/export.py:59`, `process/update/export.py:91`, tests). | 734 | Docstring: "Superseded by mapper2.QleverMapper; not imported anywhere". No importer. |
+| 2.1 | **[done]** (the old module deleted, `mapper2.py` is `mapper.py`.) **[checked]** `sources/lux/qlever/mapper.py`. Then rename `mapper2.py` to `mapper.py` (imports in `process/phases/export.py:59`, `process/update/export.py:91`, tests). | 734 | Docstring: "Superseded by mapper2.QleverMapper; not imported anywhere". No importer. |
 | 2.2 | **[checked]** Source packages with no record in pipeline-configs: artic (520), fast (836), nomisma (291), snac (210), homosaurus (71), mds (172), ashmol (135), ethan (38); also `sources/yale/arches` (17, reported). | 2,290 | No class path in `../pipeline-configs`; only fast and snac have a test file. `NullMapper` is defined twice (ethan, mds). **Not isni**: unconfigured but recent, its config is pending. |
 | 2.3 | **[checked]** `ReferenceManager.manage_identifiers` (`process/reference_manager.py:574-776`) and `pop_done_ref` (`:391`); `add_ref` (`:503`) is called by one test only. | ~210 | No caller outside `old/`. |
 | 2.4 | `BnfMapper`, the JSON-LD one (`sources/bnf/mapper.py:300-586`). | ~290 | Unconfigured (the XML mapper is the live one); its `guess_type` reads an undefined name. |
@@ -348,7 +348,7 @@ Facts about a command are in parallel tables keyed by its name.
   `process/reconciler.py:95`): `Config.internal_namespaces`. The sixteen
   classes: `ok_record_types` (config), `RECORD_CLASSES`
   (`artifacts/ai_classes.py:28`), `PREFIX_BY_TYPE`
-  (`sources/lux/qlever/mapper2.py:31`), `SCHEMA_FILES`/`SCHEMA_ALIASES`
+  (`sources/lux/qlever/mapper.py:31`), `SCHEMA_FILES`/`SCHEMA_ALIASES`
   (`process/validator.py:15-28`). "3… is AAT, Q… is Wikidata, http is a URI":
   `config.py:1158-1175`, `reidentifier.py:44-52`, `phases/reconcile.py:51-56`.
   `RecordMerger.should_merge` (`merger.py:1287-1301`) hand-rolls

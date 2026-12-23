@@ -136,7 +136,7 @@ class MlMapper:
 
 
 def make_qlever(log, fail=(), empty=()):
-    """mapper2's QleverMapper: built per source from its configuration,
+    """The QleverMapper: built per source from its configuration,
     transform(record) -> the record's triples."""
 
     class QleverMapper:
