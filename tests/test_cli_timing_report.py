@@ -288,6 +288,30 @@ def test_change_colour_says_better_or_worse():
     assert str(_timing_view._change(12.34)) == "+12.3%"
 
 
+def test_both_views_read_one_cut_off_and_one_cpu_grade():
+    from lux_pipeline.web.api import timing as web_timing
+    better = timing_report.PhaseComparison.better
+    assert better(-2, True) is True and better(-1.9, True) is None      # 2%, as the web too
+    assert better(2, False) is True and better(5, None) is None and better(None, True) is None
+    assert timing_report.PhaseComparison.LOWER_IS_BETTER["cpu %"] is False
+    assert [timing_report.cpu_grade(p) for p in (80, 79, 50, 49)] == [
+        "good", "fair", "fair", "poor"]
+    assert [_timing_view._cpu_color(p) for p in (80, 50, 49)] == ["green", "yellow", "red"]
+    assert [web_timing.cpu_class(p) for p in (80, 50, 49)] == ["ok", "warn", "fail"]
+
+
+def test_one_overrun_sentence():
+    s = timing_report.PhaseSummary.__new__(timing_report.PhaseSummary)
+    s.stages = {"acquire": timing_report.Stage("acquire")}
+    s.stages["acquire"].seconds = 3600
+    s.nested = {"acquire": [SimpleNamespace(seconds=5400)]}
+    assert s.overrun_text("acquire") == (
+        "...totalling 1.50 worker-hrs against acquire's 1.00, so 0.50 of it runs inside "
+        "other stages -- not a breakdown of acquire")
+    s.nested = {"acquire": [SimpleNamespace(seconds=1800)]}
+    assert s.overrun_text("acquire") is None
+
+
 def test_bar_is_clamped():
     assert _timing_view._bar(150, "cyan").end == 100
     assert _timing_view._bar(-20, "cyan").end == 0

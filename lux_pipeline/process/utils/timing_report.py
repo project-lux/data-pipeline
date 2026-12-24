@@ -84,6 +84,16 @@ def cpu_cell(share):
     return "" if share is None else f"{share:.0f}%"
 
 
+# a cpu percentage (a phase's, the workers', the machine's busy share) is
+# good from CPU_GOOD, fair from CPU_FAIR, poor below: both views colour it so
+CPU_GOOD, CPU_FAIR = 80, 50
+
+
+def cpu_grade(percent):
+    """``"good"``, ``"fair"`` or ``"poor"`` for a cpu percentage."""
+    return "good" if percent >= CPU_GOOD else "fair" if percent >= CPU_FAIR else "poor"
+
+
 def func_label(func):
     """``name (dir/file.py:line)`` from a pstats key."""
     filename, line, name = func
@@ -332,6 +342,16 @@ class PhaseSummary:
         inside = sum(s.seconds for s in self.nested[parent])
         return inside - own if inside > own * 1.001 else 0
 
+    def overrun_text(self, parent):
+        """What `overrun` means, for every view, or None when there is none."""
+        over = self.overrun(parent)
+        if not over:
+            return None
+        own = self.stages[parent].seconds
+        return (f"...totalling {(own + over) / 3600:.2f} worker-hrs against {parent}'s "
+                f"{own / 3600:.2f}, so {over / 3600:.2f} of it runs inside other stages -- "
+                f"not a breakdown of {parent}")
+
     def straggler_wait(self):
         """Seconds the phase waited on its slowest slice (its time less the
         median slice's); 0 for two slices or fewer."""
@@ -425,12 +445,9 @@ class PhaseSummary:
             for s in group:
                 out.append(f"    {s.name:<18} {s.hours:>11.2f} {'':>9} "
                            f"{s.calls:>14,} {s.us_per_call or 0:>10,.1f} {cpu_cell(s.cpu_share):>5}")
-            over = self.overrun(parent)
+            over = self.overrun_text(parent)
             if over:
-                own = self.stages[parent].seconds
-                out.append(f"    ...totalling {(own + over) / 3600:.2f} worker-hrs against "
-                           f"{parent}'s {own / 3600:.2f}, so {over / 3600:.2f} "
-                           f"of it runs inside other stages -- not a breakdown of {parent}")
+                out.append(f"    {over}")
         return out
 
     def _slice_lines(self):
@@ -742,6 +759,20 @@ class PhaseComparison:
 
     FORMATS = {"wall minutes": "{:,.1f}", "records": "{:,.0f}",
                "records/s": "{:,.0f}", "cpu %": "{:,.0f}"}
+    # whether a fall in a metric is an improvement (None: neither way is);
+    # a stage's hours are better lower
+    LOWER_IS_BETTER = {"wall minutes": True, "records": None, "records/s": False, "cpu %": False}
+    # a change of less than this percentage is no change, in every view
+    SIGNIFICANT = 2
+
+    @classmethod
+    def better(cls, change, lower_is_better):
+        """True when `change` (a percentage) is an improvement, False when
+        it is worse; None when it is too small to count (`SIGNIFICANT`),
+        neither way is better, or there is no change (a new stage)."""
+        if change is None or lower_is_better is None or abs(change) < cls.SIGNIFICANT:
+            return None
+        return (change < 0) == lower_is_better
 
     def __init__(self, phase, before, after, only_in=None):
         self.phase, self.only_in = phase, only_in

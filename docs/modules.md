@@ -335,7 +335,9 @@ timing file `send_timing_to` set, `log.timing_run_dir`; `log_dir` with no prefix
 it (`timing_files`, to `RUN_DEPTH`) into a `PhaseSummary` a phase (from the run directory with its
 newest file; its `Stage`s, `SliceRates` and, with `--profile`, `Profile`) and a `BuildSummary` of them
 all; a `Comparison` sets two directories side by side. Each one's `lines()` is the plain text `--no-ui`
-prints; the Rich view is `cli/_timing_view.py`, the page `web/api/timing.py`
+prints; the Rich view is `cli/_timing_view.py`, the page `web/api/timing.py`, and both read their
+judgements from here: `cpu_grade` (`CPU_GOOD` 80, `CPU_FAIR` 50), `PhaseSummary.overrun_text`, and
+`PhaseComparison.LOWER_IS_BETTER` / `better` (a change under `SIGNIFICANT`, 2%, is no change)
 
 ## `process/phases/reconcile.py`
 

@@ -18,7 +18,8 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
-from lux_pipeline.process.utils.timing_report import cpu_cell, fmt_duration, fmt_time
+from lux_pipeline.process.utils.timing_report import (PhaseComparison, cpu_cell, cpu_grade,
+                                                       fmt_duration, fmt_time)
 
 BAR_WIDTH = 20
 
@@ -32,8 +33,11 @@ def _bar(percent, color):
                color=color, bgcolor="grey23")
 
 
+CPU_COLORS = {"good": "green", "fair": "yellow", "poor": "red"}
+
+
 def _cpu_color(percent):
-    return "green" if percent >= 80 else "yellow" if percent >= 50 else "red"
+    return CPU_COLORS[cpu_grade(percent)]
 
 
 def func_text(func):
@@ -145,13 +149,9 @@ def nested_tables(s):
             t.add_row(stage.name, f"{stage.hours:,.2f}", f"{stage.calls:,}", _per_call(stage),
                       cpu_cell(stage.cpu_share))
         out += [Text(""), heading, t]
-        over = s.overrun(parent)
+        over = s.overrun_text(parent)
         if over:
-            ptotal = s.stages[parent].seconds
-            out.append(Text(f"...totalling {(ptotal + over) / 3600:.2f} worker-hrs against "
-                            f"{parent}'s {ptotal / 3600:.2f}, so {over / 3600:.2f} of it runs "
-                            f"inside other stages -- not a breakdown of {parent}",
-                            style="yellow"))
+            out.append(Text(over, style="yellow"))
     return out
 
 
@@ -337,19 +337,12 @@ def render_report(console, report):
         console.print(summary_panel(report.overall))
 
 
-# for these a lower number is better; for records/s a higher one
-LOWER_IS_BETTER = {"wall minutes"}
-HIGHER_IS_BETTER = {"records/s"}
-
-
 def _change(chg, lower_better=None):
     """A signed percentage, green when better, red when worse, dim when
-    under 2% or when neither direction is better."""
-    text = f"{chg:+.1f}%"
-    if lower_better is None or abs(chg) < 2:
-        return Text(text, style="dim")
-    better = chg < 0 if lower_better else chg > 0
-    return Text(text, style="green" if better else "red")
+    too small to count or when neither direction is better
+    (`PhaseComparison.better`)."""
+    better = PhaseComparison.better(chg, lower_better)
+    return Text(f"{chg:+.1f}%", style="dim" if better is None else "green" if better else "red")
 
 
 def render_compare(console, comparison):
@@ -370,8 +363,8 @@ def render_compare(console, comparison):
         m.add_column("change", justify="right")
         for label, ka, kb, chg in c.metrics:
             fmt = c.FORMATS[label]
-            lower = True if label in LOWER_IS_BETTER else False if label in HIGHER_IS_BETTER else None
-            m.add_row(label, fmt.format(ka), fmt.format(kb), _change(chg, lower))
+            m.add_row(label, fmt.format(ka), fmt.format(kb),
+                      _change(chg, c.LOWER_IS_BETTER.get(label)))
         st = _table("Stages")
         st.add_column("stage", style="cyan", no_wrap=True)
         st.add_column("before hrs", justify="right")
