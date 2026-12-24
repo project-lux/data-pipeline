@@ -28,7 +28,7 @@ from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import md5_file, read_json, write_json
 from lux_pipeline.progress import Run
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import Codec, IdmapSnapshot, SnapshotIdMap
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -316,7 +316,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         """The idmap and the merged recordcache: `lux upload` builds no
         component itself."""
         self.idmap = self.configs.get_idmap()
-        self.codec = snapshot.Codec.for_idmap(self.idmap)
+        self.codec = Codec.for_idmap(self.idmap)
         self.cache = self.configs.instantiate("merged", "results")["recordcache"]
 
     # ------------------------------------------------------- what there is
@@ -367,11 +367,12 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         idmap's snapshot (read from Postgres this would be a scan of the
         whole map), made first when it is not the map as it is now (an
         update writes the map after its merge made it)."""
-        why = snapshot.problem(self.configs, self.idmap)
+        snap = IdmapSnapshot(self.configs, self.idmap)
+        why = snap.problem()
         if why is not None:
             logger.info(f"upload {self.name}: making the idmap snapshot first: {why}")
-            snapshot.build(self.configs, self.idmap, snapshot.snapshot_path(self.configs))
-        reader = snapshot.SnapshotIdMap(snapshot.snapshot_path(self.configs), self.idmap)
+            snap.build()
+        reader = SnapshotIdMap(snap.path, self.idmap)
         broken = set()
         try:
             for part in in_batches(reader.iter_members("wikidata"), self.BATCH):

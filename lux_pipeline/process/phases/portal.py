@@ -29,7 +29,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from lux_pipeline import runtime
 from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.process.utils.batches import in_batches
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 from lux_pipeline.storage.lmdb.pinned import pinned
 
 logger = logging.getLogger("lux_pipeline")
@@ -115,7 +115,7 @@ def roots_of(cfgs, source, my_slice=-1, max_slice=-1, batch=1000):
     src = cfgs.internal[source]
     rc = src["recordcache"]
     live = cfgs.get_idmap()
-    idmap = snapshot.reader(cfgs, live, "portal", quiet=True)
+    idmap = IdmapSnapshot(cfgs, live).reader("portal", quiet=True)
     # the identifier and type are all the key needs: reading the records
     # whole (and parsing them) was most of this step's time
     rows = rc.iter_keys_with_type(my_slice, max_slice)
@@ -224,19 +224,14 @@ def portal_distances(cfgs, source, workers=None):
 
 def snapshot_held(cfgs):
     """The idmap's snapshot to hold in memory while `roots_of` reads it:
-    ``[path]`` when there is one the workers will use (`snapshot.problem`
-    says nothing against it), else ``[]`` (they read the live map)."""
+    ``[path]`` when there is one the workers will use
+    (`IdmapSnapshot.usable_path`), else ``[]`` (they read the live map)."""
     try:
-        idmap = cfgs.get_idmap()
-        if not snapshot.supported(idmap):
-            return []
-        path = snapshot.snapshot_path(cfgs)
-        if snapshot.problem(cfgs, idmap, path) is not None:
-            return []
-        return [path]
+        path = IdmapSnapshot(cfgs, cfgs.get_idmap()).usable_path()
     except Exception as e:
         logger.info(f"portal: not holding the idmap snapshot in memory ({type(e).__name__}: {e})")
         return []
+    return [path] if path else []
 
 
 def tag_portal(cfgs, workers=None, sources=None):

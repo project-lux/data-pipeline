@@ -15,7 +15,7 @@ import logging
 import time
 
 from lux_pipeline.process.identity_resolver import IdentityResolver
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -60,7 +60,7 @@ def make_snapshot(cfgs, idmap):
     makes the snapshot itself when it finds none. Returns its meta, or
     None."""
     try:
-        return snapshot.build(cfgs, idmap)
+        return IdmapSnapshot(cfgs, idmap).build()
     except Exception as e:
         logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
                      f"merge will make it before it starts")

@@ -23,7 +23,7 @@ from lux_pipeline.process.base.uploader import NothingDue
 from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.sources.wikidata import uploader as wd_uploader
 from lux_pipeline.sources.wikidata.uploader import LuxIdPlanner, LuxIdUploader, WikidataItem
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 from test_idmap_snapshot import WD, Configs, make_map
 from test_uploads import installation, run          # noqa: F401 (a fixture)
 
@@ -266,7 +266,7 @@ def answers(statements, merged=()):
 @pytest.fixture
 def idmap(cfgs):
     live = make_map(cfgs, ROWS)
-    snapshot.build(cfgs, live)
+    IdmapSnapshot(cfgs, live).build()
     return live
 
 
@@ -294,7 +294,7 @@ def test_an_id_mistyped_in_a_record_is_put_right_or_left_out(cfgs, caplog):
         ("wikidata:q7##quaLinguisticObject", f"yuid:{A}"),          # Q7, in lower case
         ("wikidata:q107444961117.2##quaLinguisticObject", f"yuid:{A}"),
         ("wikidata:QQ742308##quaPerson", f"yuid:{B}")])
-    snapshot.build(cfgs, live)
+    IdmapSnapshot(cfgs, live).build()
     u = uploader(cfgs, live)
     u.read_lux()
     assert set(u.items) == {"Q1", "Q2", "Q3", "Q4", "Q7"} and u.items["Q7"].wanted == {A}
@@ -305,12 +305,12 @@ def test_an_id_mistyped_in_a_record_is_put_right_or_left_out(cfgs, caplog):
 
 def test_a_stale_snapshot_is_made_again_first(cfgs, idmap, caplog):
     idmap.update_token = "__20270101__"            # an update ran since
-    assert snapshot.problem(cfgs, idmap)
+    assert IdmapSnapshot(cfgs, idmap).problem()
     u = uploader(cfgs, idmap)
     with caplog.at_level(logging.INFO, "lux_pipeline"):
         u.read_lux()
     assert "making the idmap snapshot first" in caplog.text
-    assert snapshot.problem(cfgs, idmap) is None and u.items["Q1"].wanted == {A}
+    assert IdmapSnapshot(cfgs, idmap).problem() is None and u.items["Q1"].wanted == {A}
 
 
 def test_a_plan(cfgs, idmap, monkeypatch):

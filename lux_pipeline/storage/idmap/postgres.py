@@ -304,7 +304,7 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
 
     def _members_changing(self):
         """Discard the map's snapshot before the first write to its member
-        table in this process (`_changes_members`); `snapshot.build` makes
+        table in this process (`_changes_members`); `IdmapSnapshot.build` makes
         it again and resets the flag. A map that cannot have a snapshot,
         or a test double with no configuration, has nothing to discard."""
         if self._snapshot_discarded:
@@ -313,10 +313,11 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
         name = getattr(self, "map_name", None)
         if not name or not getattr(self.configs, "indexes_dir", None):
             return
-        from lux_pipeline.storage.idmap import snapshot
-        path = snapshot.snapshot_path(self.configs, name)
+        from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
+        snap = IdmapSnapshot(self.configs, self, name)
+        path = snap.path
         try:
-            if snapshot.discard(path):
+            if snap.discard():
                 logger.info(f"idmap {name} is being written: discarded its snapshot {path}")
         except OSError as e:
             # the token check still refuses a snapshot from an earlier

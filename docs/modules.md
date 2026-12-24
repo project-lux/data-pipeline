@@ -435,21 +435,24 @@ deleting each (nothing deletes them)
 
 ## `storage/idmap/snapshot.py`
 
-the idmap's read-only snapshot, a build intermediate (not an artifact):
-`<indexes_dir>/idmap/<map>.lmdb` (`snapshot_path`), `fwd` key -> YUID and `members` YUID -> its
+the idmap's read-only snapshot, a build intermediate (not an artifact), as one class:
+`IdmapSnapshot(cfgs, idmap, map_name=None)` (opens nothing until asked). Its file is
+`<indexes_dir>/idmap/<map>.lmdb` (`path`), `fwd` key -> YUID and `members` YUID -> its
 members (a singleton too) from one `dump_members` COPY, encoded (`Codec`: namespace and `##qua`
 class a byte each, a UUID its 16 bytes; tables in the file's `meta`), written as hex, `sort`ed and
-appended (`build`), renamed into place. Made by identify's last step
+appended (`build`: `_dump`, `_sort`, `_write`), renamed into place. Made by identify's last step
 (`phases/identify.make_snapshot`, `lux identify --no-snapshot`, `ReconcileManager.finish`) and by
-merge's driver when missing or stale (`MergeManager.prepare_snapshot`, then held in memory while the
+merge's driver when missing or stale (`MergeManager.prepare_snapshot` through `ensure`, which
+answers `"live"`, `"current"`, `"made"` or `"failed"` and logs, then held in memory while the
 workers run: `storage/lmdb/pinned`; `lux merge --live-idmap`; never for `--recid` or one
-`--my-worker` slice). Used only while its token, map and table are the live map's (`problem`); every
-`IdMap` method writing the member table (`postgres._changes_members`) discards it first, once per
-process until `build` makes it again; plain Postgres `IdMap` only (`supported`). `reader(cfgs,
-idmap, what)` is a `SnapshotIdMap` (the read calls, same answers as live, writes raise
+`--my-worker` slice). Used only while its token, map and table are the live map's (`problem`;
+`usable_path` the path when it is, else None); every `IdMap` method writing the member table
+(`postgres._changes_members`) discards it first (`discard`), once per process until `build` makes
+it again; plain Postgres `IdMap` only (`supported`, a type check: a subsidiary map has none).
+`reader(what, quiet)` is a `SnapshotIdMap` (the read calls, same answers as live, writes raise
 `ReadOnlyIdMapError`, a key too long for LMDB asked of live) or the live map with a warning:
 `merge_slice(use_snapshot=)` (and the final mapper through `Cleaner.use_idmap`), write-refs,
-`portal.roots_of`. `lux counts` shows its state on the idmap row (`counts.map_snapshot`)
+`portal.roots_of`. `lux counts` shows its state on the idmap row (`counts.map_snapshot`: `meta`)
 
 ## `storage/qlever/base.py`
 
@@ -499,9 +502,9 @@ raises the soft limit to the hard one) until its workers finish; one process hol
 cache's pages keeps them for every worker mapping the file. Read in once and evicted, they cost a
 disk read a lookup (databox_dev: ~2,200 major faults/s through a merge, 611 us against 1.7 us). Used
 by merge (the idmap snapshot, `MergeManager.snapshot_file`), portal (the snapshot during `roots_of`,
-`portal.snapshot_held`) and reconcile (`reconcile_task.reconcile_files`: `RECONCILE_STORES`, then
-every usable index from `reconciler.reconciler_indexes`; not for `--recid`; released before the
-tail). A file left out or a lock refused is a warning and stays read in once; `LUX_PIN_FILES=0` only
+`portal.snapshot_held`: `IdmapSnapshot.usable_path`) and reconcile
+(`reconcile_task.reconcile_files`: `RECONCILE_STORES`, then every usable index from
+`reconciler.reconciler_indexes`; not for `--recid`; released before the tail). A file left out or a lock refused is a warning and stays read in once; `LUX_PIN_FILES=0` only
 reads them in
 
 ## `process/phases/merge.py`

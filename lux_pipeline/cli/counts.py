@@ -169,14 +169,14 @@ def map_snapshot(cfgs, name):
     None for any map but the configured idmap, or one with no snapshot."""
     if not name or name != getattr(cfgs, "idmap_name", None):
         return None
-    from lux_pipeline.storage.idmap import snapshot
-    store = targets.map_store(cfgs, name)
-    if not snapshot.supported(store):
+    from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
+    snap = IdmapSnapshot(cfgs, targets.map_store(cfgs, name))
+    if not snap.supported:
         return None
-    why = snapshot.problem(cfgs, store)
+    why = snap.problem()
     if why is not None:
         return f"snapshot not usable: {why}"
-    meta = snapshot.read_meta(snapshot.snapshot_path(cfgs)) or {}
+    meta = snap.meta() or {}
     return f"snapshot made {meta.get('made_at')}"
 
 

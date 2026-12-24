@@ -271,13 +271,15 @@ def test_reconcile_of_chosen_records_holds_nothing(harness, monkeypatch):
 
 def test_portal_holds_a_snapshot_the_workers_will_use(monkeypatch, tmp_path):
     cfgs = Namespace(get_idmap=lambda: "live")
-    monkeypatch.setattr(portal.snapshot, "supported", lambda idmap: True)
-    monkeypatch.setattr(portal.snapshot, "snapshot_path", lambda c: "/i/idmap.lmdb")
-    monkeypatch.setattr(portal.snapshot, "problem", lambda c, idmap, path: None)
+    snap = portal.IdmapSnapshot
+    real_problem = snap.problem
+    monkeypatch.setattr(snap, "path", property(lambda s: "/i/idmap.lmdb"))
+    monkeypatch.setattr(snap, "problem", lambda s: None)
     assert portal.snapshot_held(cfgs) == ["/i/idmap.lmdb"]
-    monkeypatch.setattr(portal.snapshot, "problem", lambda c, idmap, path: "stale")
+    monkeypatch.setattr(snap, "problem", lambda s: "stale")
     assert portal.snapshot_held(cfgs) == []
-    monkeypatch.setattr(portal.snapshot, "supported", lambda idmap: False)
+    # "live" is no Postgres map: it has none
+    monkeypatch.setattr(snap, "problem", real_problem)
     assert portal.snapshot_held(cfgs) == []
 
 

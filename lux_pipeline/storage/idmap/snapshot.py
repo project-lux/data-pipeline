@@ -9,12 +9,13 @@ identify, so those steps can read a copy instead. Measured there on the
 51.8M-row map: building the copy took 7 minutes, reading it into the page
 cache 2, and a lookup in it 5-7 us against Postgres's 1.6-2.3 ms.
 
-The file is ``<indexes_dir>/idmap/<map name>.lmdb`` (`snapshot_path`), a
-build intermediate, not an artifact: identify makes it as its last step
+The snapshot as a thing is `IdmapSnapshot`. Its file is
+``<indexes_dir>/idmap/<map name>.lmdb`` (`IdmapSnapshot.path`), a build
+intermediate, not an artifact: identify makes it as its last step
 (`phases/identify.make_snapshot`), the merge driver makes it when it is
-missing or stale (`MergeManager.prepare_snapshot`), and every step that
-reads it falls back to the live map, with a warning, when it cannot use it
-(`reader`). It holds three databases:
+missing or stale (`MergeManager.prepare_snapshot`, `IdmapSnapshot.ensure`),
+and every step that reads it falls back to the live map, with a warning,
+when it cannot use it (`IdmapSnapshot.reader`). It holds three databases:
 
 * ``fwd``: key -> YUID, every row of the member table, a member marked
   missing too (its record is gone, but `get(uri)` still answers its YUID
@@ -32,12 +33,13 @@ and the ``##qua`` class as one byte each and a UUID as its 16 bytes, so an
 internal record's 95-byte URI is 19 bytes and a YUID 17.
 
 It is only as good as its agreement with the map, so: it is used only when
-its token is the map's (`problem`), and every write to the Postgres map's
-members discards it first (`IdMap._members_changing`), so a map changed by
-``lux identify``, ``lux pg-maintain --expire-yuids``, ``lux restore`` or
-``lux clear`` has no snapshot until one is made again. A change made with
-SQL outside the pipeline is not seen. Only the plain Postgres map has one:
-a subsidiary map's answers depend on its master, which can change under it.
+its token is the map's (`IdmapSnapshot.problem`), and every write to the
+Postgres map's members discards it first (`IdMap._members_changing`), so a
+map changed by ``lux identify``, ``lux pg-maintain --expire-yuids``,
+``lux restore`` or ``lux clear`` has no snapshot until one is made again. A
+change made with SQL outside the pipeline is not seen. Only the plain
+Postgres map has one (`IdmapSnapshot.supported`): a subsidiary map's
+answers depend on its master, which can change under it.
 """
 
 import logging
@@ -66,31 +68,6 @@ _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 _QUA = "##qua"
 # a class or namespace the codec has no byte for: stored as text
 _RAW = 0xFF
-
-
-def snapshot_path(cfgs, map_name=None):
-    """Where the snapshot of map `map_name` (default the configured idmap)
-    lives: ``<indexes_dir>/idmap/<map name>.lmdb``."""
-    return os.path.join(cfgs.indexes_dir, "idmap", f"{map_name or cfgs.idmap_name}.lmdb")
-
-
-def supported(idmap):
-    """Whether `idmap` can have a snapshot: the plain Postgres map only."""
-    from lux_pipeline.storage.idmap.postgres import IdMap
-    return type(idmap) is IdMap
-
-
-def discard(path):
-    """Remove the snapshot at `path` (and a half-built one beside it).
-    Returns whether there was one."""
-    had = False
-    for p in (path, f"{path}.tmp", f"{path}-lock", f"{path}.tmp-lock"):
-        try:
-            os.remove(p)
-            had = had or p == path
-        except FileNotFoundError:
-            pass
-    return had
 
 
 # --------------------------------------------------------------------- codec
@@ -236,7 +213,7 @@ class Codec:
 
 # --------------------------------------------------------------------- build
 
-def _sort(inp, out, tmpdir):
+def _sort_file(inp, out, tmpdir):
     """Whole-line ``LC_ALL=C sort``, as identify sorts (`LUX_SORT_BUFFER`,
     `LUX_SORT_PARALLEL`): hex sorts in the order of the bytes it spells,
     which is LMDB's key order, so the sorted file can be appended."""
@@ -267,132 +244,13 @@ def _clusters(rows):
         yield cur, Codec.pack(members)
 
 
-def build(cfgs, idmap, path=None, work_dir=None):
-    """Make the snapshot of `idmap` at `path` (default `snapshot_path`)
-    from one dump of its member table, replacing any there. Returns its
-    meta, or None for a map that cannot have one (`supported`).
-
-    The dump is encoded, written as hex (so ``sort`` puts it in the bytes'
-    order), sorted by key and by YUID, and appended to a new file, renamed
-    over the old one when complete: a reader never sees a half-made one.
-    The work files go under `work_dir` (default ``temp_dir``) and are
-    removed."""
-    if not supported(idmap):
-        logger.info(f"idmap snapshot: not made for a {type(idmap).__name__} map")
-        return None
-    path = path or snapshot_path(cfgs)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    codec = Codec.for_idmap(idmap)
-    started = time.time()
-    td = tempfile.mkdtemp(prefix="idmap-snapshot-", dir=work_dir or cfgs.temp_dir)
-    try:
-        dump = os.path.join(td, "map.tsv")
-        with open(dump, "w", buffering=16 * 1024 * 1024) as fh:
-            # uri, yuid, missing_since (blank when current): every key
-            # answers its YUID, only the current ones are members
-            idmap.dump_members(fh, presence=True)
-        t_dump = time.time()
-
-        fwd_hex, rev_hex = os.path.join(td, "fwd.hex"), os.path.join(td, "rev.hex")
-        too_long, missing, max_key = 0, 0, SnapshotFile.max_key
-        with open(dump, encoding="utf-8", buffering=16 * 1024 * 1024) as fh, \
-                open(fwd_hex, "w", buffering=16 * 1024 * 1024) as ff, \
-                open(rev_hex, "w", buffering=16 * 1024 * 1024) as fr:
-            for line in fh:
-                k, y, marked = (line.rstrip("\n").split("\t") + [""])[:3]
-                ek, ey = codec.key(k).hex(), codec.yuid(y).hex()
-                if len(ek) > 2 * max_key:
-                    # LMDB's limit: looked up in the live map instead
-                    too_long += 1
-                else:
-                    ff.write(f"{ek}\t{ey}\n")
-                if marked:
-                    missing += 1
-                else:
-                    fr.write(f"{ey}\t{ek}\n")
-        os.remove(dump)
-        t_encode = time.time()
-
-        fwd_sorted, rev_sorted = os.path.join(td, "fwd.sorted"), os.path.join(td, "rev.sorted")
-        _sort(fwd_hex, fwd_sorted, td)
-        os.remove(fwd_hex)
-        _sort(rev_hex, rev_sorted, td)
-        os.remove(rev_hex)
-        t_sort = time.time()
-
-        size = max(4 * (os.path.getsize(fwd_sorted) + os.path.getsize(rev_sorted)), 1 << 30)
-        with LmdbWriter(path, size, databases=SnapshotFile.databases,
-                        meta_key=SnapshotFile.meta_key) as w:
-            rows = w.append(_lines(fwd_sorted), FWD_DB, chunk=COMMIT_EVERY)
-            yuids = w.append(_clusters(_lines(rev_sorted)), MEMBERS_DB, chunk=COMMIT_EVERY)
-            meta = {
-                "format": FORMAT,
-                "map": cfgs.idmap_name,
-                "table": idmap.table,
-                "token": idmap.update_token,
-                "rows": rows,
-                "yuids": yuids,
-                "too_long": too_long,
-                "missing": missing,
-                "made_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "seconds": {"dump": round(t_dump - started, 1),
-                            "encode": round(t_encode - t_dump, 1),
-                            "sort": round(t_sort - t_encode, 1),
-                            "write": round(time.time() - t_sort, 1)},
-                "codec": codec.tables(),
-            }
-            w.put_meta(meta)
-        # the next write in this process discards this one in turn
-        idmap._snapshot_discarded = False
-    finally:
-        shutil.rmtree(td, ignore_errors=True)
-    meta["seconds"]["total"] = round(time.time() - started, 1)
-    meta["bytes"] = os.path.getsize(path)
-    logger.info(f"idmap snapshot: {meta['rows']:,} keys, {meta['yuids']:,} YUIDs, "
-                f"{meta['bytes'] / 2**30:.1f} GB in {meta['seconds']['total']:.0f}s -> {path}")
-    if too_long:
-        logger.warning(f"idmap snapshot: {too_long:,} keys too long for LMDB; "
-                       f"they are looked up in the live map")
-    return meta
-
-
-# ------------------------------------------------------------------ checking
+# ---------------------------------------------------------------------- file
 
 class SnapshotFile(LmdbFile):
     """The snapshot's file; its keys and values are `Codec`'s."""
 
     databases = (FWD_DB, MEMBERS_DB)
     meta_key = b"meta"
-
-
-def read_meta(path):
-    """The snapshot's meta, or None when there is no readable one."""
-    if not os.path.exists(path):
-        return None
-    with SnapshotFile(path) as f:
-        return f.meta or None
-
-
-def problem(cfgs, idmap, path=None):
-    """Why the snapshot at `path` (default `snapshot_path`) cannot answer
-    for `idmap`, or None when it can."""
-    if not supported(idmap):
-        return f"a {type(idmap).__name__} map has no snapshot"
-    path = path or snapshot_path(cfgs)
-    try:
-        meta = read_meta(path)
-    except Exception as e:
-        return f"{path} is unreadable ({e})"
-    if meta is None:
-        return f"there is none at {path}"
-    if meta.get("format") != FORMAT:
-        return f"it is format {meta.get('format')}, not {FORMAT}"
-    if (meta.get("map"), meta.get("table")) != (cfgs.idmap_name, idmap.table):
-        return (f"it was made from map {meta.get('map')} (table {meta.get('table')}), "
-                f"not {cfgs.idmap_name} ({idmap.table})")
-    if meta.get("token") != idmap.update_token:
-        return f"it was made under token {meta.get('token')}, not {idmap.update_token}"
-    return None
 
 
 # ------------------------------------------------------------------- reading
@@ -521,18 +379,221 @@ class SnapshotIdMap:
             self.file.close()
 
 
-def reader(cfgs, idmap, what="", quiet=False):
-    """A `SnapshotIdMap` over `idmap` when its snapshot can answer for it,
-    else `idmap` itself, saying why (a warning; `quiet` makes it info, for
-    a step where reading live costs little). `what` names the step for
-    the message."""
-    why = problem(cfgs, idmap)
-    if why is None:
+# ------------------------------------------------------------------ snapshot
+
+class IdmapSnapshot:
+    """The read-only snapshot of the identity map `idmap`: where it is,
+    whether it answers for the map as it is now (`problem`), making it
+    (`build`, `ensure`) and reading it (`reader`). `map_name` names the map
+    whose file it is (default the configured idmap). Opens nothing until
+    asked."""
+
+    def __init__(self, cfgs, idmap, map_name=None):
+        self.cfgs = cfgs
+        self.idmap = idmap
+        self.map_name = map_name
+
+    @property
+    def path(self):
+        """``<indexes_dir>/idmap/<map name>.lmdb``."""
+        return os.path.join(self.cfgs.indexes_dir, "idmap",
+                            f"{self.map_name or self.cfgs.idmap_name}.lmdb")
+
+    @property
+    def supported(self):
+        """Whether the map can have a snapshot: the plain Postgres map only."""
+        from lux_pipeline.storage.idmap.postgres import IdMap
+        return type(self.idmap) is IdMap
+
+    def meta(self):
+        """The snapshot's meta, or None when there is no readable one."""
+        if not os.path.exists(self.path):
+            return None
+        with SnapshotFile(self.path) as f:
+            return f.meta or None
+
+    def problem(self):
+        """Why the snapshot cannot answer for the map, or None when it can."""
+        cfgs, idmap = self.cfgs, self.idmap
+        if not self.supported:
+            return f"a {type(idmap).__name__} map has no snapshot"
+        path = self.path
         try:
-            return SnapshotIdMap(snapshot_path(cfgs), idmap)
+            meta = self.meta()
         except Exception as e:
-            why = f"it could not be opened ({e})"
-    if supported(idmap):
-        (logger.info if quiet else logger.warning)(
-            f"{what or 'this step'} reads the live idmap: no usable snapshot, {why}")
-    return idmap
+            return f"{path} is unreadable ({e})"
+        if meta is None:
+            return f"there is none at {path}"
+        if meta.get("format") != FORMAT:
+            return f"it is format {meta.get('format')}, not {FORMAT}"
+        if (meta.get("map"), meta.get("table")) != (cfgs.idmap_name, idmap.table):
+            return (f"it was made from map {meta.get('map')} (table {meta.get('table')}), "
+                    f"not {cfgs.idmap_name} ({idmap.table})")
+        if meta.get("token") != idmap.update_token:
+            return f"it was made under token {meta.get('token')}, not {idmap.update_token}"
+        return None
+
+    def discard(self):
+        """Remove the snapshot (and a half-built one beside it). Returns
+        whether there was one."""
+        path = self.path
+        had = False
+        for p in (path, f"{path}.tmp", f"{path}-lock", f"{path}.tmp-lock"):
+            try:
+                os.remove(p)
+                had = had or p == path
+            except FileNotFoundError:
+                pass
+        return had
+
+    def usable_path(self):
+        """The snapshot's path when readers will use it (`problem` says
+        nothing against it), to hold in memory while they do; else None."""
+        return self.path if self.problem() is None else None
+
+    def ensure(self):
+        """Make the snapshot when it is missing or stale, as merge's driver
+        does. Returns ``"live"`` (a map with none), ``"current"``,
+        ``"made"`` or ``"failed"`` (logged, not raised: the readers read
+        the live map)."""
+        idmap = self.idmap
+        if not self.supported:
+            logger.info(f"a {type(idmap).__name__} map has no snapshot: the workers read it live")
+            return "live"
+        why = self.problem()
+        if why is None:
+            return "current"
+        logger.info(f"Making the idmap snapshot first: {why}")
+        try:
+            self.build()
+        except Exception as e:
+            logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
+                         f"the workers read the live map")
+            return "failed"
+        return "made"
+
+    def build(self, work_dir=None):
+        """Make the snapshot from one dump of the map's member table,
+        replacing any there. Returns its meta, or None for a map that
+        cannot have one (`supported`).
+
+        The dump is encoded, written as hex (so ``sort`` puts it in the
+        bytes' order) (`_dump`), sorted by key and by YUID (`_sort`), and
+        appended to a new file, renamed over the old one when complete: a
+        reader never sees a half-made one (`_write`). The work files go
+        under `work_dir` (default ``temp_dir``) and are removed."""
+        cfgs, idmap = self.cfgs, self.idmap
+        if not self.supported:
+            logger.info(f"idmap snapshot: not made for a {type(idmap).__name__} map")
+            return None
+        path = self.path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        codec = Codec.for_idmap(idmap)
+        started = time.time()
+        td = tempfile.mkdtemp(prefix="idmap-snapshot-", dir=work_dir or cfgs.temp_dir)
+        try:
+            fwd_hex, rev_hex, too_long, missing, t_dump = self._dump(td, codec)
+            t_encode = time.time()
+            fwd_sorted, rev_sorted = self._sort(td, fwd_hex, rev_hex)
+            t_sort = time.time()
+            seconds = {"dump": round(t_dump - started, 1),
+                       "encode": round(t_encode - t_dump, 1),
+                       "sort": round(t_sort - t_encode, 1)}
+            meta = self._write(fwd_sorted, rev_sorted, codec, too_long, missing, seconds, t_sort)
+            # the next write in this process discards this one in turn
+            idmap._snapshot_discarded = False
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+        meta["seconds"]["total"] = round(time.time() - started, 1)
+        meta["bytes"] = os.path.getsize(path)
+        logger.info(f"idmap snapshot: {meta['rows']:,} keys, {meta['yuids']:,} YUIDs, "
+                    f"{meta['bytes'] / 2**30:.1f} GB in {meta['seconds']['total']:.0f}s -> {path}")
+        if too_long:
+            logger.warning(f"idmap snapshot: {too_long:,} keys too long for LMDB; "
+                           f"they are looked up in the live map")
+        return meta
+
+    def _dump(self, td, codec):
+        """Dump the member table into `td` and encode it as two hex files,
+        key -> YUID and YUID -> key (current members only). Returns
+        ``(fwd_hex, rev_hex, too_long, missing, when the dump ended)``."""
+        dump = os.path.join(td, "map.tsv")
+        with open(dump, "w", buffering=16 * 1024 * 1024) as fh:
+            # uri, yuid, missing_since (blank when current): every key
+            # answers its YUID, only the current ones are members
+            self.idmap.dump_members(fh, presence=True)
+        t_dump = time.time()
+
+        fwd_hex, rev_hex = os.path.join(td, "fwd.hex"), os.path.join(td, "rev.hex")
+        too_long, missing, max_key = 0, 0, SnapshotFile.max_key
+        with open(dump, encoding="utf-8", buffering=16 * 1024 * 1024) as fh, \
+                open(fwd_hex, "w", buffering=16 * 1024 * 1024) as ff, \
+                open(rev_hex, "w", buffering=16 * 1024 * 1024) as fr:
+            for line in fh:
+                k, y, marked = (line.rstrip("\n").split("\t") + [""])[:3]
+                ek, ey = codec.key(k).hex(), codec.yuid(y).hex()
+                if len(ek) > 2 * max_key:
+                    # LMDB's limit: looked up in the live map instead
+                    too_long += 1
+                else:
+                    ff.write(f"{ek}\t{ey}\n")
+                if marked:
+                    missing += 1
+                else:
+                    fr.write(f"{ey}\t{ek}\n")
+        os.remove(dump)
+        return fwd_hex, rev_hex, too_long, missing, t_dump
+
+    def _sort(self, td, fwd_hex, rev_hex):
+        """Sort the two hex files into `td`, removing them. Returns the
+        sorted files' paths."""
+        fwd_sorted, rev_sorted = os.path.join(td, "fwd.sorted"), os.path.join(td, "rev.sorted")
+        _sort_file(fwd_hex, fwd_sorted, td)
+        os.remove(fwd_hex)
+        _sort_file(rev_hex, rev_sorted, td)
+        os.remove(rev_hex)
+        return fwd_sorted, rev_sorted
+
+    def _write(self, fwd_sorted, rev_sorted, codec, too_long, missing, seconds, t_sort):
+        """Append the sorted files to the new snapshot file, with its meta
+        (`seconds` takes the write's time, from `t_sort`). Returns the
+        meta."""
+        cfgs, idmap = self.cfgs, self.idmap
+        size = max(4 * (os.path.getsize(fwd_sorted) + os.path.getsize(rev_sorted)), 1 << 30)
+        with LmdbWriter(self.path, size, databases=SnapshotFile.databases,
+                        meta_key=SnapshotFile.meta_key) as w:
+            rows = w.append(_lines(fwd_sorted), FWD_DB, chunk=COMMIT_EVERY)
+            yuids = w.append(_clusters(_lines(rev_sorted)), MEMBERS_DB, chunk=COMMIT_EVERY)
+            seconds["write"] = round(time.time() - t_sort, 1)
+            meta = {
+                "format": FORMAT,
+                "map": cfgs.idmap_name,
+                "table": idmap.table,
+                "token": idmap.update_token,
+                "rows": rows,
+                "yuids": yuids,
+                "too_long": too_long,
+                "missing": missing,
+                "made_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "seconds": seconds,
+                "codec": codec.tables(),
+            }
+            w.put_meta(meta)
+        return meta
+
+    def reader(self, what="", quiet=False):
+        """A `SnapshotIdMap` over the map when its snapshot can answer for
+        it, else the map itself, saying why (a warning; `quiet` makes it
+        info, for a step where reading live costs little). `what` names
+        the step for the message."""
+        idmap = self.idmap
+        why = self.problem()
+        if why is None:
+            try:
+                return SnapshotIdMap(self.path, idmap)
+            except Exception as e:
+                why = f"it could not be opened ({e})"
+        if self.supported:
+            (logger.info if quiet else logger.warning)(
+                f"{what or 'this step'} reads the live idmap: no usable snapshot, {why}")
+        return idmap

@@ -59,7 +59,7 @@ from lux_pipeline.process.base.reconciler import (index_unusable, reconciler_ind
                                                    unusable_indexes)
 from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
                                                   vacuum_idmap)
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager
@@ -388,7 +388,7 @@ class ReconcileManager(TaskManager):
         make_snapshot(cfgs, idmap)
 
         # write-refs only reads the map: the snapshot just made, else live
-        ref_mgr = ReferenceManager(cfgs, snapshot.reader(cfgs, idmap, "write-refs", quiet=True))
+        ref_mgr = ReferenceManager(cfgs, IdmapSnapshot(cfgs, idmap).reader("write-refs", quiet=True))
         logger.info("Merging metatypes")
         metatypes = ref_mgr.merge_metatypes()
         logger.info("Writing the referenced URIs")
