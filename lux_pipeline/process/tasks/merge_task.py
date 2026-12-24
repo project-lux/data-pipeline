@@ -56,7 +56,7 @@ import os
 
 from lux_pipeline.process.phases.merge import merge_slice, read_update_token, select_sources
 from lux_pipeline.process.work_files import WorkFiles
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager
 
@@ -223,24 +223,10 @@ class MergeManager(TaskManager):
             return "live"
         if self.recids or self.my_worker > -1:
             return "skipped"
-        cfgs = self.configs
-        idmap = cfgs.get_idmap()
-        if not snapshot.supported(idmap):
-            logger.info(f"a {type(idmap).__name__} map has no snapshot: the workers read it live")
-            return "live"
-        path = snapshot.snapshot_path(cfgs)
-        did = "current"
-        why = snapshot.problem(cfgs, idmap, path)
-        if why is not None:
-            logger.info(f"Making the idmap snapshot first: {why}")
-            try:
-                snapshot.build(cfgs, idmap, path)
-                did = "made"
-            except Exception as e:
-                logger.error(f"idmap snapshot not made ({type(e).__name__}: {e}); "
-                             f"the workers read the live map")
-                return "failed"
-        self.snapshot_file = path
+        snap = IdmapSnapshot(self.configs, self.configs.get_idmap())
+        did = snap.ensure()
+        if did in ("current", "made"):
+            self.snapshot_file = snap.path
         return did
 
     # ----------------------------------------------------------- workers

@@ -17,9 +17,9 @@ import os
 import pytest
 
 from lux_pipeline.process.tasks.merge_task import MergeManager
-from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.storage.idmap.postgres import IdMap
-from lux_pipeline.storage.idmap.snapshot import Codec, ReadOnlyIdMapError, SnapshotIdMap
+from lux_pipeline.storage.idmap.snapshot import (Codec, IdmapSnapshot, ReadOnlyIdMapError,
+                                                 SnapshotIdMap)
 
 INTERNAL = "https://lux.collections.yale.edu/data/"
 ILS = "https://linked-art.library.yale.edu/node/"
@@ -119,8 +119,8 @@ def cfgs(tmp_path):
 @pytest.fixture
 def built(cfgs):
     live = make_map(cfgs)
-    meta = snapshot.build(cfgs, live)
-    reader = SnapshotIdMap(snapshot.snapshot_path(cfgs), live)
+    meta = IdmapSnapshot(cfgs, live).build()
+    reader = SnapshotIdMap(IdmapSnapshot(cfgs, None).path, live)
     yield live, reader, meta
     reader.shutdown()
 
@@ -234,11 +234,11 @@ def test_a_key_too_long_for_lmdb_is_asked_of_the_live_map(cfgs):
     long_key = f"aat:{'9' * 600}##quaType"
     rows = ROWS + [(long_key, f"yuid:concept/{Y2}")]
     live = make_map(cfgs, rows)
-    meta = snapshot.build(cfgs, live)
+    meta = IdmapSnapshot(cfgs, live).build()
     assert meta["too_long"] == 1
     asked = []
     live._db_get = lambda ikey: asked.append(ikey) or f"{INTERNAL}concept/{Y2}"
-    reader = SnapshotIdMap(snapshot.snapshot_path(cfgs), live)
+    reader = SnapshotIdMap(IdmapSnapshot(cfgs, None).path, live)
     try:
         assert reader[live._manage_key_out(long_key)] == f"{INTERNAL}concept/{Y2}"
         assert asked == [long_key]
@@ -252,22 +252,22 @@ def test_a_key_too_long_for_lmdb_is_asked_of_the_live_map(cfgs):
 
 def test_problem_says_why_a_snapshot_cannot_be_used(cfgs):
     live = make_map(cfgs)
-    assert "there is none" in snapshot.problem(cfgs, live)
-    snapshot.build(cfgs, live)
-    assert snapshot.problem(cfgs, live) is None
-    assert "token" in snapshot.problem(cfgs, make_map(cfgs, token="__20270101__"))
+    assert "there is none" in IdmapSnapshot(cfgs, live).problem()
+    IdmapSnapshot(cfgs, live).build()
+    assert IdmapSnapshot(cfgs, live).problem() is None
+    assert "token" in IdmapSnapshot(cfgs, make_map(cfgs, token="__20270101__")).problem()
     other = make_map(cfgs)
     other.table = "idmap_sam"
-    assert "made from map" in snapshot.problem(cfgs, other)
+    assert "made from map" in IdmapSnapshot(cfgs, other).problem()
 
 
 def test_reader_falls_back_to_the_live_map(cfgs, caplog):
     live = make_map(cfgs)
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        assert snapshot.reader(cfgs, live, "merge") is live
+        assert IdmapSnapshot(cfgs, live).reader("merge") is live
     assert "merge reads the live idmap" in caplog.text
-    snapshot.build(cfgs, live)
-    got = snapshot.reader(cfgs, live, "merge")
+    IdmapSnapshot(cfgs, live).build()
+    got = IdmapSnapshot(cfgs, live).reader("merge")
     assert isinstance(got, SnapshotIdMap)
     got.shutdown()
 
@@ -277,21 +277,119 @@ def test_only_the_plain_postgres_map_has_one(cfgs):
         pass
     m = make_map(cfgs)
     m.__class__ = Other
-    assert snapshot.build(cfgs, m) is None
-    assert snapshot.reader(cfgs, m) is m
+    assert IdmapSnapshot(cfgs, m).build() is None
+    assert IdmapSnapshot(cfgs, m).reader() is m
 
 
 def test_a_rebuild_replaces_the_file(cfgs):
     live = make_map(cfgs)
-    snapshot.build(cfgs, live)
+    IdmapSnapshot(cfgs, live).build()
     rows = ROWS + [("aat:1##quaType", f"yuid:concept/{Y2}")]
-    snapshot.build(cfgs, make_map(cfgs, rows))
-    reader = SnapshotIdMap(snapshot.snapshot_path(cfgs), live)
+    IdmapSnapshot(cfgs, make_map(cfgs, rows)).build()
+    reader = SnapshotIdMap(IdmapSnapshot(cfgs, None).path, live)
     try:
         assert reader[f"{AAT}1##quaType"] == f"{INTERNAL}concept/{Y2}"
     finally:
         reader.shutdown()
-    assert not os.path.exists(snapshot.snapshot_path(cfgs) + ".tmp")
+    assert not os.path.exists(IdmapSnapshot(cfgs, None).path + ".tmp")
+
+
+def test_its_path_is_the_maps_name_under_indexes_dir(cfgs):
+    assert IdmapSnapshot(cfgs, None).path == os.path.join(cfgs.indexes_dir, "idmap", "idmap.lmdb")
+    assert IdmapSnapshot(cfgs, None, "idmap_sam").path == os.path.join(
+        cfgs.indexes_dir, "idmap", "idmap_sam.lmdb")
+
+
+def test_meta_is_what_build_wrote(cfgs):
+    snap = IdmapSnapshot(cfgs, make_map(cfgs))
+    assert snap.meta() is None
+    made = snap.build()
+    meta = snap.meta()
+    assert meta["token"] == TOKEN and meta["rows"] == made["rows"] == len(ROWS)
+    assert list(meta) == ["format", "map", "table", "token", "rows", "yuids", "too_long",
+                          "missing", "made_at", "seconds", "codec"]
+    assert list(meta["seconds"]) == ["dump", "encode", "sort", "write"]
+
+
+def test_discard_removes_it_and_says_whether_there_was_one(cfgs):
+    snap = IdmapSnapshot(cfgs, make_map(cfgs))
+    assert snap.discard() is False
+    snap.build()
+    assert snap.discard() is True
+    assert not os.path.exists(snap.path)
+
+
+def test_usable_path_for_a_missing_a_stale_and_a_current_snapshot(cfgs):
+    live = make_map(cfgs)
+    snap = IdmapSnapshot(cfgs, live)
+    assert snap.usable_path() is None
+    IdmapSnapshot(cfgs, make_map(cfgs, token="__20250101__")).build()
+    assert snap.usable_path() is None
+    snap.build()
+    assert snap.usable_path() == snap.path
+
+
+def test_usable_path_is_none_for_a_map_with_no_snapshot(cfgs):
+    class Other(IdMap):
+        pass
+    m = make_map(cfgs)
+    IdmapSnapshot(cfgs, m).build()
+    m.__class__ = Other
+    assert IdmapSnapshot(cfgs, m).supported is False
+    assert IdmapSnapshot(cfgs, m).usable_path() is None
+
+
+def test_ensure_makes_a_missing_one_then_finds_it_current(cfgs, caplog):
+    snap = IdmapSnapshot(cfgs, make_map(cfgs))
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert snap.ensure() == "made"
+    assert "Making the idmap snapshot first: there is none at" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert snap.ensure() == "current"
+    assert "Making the idmap snapshot" not in caplog.text
+
+
+def test_ensure_remakes_a_stale_one(cfgs):
+    IdmapSnapshot(cfgs, make_map(cfgs, token="__20250101__")).build()
+    snap = IdmapSnapshot(cfgs, make_map(cfgs))
+    assert snap.ensure() == "made"
+    assert snap.problem() is None
+
+
+def test_ensure_for_a_map_with_no_snapshot_is_live(cfgs, caplog):
+    class Other(IdMap):
+        pass
+    m = make_map(cfgs)
+    m.__class__ = Other
+    with caplog.at_level(logging.INFO, logger="lux_pipeline"):
+        assert IdmapSnapshot(cfgs, m).ensure() == "live"
+    assert "a Other map has no snapshot: the workers read it live" in caplog.text
+    assert not os.path.exists(IdmapSnapshot(cfgs, None).path)
+
+
+def test_ensure_logs_a_failure_and_does_not_raise(cfgs, caplog):
+    live = make_map(cfgs)
+
+    def broken(fh, presence=False):
+        raise OSError("disk full")
+    live.dump_members = broken
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        assert IdmapSnapshot(cfgs, live).ensure() == "failed"
+    assert ("idmap snapshot not made (OSError: disk full); the workers read the live map"
+            in caplog.text)
+
+
+def test_counts_shows_how_the_snapshot_stands(cfgs, monkeypatch):
+    from lux_pipeline.cli import counts
+    live = make_map(cfgs)
+    monkeypatch.setattr(counts.targets, "map_store", lambda c, name: live)
+    assert counts.map_snapshot(cfgs, "other") is None
+    assert counts.map_snapshot(cfgs, "idmap").startswith("snapshot not usable: there is none at")
+    meta = IdmapSnapshot(cfgs, live).build()
+    assert counts.map_snapshot(cfgs, "idmap") == f"snapshot made {meta['made_at']}"
+    live.__class__ = type("Other", (IdMap,), {})
+    assert counts.map_snapshot(cfgs, "idmap") is None
 
 
 class Cursor:
@@ -314,14 +412,14 @@ class Memory:
 
 def test_a_write_to_the_map_discards_its_snapshot(cfgs):
     live = make_map(cfgs)
-    snapshot.build(cfgs, live)
-    path = snapshot.snapshot_path(cfgs)
+    IdmapSnapshot(cfgs, live).build()
+    path = IdmapSnapshot(cfgs, None).path
     live._cursor = Cursor
     live.memory_cache = Memory()
     live.clear()
     assert not os.path.exists(path)
     # made again, the next write discards it again
-    snapshot.build(cfgs, live)
+    IdmapSnapshot(cfgs, live).build()
     assert os.path.exists(path)
     live.clear()
     assert not os.path.exists(path)
@@ -329,7 +427,7 @@ def test_a_write_to_the_map_discards_its_snapshot(cfgs):
 
 def test_counting_what_would_expire_keeps_it(cfgs):
     live = make_map(cfgs)
-    snapshot.build(cfgs, live)
+    IdmapSnapshot(cfgs, live).build()
     live.missing_summary = lambda: {}
     live._cursor = Cursor
     try:
@@ -340,7 +438,7 @@ def test_counting_what_would_expire_keeps_it(cfgs):
         live.expire_yuids("__20260101__", True)
     except Exception:
         pass
-    assert os.path.exists(snapshot.snapshot_path(cfgs))
+    assert os.path.exists(IdmapSnapshot(cfgs, None).path)
 
 
 # --------------------------------------------------------------- merge driver
@@ -358,12 +456,12 @@ def manager(cfgs, live, **kw):
 def test_merge_makes_a_missing_snapshot_then_reuses_it(cfgs):
     live = make_map(cfgs)
     assert manager(cfgs, live).prepare_snapshot() == "made"
-    assert snapshot.problem(cfgs, live) is None
+    assert IdmapSnapshot(cfgs, live).problem() is None
     assert manager(cfgs, live).prepare_snapshot() == "current"
 
 
 def test_merge_remakes_a_stale_snapshot(cfgs):
-    snapshot.build(cfgs, make_map(cfgs, token="__20250101__"))
+    IdmapSnapshot(cfgs, make_map(cfgs, token="__20250101__")).build()
     live = make_map(cfgs)
     assert manager(cfgs, live).prepare_snapshot() == "made"
 
@@ -373,7 +471,7 @@ def test_merge_never_makes_one_for_a_slice_a_record_list_or_live_reads(cfgs):
     assert manager(cfgs, live, live_idmap=True).prepare_snapshot() == "live"
     assert manager(cfgs, live, recids=["x"]).prepare_snapshot() == "skipped"
     assert manager(cfgs, live, my_worker=3).prepare_snapshot() == "skipped"
-    assert not os.path.exists(snapshot.snapshot_path(cfgs))
+    assert not os.path.exists(IdmapSnapshot(cfgs, None).path)
 
 
 def test_merge_reads_live_when_it_cannot_make_one(cfgs, caplog):
@@ -385,7 +483,7 @@ def test_merge_reads_live_when_it_cannot_make_one(cfgs, caplog):
     with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
         assert manager(cfgs, live).prepare_snapshot() == "failed"
     assert "workers read the live map" in caplog.text
-    assert not os.path.exists(snapshot.snapshot_path(cfgs) + ".tmp")
+    assert not os.path.exists(IdmapSnapshot(cfgs, None).path + ".tmp")
 
 
 def test_the_final_mapper_reads_the_map_it_is_given():

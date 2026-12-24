@@ -26,7 +26,7 @@ from lux_pipeline.process.reidentifier import Reidentifier
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import estimated_records, null_progress
 from lux_pipeline.storage.cache.postgres import PoolManager
-from lux_pipeline.storage.idmap import snapshot
+from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
 logger = logging.getLogger("lux_pipeline")
@@ -111,7 +111,7 @@ def merge_slice(cfgs, idmap, to_do, my_slice=-1, max_slice=-1, recids=(),
     if use_snapshot:
         # nothing writes the map during merge, so a copy made after
         # identify answers every read as Postgres would
-        idmap = snapshot.reader(cfgs, idmap, "merge")
+        idmap = IdmapSnapshot(cfgs, idmap).reader("merge")
     recids = list(recids)
 
     reider = Reidentifier(cfgs, idmap)
