@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.cli import _handler, update
-from lux_pipeline.progress import Run, RunRecord
+from lux_pipeline.cli import update
+from lux_pipeline.progress import PARENT_RUN_ENV, Run, RunRecord, Runs
 from lux_pipeline.storage.qlever import refgraph
 
 
@@ -170,7 +170,7 @@ def test_each_step_is_told_its_parent(tmp_path, monkeypatch):
     plain = hdlr.run_step
 
     def run_step(argv):
-        seen.append(hdlr.step_env().get(_handler.PARENT_RUN_ENV))
+        seen.append(hdlr.step_env().get(PARENT_RUN_ENV))
         return plain(argv)
 
     hdlr.run_step = run_step
@@ -368,13 +368,12 @@ def test_force_updates_anyway(tmp_path, caplog):
 
 
 def test_a_build_refuses_while_an_update_runs(tmp_path):
-    from lux_pipeline.cli import build
     cfgs = Cfgs(tmp_path)
     upd = running(cfgs.log_dir, "update", "update-2026-12-21-080000")
     with pytest.raises(RuntimeError, match="an update is running") as e:
-        build.refuse_while_building(cfgs, "build")
+        Runs.of(cfgs).refuse_while_building("build")
     assert upd in str(e.value) and "not running build" in str(e.value)
-    assert build.refuse_while_building(cfgs, "build", force=True) == [upd]
+    assert Runs.of(cfgs).refuse_while_building("build", force=True) == [upd]
 
 
 def test_lux_build_refuses_to_start_while_an_update_runs(tmp_path, monkeypatch):
@@ -395,19 +394,19 @@ def test_a_finished_or_dead_driver_does_not_refuse(tmp_path):
     from webui_fixtures import dead_pid
     running(cfgs.log_dir, "build", "build-2", pid=dead_pid())
     assert rec["exit"] is None
-    assert _handler.refuse_while_building(cfgs, "identify") == []
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
 
 
 def test_a_step_does_not_refuse_its_own_run(tmp_path, monkeypatch):
     cfgs = Cfgs(tmp_path)
     upd = running(cfgs.log_dir, "update", "update-1")
-    monkeypatch.setenv(_handler.PARENT_RUN_ENV, upd)
-    assert _handler.refuse_while_building(cfgs, "identify") == []
+    monkeypatch.setenv(PARENT_RUN_ENV, upd)
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
     # nor this process's own record
-    monkeypatch.delenv(_handler.PARENT_RUN_ENV)
+    monkeypatch.delenv(PARENT_RUN_ENV)
     mine = RunRecord(os.path.join(cfgs.log_dir, "build-9"), "build", ["lux", "build"]).start()
     with pytest.raises(RuntimeError, match="an update is running") as e:
-        _handler.refuse_while_building(cfgs, "identify")
+        Runs.of(cfgs).refuse_while_building("identify")
     assert mine.data["prefix"] not in str(e.value)
 
 

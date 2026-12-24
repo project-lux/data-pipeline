@@ -71,9 +71,11 @@ import os
 
 from lux_pipeline import runtime
 from lux_pipeline.artifacts.base import ArtifactError, ShrinkError
+from lux_pipeline.log import send_driver_log_to
+from lux_pipeline.progress import Runs
 
 from ._artifact_listing import Listing, Result, Summary
-from ._handler import BaseHandler, default_prefix, ensure_driver_log, refuse_while_building
+from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -217,7 +219,7 @@ class CommandHandler(BaseHandler):
                 raise ArtifactError(f"not made: {', '.join(unmendable)}")
             logger.info("No artifacts to make" + (": none is stale" if args.stale else ""))
             return
-        refuse_while_building(cfgs, "artifact", args.force)
+        Runs.of(cfgs).refuse_while_building("artifact", args.force)
         # a store of what is made is made again, but not one --stale left:
         # making it cannot mend it (`mendable`)
         left = set(getattr(self, "left", ()))
@@ -294,8 +296,8 @@ class CommandHandler(BaseHandler):
         (`IndexManager`); the names not made."""
         from lux_pipeline.process.tasks.index_task import IndexManager
         workers = args.max_workers if getattr(args, "max_workers", 0) > 0 else cfgs.max_workers
-        prefix = args.prefix or default_prefix(cfgs, "artifact")
-        ensure_driver_log(prefix, getattr(args, "log", "INFO"))
+        prefix = args.prefix or Runs.of(cfgs).default_prefix("artifact")
+        send_driver_log_to(prefix, getattr(args, "log", "INFO"))
         logger.info(f"index workers' logs: {prefix} (lux watch {prefix})")
         manager = IndexManager(cfgs, workers, args, names=names, force=args.force)
         result = manager.process(cache, getattr(args, "engine", None) or "mp", prefix, None)
@@ -334,7 +336,7 @@ class CommandHandler(BaseHandler):
             if rel in paths:
                 raise ArtifactError(f"--from-file gives {rel} twice")
             paths[rel] = path
-        refuse_while_building(cfgs, "artifact", args.force)
+        Runs.of(cfgs).refuse_while_building("artifact", args.force)
         cache.stand_in(name, paths, force=args.force)
         self.record_results([Result.made(cache, name)])
         stores = cache.make_order([name])[1:]

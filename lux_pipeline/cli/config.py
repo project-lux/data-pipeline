@@ -63,8 +63,9 @@ import tempfile
 from lux_pipeline import config_schema, runtime
 from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, parse_value, set_key, unset_key
 from lux_pipeline.config import LocalOverrides
+from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 
 def prune_empty(patch):
@@ -403,5 +404,5 @@ class CommandHandler(BaseHandler):
             raise ValueError(f"--local goes with {' and '.join(LOCAL_ACTIONS)}, not {args.action}")
         cfgs = self.configs_for()
         if args.action in WRITES:
-            refuse_while_building(cfgs, "config", args.force)
+            Runs.of(cfgs).refuse_while_building("config", args.force)
         return getattr(self, f"do_{args.action}")(ConfigRecords(cfgs), args)

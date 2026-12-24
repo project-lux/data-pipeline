@@ -58,6 +58,8 @@ import time
 
 import ujson as json
 
+from lux_pipeline.progress import Run, ensure_run_dir
+
 logger = logging.getLogger("lux_pipeline")
 timing_logger = logging.getLogger("lux_pipeline.timing")
 
@@ -169,6 +171,49 @@ def events_target(prefix, name):
     return all(any(getattr(h, "lux_event_file", None) == events_path(prefix, kind, name)
                    for h in lg.handlers)
                for kind, lg in _event_loggers.items())
+
+
+def _driver_log_handler(prefix, log_level="INFO"):
+    """A file handler on the driver's log, ``<prefix>/driver.log``, in the
+    workers' line format (time, level, message) so every reader of a
+    run's logs parses it the same way. Opened on the first line."""
+    lvl = (log_level or "INFO").upper()
+    if not hasattr(logging, lvl):
+        lvl = "INFO"
+    handler = logging.FileHandler(ensure_run_dir(Run(prefix).log_path()), delay=True)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(message)s",
+                                           datefmt="%H:%M:%S"))
+    handler.setLevel(getattr(logging, lvl))
+    # so the console view leaves it in place when it takes the handlers
+    # over, and so this can find it again
+    handler.lux_driver_log = prefix
+    return handler
+
+
+def send_driver_log_to(prefix, log_level="INFO"):
+    """Send this process's ``lux_pipeline`` log to ``<prefix>/driver.log`` as
+    well as wherever it goes already: the driver's side of a run, which
+    `lux watch` and the web UI tail beside the workers' files; and
+    PhaseTimer's reports (identify's, in the driver) to ``driver.timing``
+    only, and the event logs to ``errors/<kind>-driver.jsonl``
+    (`send_events_to`). Idempotent per prefix. Returns the handler, or ``None`` without
+    a prefix."""
+    if not prefix:
+        return None
+    timing = Run(prefix).timing_path()
+    if not any(getattr(h, "lux_timing_file", None) == timing for h in timing_logger.handlers):
+        send_timing_to(timing)
+    if not events_target(prefix, "driver"):
+        send_events_to(prefix, "driver")
+    lg = logging.getLogger("lux_pipeline")
+    for h in lg.handlers:
+        if getattr(h, "lux_driver_log", None) == prefix:
+            return h
+    handler = _driver_log_handler(prefix, log_level)
+    lg.addHandler(handler)
+    if lg.level == logging.NOTSET or lg.level > handler.level:
+        lg.setLevel(handler.level)
+    return handler
 
 
 class LoopProgress:

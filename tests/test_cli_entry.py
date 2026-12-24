@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.cli._handler import BaseHandler, CommandHandler, default_prefix
+from lux_pipeline.cli._handler import BaseHandler, CommandHandler
 from lux_pipeline.cli.help import list_commands
 
 
@@ -369,7 +369,8 @@ def test_command_handler_runs_a_manager_with_the_prefix(capsys):
 
 
 def test_default_prefix_is_under_the_log_dir():
-    p = default_prefix(StubConfigs(), "merge")
+    from lux_pipeline.progress import Runs
+    p = Runs.of(StubConfigs()).default_prefix("merge")
     assert p.startswith("/var/log/lux/merge-")
     assert re.search(r"merge-\d{4}-\d{2}-\d{2}-\d{6}$", p)
 

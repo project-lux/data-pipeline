@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 from lux_pipeline.cli import portal as portal_cli
 from lux_pipeline.process import sheets
 from lux_pipeline.process.phases import portal
+from lux_pipeline.progress import Runs
 from lux_pipeline.storage.cache.abstract import AbstractCache
 
 # --- the spreadsheet process ------------------------------------------------
@@ -649,7 +650,7 @@ def test_portal_command(monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(portal_cli, "tag_portal",
                         lambda cfgs, workers, sources: calls.append((workers, sources)) or (5, 4))
-    monkeypatch.setattr(portal_cli, "refuse_while_building", lambda *a: calls.append("guard"))
+    monkeypatch.setattr(Runs, "refuse_while_building", lambda *a: calls.append("guard"))
     cfgs = Namespace(internal={"peabody": {"portal": "ypm"}}, external={}, results={})
     hdlr = portal_cli.CommandHandler(cfgs)
     assert hdlr.process(Namespace(command="portal", max_workers=0), []) == (5, 4)
@@ -660,7 +661,7 @@ def test_portal_command(monkeypatch, capsys):
 
 def test_portal_command_with_no_portal_source(monkeypatch, capsys):
     monkeypatch.setattr(portal_cli, "tag_portal", lambda *a: pytest.fail("ran"))
-    monkeypatch.setattr(portal_cli, "refuse_while_building", lambda *a: None)
+    monkeypatch.setattr(Runs, "refuse_while_building", lambda *a: None)
     hdlr = portal_cli.CommandHandler(Namespace(internal={"ypm": {}}, external={}, results={}))
     assert hdlr.process(Namespace(command="portal", max_workers=0), []) == (0, 0)
     assert "nothing to tag" in capsys.readouterr().out

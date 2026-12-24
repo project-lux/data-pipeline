@@ -25,9 +25,10 @@ import json
 import logging
 
 from lux_pipeline import runtime
+from lux_pipeline.progress import Runs
 from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -73,7 +74,7 @@ class CommandHandler(BaseHandler):
         graph = ReferenceGraph(cfgs)
         action = args.action
         if action == "build":
-            refuse_while_building(cfgs, "refgraph build", args.force)
+            Runs.of(cfgs).refuse_while_building("refgraph build", args.force)
             was_running = graph.running()
             if was_running:
                 logger.info("reference graph: stopping the server to build")

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.cli import backup as backup_cmd
 from lux_pipeline.cli import restore as restore_cmd
 from lux_pipeline.process import backup as bk
+from lux_pipeline.progress import Runs
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap
 from lux_pipeline.storage.lmdb.index import open_index
@@ -185,10 +186,8 @@ def test_not_enough_space_writes_nothing(cfgs, tmp_path, monkeypatch):
 
 def test_both_commands_refuse_while_building(cfgs, monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(backup_cmd, "refuse_while_building",
-                        lambda c, cmd, force: calls.append((cmd, force)))
-    monkeypatch.setattr(restore_cmd, "refuse_while_building",
-                        lambda c, cmd, force: calls.append((cmd, force)))
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, cmd, force: calls.append((cmd, force)))
     run_backup(cfgs, ["--map", "redirects", "--label", "b", "--force"])
     run_restore(cfgs, [str(tmp_path / "backups" / "b"), "--force"])
     assert calls == [("backup", True), ("restore", True)]

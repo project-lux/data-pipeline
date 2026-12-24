@@ -23,8 +23,9 @@ sys.path.insert(0, str(ROOT))
 
 from webui_fixtures import dead_pid, use_installation, write_fake_run  # noqa: E402
 
-from lux_pipeline.progress import Run, pid_alive  # noqa: E402
-from lux_pipeline.web.runner import CANCEL_ERROR, Runner, finish_file, last_line  # noqa: E402
+from lux_pipeline.process.utils.io import last_line  # noqa: E402
+from lux_pipeline.progress import Run, Runs, pid_alive  # noqa: E402
+from lux_pipeline.web.runner import CANCEL_ERROR, Runner  # noqa: E402
 from lux_pipeline.web.settings import Settings  # noqa: E402
 from lux_pipeline.web.state import AppState  # noqa: E402
 
@@ -41,9 +42,9 @@ elif mode == "exit3":
     sys.exit(3)
 elif mode == "driver":
     # a worker command: its driver replaces the runner's record with its own
-    from lux_pipeline.cli._handler import run_extra
     from lux_pipeline.progress import RunRecord
-    rec = RunRecord(prefix, argv[0], ["lux", *argv], engine="mp", workers=2, extra=run_extra()).start()
+    rec = RunRecord(prefix, argv[0], ["lux", *argv], engine="mp", workers=2,
+                    extra=RunRecord.extra_from_env()).start()
     time.sleep(0.3)
     rec.finish(exit=0)
 elif mode == "sleep":
@@ -104,8 +105,7 @@ def test_what_the_runner_sets_cannot_come_from_a_form(runner, bad):
 
 
 def test_a_second_run_in_the_same_second_gets_its_own_prefix(runner, monkeypatch):
-    from lux_pipeline.cli import _handler as mod
-    monkeypatch.setattr(mod, "default_prefix", lambda cfgs, cmd: os.path.join(cfgs.log_dir, f"{cmd}-T"))
+    monkeypatch.setattr(Runs, "default_prefix", lambda runs, cmd: os.path.join(runs.log_dir, f"{cmd}-T"))
     cfgs = runner.state.configs()
     first = runner.new_prefix(cfgs, "list")
     Path(first).mkdir()                       # a run's directory is there
@@ -153,10 +153,10 @@ def test_a_driver_keeps_the_web_fields_in_its_own_record(runner, monkeypatch):
     assert Run(h.prefix).record()["exit"] == 0           # the reaper did not finish it again
 
 
-def test_finish_file_leaves_a_finished_record_alone(tmp_path):
+def test_finish_unfinished_leaves_a_finished_record_alone(tmp_path):
     prefix = write_fake_run(tmp_path, "merge", 1, exit=0)
     before = Run(prefix).record()
-    assert finish_file(prefix, 1, "late") is False
+    assert Run(prefix).finish_unfinished(1, "late") is False
     assert Run(prefix).record() == before
     Path(f"{prefix}.out").write_text("one\n\ntwo\n  \n")
     assert last_line(f"{prefix}.out") == "two" and last_line(str(tmp_path / "nope")) is None

@@ -11,8 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from lux_pipeline import runtime
-from lux_pipeline.cli._handler import ensure_driver_log
-from lux_pipeline.log import send_timing_to, timing_logger, timing_run_dir
+from lux_pipeline.log import send_driver_log_to, send_timing_to, timing_logger, timing_run_dir
 from lux_pipeline.process.tasks._task_manager import TaskManager, _run_worker
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import LogTailer, Run
@@ -112,9 +111,9 @@ def test_the_driver_writes_its_reports_beside_its_log(tmp_path):
     prefix = str(tmp_path / "identify-1")
     console = io.StringIO()
     runtime.configure_logging("INFO", stream=console)
-    h = ensure_driver_log(prefix, "INFO")
+    h = send_driver_log_to(prefix, "INFO")
     timing_handler = timing_logger.handlers[0]
-    assert ensure_driver_log(prefix, "INFO") is h
+    assert send_driver_log_to(prefix, "INFO") is h
     assert timing_logger.handlers == [timing_handler]       # once per prefix
     run_a_phase("identify", -1)
     flush_all()
@@ -128,7 +127,7 @@ def test_the_driver_writes_its_reports_beside_its_log(tmp_path):
 def test_a_null_engine_worker_hands_the_reports_back_to_the_driver(tmp_path):
     prefix = str(tmp_path / "reconcile-2")
     runtime.configure_logging("INFO", stream=io.StringIO())
-    ensure_driver_log(prefix, "INFO")
+    send_driver_log_to(prefix, "INFO")
     _run_worker(TimedManager(None, 1), 0, prefix)
     run_a_phase("identify", -1)
     flush_all()
@@ -187,6 +186,6 @@ def test_the_drivers_timing_json_is_in_its_run(tmp_path):
     assert timing_out_dir(SimpleNamespace(data_dir="d")) == "d"
     prefix = str(tmp_path / "logs" / "identify-1")
     runtime.configure_logging("INFO", stream=io.StringIO())
-    ensure_driver_log(prefix, "INFO")
+    send_driver_log_to(prefix, "INFO")
     assert timing_run_dir() == prefix and timing_out_dir(cfgs) == prefix
     send_timing_to(None)

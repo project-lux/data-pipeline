@@ -24,9 +24,9 @@ import os
 import sys
 import time
 
-from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file, free_prefix,
-                                       last_lines, lux_argv, run_extra, start_detached)
-from lux_pipeline.progress import Run, RunRecord
+from lux_pipeline.cli._handler import lux_argv, start_detached
+from lux_pipeline.process.utils.io import last_lines
+from lux_pipeline.progress import PARENT_RUN_ENV, RUN_EXTRA_ENV, Run, RunRecord, Runs
 
 FLAG = "--background"
 # set in the child: a started command never starts itself again (entry
@@ -61,7 +61,7 @@ def child_args(cli_argv, args, prefix):
 
 def child_env(out):
     env = dict(os.environ)
-    env[RUN_EXTRA_ENV] = json.dumps({**run_extra(), "background": True, "stdout": out})
+    env[RUN_EXTRA_ENV] = json.dumps({**RunRecord.extra_from_env(), "background": True, "stdout": out})
     env["PYTHONUNBUFFERED"] = "1"
     env[CHILD_ENV] = "1"
     return env
@@ -92,7 +92,7 @@ def start(args, cfgs, out=None, err=None, python=None, wait=None):
     out = out or sys.stdout
     err = err or sys.stderr
     one_slice = args.my_worker > -1
-    prefix = args.prefix or free_prefix(cfgs, args.command)
+    prefix = args.prefix or Runs.of(cfgs).free_prefix(args.command)
     run = Run(prefix)
     stdout = run.out_path(args.my_worker) if one_slice else run.stdout_path
     tail = child_args(args.cli_argv, args, prefix)
@@ -118,7 +118,7 @@ def start(args, cfgs, out=None, err=None, python=None, wait=None):
         print(f"  stop:   kill -- -{proc.pid}", file=out)
         return 0
     if not one_slice:
-        finish_file(prefix, code, None if code == 0 else (last_lines(stdout)[-1:] or [f"exit {code}"])[0])
+        run.finish_unfinished(code, None if code == 0 else (last_lines(stdout)[-1:] or [f"exit {code}"])[0])
     if code == 0:
         print(f"lux {args.command}: finished at once; its output is in {stdout}", file=out)
         return 0

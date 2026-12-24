@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_maintain import CommandHandler
+from lux_pipeline.progress import Runs
 
 
 class PgCache:
@@ -115,8 +116,8 @@ def _info(caplog):
 @pytest.fixture
 def run(monkeypatch):
     refused = []
-    monkeypatch.setattr(pg_maintain, "refuse_while_building",
-                        lambda cfgs, cmd, force=False: refused.append((cmd, force)))
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, cmd, force=False: refused.append((cmd, force)))
 
     def run(*rest, source=None, cfgs=None):
         cfgs = cfgs or StubConfigs()
@@ -256,9 +257,9 @@ def test_force_reaches_the_refusal(run):
 
 
 def test_a_running_build_stops_it_before_anything(monkeypatch):
-    def refuse(cfgs, cmd, force=False):
+    def refuse(runs, cmd, force=False):
         raise RuntimeError("a build is running")
-    monkeypatch.setattr(pg_maintain, "refuse_while_building", refuse)
+    monkeypatch.setattr(Runs, "refuse_while_building", refuse)
     cfgs = StubConfigs()
     with pytest.raises(RuntimeError, match="a build is running"):
         CommandHandler(cfgs).process(Namespace(command="pg-maintain", source=None), ["--vacuum"])

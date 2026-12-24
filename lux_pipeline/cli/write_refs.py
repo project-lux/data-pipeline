@@ -22,9 +22,10 @@ import os
 from lux_pipeline.process.phases.reconcile import write_refs
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.work_files import WorkFiles
+from lux_pipeline.progress import Runs
 from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -47,7 +48,7 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs
-        refuse_while_building(cfgs, "write-refs", args.force)
+        Runs.of(cfgs).refuse_while_building("write-refs", args.force)
         # only reads the map: its snapshot when identify made one
         idmap = IdmapSnapshot(cfgs, cfgs.get_idmap()).reader("write-refs", quiet=True)
         ref_mgr = ReferenceManager(cfgs, idmap)

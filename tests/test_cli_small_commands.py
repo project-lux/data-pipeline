@@ -19,15 +19,14 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
-from lux_pipeline.cli import _handler, _entry as entry, identify, metatypes, new_token, write_refs
-from lux_pipeline.cli._handler import refuse_while_building, refuse_while_downloading
+from lux_pipeline.cli import _entry as entry, identify, metatypes, new_token, write_refs
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.process.phases import identify as identify_phase
 from lux_pipeline.process.phases import reconcile as reconcile_phase
 from lux_pipeline.process.phases.identify import report_lines, vacuum_idmap
 from lux_pipeline.process.phases.reconcile import new_update_token, next_update_token
 from lux_pipeline.process.reference_manager import ReferenceManager
-from lux_pipeline.progress import Runs
+from lux_pipeline.progress import RUNNING_WINDOW, Runs
 
 TODAY = datetime.datetime(2026, 10, 27, 9, 30)
 
@@ -210,13 +209,13 @@ def test_lux_new_token_refuses_during_a_build(tmp_path, today):
 def test_nothing_running_is_fine(tmp_path):
     cfgs = StubConfigs(tmp_path)
     write_status(cfgs, "merge-2026-10-27-080000/w0.status", done=True)
-    assert refuse_while_building(cfgs, "identify") == []
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
 
 
 def test_no_log_dir_is_fine(tmp_path):
     cfgs = StubConfigs(tmp_path)
     cfgs.log_dir = None
-    assert refuse_while_building(cfgs, "identify") == []
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
     cfgs.log_dir = str(tmp_path / "missing")
     assert Runs(cfgs.log_dir).unfinished_workers() == []
 
@@ -228,7 +227,7 @@ def test_a_recent_unfinished_worker_refuses_and_names_the_build(tmp_path):
     write_status(cfgs, "reconcile-2026-10-27-090000/w1.status", age=30)
     write_status(cfgs, "reconcile-2026-10-27-090000/w2.status", done=True)
     with pytest.raises(RuntimeError) as e:
-        refuse_while_building(cfgs, "identify")
+        Runs.of(cfgs).refuse_while_building("identify")
     msg = str(e.value)
     assert f"{prefix}: 2 worker(s) not done, last update 0 min ago" in msg
     assert "not running identify" in msg and "--force" in msg
@@ -238,16 +237,16 @@ def test_force_runs_anyway_with_a_warning(tmp_path, caplog):
     cfgs = StubConfigs(tmp_path)
     write_status(cfgs, "merge-2026-10-27-090000/w3.status")
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        got = refuse_while_building(cfgs, "write-refs", force=True)
+        got = Runs.of(cfgs).refuse_while_building("write-refs", force=True)
     assert got == [os.path.join(cfgs.log_dir, "merge-2026-10-27-090000")]
     assert "running write-refs anyway (--force)" in caplog.text
 
 
 def test_a_long_silent_worker_was_killed_and_only_warns(tmp_path, caplog):
     cfgs = StubConfigs(tmp_path)
-    write_status(cfgs, "reconcile-2026-10-26-090000/w5.status", age=_handler.RUNNING_WINDOW + 60)
+    write_status(cfgs, "reconcile-2026-10-26-090000/w5.status", age=RUNNING_WINDOW + 60)
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert refuse_while_building(cfgs, "identify") == []
+        assert Runs.of(cfgs).refuse_while_building("identify") == []
     assert "probably killed" in caplog.text
     assert "reconcile-2026-10-26-090000: 1 worker(s)" in caplog.text
 
@@ -265,11 +264,11 @@ def test_a_download_is_not_a_build(tmp_path):
     write_status(cfgs, "download-2026-12-23-090000/w0.status")
     write_status(cfgs, "download-2026-12-23-090000/w1.status")
     write_record(cfgs, "download-2026-12-23-090000", "download")
-    assert refuse_while_building(cfgs, "identify") == []
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
     write_status(cfgs, "load-2026-12-23-090500/w0.status")
     write_record(cfgs, "load-2026-12-23-090500", "load")
     with pytest.raises(RuntimeError) as e:
-        refuse_while_building(cfgs, "identify")
+        Runs.of(cfgs).refuse_while_building("identify")
     assert "load-2026-12-23-090500" in str(e.value) and "download-" not in str(e.value)
 
 
@@ -279,7 +278,7 @@ def test_a_worker_with_no_record_counts(tmp_path):
     cfgs = StubConfigs(tmp_path)
     write_status(cfgs, "download-2026-12-23-090000/w0.status")
     with pytest.raises(RuntimeError, match="a build is running"):
-        refuse_while_building(cfgs, "identify")
+        Runs.of(cfgs).refuse_while_building("identify")
 
 
 def write_download(cfgs, run, sources, pid=None, exit=None):
@@ -295,14 +294,14 @@ def write_download(cfgs, run, sources, pid=None, exit=None):
 def test_a_load_refuses_a_source_being_downloaded(tmp_path, caplog):
     cfgs = StubConfigs(tmp_path)
     prefix = write_download(cfgs, "download-2026-12-23-090000", ["wikidata", "lcsh"])
-    assert refuse_while_downloading(cfgs, ["aat"], "load") == []
+    assert Runs.of(cfgs).refuse_while_downloading(["aat"], "load") == []
     with pytest.raises(RuntimeError) as e:
-        refuse_while_downloading(cfgs, ["aat", "wikidata"], "load")
+        Runs.of(cfgs).refuse_while_downloading(["aat", "wikidata"], "load")
     msg = str(e.value)
     assert f"a download of wikidata is running ({prefix}, pid {os.getppid()})" in msg
     assert "not running load" in msg and "--force" in msg and "lcsh" not in msg
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert refuse_while_downloading(cfgs, ["wikidata"], "load", force=True) == [prefix]
+        assert Runs.of(cfgs).refuse_while_downloading(["wikidata"], "load", force=True) == [prefix]
     assert "running load anyway (--force)" in caplog.text
 
 
@@ -311,7 +310,7 @@ def test_a_finished_or_dead_download_does_not_refuse(tmp_path):
     write_download(cfgs, "download-2026-12-23-080000", ["wikidata"], exit=0)
     # a pid no process has: killed without finishing its record
     write_download(cfgs, "download-2026-12-23-090000", ["wikidata"], pid=2 ** 22 + 12345)
-    assert refuse_while_downloading(cfgs, ["wikidata"], "load") == []
+    assert Runs.of(cfgs).refuse_while_downloading(["wikidata"], "load") == []
 
 
 def test_lux_load_refuses_before_it_loads_anything(tmp_path, monkeypatch):
@@ -334,7 +333,7 @@ def test_unreadable_status_files_are_skipped(tmp_path):
     (Path(cfgs.log_dir) / "load-2026-10-27-090000").mkdir(parents=True)
     (Path(cfgs.log_dir) / "load-2026-10-27-090000/w0.status").write_text("{not json")
     assert Runs(cfgs.log_dir).unfinished_workers() == []
-    assert refuse_while_building(cfgs, "identify") == []
+    assert Runs.of(cfgs).refuse_while_building("identify") == []
 
 
 @pytest.mark.parametrize("handler", [identify.CommandHandler, metatypes.CommandHandler,

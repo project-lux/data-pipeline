@@ -31,9 +31,9 @@ from rich.console import Console
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.log import event, logs_state, restore_logs
+from lux_pipeline.log import event, logs_state, restore_logs, send_driver_log_to
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.cli._handler import BaseHandler, CommandHandler, ensure_driver_log
+from lux_pipeline.cli._handler import BaseHandler, CommandHandler
 from lux_pipeline.cli._view import BuildView
 from lux_pipeline.process.tasks._task_manager import TaskManager, attach_worker_log_handler
 from lux_pipeline.progress import DRIVER, LogTailer, Run, RunRecord, StatusWriter
@@ -64,15 +64,15 @@ def console():
 def test_the_driver_log_is_in_the_workers_format(tmp_path):
     prefix = str(tmp_path / "reconcile-1")
     runtime.configure_logging("INFO", stream=io.StringIO())
-    h = ensure_driver_log(prefix, "INFO")
-    assert ensure_driver_log(prefix, "INFO") is h          # once per prefix
+    h = send_driver_log_to(prefix, "INFO")
+    assert send_driver_log_to(prefix, "INFO") is h          # once per prefix
     LOGGER.info("Resolving the identity map")
     LOGGER.debug("not at INFO")
     h.flush()
     lines = Path(Run(prefix).log_path()).read_text().splitlines()
     assert len(lines) == 1
     assert lines[0][8:] == " INFO     Resolving the identity map"
-    assert ensure_driver_log(None) is None
+    assert send_driver_log_to(None) is None
 
 
 def test_the_tailer_reads_the_driver_as_its_own_worker(tmp_path):
@@ -140,7 +140,7 @@ def test_rows_appear_as_workers_do(tmp_path):
 def test_the_view_leaves_the_driver_log_handler_in_place(tmp_path):
     prefix = two_workers(tmp_path)
     stream = runtime.configure_logging("INFO", stream=io.StringIO())
-    h = ensure_driver_log(prefix, "INFO")
+    h = send_driver_log_to(prefix, "INFO")
     with BuildView(prefix, 2, console=console(), auto_refresh=False) as view:
         assert stream not in LOGGER.handlers           # the console is the panel now
         assert h in LOGGER.handlers                    # the file stays
@@ -307,7 +307,7 @@ class Quiet(TaskManager):
 def test_the_null_engine_restores_the_drivers_handlers(tmp_path):
     prefix = str(tmp_path / "load-2")
     stream = runtime.configure_logging("INFO", stream=io.StringIO())
-    h = ensure_driver_log(prefix, "INFO")
+    h = send_driver_log_to(prefix, "INFO")
     m = Quiet(None, 1)
     m.process("null", prefix, None)
     LOGGER.info("the driver's tail")

@@ -474,7 +474,7 @@ A `BaseHandler` (sequential, one-shot; gets a run record from
 | `--type NAME --from-file [FILE=]PATH` | publish existing files as artifact NAME instead of running its generator: a stand-in (below) |
 | `--type NAME --read PATH` | make artifact NAME with its generator reading PATH instead of what it reads by default, for a generator that takes one (`ArtifactGenerator.reads_file`): `google_sheets` from an `.xlsx` workbook or a directory of `<tab name>.csv` files. The generator runs, so it is made, not a stand-in; its entry's `from` names the file |
 
-Making an artifact refuses while a build runs (`refuse_while_building`):
+Making an artifact refuses while a build runs (`Runs.refuse_while_building`):
 mappers read these files as they start, so workers would see different
 versions. Listing and checking never refuse.
 

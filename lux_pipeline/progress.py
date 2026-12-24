@@ -45,6 +45,12 @@ the whole of it), `Runs` the ones there are under a ``log_dir``, and
 driver knows and the workers' files do not -- the command, its
 arguments, the driver's process, whether and how it finished
 (`RunRecord`). Workers never write it.
+
+What happens to a run is methods of these classes too: a new run's prefix
+and the build guard on `Runs` (`free_prefix`, `refuse_while_building`), a
+command's record started and finished on `RunRecord` (`for_command`,
+`finish_from`), and a detached run's record finished by whoever saw it end
+(`Run.finish_unfinished`).
 """
 
 import glob
@@ -53,6 +59,7 @@ import logging
 import os
 import re
 import socket
+import sys
 import time
 from datetime import datetime
 from typing import Callable
@@ -69,6 +76,10 @@ __all__ = [
     "DRIVER",
     "RUNNING_WINDOW",
     "PARENT_RUN_ENV",
+    "RUN_EXTRA_ENV",
+    "DRIVER_COMMANDS",
+    "NOT_BUILDS",
+    "DOWNLOAD",
     "RUN_DEPTH",
     "ensure_run_dir",
     "LogTailer",
@@ -89,12 +100,24 @@ RUNNING_WINDOW = 3600
 # set by `lux build` and `lux update` in each step's environment: their own
 # prefix, the parent the step's record names
 PARENT_RUN_ENV = "LUX_PARENT_RUN"
+# set by whoever starts a command to add fields to its run record, as JSON
+# (the web UI's runner: {"web": true, "stdout": "<prefix>/stdout.log"})
+RUN_EXTRA_ENV = "LUX_RUN_EXTRA"
+# the commands that run other `lux` commands as their steps, and whose driver
+# is running for as long as they are, between its steps too
+DRIVER_COMMANDS = ("build", "update")
+# the commands whose runs are not a build: a download writes only its
+# source's dump files, which no build step reads (a load does: it refuses a
+# source being downloaded, `Runs.refuse_while_downloading`), so a download
+# runs beside a build, and a build or a guarded command beside a download
+NOT_BUILDS = ("download",)
+DOWNLOAD = "download"
 # A worker's status file in a run's directory: <prefix>/w<n>.status
 WORKER_STATUS_RE = re.compile(r"^w(?P<n>\d+)\.status$")
 # How far below log_dir runs are looked for: a run, a build's step, and one
 # more for a --prefix in a directory of its own under log_dir
 RUN_DEPTH = 3
-# the timestamp default_prefix (cli/_handler) puts at the end of a prefix
+# the timestamp `Runs.default_prefix` puts at the end of a prefix
 _STAMP_RE = re.compile(r"^(?P<command>.*)-(?P<stamp>\d{4}-\d{2}-\d{2}-\d{6})$")
 
 # The contract every long-running component accepts: any callable taking
@@ -392,6 +415,60 @@ class RunRecord:
                 self.data["visible_workers"] = [n for n in vis if n < workers]
         _write_json_atomic(self.path, self.data)
 
+    @classmethod
+    def for_command(cls, prefix, args, command=None, extra=None, **fields):
+        """The record of the command `args` (its options, ``args.command``
+        unless `command`) running at `prefix`, not yet started: the
+        command line as typed, ``["lux", ...]`` (what `_entry.run` was
+        given, kept as ``args.cli_argv``, else this process's arguments),
+        the parent from ``LUX_PARENT_RUN`` unless `fields` name one, and
+        the fields `extra_from_env` asks for under `extra`'s. `fields` are
+        the record's other fields (``engine``, ``workers``, ...)."""
+        argv = getattr(args, "cli_argv", None)
+        if argv is None:
+            argv = sys.argv[1:]
+        fields.setdefault("parent", os.environ.get(PARENT_RUN_ENV) or None)
+        return cls(prefix, command or args.command, ["lux", *argv],
+                   extra={**cls.extra_from_env(), **(extra or {})}, **fields)
+
+    @staticmethod
+    def extra_from_env():
+        """The fields `RUN_EXTRA_ENV` asks for, or ``{}`` (also for a value that
+        is not a JSON object: a record must never fail a command)."""
+        try:
+            extra = json.loads(os.environ.get(RUN_EXTRA_ENV) or "{}")
+        except ValueError:
+            return {}
+        return extra if isinstance(extra, dict) else {}
+
+    @staticmethod
+    def exit_code(exc):
+        """The exit status a run ending in `exc` reports: 130 for an
+        interrupt, a ``SystemExit``'s own code, 1 for anything else."""
+        if isinstance(exc, KeyboardInterrupt):
+            return 130
+        if isinstance(exc, SystemExit):
+            code = exc.code
+            return code if isinstance(code, int) else (0 if code is None else 1)
+        return 1
+
+    def finish_from(self, exc=None):
+        """Finish the record after its command ends, with `exc` the exception
+        it ended in (None: success). The worker count is re-read from the
+        status files under the record's prefix, since a manager may run
+        fewer workers than it was given. Never raises."""
+        try:
+            prefix = self.data.get("prefix")
+            workers = Run(prefix).count_workers() if prefix else 0
+            if exc is None:
+                self.finish(exit=0, workers=workers)
+            else:
+                error = "interrupted" if isinstance(exc, KeyboardInterrupt) else \
+                    f"{type(exc).__name__}: {exc}"
+                self.finish(exit=self.exit_code(exc), error=error, workers=workers)
+        except Exception as e:  # the record must never be what fails a command
+            logger.debug(f"could not finish the run record: {e}")
+
 
 def pid_alive(pid):
     """Whether process `pid` exists on this machine."""
@@ -499,6 +576,22 @@ class Run:
         """How many worker status files the run has: the highest n + 1."""
         found = [self.of_status_file(fn) for fn in self._worker_files()]
         return max((n for _prefix, n in filter(None, found)), default=-1) + 1
+
+    def finish_unfinished(self, exit, error=None):
+        """Finish the run's record (``run.json``) as it is on disk now (the
+        driver may have replaced the starter's), unless it is finished
+        already: for whoever started a run detached and saw it end. True when
+        it wrote."""
+        data = self.record()
+        if data is not None and data.get("exit") is not None:
+            return False
+        rec = RunRecord(self.prefix, (data or {}).get("command") or "?", (data or {}).get("argv") or [])
+        if data:
+            rec.data = dict(data)
+        # the starter's record, never replaced by the driver's (`_background`)
+        rec.data.pop("provisional", None)
+        rec.finish(exit=exit, error=error, workers=self.count_workers())
+        return True
 
     def exists(self):
         """Whether anything of the run is on disk: its record or a status
@@ -618,6 +711,30 @@ class Runs:
     def __init__(self, log_dir):
         self.log_dir = log_dir
 
+    @classmethod
+    def of(cls, cfgs):
+        """The runs under `cfgs`'s ``log_dir`` (none when it has none)."""
+        return cls(getattr(cfgs, "log_dir", None))
+
+    def default_prefix(self, command):
+        """``<log_dir>/<command>-<timestamp>``: the run's directory, where its
+        record, the driver's log and every worker's status and log files go,
+        and what `lux watch` needs to find them."""
+        log_dir = self.log_dir or "."
+        started = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        return os.path.join(log_dir, f"{command or 'task'}-{started}")
+
+    def free_prefix(self, command, taken=()):
+        """`default_prefix`, with ``-2``, ``-3``... added while a run (or the
+        output of one) is already there, or the name is in `taken`: two runs
+        started in the same second never share a directory."""
+        prefix = self.default_prefix(command)
+        base, n = prefix, 1
+        while os.path.exists(prefix) or prefix in taken:
+            n += 1
+            prefix = f"{base}-{n}"
+        return prefix
+
     def _files(self, name):
         """Files called `name` (a glob) in the runs."""
         if not self.log_dir or not os.path.isdir(self.log_dir):
@@ -673,6 +790,94 @@ class Runs:
                and rec.get("host") in (None, socket.gethostname()) and pid_alive(rec.get("pid"))]
         out.sort(key=lambda x: x[1].get("started") or 0, reverse=True)
         return out
+
+    def refuse_while_building(self, command, force=False, window=RUNNING_WINDOW, now=None):
+        """Raise ``RuntimeError`` when a ``lux`` build looks to be running:
+        some worker under ``<log_dir>`` has not reported done and updated its
+        status within `window` seconds, or the driver of a ``lux build`` or a
+        ``lux update`` (`DRIVER_COMMANDS`) is alive on this machine with its
+        record unfinished (between its steps it has no workers): one helper,
+        so a build refuses while an update runs and an update while a build
+        does. The run this process is a step of (``LUX_PARENT_RUN``) and this
+        process's own record do not count. ``force`` turns the refusal into a
+        warning. Older unfinished workers are warned about (probably killed)
+        and do not block. A run of a command in `NOT_BUILDS` (``lux
+        download``) is not a build. Returns the running builds' prefixes.
+
+        For the steps that must not overlap a phase: identify rewrites the map
+        from whatever assertions exist, write-refs clears the queue the workers
+        fill, and a new token mid-build splits one build across two. Only
+        ``lux`` runs write status files, and only those under the log directory
+        are seen: a run given a ``--prefix`` outside it is not.
+        """
+        now = time.time() if now is None else now
+        running, stale = {}, {}
+        runs = self
+        commands = {}
+        for fn, st in runs.unfinished_workers():
+            got = Run.of_status_file(fn)
+            prefix = got[0] if got else fn
+            if got:
+                if prefix not in commands:
+                    commands[prefix] = (Run(prefix).record() or {}).get("command")
+                if commands[prefix] in NOT_BUILDS:
+                    continue
+            age = now - (st.get("updated") or 0)
+            group = running if age <= window else stale
+            group.setdefault(prefix, []).append(age)
+
+        def describe(builds):
+            return "; ".join(f"{p}: {len(ages)} worker(s) not done, last update "
+                             f"{int(min(ages) // 60)} min ago" for p, ages in builds.items())
+
+        parent = os.environ.get(PARENT_RUN_ENV)
+        drivers = [(p, rec) for p, rec in runs.drivers(DRIVER_COMMANDS, exclude=[parent])
+                   # a step of a run that is a step itself (the parent's parent)
+                   if not (parent and os.path.abspath(parent).startswith(os.path.abspath(p) + os.sep))]
+
+        if stale:
+            logger.warning(f"Unfinished workers with no update for over {window // 60} min, "
+                           f"probably killed: {describe(stale)}")
+        if running or drivers:
+            parts = []
+            if running:
+                parts.append(f"a build is running ({describe(running)})")
+            for p, rec in drivers:
+                what = "an update" if rec.get("command") == "update" else "a build"
+                parts.append(f"{what} is running ({p}: lux {rec.get('command')}, pid {rec.get('pid')})")
+            msg = "; ".join(parts)
+            if not force:
+                raise RuntimeError(f"{msg}; not running {command} during it. "
+                                   f"Wait for it to finish, or pass --force")
+            logger.warning(f"{msg}; running {command} anyway (--force)")
+        out = list(running)
+        out.extend(p for p, _rec in drivers if p not in out)
+        return out
+
+    def refuse_while_downloading(self, sources, command, force=False):
+        """Raise ``RuntimeError`` when a ``lux download`` of one of `sources` is
+        running on this machine (its driver alive, its record unfinished:
+        `drivers`): a download replaces the source's dump files, and the
+        workers of a load beside it could read two versions of them. ``force``
+        turns the refusal into a warning. Returns the downloads' prefixes.
+
+        A download started after the load is not seen, and a slice of one
+        started by hand (``--my-worker``, no run record) is not either."""
+        wanted = set(sources)
+        found = []
+        for prefix, rec in self.drivers((DOWNLOAD,)):
+            both = [s for s in rec.get("sources") or [] if s in wanted]
+            if both:
+                found.append((prefix, rec, both))
+        if not found:
+            return []
+        msg = "; ".join(f"a download of {', '.join(both)} is running ({p}, pid {rec.get('pid')})"
+                        for p, rec, both in found)
+        if not force:
+            raise RuntimeError(f"{msg}; not running {command} during it: its workers could read "
+                               f"two versions of the dump. Wait for it to finish, or pass --force")
+        logger.warning(f"{msg}; running {command} anyway (--force)")
+        return [p for p, _rec, _both in found]
 
 
 class Sliced:

@@ -532,9 +532,9 @@ def test_all_leaves_the_planner_out(machine, made, capsys):
 
 
 def test_the_planner_refuses_while_a_build_runs(machine, made, monkeypatch):
-    from lux_pipeline.cli import upload
+    from lux_pipeline.progress import Runs
     asked = []
-    monkeypatch.setattr(upload, "refuse_while_building", lambda c, cmd, force: asked.append(force))
+    monkeypatch.setattr(Runs, "refuse_while_building", lambda runs, cmd, force: asked.append(force))
     assert run("--type", "wikidata_ids_plan", "--force") == 0
     assert run("--type", "ml", "--list") == 0
     monkeypatch.setattr(LuxIdUploader, "check_writable", lambda self: None)

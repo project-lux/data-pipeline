@@ -29,9 +29,10 @@ import os
 from datetime import datetime
 
 from lux_pipeline.process.backup import Backup
+from lux_pipeline.progress import Runs
 
 from . import _targets as targets
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -143,7 +144,7 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        refuse_while_building(self.configs, "backup", args.force)
+        Runs.of(self.configs).refuse_while_building("backup", args.force)
         todo = self.resolve_targets(args)
         backup = self.destination(args)
 

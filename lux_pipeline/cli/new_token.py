@@ -18,8 +18,9 @@ overrides): a new token mid-build splits one build across two.
 
 from lux_pipeline import runtime
 from lux_pipeline.process.phases.reconcile import new_update_token
+from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
@@ -34,6 +35,6 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs or runtime.get_configs(instantiate=False)
-        refuse_while_building(cfgs, "new-token", args.force)
+        Runs.of(cfgs).refuse_while_building("new-token", args.force)
         # logs "New update token: <token>"
         return new_update_token(cfgs)
