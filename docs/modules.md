@@ -658,11 +658,13 @@ ordered and added like members (`ArtifactRecord.needed`: `make_order`, `cannot_m
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members
 `getty_replacement_uris`, `type_overrides`. Applied as every record is mapped:
 `Mapper.apply_judgments` in `post_mapping` after `trash_different_from`
-(`artifacts/stores/entity_judgments.py`: `JudgmentStore`, `record_ids` read in one
-transaction, `apply`: own URI replaced or null drops the record, references renamed / unlinked
-(label and class kept) / retyped, equivalents renamed / removed / deduplicated, the record's class
-from its own judgment or an equivalent's, `retype` moves the parent property only for a parent
-judged the new class and drops what cromulent does not give it); `Acquirer.do_post_map` keys an
+(`artifacts/stores/entity_judgments.py`: `JudgmentStore.apply` reads `Judging.ids` in one
+transaction and applies them with a `Judging` (the record, its judgments and the counts),
+`Judging.apply`: own URI replaced or null drops the record, references renamed / unlinked
+(label and class kept) / retyped (`nested`), equivalents renamed / removed / deduplicated, the
+record's class from its own judgment or an equivalent's, `retype` moves the parent property only
+for a parent judged the new class and drops what cromulent does not give it, `class_properties`
+cached on the class); `Acquirer.do_post_map` keys an
 external record by its final class; no reference manager or reidentifier redirects any more (the
 Getty fetcher still follows `isReplacedBy` for an id it is asked to fetch). `RecordFixes` /
 `FixesStore` (`record_fixes`, docs/artifacts.md "Record edits"): rows keyed `<source>:<identifier>`
@@ -673,8 +675,9 @@ and listed in the manifest entry's `left_out` (the generator's `left_out`; `stal
 made without any); only a store with no good row is not made); operations `DELETE` (`/` drops the
 record), `UPDATE`, `APPEND`, `UNLINK` (`xpath_ops.unlink`: references to a URI, on the merged record
 through the idmap's YUID, `Cleaner.resolve_yuid`). Applied last in `post_mapping` by
-`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `FixesStore.rows_for` the record's identifier
-and its own and its equivalents' URIs, this source or `*`, its class), and at the end of the merged
+`Mapper.apply_record_fixes` (`artifacts/stores/record_fixes.py`: `FixesStore.apply` applies `rows_for`, the
+rows of the record's identifier and its own and its equivalents' URIs, this source or `*`, its
+class), and at the end of the merged
 mapper's `transform` by YUID; `records.Journey` `fixes` and `lux show` list the rows a record got, and `judgments` /
 `rules` the entity judgments and rule-table rows (looked up before each step with `--map`:
 `Journey.map_steps`; else on the stored record, a note). `Pairs` / `PairsStore` (`pairs`,

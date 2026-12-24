@@ -80,7 +80,7 @@ def summary_lines(j):
             lines.append(f"  {'fixes':<12} -")
         for name, rows in fixes.items():
             lines.append(f"  {'fixes':<12} {len(rows)} row(s) for {name}")
-            lines += [f"  {'':<12}   {record_fixes.describe(r)}" for r in rows]
+            lines += [f"  {'':<12}   {record_fixes.FixesStore.describe(r)}" for r in rows]
     found = j.get("pairs")
     if found is not None:
         if not found:
@@ -90,7 +90,7 @@ def summary_lines(j):
             by_uri.setdefault(p["uri"], []).append(p)
         for uri, ps in by_uri.items():
             lines.append(f"  {'pairs':<12} {len(ps)} for {uri}")
-            lines += [f"  {'':<12}   {pairs.describe(p)}" for p in ps]
+            lines += [f"  {'':<12}   {pairs.PairsStore.describe(p)}" for p in ps]
     found = j.get("ai")
     if found is not None:
         if not found:
@@ -101,7 +101,7 @@ def summary_lines(j):
     found = j.get("judgments")
     if found is not None:
         lines.append(f"  {'judgments':<12} " + (f"{len(found)}" if found else "-"))
-        lines += [f"  {'':<12}   {entity_judgments.describe(e)}" for e in found]
+        lines += [f"  {'':<12}   {entity_judgments.JudgmentStore.describe(e)}" for e in found]
     found = j.get("rules")
     if found is not None:
         lines.append(f"  {'rules':<12} " + (f"{len(found)}" if found else "-"))

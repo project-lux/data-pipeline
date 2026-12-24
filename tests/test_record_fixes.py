@@ -23,7 +23,6 @@ from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.record_fixes import FixesStore, fix_row_problem, typed_argument
 from lux_pipeline.cli.show import summary_lines
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.artifacts.stores.record_fixes import apply
 from lux_pipeline.sources.lux.final.mapper import Cleaner
 from webui_fixtures import make_configs, make_installation, seed_records
 from sheet_fixtures import make_sheet  # noqa: E402
@@ -259,13 +258,18 @@ def test_rows_for_a_source_or_any_of_the_class_once_in_order():
 def test_apply_runs_every_operation_and_delete_slash_drops():
     data = {"id": "r", "type": "Place", "_label": "x",
             "part_of": [{"id": AAT + "1", "type": "Place"}, {"id": AAT + "2", "type": "Place"}]}
-    out = apply(data, [stored(0), stored(1, path="/part_of", operation="UNLINK", argument=AAT + "1"),
-                       stored(2, path="/equivalent", operation="APPEND",
-                              argument={"id": AAT + "9", "type": "Place"})])
+    rows = [stored(0), stored(1, path="/part_of", operation="UNLINK", argument=AAT + "1"),
+            stored(2, path="/equivalent", operation="APPEND",
+                   argument={"id": AAT + "9", "type": "Place"})]
+    out, applied = Rows({"ycba:r": rows}).apply("ycba", "r", data)
     assert out == {"id": "r", "type": "Place", "_label": "r0",
                    "part_of": [{"id": AAT + "2", "type": "Place"}],
                    "equivalent": [{"id": AAT + "9", "type": "Place"}]}
-    assert apply(data, [stored(0), stored(1, path="/", operation="DELETE")]) is None
+    assert applied == rows
+    dropping = [stored(0), stored(1, path="/", operation="DELETE")]
+    assert Rows({"ycba:r": dropping}).apply("ycba", "r", data) == (None, dropping)
+    # no rows for the record: nothing changes
+    assert Rows({}).apply("ycba", "r", data) == (data, [])
 
 
 # --- applied as a record is mapped -------------------------------------------------------------

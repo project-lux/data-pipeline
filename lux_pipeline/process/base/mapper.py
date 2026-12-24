@@ -370,17 +370,15 @@ class Mapper(object):
         store = record_fixes.FixesStore.opened(self.configs)
         if store is None:
             return record
-        rows = store.rows_for(self.name, self.record_fixes_identifier(record), data)
-        if not rows:
-            return record
         resolve = self.resolve_yuid if type(self).resolve_yuid is not Mapper.resolve_yuid else None
-        if record_fixes.apply(data, rows, resolve) is None:
+        kept, rows = store.apply(self.name, self.record_fixes_identifier(record), data, resolve)
+        if kept is None:
             logger.debug(f"{self.name}: {data.get('id')} dropped by a record fix "
-                         f"({record_fixes.describe(rows[-1])})")
+                         f"({store.describe(rows[-1])})")
             return None
         if self.debug:
             for row in rows:
-                logger.debug(f"{self.name}: {data.get('id')}: {record_fixes.describe(row)}")
+                logger.debug(f"{self.name}: {data.get('id')}: {store.describe(row)}")
         return record
 
     def post_mapping(self, record, xformtype=None):
@@ -434,7 +432,7 @@ class Mapper(object):
         `trash_different_from`; before the record fixes, which still win.
         None when the record is dropped: its own URI is replaced by
         another, or judged to be nothing. Reads the store's entries for the record's ids in one
-        transaction (`entity_judgments.record_ids`); a record none of whose ids is
+        transaction (`entity_judgments.Judging.ids`); a record none of whose ids is
         judged is not changed."""
         if not record:
             return record
@@ -444,10 +442,7 @@ class Mapper(object):
         store = entity_judgments.JudgmentStore.opened(self.configs)
         if store is None:
             return record
-        found = store.get_many(entity_judgments.record_ids(data))
-        if not found:
-            return record
-        changed = entity_judgments.apply(data, found)
+        changed, found = store.apply(data)
         if changed is None:
             j = found.get(data.get("id"))
             logger.debug(f"{self.name}: {data.get('id')} dropped: "

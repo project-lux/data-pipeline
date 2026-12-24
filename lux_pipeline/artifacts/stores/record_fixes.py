@@ -9,7 +9,7 @@ the order they are applied; `FixesStore` reads it.
 record's own key and the ``uri:`` keys of its id and its equivalents in one
 transaction (`FixesStore.lookup_keys`), keeps the rows for this source (or ``*``) and
 the record's class (`rows_for`), and applies them in the store's order
-(`apply`). The merged mapper does the same for the merged record, keyed by
+(`FixesStore.apply`). The merged mapper does the same for the merged record, keyed by
 its YUID's UUID, and resolves an ``UNLINK`` target to the YUID its
 references use (`Cleaner.resolve_yuid`).
 """
@@ -320,25 +320,22 @@ class FixesStore(StoreReader):
                 rows[row["n"]] = row
         return [rows[n] for n in sorted(rows)]
 
+    def apply(self, source, identifier, data, resolve=None):
+        """Apply this record of `source`'s rows (`rows_for`) to its `data`
+        in order, in place. Returns ``(data, rows)``, or ``(None, rows)``
+        when one is ``DELETE /``: the record is dropped. `resolve` is for
+        ``UNLINK`` on the merged record (`xpath_ops.unlink`)."""
+        rows = self.rows_for(source, identifier, data)
+        for row in rows:
+            op, path = row["operation"], row["path"]
+            if op == "DELETE" and path == WHOLE_RECORD:
+                return None, rows
+            process_operation(data, path, op, copy.deepcopy(row.get("argument")), resolve)
+        return data, rows
 
-# --- applied as a record is mapped --------------------------------------------------------------
-
-
-
-def apply(data, rows, resolve=None):
-    """Apply `rows` to the record's `data` in order. None when one is
-    ``DELETE /``: the record is dropped. `resolve` is for ``UNLINK`` on the
-    merged record (`xpath_ops.unlink`)."""
-    for row in rows:
-        op, path = row["operation"], row["path"]
-        if op == "DELETE" and path == WHOLE_RECORD:
-            return None
-        process_operation(data, path, op, copy.deepcopy(row.get("argument")), resolve)
-    return data
-
-
-def describe(row):
-    """A row as one line: where it came from and what it does."""
-    arg = row.get("argument")
-    return (f"{where(row.get('origin') or {})}: {row['operation']} {row['path']}"
-            + ("" if arg is None else f" {arg if isinstance(arg, str) else repr(arg)}"))
+    @staticmethod
+    def describe(row):
+        """A row as one line: where it came from and what it does."""
+        arg = row.get("argument")
+        return (f"{where(row.get('origin') or {})}: {row['operation']} {row['path']}"
+                + ("" if arg is None else f" {arg if isinstance(arg, str) else repr(arg)}"))

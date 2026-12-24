@@ -94,10 +94,10 @@ def journey_data(state, q, source=None, mapped=False):
             info["size"] = len(json.dumps(row.get("data"), default=str))
         stages[stage] = info
     remember(state, q, source, ref)
-    fixes = {name: [dict(r, text=record_fixes.describe(r)) for r in rows]
+    fixes = {name: [dict(r, text=record_fixes.FixesStore.describe(r)) for r in rows]
              for name, rows in (j.get("fixes") or {}).items()}
-    found = [dict(p, text=pairs.describe(p)) for p in (j.get("pairs") or [])]
-    judged = [dict(e, text=entity_judgments.describe(e)) for e in (j.get("judgments") or [])]
+    found = [dict(p, text=pairs.PairsStore.describe(p)) for p in (j.get("pairs") or [])]
+    judged = [dict(e, text=entity_judgments.JudgmentStore.describe(e)) for e in (j.get("judgments") or [])]
     ruled = [dict(r, text=", ".join(f"{k} -> {v if isinstance(v, str) else json.dumps(v)}"
                                     for k, v in r["rows"].items()))
              for r in (j.get("rules") or [])]

@@ -656,7 +656,7 @@ def override(cls, was, **extra):
 
 
 def test_class_overrides_retype_records_through_entity_judgments(tmp_path, chai):
-    from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore, apply
+    from lux_pipeline.artifacts.stores.entity_judgments import Judging, JudgmentStore
     place = chai.add(NAF + "sh1", override("Place", "Type", confidence=0.94), 1, task="class_override")
     chai.add(NAF + "n2", override("Group", "Person"), 2, task="class_override")
     chai.clock = at(10)
@@ -676,11 +676,11 @@ def test_class_overrides_retype_records_through_entity_judgments(tmp_path, chai)
     assert found[NAF + "n2"]["type"] == "Group"
     # the record is retyped while it is the class the model saw ...
     data = {"id": NAF + "sh1", "type": "Type", "_label": "Ohio"}
-    assert apply(data, {NAF + "sh1": found[NAF + "sh1"]})["record_class"] == ("Type", "Place")
+    assert Judging(data, {NAF + "sh1": found[NAF + "sh1"]}).apply()["record_class"] == ("Type", "Place")
     assert data["type"] == "Place"
     # ... and left alone once the source has made it something else
     data = {"id": NAF + "sh1", "type": "Group", "_label": "Ohio"}
-    assert apply(data, {NAF + "sh1": found[NAF + "sh1"]})["record_class"] is None
+    assert Judging(data, {NAF + "sh1": found[NAF + "sh1"]}).apply()["record_class"] is None
     assert data["type"] == "Group"
 
 

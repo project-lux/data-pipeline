@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.artifacts.stores.entity_judgments import apply, record_ids, retype
+from lux_pipeline.artifacts.stores.entity_judgments import Judging
 from webui_fixtures import make_configs, make_installation
 
 AAT = "http://vocab.getty.edu/aat/"
@@ -40,14 +40,14 @@ def a_record():
 
 
 def test_record_ids_are_its_own_its_equivalents_and_its_references():
-    assert record_ids(a_record()) == {"https://ycba/obj/1", OLD, AAT + "300000002", ULAN + "1",
+    assert Judging.ids(a_record()) == {"https://ycba/obj/1", OLD, AAT + "300000002", ULAN + "1",
                                       AAT + "300000009"}
 
 
 def test_references_are_renamed_unlinked_and_retyped():
     rec = a_record()
-    counts = apply(rec, {OLD: {"id": NEW}, ULAN + "1": {"id": None},
-                         AAT + "300000002": {"type": "Language", "replaces": "Type"}})
+    counts = Judging(rec, {OLD: {"id": NEW}, ULAN + "1": {"id": None},
+                           AAT + "300000002": {"type": "Language", "replaces": "Type"}}).apply()
     assert rec["classified_as"] == [ref(NEW), ref(AAT + "300000002") | {"type": "Language"}]
     # a null keeps the reference's label and class
     assert rec["produced_by"]["carried_out_by"] == [{"type": "Person", "_label": "P"}]
@@ -58,27 +58,27 @@ def test_references_are_renamed_unlinked_and_retyped():
 
 def test_replaces_limits_the_class_to_nodes_of_that_class():
     rec = {"id": "r", "type": "Person", "classified_as": [ref(OLD, "Group")]}
-    apply(rec, {OLD: {"type": "Language", "replaces": "Type"}})
+    Judging(rec, {OLD: {"type": "Language", "replaces": "Type"}}).apply()
     assert rec["classified_as"][0]["type"] == "Group"
-    apply(rec, {OLD: {"type": "Type"}})
+    Judging(rec, {OLD: {"type": "Type"}}).apply()
     assert rec["classified_as"][0]["type"] == "Type"
 
 
 def test_equivalents_are_renamed_removed_and_not_repeated():
     rec = {"id": "r", "type": "Type", "equivalent": [ref(OLD), ref(NEW), ref(AAT + "1"), ref(AAT + "2")]}
-    apply(rec, {OLD: {"id": NEW}, AAT + "1": {"id": None}, AAT + "2": {"id": "r"}})
+    Judging(rec, {OLD: {"id": NEW}, AAT + "1": {"id": None}, AAT + "2": {"id": "r"}}).apply()
     # OLD became NEW, already there; 1 judged nothing; 2 replaced by the record itself
     assert rec["equivalent"] == [ref(NEW)]
 
 
 def test_a_record_replaced_or_judged_nothing_is_dropped():
-    assert apply({"id": OLD, "type": "Type"}, {OLD: {"id": NEW}}) is None
-    assert apply({"id": OLD, "type": "Type"}, {OLD: {"id": None}}) is None
+    assert Judging({"id": OLD, "type": "Type"}, {OLD: {"id": NEW}}).apply() is None
+    assert Judging({"id": OLD, "type": "Type"}, {OLD: {"id": None}}).apply() is None
 
 
 def test_nothing_judged_changes_nothing():
     rec = a_record()
-    assert apply(rec, {})["record_class"] is None and rec == a_record()
+    assert Judging(rec, {}).apply()["record_class"] is None and rec == a_record()
 
 
 # --- RETYPE --------------------------------------------------------------------------------------
@@ -94,8 +94,8 @@ def a_place():
 
 def test_a_place_that_is_a_concept():
     rec = a_place()
-    counts = apply(rec, {"https://lc/egypt": {"type": "Type"},
-                         AAT + "parent-concept": {"type": "Type", "replaces": "Place"}})
+    counts = Judging(rec, {"https://lc/egypt": {"type": "Type"},
+                           AAT + "parent-concept": {"type": "Type", "replaces": "Place"}}).apply()
     assert rec["type"] == "Type" and counts["record_class"] == ("Place", "Type")
     # a parent judged a concept too moves to broader (and is retyped); the
     # place it was in does not
@@ -109,21 +109,54 @@ def test_a_place_that_is_a_concept():
 def test_a_class_by_an_equivalent():
     rec = {"id": "https://ycba/concept/1", "type": "Type",
            "equivalent": [ref(AAT + "fast"), ref(AAT + "french")]}
-    apply(rec, {AAT + "french": {"type": "Language", "replaces": "Type"}})
+    Judging(rec, {AAT + "french": {"type": "Language", "replaces": "Type"}}).apply()
     assert rec["type"] == "Language"
     assert [e["type"] for e in rec["equivalent"]] == ["Language", "Language"]
 
 
 def test_an_equivalents_class_for_another_class_does_not_retype():
     rec = {"id": "r", "type": "Place", "equivalent": [ref(AAT + "french", "Place")]}
-    apply(rec, {AAT + "french": {"type": "Language", "replaces": "Type"}})
+    Judging(rec, {AAT + "french": {"type": "Language", "replaces": "Type"}}).apply()
     assert rec["type"] == "Place"
 
 
 def test_retype_keeps_a_parent_the_new_class_names_the_same_way():
     rec = {"id": "g", "type": "Group", "member_of": [ref("x", "Group")]}
-    retype(rec, "Person", {})
+    Judging(rec, {}).retype("Person")
     assert rec["member_of"] == [ref("x", "Group")]
+
+
+# --- JudgmentStore.apply --------------------------------------------------------------------------
+
+
+def test_the_store_reads_the_records_ids_and_applies_what_it_finds():
+    from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
+
+    class Judgments(JudgmentStore):
+        def __init__(self, entries):
+            self.entries, self.asked = entries, None
+
+        def get_many(self, keys):
+            self.asked = set(keys)
+            return {k: self.entries[k] for k in keys if k in self.entries}
+
+    store = Judgments({OLD: {"id": NEW}, "elsewhere": {"id": None}})
+    rec = a_record()
+    counts, found = store.apply(rec)
+    assert store.asked == Judging.ids(a_record()) and found == {OLD: {"id": NEW}}
+    assert counts == {"replaced": 1, "unlinked": 0, "retyped": 0, "record_class": None}
+    assert rec["classified_as"][0]["id"] == NEW
+    assert store.apply({"id": OLD, "type": "Type"}) == (None, {OLD: {"id": NEW}})
+    rec = a_record()
+    assert Judgments({}).apply(rec) == ({"replaced": 0, "unlinked": 0, "retyped": 0,
+                                         "record_class": None}, {}) and rec == a_record()
+
+
+def test_class_properties_are_cromulents_and_kept_on_the_class():
+    props = Judging.class_properties("Type")
+    assert "broader" in props and "defined_by" not in props
+    assert Judging._class_properties["Type"] is props and Judging.class_properties("Type") is props
+    assert Judging.class_properties("NotAClass") is None
 
 
 # --- through the mappers -------------------------------------------------------------------------
