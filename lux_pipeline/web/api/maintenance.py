@@ -74,19 +74,19 @@ def iter_bloat(state, source="", cache=""):
             end = getattr(store, "end_read", None)
             if end:
                 end()
+        # the store says whether it is worth rewriting (`PooledCache.bloat`)
         free = b["free_percent"]
-        dead_share = b["dead"] / max(b["live"] + b["dead"], 1) * 100 if b["dead"] else 0
-        rewrite = (free or 0) > 30 or (b["dead"] and b["dead"] > b["live"] * 0.3)
         notes = []
-        if not b["live"] and b["total"]:
+        if b["no_statistics"]:
             notes.append("no statistics: ANALYZE has never run on it")
-        if rewrite:
+        if b["rewrite"]:
             notes.append(f"lux pg-maintain --rewrite --source {name} --cache {t}")
         yield {"source": name, "cache": t, "table": b["name"], "live": b["live"], "dead": b["dead"],
-               "total": b["total"], "rewrite": bool(rewrite),
+               "total": b["total"], "rewrite": b["rewrite"],
                "cells": [name, t, f"{b['live']:,}", size_text(b["total"]), size_text(b["heap"]),
                          size_text(b["toast"]), size_text(b["indexes"]),
-                         f"{free:.0f}%" if free is not None else (f"{dead_share:.0f}% dead" if b["dead"] else "-"),
+                         f"{free:.0f}%" if free is not None
+                         else (f"{b['dead_share']:.0f}% dead" if b["dead"] else "-"),
                          "; ".join(notes)]}
 
 
