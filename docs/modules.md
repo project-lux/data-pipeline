@@ -27,12 +27,25 @@ finishing a record its driver did not)
 ## `runtime.py`
 
 `get_configs()` (cached per process; `LUX_BASEPATH` from the environment, then `./.env`, then
-`~/.lux/.env`, no upward search: `dotenv_paths`, `find_dotenvs`; the global `--env NAME|FILE|DIR`
-(`use_env`: a bare name is only `~/.lux/NAME.env`, a path with a `/` a file or `DIR/.env`); a `.env`
-sets only `LUX_` variables (`read_dotenv`) and one another user owns or can write is not read
-(`dotenv_problem`) overrides all of them and sets `LUX_ENV_FILE`; it drops the shell's machine
-settings first); a `.env` whose `LUX_BASEPATH` differs from the one in effect gives no machine
+`~/.lux/.env`, no upward search (`get_basepath`, over `EnvFile.found`); the global `--env NAME|FILE|DIR`
+(`use_env`, over `EnvFile.named`: a bare name is only `~/.lux/NAME.env`, a path with a `/` a file or
+`DIR/.env`) overrides all of them and sets `LUX_ENV_FILE`; it drops the shell's machine settings
+first); a `.env` sets only `LUX_` variables and one another user owns or can write is not read
+(`environment.py`); a `.env` whose `LUX_BASEPATH` differs from the one in effect gives no machine
 settings (`machine_variables`), `reset_configs()`, `configure_logging()`
+
+## `environment.py`
+
+The one reader of an installation's `.env`: `EnvFile(path)`, there or not, and `EnvHome`, `~/.lux`
+(each installation's `<name>.env`, the first one's `default.env` with `.env` a symlink to it).
+`EnvFile.paths()` is where `lux` looks, in order (`./.env`, `~/.lux/.env`), `found()` those that
+exist, `named(value)` the file `--env` names (`FileNotFoundError` saying what was tried).
+`problem()` is why a file must not be read: another user owns it, or others can write it (`chmod
+go-w`); `runtime` checks it before reading one. `values` is its `LUX_` variables (`PREFIX`), any
+other ignored with a warning once per file (a `PYTHONPATH` in a `.env` someone else left in the
+current directory would otherwise reach every worker); `basepath` its `LUX_BASEPATH`, read the same
+way. `write`/`set` keep it mode 0600 (`MODE`; it may hold `LUX_PG_PASSWORD`); `use()` makes this
+process read its machine settings and no others (`lux initialize`). It imports nothing from `cli/`.
 
 ## `log.py`
 
@@ -84,7 +97,7 @@ winning over the system record, which wins over the code's defaults; `base_dir`,
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
 `.env` (`ENV_LAYOUT`), which is `~/.lux/default.env` with `~/.lux/.env` a symlink to it on a
 machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-home-dotenv`
-(`initialize.choose_env_file`; a rerun reuses its file), each mode 0600 (`cli/_env_file.py`:
+(`initialize.choose_env_file`; a rerun reuses its file), each mode 0600 (`environment.py`:
 `EnvFile`, one .env read and changed; `EnvHome`, `~/.lux`) with
 `LUX_GOOGLE_SHEET_ID=` to fill in; tests run with none set and no `.env` but their own
 (`conftest._no_machine_settings`). This machine's changes to records are local overrides

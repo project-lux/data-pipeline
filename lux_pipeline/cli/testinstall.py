@@ -31,6 +31,7 @@ from pathlib import Path
 
 from lux_pipeline import runtime
 from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.environment import EnvFile
 from lux_pipeline.process.tasks._task_manager import TaskManager
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import Run, read_status
@@ -126,7 +127,7 @@ class CommandHandler(BaseHandler):
     def check_dotenv(self):
         if os.getenv("LUX_ENV_FILE"):
             return f"{os.environ['LUX_ENV_FILE']} (--env)"
-        fns = runtime.find_dotenvs()
+        fns = [str(env.path) for env in EnvFile.found()]
         if not fns and not os.getenv("LUX_BASEPATH"):
             raise FileNotFoundError("no ./.env or ~/.lux/.env found and LUX_BASEPATH is not set")
         return ", ".join(fns) or "LUX_BASEPATH from the environment"

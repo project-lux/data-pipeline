@@ -10,7 +10,9 @@ recommended answer to each of their decisions: `WorkFiles` in
 `progress.py`, `refuse_while_building` a method of `Runs`; the one set-up line
 each in `phases/reconcile.py` and `phases/merge.py`; `AssertionLog` in
 `identity_resolver.py`, after A1; "can have a snapshot" stays a type check
-inside `IdmapSnapshot` (no base class change). The rest wait.
+inside `IdmapSnapshot` (no base class change). Rob also approved A3, with
+the module named `lux_pipeline/environment.py` rather than `env_file.py`.
+The rest wait.
 
 Paths are relative to `lux_pipeline/`. Line numbers are from `main` at
 `2ac5f9e2` (after #687) and will move.
@@ -218,7 +220,7 @@ the `Runs`/`Run`/`RunRecord` methods, mechanical; (b) `DetachedRun`.
    the calls in the fourteen commands disappear; the web's stay). The
    two fit together: do A2(a) first, 3.7 then calls the method.
 
-### A3. One `EnvFile` (priority 3)
+### A3. One `EnvFile` (priority 3) **[done #693]**
 
 **Now.** An installation's `.env` is read in two places that do not share
 code. `runtime.py:33-125` has functions on a path: `dotenv_paths`,
@@ -789,7 +791,7 @@ A1, B2, D2, E1, G1 and A3 touch disjoint files and can be done in parallel.
 | A1 | Name and home of the scratch-files class | `WorkFiles` in `process/work_files.py`; `WorkDir` subclasses it |
 | A2 | Home of the run classes | stay in `progress.py` |
 | A2 | `refuse_while_building`: method of `Runs`, or 3.7's `guarded` attribute | method first; 3.7 then calls it |
-| A3 | Home of `EnvFile` | `lux_pipeline/env_file.py` |
+| A3 | Home of `EnvFile` | `lux_pipeline/environment.py` (approved) |
 | B1 | Edit one set-up line of `phases/reconcile.py` (`:243`) | yes |
 | B1 | `AssertionLog` in `identity_resolver.py` or its own module | same module |
 | B2 | "Can have a snapshot": type check in the class, or `has_snapshot` on `AbstractIdmap` (base class) | type check in the class |

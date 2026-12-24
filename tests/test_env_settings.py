@@ -7,6 +7,7 @@ what it was. On the W00 installation, no database."""
 import json
 import multiprocessing
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import runtime
 from lux_pipeline.config import Config
 from lux_pipeline.config_schema import MACHINE_VARIABLES, POSTGRES_SETTINGS, SETTING, Setting
+from lux_pipeline.environment import EnvFile
 from lux_pipeline.process.tasks._task_manager import ray_env_names
 from webui_fixtures import make_installation
 
@@ -162,7 +164,7 @@ def test_a_dotenv_for_another_installation_lends_no_machine_settings(tmp_path, m
     here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config")
     home = dotenv(tmp_path / "home" / ".env", LUX_BASEPATH="/inst/b/config", LUX_DATA_DIR="/b/files",
                   LUX_PG_DBNAME="b", LUX_PROFILE="1")
-    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here, home])
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [here, home]))
     for k in ("LUX_BASEPATH", "LUX_PROFILE"):
         monkeypatch.delenv(k, raising=False)
     assert runtime.get_basepath() == "/inst/a/config"
@@ -175,7 +177,7 @@ def test_a_dotenv_for_another_installation_lends_no_machine_settings(tmp_path, m
 def test_a_dotenv_with_no_basepath_or_the_same_one_gives_its_settings(tmp_path, monkeypatch):
     here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config", LUX_DATA_DIR="/a/files")
     home = dotenv(tmp_path / "home" / ".env", LUX_DATA_DIR="/b/files", LUX_TEMP_DIR="/b/tmp")
-    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here, home])
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [here, home]))
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
     assert runtime.get_basepath() == "/inst/a/config"
     # the first file to set one keeps it
@@ -184,7 +186,7 @@ def test_a_dotenv_with_no_basepath_or_the_same_one_gives_its_settings(tmp_path, 
 
 def test_the_shell_wins_over_the_dotenv(tmp_path, monkeypatch):
     here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst/a/config", LUX_DATA_DIR="/a/files")
-    monkeypatch.setattr(runtime, "dotenv_paths", lambda: [here])
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [here]))
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
     monkeypatch.setenv("LUX_DATA_DIR", "/shell/files")
     runtime.get_basepath()
@@ -196,14 +198,68 @@ def test_env_option_drops_the_shells_machine_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("LUX_BASEPATH", "/inst/a/config")
     monkeypatch.setenv("LUX_TEMP_DIR", "/a/tmp")
     monkeypatch.setenv("LUX_DATA_DIR", "/a/files")
-    for k in ("LUX_ENV_FILE",):
-        monkeypatch.delenv(k, raising=False)
+    # set, then deleted: monkeypatch then removes what use_env sets
+    monkeypatch.setenv("LUX_ENV_FILE", "")
+    monkeypatch.delenv("LUX_ENV_FILE")
     runtime.use_env(str(fn))
     try:
         assert os.environ["LUX_BASEPATH"] == "/inst/b/config"
         assert os.environ["LUX_DATA_DIR"] == "/b/files" and "LUX_TEMP_DIR" not in os.environ
     finally:
         runtime.reset_configs()
+
+
+def test_a_dotenv_of_ones_own_not_writable_by_others_is_read(tmp_path):
+    assert EnvFile(dotenv(tmp_path / ".env", LUX_BASEPATH="/inst")).problem() is None
+
+
+def test_a_dotenv_another_user_owns_is_refused(tmp_path, monkeypatch, caplog):
+    fn = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/theirs", LUX_DATA_DIR="/their/files")
+    monkeypatch.setattr(os, "getuid", lambda: fn.stat().st_uid + 1)
+    assert EnvFile(fn).problem() == f"{fn} belongs to another user"
+    # not read at a command's start, with a warning
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [fn]))
+    for k in ("LUX_BASEPATH", "LUX_DATA_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    assert runtime.get_basepath() == ""
+    assert "LUX_DATA_DIR" not in os.environ
+    assert f"not reading {fn} belongs to another user" in caplog.text
+    # nor named by --env
+    with pytest.raises(ValueError, match=re.escape(f"not reading --env {fn}: {fn} belongs to another user")):
+        runtime.use_env(str(fn))
+    assert "LUX_ENV_FILE" not in os.environ
+
+
+@pytest.mark.parametrize("mode", [0o620, 0o602, 0o666])
+def test_a_dotenv_others_can_write_is_refused(tmp_path, monkeypatch, caplog, mode):
+    fn = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/theirs")
+    fn.chmod(mode)
+    assert EnvFile(fn).problem() == f"{fn} can be written by other users (chmod go-w {fn})"
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [fn]))
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    assert runtime.get_basepath() == ""
+    assert f"not reading {fn} can be written by other users" in caplog.text
+    with pytest.raises(ValueError, match="can be written by other users"):
+        runtime.use_env(str(fn))
+
+
+def test_a_refused_dotenv_does_not_stop_the_next_one(tmp_path, monkeypatch):
+    here = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/theirs")
+    here.chmod(0o664)
+    home = dotenv(tmp_path / "home" / ".env", LUX_BASEPATH="/mine")
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [here, home]))
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    assert runtime.get_basepath() == "/mine"
+
+
+def test_a_dotenv_gives_only_lux_variables(tmp_path, monkeypatch, caplog):
+    fn = dotenv(tmp_path / ".env", LUX_BASEPATH="/inst", PYTHONPATH="/evil", LD_PRELOAD="x.so")
+    assert EnvFile(fn).values == {"LUX_BASEPATH": "/inst"}
+    assert f"{fn}: only LUX_ variables are read from a .env; ignored LD_PRELOAD, PYTHONPATH" in caplog.text
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [fn]))
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    assert runtime.get_basepath() == "/inst" and "PYTHONPATH" not in os.environ
 
 
 # --- workers, the template ---------------------------------------------------------------------

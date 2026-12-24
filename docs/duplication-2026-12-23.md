@@ -145,7 +145,7 @@ and most leave the tmp file behind on failure.
   manager (pid-named tmp, rename on success, remove on failure), and
   `write_json(path, data, **dumps)`. `_Replacing` is that class already.
 - Also here: the owner-only (0600) file writer, three times:
-  `cli/_env_file.py:80-91`, `storage/qlever/base.py:67-77`,
+  `environment.py` (`EnvFile.write`), `storage/qlever/base.py:67-77`,
   `process/sheets.py:489-500`.
 - Risk: none if each caller keeps its `dumps` arguments. About 60 lines.
 

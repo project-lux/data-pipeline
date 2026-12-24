@@ -1,16 +1,19 @@
 """An installation's ``.env`` (`EnvFile`) and the ``~/.lux`` it may be kept
-in (`EnvHome`), as `lux initialize` writes and finds them. What every
-``lux`` command reads at its start is `runtime`'s."""
+in (`EnvHome`): the one reader of a ``.env``. `runtime.get_basepath` reads
+the ones every ``lux`` command finds at its start (`EnvFile.found`) and
+`runtime.use_env` the one ``--env`` names (`EnvFile.named`); `lux
+initialize` writes and finds them."""
 
 import os
 import re
 from pathlib import Path
 
 from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTINGS
-from lux_pipeline.process.utils.io import write_private
+from lux_pipeline.log import warn_once
+from lux_pipeline.process.utils.io import lux_home_file, write_private
 
 # the settings of the first installation in ~/.lux, and the name of the
-# symlink to it lux reads from anywhere (runtime.dotenv_paths)
+# symlink to it lux reads from anywhere (EnvFile.paths)
 DEFAULT_ENV = "default.env"
 HOME_ENV = ".env"
 
@@ -18,14 +21,64 @@ HOME_ENV = ".env"
 class EnvFile:
     """The .env at `path`, there or not."""
 
+    # A .env sets only these. A .env is read from the current directory, and
+    # every variable it set reached every worker and child process: PYTHONPATH
+    # or LD_PRELOAD in a .env another user left in a directory the operator
+    # ran `lux` from ran their code as the operator
+    PREFIX = "LUX_"
     # its owner's alone. It may hold the database's password
-    # (LUX_PG_PASSWORD), and runtime.dotenv_problem refuses one others can write
+    # (LUX_PG_PASSWORD), and `problem` refuses one others can write
     MODE = 0o600
     # every variable that says something of the machine
     MACHINE_VARS = tuple(MACHINE_VARIABLES)
 
     def __init__(self, path):
         self.path = Path(path)
+
+    @classmethod
+    def paths(cls):
+        """Where ``lux`` looks for a ``.env``, in order of precedence: the
+        current directory, then ``~/.lux/.env``."""
+        return [Path.cwd() / ".env", Path(lux_home_file(".env"))]
+
+    @classmethod
+    def found(cls):
+        """The `EnvFile` of each of `paths` that exists, in order."""
+        return [cls(p) for p in cls.paths() if p.is_file()]
+
+    @classmethod
+    def named(cls, value):
+        """The ``.env`` file ``--env value`` names. A bare name (no ``/``) is
+        ``~/.lux/<name>.env`` and nothing else, so a file or directory of that
+        name in the current directory is never read in its place; a path (a
+        ``/`` in it, as ``./prod`` or ``~/lux/data``) is that file, or that
+        directory's ``.env``. Raises ``FileNotFoundError`` saying what was
+        tried."""
+        if "/" not in value and os.sep not in value and value not in (".", ".."):
+            named = Path(lux_home_file(f"{value}.env"))
+            if named.is_file():
+                return cls(named)
+            raise FileNotFoundError(f"no .env for --env {value} (tried {named}; for a file or "
+                                    f"directory here, write ./{value})")
+        p = Path(value).expanduser()
+        if p.is_file():
+            return cls(p)
+        if p.is_dir() and (p / ".env").is_file():
+            return cls(p / ".env")
+        tried = p / ".env" if p.is_dir() else p
+        raise FileNotFoundError(f"no .env for --env {value} (tried {tried})")
+
+    def problem(self):
+        """Why this ``.env`` must not be read, or None: one another user
+        owns or can write could set ``LUX_BASEPATH``, and with it every
+        class the configuration names."""
+        path = self.path
+        st = os.stat(path)
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            return f"{path} belongs to another user"
+        if st.st_mode & 0o022:
+            return f"{path} can be written by other users (chmod go-w {path})"
+        return None
 
     def exists(self):
         return self.path.exists()
@@ -39,23 +92,26 @@ class EnvFile:
 
     @property
     def values(self):
-        """The ``LUX_`` variables it sets, ``{}`` when there is none."""
+        """The ``LUX_`` variables it sets (`PREFIX`), ``{}`` when there is
+        none; any other is ignored, with a warning once per file."""
         from dotenv import dotenv_values
         if not self.path.is_file():
             return {}
-        return {k: v for k, v in dotenv_values(self.path).items()
-                if k.startswith("LUX_") and v is not None}
+        path = self.path
+        values = dotenv_values(path)
+        ignored = sorted(k for k in values if not k.startswith(self.PREFIX))
+        if ignored:
+            warn_once(f"{path}: only {self.PREFIX} variables are read from a .env; ignored "
+                      f"{', '.join(ignored)}", key=(".env", str(path)))
+        return {k: v for k, v in values.items() if k.startswith(self.PREFIX) and v is not None}
 
     @property
     def basepath(self):
-        """The LUX_BASEPATH it sets, or ``""``."""
+        """The LUX_BASEPATH it sets (`values`), or ``""``."""
         try:
-            for line in self.path.read_text().splitlines():
-                if line.strip().startswith("LUX_BASEPATH"):
-                    return line.split("=", 1)[1].strip().strip("'\"")
+            return self.values.get("LUX_BASEPATH", "")
         except OSError:
-            pass
-        return ""
+            return ""
 
     def is_of(self, root):
         """Whether it is the installation at `root`'s: its LUX_BASEPATH is

@@ -11,8 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
+from lux_pipeline.environment import EnvFile
 
-REAL_FIND_DOTENVS = runtime.find_dotenvs
+REAL_FOUND = EnvFile.__dict__["found"]
 
 
 class StubConfig:
@@ -41,7 +42,7 @@ def _isolated(monkeypatch):
     StubConfig.instances = []
     monkeypatch.setattr(runtime, "Config", StubConfig)
     # no ./.env or ~/.lux/.env, and nothing in the environment
-    monkeypatch.setattr(runtime, "find_dotenvs", lambda: [])
+    monkeypatch.setattr(EnvFile, "found", staticmethod(lambda: []))
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
     runtime.reset_configs()
     yield
@@ -60,7 +61,7 @@ def test_basepath_comes_from_the_environment(monkeypatch):
 def places(monkeypatch, tmp_path):
     """A working directory and a home directory, both without a .env, and
     the real lookup."""
-    monkeypatch.setattr(runtime, "find_dotenvs", REAL_FIND_DOTENVS)
+    monkeypatch.setattr(EnvFile, "found", REAL_FOUND)
     cwd, home = tmp_path / "work", tmp_path / "home"
     (cwd / "sub").mkdir(parents=True)
     (home / ".lux").mkdir(parents=True)
@@ -73,10 +74,10 @@ def places(monkeypatch, tmp_path):
     return cwd, home
 
 
-def test_dotenv_paths_are_cwd_then_home_lux(places):
+def test_env_file_paths_are_cwd_then_home_lux(places):
     cwd, home = places
-    assert runtime.dotenv_paths() == [cwd / ".env", home / ".lux" / ".env"]
-    assert runtime.find_dotenvs() == []
+    assert EnvFile.paths() == [cwd / ".env", home / ".lux" / ".env"]
+    assert EnvFile.found() == []
     assert runtime.get_basepath() == ""
 
 
@@ -89,7 +90,7 @@ def test_basepath_from_the_cwd_dotenv(places):
 def test_basepath_from_home_lux_dotenv(places):
     _, home = places
     (home / ".lux" / ".env").write_text("LUX_BASEPATH=/from-home\n")
-    assert runtime.find_dotenvs() == [str(home / ".lux" / ".env")]
+    assert [e.path for e in EnvFile.found()] == [home / ".lux" / ".env"]
     assert runtime.get_basepath() == "/from-home"
 
 
