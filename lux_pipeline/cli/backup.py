@@ -29,7 +29,6 @@ import os
 from datetime import datetime
 
 from lux_pipeline.process.backup import Backup
-from lux_pipeline.progress import Runs
 
 from . import _targets as targets
 from ._handler import BaseHandler
@@ -102,6 +101,10 @@ def add_target_args(ap, verb):
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 3
+    guarded = True
+
     def add_args(self, ap):
         add_target_args(ap, "back up")
         ap.add_argument("--all", action="store_true",
@@ -113,8 +116,6 @@ class CommandHandler(BaseHandler):
                              "(an index is copied as it is)")
         ap.add_argument("--verify", action="store_true",
                         help="Re-read every file against the manifest and sample the stores")
-        ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
 
     def resolve_targets(self, args):
         """Every store asked for, resolved before anything is written so a
@@ -144,7 +145,6 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        Runs.of(self.configs).refuse_while_building("backup", args.force)
         todo = self.resolve_targets(args)
         backup = self.destination(args)
 

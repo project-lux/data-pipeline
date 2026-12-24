@@ -25,6 +25,9 @@ from lux_pipeline.progress import Run, Runs
 
 
 class CommandHandler(BaseHandler):
+    position = 8
+    runnable = False
+
     # watching needs the files, not the pipeline configuration
     needs_configs = False
     # --prefix is the run to watch, not a run of its own

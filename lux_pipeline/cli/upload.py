@@ -38,7 +38,6 @@ phases run, a warning.
 import logging
 import os
 
-from lux_pipeline import runtime
 from lux_pipeline.process.base.uploader import (BUILD_PHASES, UPLOAD_AFTER, idmap_backups,
                                                  make_uploader, uploader_class)
 from lux_pipeline.process.tasks.upload_task import UploadManager
@@ -173,6 +172,14 @@ def build_check(cfgs, phases):
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 8
+    confirms = "copies files off this machine to each upload record's destination"
+
+    @classmethod
+    def confirm_unless(cls, values):
+        return cls.truthy(values.get("list")) or cls.truthy(values.get("check"))
+
     # the configuration is read, not every component built; the idmap
     # backup opens only its map
     needs_configs = False
@@ -220,8 +227,7 @@ class CommandHandler(CH):
 
     def process(self, args, rest):
         BaseHandler.process(self, args, rest)
-        if self.configs is None:
-            self.configs = runtime.get_configs(instantiate=False)
+        self.configs = self.read_configs()
         if getattr(args, "file", None):
             names = upload_names(self.configs, args)
             if len(names) != 1 or getattr(args, "all", False):

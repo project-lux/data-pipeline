@@ -111,7 +111,11 @@ class Check:
 
 
 class CommandHandler(BaseHandler):
+    position = 4
+
     needs_configs = False
+    # diagnoses an installation, a broken one too
+    needs_installation = False
 
     def add_args(self, ap):
         ap.add_argument("--skip-workers", action="store_true",

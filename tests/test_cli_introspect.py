@@ -14,8 +14,8 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.cli._introspect import (
-    CONFIRM, GROUPS, NOT_RUNNABLE, all_command_specs, argv_from_values, coerce, command_parser,
-    HIDDEN, command_spec, confirm_needed, confirm_reason, option_name, values_from_argv,
+    GROUP_NAMES, all_command_specs, argv_from_values, coerce, command_module, command_parser,
+    command_spec, confirm_needed, confirm_reason, groups, hidden, option_name, values_from_argv,
 )
 
 COMMANDS = [name for name, _ in list_commands()]
@@ -94,15 +94,26 @@ def test_handlers_and_needs():
     specs = {s["name"]: s for s in all_command_specs()}
     assert specs["counts"]["runs_workers"] is False
     assert specs["watch"]["needs_configs"] is False and specs["build"]["needs_configs"] is False
-    assert all(not specs[n]["runnable"] for n in NOT_RUNNABLE if n in specs)
+    not_runnable = {"help", "watch", "interactive", "initialize", "serve", "config", "completion"}
+    assert {n for n, s in specs.items() if not s["runnable"]} == not_runnable
     assert specs["reconcile"]["runnable"] and specs["clear"]["runnable"]
 
 
 def test_groups_cover_every_command_once():
-    seen = [n for names in GROUPS.values() for n in names]
+    seen = [n for names in groups().values() for n in names]
     assert len(seen) == len(set(seen))
-    assert set(COMMANDS) <= set(seen)
-    assert set(CONFIRM) <= set(COMMANDS)
+    assert set(COMMANDS) == set(seen)
+    assert all(command_spec(n)["group"] in GROUP_NAMES for n in COMMANDS)
+
+
+def test_a_group_lists_its_commands_by_position():
+    assert groups()["phases"] == ("download", "harvest", "load", "reconcile", "merge", "export",
+                                  "portal", "upload", "build", "update")
+    assert groups()["steps"] == ("identify", "metatypes", "new-token", "write-refs", "refetch",
+                                 "validate", "artifact")
+    for names in groups().values():
+        positions = [command_module(n).CommandHandler.position for n in names]
+        assert positions == sorted(positions) and len(set(positions)) == len(positions)
 
 
 # --- values to a command line ------------------------------------------------------------
@@ -181,7 +192,7 @@ def test_values_come_back_from_a_command_line(name, dest, tmp_path):
     never shows are left out."""
     spec = command_spec(name)
     o = by_dest(spec)[dest]
-    if dest in HIDDEN:
+    if dest in hidden(name):
         pytest.skip("not on a form")
     required = {r["dest"]: sample(r, tmp_path) for r in spec["options"]
                 if r["required"] and r["dest"] != dest}

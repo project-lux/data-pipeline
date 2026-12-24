@@ -23,10 +23,6 @@ logger = logging.getLogger("lux_pipeline")
 
 ENGINES = ("mp", "ray", "null")
 DEFAULT_ENGINE = "mp"
-# set in a process `--background` started (`_background.child_env`)
-BACKGROUND_CHILD_ENV = "LUX_BACKGROUND_CHILD"
-# Commands that may run without a working installation
-NO_CONFIG_COMMANDS = ("initialize", "testinstall", "help")
 
 # other names for a command: `lux install` is `lux initialize`. Resolved
 # before anything else reads the name, so the run is recorded under the
@@ -41,24 +37,25 @@ def build_parser():
     ap.add_argument("-h", "--help", action="store_true",
                     help="Show the options of the command (or, alone, these)")
     ap.add_argument("command", nargs="?", help="Command to run; 'lux help' lists them")
-    ap.add_argument("--log", help="Log level: DEBUG, INFO, WARNING, ERROR (default INFO)")
+    ap.add_argument("--log", metavar="LEVEL", help="Log level: DEBUG, INFO, WARNING, ERROR (default INFO)")
     ap.add_argument("--debug", action="store_true", help="Log at DEBUG and re-raise errors")
     ap.add_argument("--env", metavar="NAME|FILE|DIR",
                     help="Use this .env instead of ./.env and ~/.lux/.env: a bare NAME is "
                          "~/.lux/<NAME>.env, a path (./x, ~/x, /x) a file or a directory's .env")
-    ap.add_argument("--source", "--sources", help="Sources to process: all, internal, external, results, or names separated by commas")
-    ap.add_argument("--max-records", "--max_records", type=int, default=-1,
+    ap.add_argument("--source", "--sources", metavar="S", help="Sources to process: all, internal, external, results, or names separated by commas")
+    ap.add_argument("--max-records", "--max_records", type=int, default=-1, metavar="N",
                     help="Stop each worker after this many records")
-    ap.add_argument("--max-workers", "--max_workers", type=int, default=0,
+    ap.add_argument("--max-workers", "--max_workers", type=int, default=0, metavar="N",
                     help="Number of workers (default: LUX_MAX_WORKERS or the system "
                          "record's max_workers, else cpus - 3)")
-    ap.add_argument("--my-worker", "--my_worker", type=int, default=-1,
+    ap.add_argument("--my-worker", "--my_worker", type=int, default=-1, metavar="N",
                     help="Run as this worker of --max-workers in this process (engine null)")
     ap.add_argument("--engine", choices=ENGINES, help=f"Task engine (default {DEFAULT_ENGINE})")
     ap.add_argument("--no-ui", "--no_ui", "--disable-ui", action="store_true",
                     help="Plain output instead of the console view")
-    ap.add_argument("--prefix", help="This run's directory: its record, logs and workers' status "
-                                     "files (default <log_dir>/<command>-<timestamp>)")
+    ap.add_argument("--prefix", metavar="P",
+                    help="This run's directory: its record, logs and workers' status "
+                         "files (default <log_dir>/<command>-<timestamp>)")
     ap.add_argument("-b", "--background", action="store_true",
                     help="Start the command in the background and return: output in "
                          "<prefix>/stdout.log, follow it with lux watch <prefix>")
@@ -106,11 +103,11 @@ def command_help(name):
     mod, err = resolve_command(name)
     if mod is None:
         return None, err
-    from lux_pipeline.cli.help import GLOBAL_OPTIONS
+    from lux_pipeline.cli.help import global_options
     ap = ArgumentParser(prog=f"lux {name}", description=(mod.__doc__ or "").strip(),
                         formatter_class=RawDescriptionHelpFormatter, add_help=False,
-                        epilog=GLOBAL_OPTIONS)
-    mod.CommandHandler(None).add_args(ap)
+                        epilog=global_options())
+    mod.CommandHandler(None).add_all_args(ap)
     return ap.format_help(), None
 
 
@@ -163,7 +160,8 @@ def run(argv=None):
         return _fail(f"lux: {err}", 2)
 
     if args.background:
-        if not os.environ.get(BACKGROUND_CHILD_ENV):
+        from lux_pipeline.cli._background import CHILD_ENV
+        if not os.environ.get(CHILD_ENV):
             return start_background(mod, args)
         # a started command never starts itself again
         logger.warning("--background ignored: this is the background process")
@@ -175,7 +173,7 @@ def run(argv=None):
         if getattr(mod.CommandHandler, "needs_configs", True):
             cfgs = runtime.get_configs()
     except Exception as e:
-        if args.command in NO_CONFIG_COMMANDS:
+        if not getattr(mod.CommandHandler, "needs_installation", True):
             logger.debug(f"continuing without a configuration: {e}")
             cfgs = None
         else:
@@ -242,7 +240,7 @@ def start_background(mod, args):
     try:
         cfgs = runtime.get_configs(instantiate=False)
     except Exception as e:
-        if args.command not in NO_CONFIG_COMMANDS:
+        if getattr(mod.CommandHandler, "needs_installation", True):
             return _fail(f"lux: could not load the pipeline configuration: {e}", 1)
         cfgs = None
     try:

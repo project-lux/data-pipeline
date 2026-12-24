@@ -36,6 +36,17 @@ def existing_path(value):
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 3
+    confirms = "writes records from the dump files over the datacache's copies"
+
+    @classmethod
+    def confirm_reason(cls, values):
+        reason = super().confirm_reason(values)
+        if reason is not None and cls.truthy(values.get("clear")):
+            return "empties the datacache, then " + reason.replace("writes records", "loads records")
+        return reason
+
     def add_args(self, ap):
         ap.add_argument("--type", choices=LOAD_TYPES, default="records",
                         help="What to load: the source's records dump, a LUX "

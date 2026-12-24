@@ -60,7 +60,7 @@ import subprocess
 import sys
 import tempfile
 
-from lux_pipeline import config_schema, runtime
+from lux_pipeline import config_schema
 from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, parse_value, set_key, unset_key
 from lux_pipeline.config import LocalOverrides
 from lux_pipeline.progress import Runs
@@ -82,6 +82,9 @@ LOCAL_ACTIONS = ("set", "unset")
 
 
 class CommandHandler(BaseHandler):
+    position = 12
+    runnable = False
+
     # read, never instantiated: no database is needed to edit a record
     needs_configs = False
 
@@ -111,9 +114,6 @@ class CommandHandler(BaseHandler):
                              "asking")
 
     # --- helpers -------------------------------------------------------------------
-
-    def configs_for(self):
-        return self.configs or runtime.get_configs(instantiate=False)
 
     @staticmethod
     def one_key(args, action, extra=0):
@@ -402,7 +402,7 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         if args.local and args.action not in LOCAL_ACTIONS:
             raise ValueError(f"--local goes with {' and '.join(LOCAL_ACTIONS)}, not {args.action}")
-        cfgs = self.configs_for()
+        cfgs = self.read_configs()
         if args.action in WRITES:
             Runs.of(cfgs).refuse_while_building("config", args.force)
         return getattr(self, f"do_{args.action}")(ConfigRecords(cfgs), args)

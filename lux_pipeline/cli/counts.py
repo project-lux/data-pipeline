@@ -32,6 +32,9 @@ def _count(cache):
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 1
+
     def add_args(self, ap):
         ap.add_argument("--cache", type=str,
                         help="Cache types separated by commas, or 'all' "

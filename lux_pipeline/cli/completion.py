@@ -326,6 +326,9 @@ def names(cfgs, kind):
 
 
 class CommandHandler(BaseHandler):
+    position = 14
+    runnable = False
+
     # prints a script made from the parsers; --names reads the
     # configuration itself, uninstantiated, and says nothing when it cannot
     needs_configs = False
@@ -339,9 +342,8 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         if args.names:
-            from lux_pipeline import runtime
             try:
-                cfgs = self.configs or runtime.get_configs(instantiate=False)
+                cfgs = self.read_configs()
             except Exception as e:      # no installation: nothing to offer
                 logger.debug(f"no configuration to complete from: {e}")
                 return []

@@ -19,12 +19,16 @@ import os
 
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.work_files import WorkFiles
-from lux_pipeline.progress import Runs
 
 from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
+    group = "steps"
+    position = 2
+    confirms = "replaces <data_dir>/metatypes.json with the reconcile slices' metatypes"
+    guarded = True
+
     def add_args(self, ap):
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build looks to be running, or with no "
@@ -33,7 +37,6 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs
-        Runs.of(cfgs).refuse_while_building("metatypes", args.force)
         target = os.path.join(cfgs.data_dir, "metatypes.json")
         pattern = WorkFiles.for_run(cfgs).metatypes_pattern()
         if not glob.glob(pattern) and os.path.exists(target) and not args.force:

@@ -29,6 +29,8 @@ def _err(msg):
 
 
 class CommandHandler(BaseHandler):
+    position = 5
+
     # --path needs no installation; --source loads the configs in process()
     needs_configs = False
 

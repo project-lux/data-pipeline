@@ -31,6 +31,10 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(CH):
+    group = "steps"
+    position = 5
+    confirms = "fetches records again over the network and replaces the cached copies"
+
     def __init__(self, cfgs):
         super().__init__(cfgs)
         self.default_source = None

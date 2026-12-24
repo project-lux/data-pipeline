@@ -1703,7 +1703,13 @@ record, which wins over the code's defaults.
 A command is a module under `lux_pipeline/cli/` that defines
 `CommandHandler` (see `cli/_handler.py`: `BaseHandler` for a one-shot
 command, `CommandHandler` for one run by workers). Its module docstring
-is its `lux help` text, the first line the summary.
+is its `lux help` text, the first line the summary. What else is true of
+it is a class attribute of the handler: `group` and `position` (where the
+web UI lists it), `runnable` (False: never started from a form),
+`confirms` (why a run needs a typed confirmation, with
+`confirm_unless(values)`), `guarded` (refuses while a build runs; adds
+`--force`), `needs_configs` (False: entry does not load the
+configuration; `read_configs()` reads it when needed).
 
 A dotted command name is imported as it is, so a deployment can add
 private commands without changing this package: `lux mypackage.mycommand`

@@ -219,7 +219,20 @@ instantiated; writes refuse while a build runs (`--force`)
 ## `cli/_entry.py`, `_handler.py`, `help.py`
 
 `lux` dispatcher, `BaseHandler` / `CommandHandler` (`needs_configs`, `resolve_sources`,
-`make_manager`, `make_view`). Given `--prefix`, every command logs this process's `lux_pipeline`
+`make_manager`, `make_view`). The facts about a command are class attributes of its handler, never
+tables keyed by its name: `needs_configs`, `needs_installation` (False: initialize, testinstall,
+help run before an installation exists; `--background` starts them without a configuration),
+`uses_prefix`, `own_record`, `always_a_run`, and what `_introspect` reports: `group` and `position`
+(its place in the group's listing), `runnable`, `confirms` with `confirm_unless(values)` /
+`confirm_reason(values)`, `hidden` (its own options a form never shows: `lux update`'s `--step`, the
+`--work-dir` it gives its steps); `guarded = True` (identify, metatypes, write-refs, new-token,
+portal, backup) makes `BaseHandler.process` call `Runs.refuse_while_building` as soon as the options
+parse, and `add_all_args` (what every parser of a command is built with) adds `--force` unless the
+command has its own; a command that refuses only on some paths or after other checks (restore,
+pg-maintain, config, artifact, upload, refgraph, build, update) calls the guard itself.
+`read_configs()` is the given configuration or, for `needs_configs = False`, the one read
+uninstantiated and kept. `help.global_options()` (the global options in `lux help` and every
+`--help`) is generated from `_entry.build_parser`. Given `--prefix`, every command logs this process's `lux_pipeline`
 records to `<prefix>/driver.log` (`log.send_driver_log_to`, the workers' line format;
 `CommandHandler.process` attaches it for a defaulted prefix) and a command with no record of its own
 (`own_record = False`: the one-shot `BaseHandler`s) gets `<prefix>/run.json` from
@@ -295,7 +308,7 @@ into the driver's record, `lux build` drops it for its phases; a reaper thread f
 process left unfinished (`Run.finish_unfinished`; cancel: exit -15, read as interrupted); `cancel` signals the process group,
 web runs only; `adopt` after a restart; the build guard per `Runs.refuse_while_building` (never for a
 download, `progress.NOT_BUILDS`, which is not one of the phases run one at a time either); forms from
-`_introspect.command_spec` minus `_introspect.HIDDEN`, read by `api/commands.form_values` for
+`_introspect.command_spec` minus `_introspect.hidden(name)`, read by `api/commands.form_values` for
 preview, start and prefill; "run again" via `_introspect.values_from_argv`; `/commands/build` with
 phase boxes and `lux build --dry-run` steps), artifacts (`web/api/artifacts.py` `artifacts_data` /
 `artifact_data` from `ArtifactCache.status` / `stale`, each request its own `ArtifactCache`, closed;
@@ -323,9 +336,12 @@ for paths from URLs). Every change or start is a line in `<log_dir>/web_actions.
 
 web UI item W02: every command and its options as data from the real parsers (`command_spec`,
 `all_command_specs`; `lux help [cmd] --json`), `argv_from_values` (form values to a command line:
-coerced, positionals first, choices / required checked, `my_worker` refused), `GROUPS`,
-`NOT_RUNNABLE`, `confirm_reason` / `confirm_needed` (the commands that delete or rewrite what a
-build depends on). Not a command (`_`-prefixed, like `_entry.py`)
+coerced, positionals first, choices / required checked, `my_worker` refused), `groups()` (each
+group's commands by their handlers' `group` and `position`, in `GROUP_NAMES` order: the web UI's
+catalogue), `hidden(name)` (`HIDDEN`, the global options the runner sets, and the handler's own),
+`confirm_reason` / `confirm_needed` (the handler's `confirm_reason`: the commands that delete or
+rewrite what a build depends on). Everything it says of a command is read from the handler's
+attributes (`_handler.py`). Not a command (`_`-prefixed, like `_entry.py`)
 
 ## `process/tasks/_task_manager.py`
 
@@ -397,7 +413,7 @@ tests); `lux pg-maintain --expire-yuids DAYS` deletes the long-missing, YUIDs an
 ## `cli/identify.py`, `new_token.py`, `metatypes.py`, `write_refs.py`
 
 the steps between reconcile and merge as `BaseHandler`s; all refuse while a build runs
-(`Runs.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
+(`guarded`: `Runs.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
 build: its run record says so, and a slice with no record counts; `lux load` instead refuses a source
 a running download names, `Runs.refuse_while_downloading`); `new-token` has `needs_configs = False` and never
 builds the idmap; `lux identify` is always a run (`BaseHandler.always_a_run`: `_entry.run` gives it

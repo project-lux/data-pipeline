@@ -199,6 +199,8 @@ def render(edges, labels, highlight=(), console=None):
 
 
 class CommandHandler(BaseHandler):
+    position = 6
+
     def add_args(self, ap):
         ap.add_argument("--recid", required=True,
                         help="Two URIs of the same identity, separated by a comma: from,to")

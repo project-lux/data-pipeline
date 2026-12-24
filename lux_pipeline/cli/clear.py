@@ -42,6 +42,10 @@ REFS_MAPS = ("all_refs", "done_refs")
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 2
+    confirms = "deletes the selected caches, maps, indexes or reference queues"
+
     def add_args(self, ap):
         ap.add_argument("--cache", type=str,
                         help="Cache types separated by commas "

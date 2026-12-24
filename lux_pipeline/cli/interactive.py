@@ -88,6 +88,9 @@ def enable_readline(namespace, history_file):
 
 
 class CommandHandler(BaseHandler):
+    position = 9
+    runnable = False
+
     def setup_for(self, task, *sources, **options):
         """A one-worker manager for `task` (a command name such as
         ``load``) with `sources` added; `options` set the command's
@@ -106,7 +109,7 @@ class CommandHandler(BaseHandler):
         args = entry.build_parser().parse_args([task])
         args.engine, args.log = "null", args.log or "INFO"
         ap = ArgumentParser(prog=f"lux {task}")
-        ch.add_args(ap)
+        ch.add_all_args(ap)
         ap.parse_args([], namespace=args)
         for k, v in options.items():
             setattr(args, k, v)

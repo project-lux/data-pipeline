@@ -145,8 +145,8 @@ kind that does not set them itself. An instance without them keeps using the sin
 ### cli/
 
 * `_entry.py` is the `lux` script (`_`-prefixed like `_introspect.py`, `_handler.py` and the rest: not a command): it parses the global options (`--source`, `--max-workers`, `--my-worker`, `--engine`, `--no-ui`, `--prefix`, ...), finds the command module (`lux foo-bar` is `cli/foo_bar.py`; a dotted name is an extension module), loads the configuration and calls the module's `CommandHandler.process`. The exit status is non-zero on any failure.
-* `_handler.py`: `BaseHandler` for commands that do one thing in this process (`counts`, `clear`, `identify`, ...), and `CommandHandler` for the parallel phases, which resolves the sources, builds a manager from `process/tasks/` and runs it on an engine with the console view (`_view.py`, the only user of Rich) watching.
-* `help.py` lists every module with a `CommandHandler`, using the first line of its docstring.
+* `_handler.py`: `BaseHandler` for commands that do one thing in this process (`counts`, `clear`, `identify`, ...), and `CommandHandler` for the parallel phases, which resolves the sources, builds a manager from `process/tasks/` and runs it on an engine with the console view (`_view.py`, the only user of Rich) watching. What is true of a command is a class attribute of its handler (`needs_configs`, `group`, `runnable`, `confirms`, `guarded`, ...), which `_entry`, `_introspect`, `lux help --json` and the web UI read; there is no table of commands by name.
+* `help.py` lists every module with a `CommandHandler`, using the first line of its docstring, and the global options from `_entry.build_parser`.
 * `completion.py` prints a bash completion script generated from `_introspect.command_spec` (every command's real parser); its `VALUES` table says which options take source, map, artifact, upload or record names (asked of `lux completion --names KIND` and kept in the shell for five minutes) or paths. A new option that takes such a name needs a line there.
 
 

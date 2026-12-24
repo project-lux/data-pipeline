@@ -29,8 +29,7 @@ from lux_pipeline.process.utils.io import last_lines
 from lux_pipeline.progress import PARENT_RUN_ENV, RUN_EXTRA_ENV, Run, RunRecord, Runs
 
 FLAG = "--background"
-# set in the child: a started command never starts itself again (entry
-# reads it as BACKGROUND_CHILD_ENV)
+# set in the child: a started command never starts itself again (`_entry.run`)
 CHILD_ENV = "LUX_BACKGROUND_CHILD"
 SHORT_FLAG = "-b"
 # seconds to wait for the child to write its own record (or end)

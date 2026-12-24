@@ -487,10 +487,10 @@ def test_the_changes_step_writes_the_change_set_and_empties_the_queues(tmp_path)
 
 
 def test_listed_by_help_and_a_phase():
-    from lux_pipeline.cli._introspect import GROUPS, command_spec
+    from lux_pipeline.cli._introspect import command_spec, groups
     from lux_pipeline.cli.help import list_commands
     assert "update" in dict(list_commands())
-    assert "update" in GROUPS["phases"]
+    assert "update" in groups()["phases"]
     spec = command_spec("update")
     dests = {o["dest"] for o in spec["options"]}
     assert {"start", "stop", "dry_run", "force", "step", "work_dir"} <= dests
@@ -498,8 +498,10 @@ def test_listed_by_help_and_a_phase():
 
 
 def test_a_form_never_shows_the_step_options():
-    from lux_pipeline.cli._introspect import HIDDEN
-    assert {"step", "work_dir"} <= HIDDEN
+    from lux_pipeline.cli._introspect import hidden
+    assert {"step", "work_dir"} <= hidden("update")
+    # the steps it runs take --work-dir from it
+    assert "work_dir" in hidden("reconcile") and "work_dir" in hidden("merge")
 
 
 # --- the uploads ----------------------------------------------------------------

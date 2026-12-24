@@ -272,7 +272,27 @@ Facts about a command are in parallel tables keyed by its name.
   and `own_record` already are: `group`, `runnable`, `confirm` with
   `confirm_unless(values)`, `guarded` (the base adds `--force` and calls the
   guard), and a `read_configs()` method. `GLOBAL_OPTIONS` is generated from
-  the parser.
+  the parser. **[done #698]** as `group` + `position` (the catalogue's order
+  within a group), `runnable`, `confirms` (`confirm` was taken: the y/N
+  prompt of clear and config) with `confirm_unless` / `confirm_reason`,
+  `hidden` (update's `--step`, and `--work-dir` on update, reconcile and
+  merge), `needs_installation` (`NO_CONFIG_COMMANDS`: all three already had
+  `needs_configs = False`; the list only decided `--background` without a
+  configuration), `guarded` on identify, metatypes, write-refs, new-token,
+  portal and backup (the base adds `--force` unless the command has its
+  own); `read_configs()`; `help.global_options()` from the parser;
+  `LUX_BACKGROUND_CHILD` only in `_background.py`; `runner.PHASES` from the
+  handlers' `group`. Still explicit calls of the guard, which runs there
+  after other checks or on some paths only: restore, pg-maintain, config,
+  artifact (two), upload, refgraph (`refgraph build`), build, update; and
+  `web/routers/config.py`'s three (the web form). Left as they are:
+  `DRIVER_COMMANDS` / `NOT_BUILDS` (`progress.py` reads run records by
+  command name and imports no `cli`), `runner.FORBIDDEN` (the flags the
+  runner sets itself: its policy, like `_introspect.HIDDEN`), and
+  `completion.VALUES` (keyed by option, with `"*"` rows for every command;
+  F1's `Option.completion_value`). Not done: the summary-then-raise block in
+  harvest, download and upload, `cli/artifact.py`'s `--type` checks, the
+  y/N prompts, the Rich tables.
 - Risk: none. About 120 lines.
 
 ### 3.8 Starting a detached run, and library logic that lives in `cli/`

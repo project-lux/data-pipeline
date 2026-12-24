@@ -27,7 +27,7 @@ filter, so it scans the cache.
 
 import json
 
-from lux_pipeline import records, runtime
+from lux_pipeline import records
 from lux_pipeline.artifacts import ai
 from lux_pipeline.artifacts.stores import entity_judgments, pairs, record_fixes
 
@@ -141,6 +141,8 @@ def subsidiary_lines(st):
 
 
 class CommandHandler(BaseHandler):
+    position = 13
+
     # read, and only what the reference needs is built
     needs_configs = False
 
@@ -192,7 +194,7 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         if args.sample:
             return self.do_sample(cfgs, args)
         if not args.ref:

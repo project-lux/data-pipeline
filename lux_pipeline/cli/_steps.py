@@ -16,7 +16,6 @@ import shlex
 import subprocess
 import time
 
-from lux_pipeline import runtime
 from lux_pipeline.log import send_driver_log_to
 from lux_pipeline.progress import PARENT_RUN_ENV, RUN_EXTRA_ENV, RunRecord
 
@@ -69,7 +68,7 @@ class StepsHandler(BaseHandler):
     def uploads_after(self, step):
         """The upload records run when `step` is done (their ``after``), by
         name."""
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         return sorted(name for name, rec in (getattr(cfgs, "uploads", None) or {}).items()
                       if rec.get("after") == step)
 

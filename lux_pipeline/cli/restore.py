@@ -63,6 +63,10 @@ def render_manifest(backup):
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 4
+    confirms = "replaces stores with the contents of a backup"
+
     def add_args(self, ap):
         ap.add_argument("backup", help="The backup directory (the one holding manifest.json)")
         ap.add_argument("--list", action="store_true", help="Show the manifest and stop")

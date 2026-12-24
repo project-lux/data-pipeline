@@ -16,25 +16,23 @@ today's first token. Refuses while a ``lux`` build is running (``--force``
 overrides): a new token mid-build splits one build across two.
 """
 
-from lux_pipeline import runtime
 from lux_pipeline.process.phases.reconcile import new_update_token
-from lux_pipeline.progress import Runs
 
 from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
+    group = "steps"
+    position = 3
+    confirms = ("starts a new build generation in the identity map; a new token in the "
+                "middle of a build splits it in two")
+    guarded = True
+
     # the configuration is loaded here without instantiating it: building the
     # idmap needs the very file this command writes
     needs_configs = False
 
-    def add_args(self, ap):
-        ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
-
     def process(self, args, rest):
         super().process(args, rest)
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
-        Runs.of(cfgs).refuse_while_building("new-token", args.force)
         # logs "New update token: <token>"
-        return new_update_token(cfgs)
+        return new_update_token(self.read_configs())

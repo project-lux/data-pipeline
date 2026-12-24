@@ -15,19 +15,17 @@ walks.
 """
 
 from lux_pipeline.process.phases.portal import PortalTagger
-from lux_pipeline.progress import Runs
 
 from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
-    def add_args(self, ap):
-        ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
+    group = "phases"
+    position = 7
+    guarded = True
 
     def process(self, args, rest):
         super().process(args, rest)
-        Runs.of(self.configs).refuse_while_building("portal", args.force)
         sources = PortalTagger.sources(self.configs)
         if not sources:
             print("Portal: no source has 'portal' set in its configuration; nothing to tag")

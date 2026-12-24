@@ -61,6 +61,9 @@ from ._handler import add_profile_arg, enable_profiling
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 6
+
     def __init__(self, cfgs):
         super().__init__(cfgs)
         self.default_source = "merged"

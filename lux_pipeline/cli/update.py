@@ -116,6 +116,17 @@ def check_ready(cfgs):
 
 
 class CommandHandler(StepsHandler):
+    group = "phases"
+    position = 10
+    confirms = ("applies the change logs to the live identity map and empties the reference "
+                "queues")
+    # the steps `lux update` runs itself (`--step`, `--work-dir`)
+    hidden = ("step", "work_dir")
+
+    @classmethod
+    def confirm_unless(cls, values):
+        return cls.truthy(values.get("dry_run"))
+
     command = "update"
 
     def add_args(self, ap):
@@ -152,7 +163,7 @@ class CommandHandler(StepsHandler):
         after identify the idmap's backups (the map changed), after export
         the records whose ``after`` is ``update``."""
         from lux_pipeline.process.base.uploader import UPDATE_PHASE, idmap_backups
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         if step == "identify":
             return sorted(idmap_backups(cfgs))
         return super().uploads_after(UPDATE_PHASE) if step == "export" else []
@@ -219,7 +230,7 @@ class CommandHandler(StepsHandler):
             raise ValueError("--work-dir goes with --step; the update's is <prefix>/work")
         if args.my_worker > -1:
             raise ValueError("lux update runs every step itself; --my-worker does not apply")
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         prefix = args.prefix or Runs.of(cfgs).default_prefix("update")
         work = WorkDir.of(prefix)
         steps = self.steps(args, prefix)

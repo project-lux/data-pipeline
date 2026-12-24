@@ -24,7 +24,6 @@ warning).
 import json
 import logging
 
-from lux_pipeline import runtime
 from lux_pipeline.progress import Runs
 from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
 
@@ -57,6 +56,15 @@ def status_lines(st):
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 7
+    confirms = ("rebuilds the reference graph from the refs files, dropping every update "
+                "made to it since it was last built")
+
+    @classmethod
+    def confirm_unless(cls, values):
+        return values.get("action") != "build"
+
     # the configuration is read, nothing built: the graph needs no idmap
     # or cache
     needs_configs = False
@@ -70,7 +78,7 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         graph = ReferenceGraph(cfgs)
         action = args.action
         if action == "build":
