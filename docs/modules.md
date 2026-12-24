@@ -202,7 +202,9 @@ instantiated; writes refuse while a build runs (`--force`)
 records to `<prefix>/driver.log` (`_handler.ensure_driver_log`, the workers' line format;
 `CommandHandler.process` attaches it for a defaulted prefix) and a command with no record of its own
 (`own_record = False`: the one-shot `BaseHandler`s) gets `<prefix>/run.json` from
-`_entry.start_record`, finished on the way out; `uses_prefix = False` (watch, serve, help) opts out.
+`_entry.start_record`, finished on the way out, once its options parse (`BaseHandler.parse_args`
+into a copy: a mistake exits 2 with no record, which `--background`'s wait relies on);
+`uses_prefix = False` (watch, serve, help) opts out.
 The null engine's `_run_worker` puts the driver's handlers back after the worker. The global
 `--background` / `-b` (`cli/_background.py`) starts the same command line, less the flag, plus
 `--no-ui --prefix P`, through `_handler.start_detached` (new session, stdin `/dev/null`, output

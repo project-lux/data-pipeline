@@ -131,6 +131,18 @@ def test_a_mistake_is_reported_with_the_childs_status(install, capsys):
     assert Run(str(install / "data" / "logs" / prefix)).record()["exit"] == 2
 
 
+def test_a_mistake_ends_the_command_before_its_run_has_a_record(install, tmp_path, capsys):
+    """What the starter's wait relies on, however slow the machine: the
+    child exits on a bad option before it writes the record the starter
+    stops waiting for."""
+    prefix = tmp_path / "run"
+    with pytest.raises(SystemExit) as e:
+        entry.run(["counts", "--nonsense", "--prefix", str(prefix)])
+    assert e.value.code == 2
+    assert "unrecognized arguments: --nonsense" in capsys.readouterr().err
+    assert Run(str(prefix)).record() is None
+
+
 def test_a_long_run_carries_on_and_is_followed_like_any_other(install, tmp_path, capsys):
     release = tmp_path / "release"
     assert entry.run(["bgtests.sleeper", "--until", str(release), "-b"]) == 0
