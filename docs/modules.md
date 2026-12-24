@@ -497,7 +497,8 @@ reads them in
 ## `process/phases/merge.py`
 
 `read_update_token`, `select_sources`, `merge_slice`: `run-merge.py`'s body; which worker builds
-which cluster is `ClusterClaims.claim_member` (`process/merger.py`); the loops are moved verbatim,
+which cluster is `ClusterClaims.claim_member` (`process/merger.py`; its `pref_order`, the external
+namespaces by `merge_order`, is the references pass's base-record order); the loops are moved verbatim,
 never edited. The same data must give the same record in every process: a cluster is a set, so what is
 listed from one is sorted first (`equivalent`: `Reidentifier._cap_equivs`)
 
@@ -919,7 +920,8 @@ changed or that lost a deleted member, `touched` the count of the rest too (`clu
 class, else every class), each `deleted.json` cluster with members left unless absorbed,
 `graph.inbound` of each absorbed YUID; a rerun adds the earlier list; memberless and absorbed YUIDs
 never built; strict reads, `members_of`): base = `ClusterClaims`'s internal member, else
-`external_base` (`pref_order`, `merge_order`, first in its recordcache), `to_merge.txt`
+`external_base` (`ClusterClaims.pref_order`, the order the references pass tries, first in its
+recordcache; advisory: the pass also needs it to reidentify into the cluster), `to_merge.txt`
 (`<yuid>\t<base>`, `read_merge_list`) and `P/work/reference_uris.txt` (`0|<yuid>|<base>`) for the
 externally based. `process/update/cascade.py` `cascade(cfgs, graph, idmap, identity, to_merge,
 deleted, merged_cache, work_dir=)` / `run_cascade`: D0 = absorbed + emptied (strict); candidates =

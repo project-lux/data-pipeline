@@ -43,6 +43,11 @@ class ClusterClaims(object):
 
     One per `merge_slice` call, so the answers it keeps are that call's own;
     an update's `plan_merge` asks it which record to build each cluster from.
+
+    A cluster with no internal member is the references pass's, built from
+    an external member: `pref_order` is the order their namespaces are tried
+    in (the external sources with a ``merge_order``, by it), the one list
+    `merge_slice` and `plan_merge` both read.
     """
 
     # Candidates per existence query. Small because the walk almost always
@@ -62,6 +67,11 @@ class ClusterClaims(object):
         self.config = config
         # the internal sources': only their records are candidates
         self.namespaces = tuple(c["namespace"] for c in config.internal.values())
+        # the external sources' namespaces with a merge_order (0 or more), by
+        # it; a tie keeps the configuration's order
+        order = sorted([(x["namespace"], x.get("merge_order", -1)) for x in config.external.values()],
+                       key=lambda x: x[1])
+        self.pref_order = [x[0] for x in order if x[1] >= 0]
         self.chunk_size = chunk_size
         self.cache_size = cache_size
         self.cache = collections.OrderedDict()
