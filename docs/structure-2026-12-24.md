@@ -4,6 +4,14 @@ Proposals only. Nothing here is implemented, and nothing starts until Rob has
 approved it. The tasks for implementing agents are in
 `docs/structure-2026-12-24-tasks.md`, with the same numbers.
 
+**Approved (2026-12-24).** Rob approved A1, A2, B1 and B2 with the
+recommended answer to each of their decisions: `WorkFiles` in
+`process/work_files.py` with `WorkDir` its subclass; the run classes stay in
+`progress.py`, `refuse_while_building` a method of `Runs`; the one set-up line
+each in `phases/reconcile.py` and `phases/merge.py`; `AssertionLog` in
+`identity_resolver.py`, after A1; "can have a snapshot" stays a type check
+inside `IdmapSnapshot` (no base class change). The rest wait.
+
 Paths are relative to `lux_pipeline/`. Line numbers are from `main` at
 `2ac5f9e2` (after #687) and will move.
 
