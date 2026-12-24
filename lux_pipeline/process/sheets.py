@@ -272,9 +272,9 @@ class SheetImport:
             fh.write(EMPTY[which])
         return f"no previous {SHEET_FILES[which]}: written empty"
 
-    def fetch(self, out_dir=None, keep=None):
+    def fetch(self, out_dir, keep=None):
         """Read every tab, then write the five files (`SHEET_FILES`) under
-        `out_dir` (default ``data_dir``). Returns
+        `out_dir` (the artifact's directory, `SheetArtifact`). Returns
         ``{"equivs", "diffs", "fixes", "judgments", "places"}`` counts, ``None`` for a tab the
         spreadsheet does not have. An empty or missing tab keeps the
         previous file (`keep`; an empty Fixes tab still writes an empty
@@ -290,7 +290,6 @@ class SheetImport:
         finally:
             self.close()
 
-        out_dir = out_dir or self.data_dir
         paths = {which: os.path.join(out_dir, rel) for which, rel in SHEET_FILES.items()}
         counts = {}
         for which, name in (("diffs", DIFFERENT_SHEET), ("equivs", SAME_SHEET)):

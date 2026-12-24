@@ -118,7 +118,7 @@ ask about before deleting.
 | 2.9 | **[done]** (deleted, and `WorkerHandler.__init__`, which only set it.) **[checked]** `extra_args` on the handlers (`cli/_handler.py:355` and nine commands). | ~10 | Assigned, never read. |
 | 2.10 | `LCProtocol`/`LCHarvester` (`sources/lc/harvester.py`). Its `fetch_page` (21-47) copies `ASProtocol.fetch_page`'s page-cache check (`process/base/harvester.py:272-293`) with the time key changed. | ~60 | **[checked]** Referenced only by `tests/test_harvester_protocols.py`. If kept, `ASProtocol` needs a `page_time_key` hook instead. |
 | 2.11 | `getty.ReplacementUris`, `getty.SparqlUriJudgments`, `copied.TableFile`. | ? | No record in pipeline-configs names them; `artifacts/getty.py:45-47` says Getty's endpoint no longer has the data the first two ask for. Tests still use them. Ask Rob whether they wait for Getty's return. |
-| 2.12 | `process/sheets.py:291`: `fetch(out_dir=None)` still defaults to `data_dir`, which only tests use. | few | `SheetArtifact` always passes `out_dir`. |
+| 2.12 | **[done]** (`fetch(out_dir, keep=None)`: the directory is required.) `process/sheets.py:291`: `fetch(out_dir=None)` still defaults to `data_dir`, which only tests use. | few | `SheetArtifact` always passes `out_dir`. |
 
 ## 3. One job, several copies: no or low risk to a build
 
