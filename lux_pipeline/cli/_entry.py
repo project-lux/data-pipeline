@@ -7,6 +7,7 @@ through `lux_pipeline.runtime`, and hands over to the command's
 orchestration can rely on it.
 """
 
+import copy
 import importlib
 import logging
 import multiprocessing
@@ -202,6 +203,10 @@ def run(argv=None):
     if args.prefix and getattr(hdlr, "uses_prefix", True):
         ensure_driver_log(args.prefix, args.log)
         if not getattr(hdlr, "own_record", False):
+            # a mistake in the options ends the command before its run has
+            # a record: `lux --background` reports the child's exit status
+            # only until it sees one. Into a copy: process parses again
+            hdlr.parse_args(copy.copy(args), rest)
             own = start_record(hdlr, args)
     try:
         if args.debug:

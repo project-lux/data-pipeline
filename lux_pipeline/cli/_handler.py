@@ -376,12 +376,17 @@ class BaseHandler:
                 raise ValueError(f"Unknown source: {n}")
         return names
 
-    def process(self, args, rest):
-        # Always parse: a command may have options with defaults even when
-        # nothing was passed on the command line
+    def parse_args(self, args, rest):
+        """Parse the command's own options in `rest` into `args`; a mistake
+        exits 2 (argparse)."""
         ap = ArgumentParser(prog=f"lux {getattr(args, 'command', '')}".strip())
         self.add_args(ap)
         ap.parse_args(rest, namespace=args)
+
+    def process(self, args, rest):
+        # Always parse: a command may have options with defaults even when
+        # nothing was passed on the command line
+        self.parse_args(args, rest)
 
 
 class CommandHandler(BaseHandler):
