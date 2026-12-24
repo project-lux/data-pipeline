@@ -58,13 +58,13 @@ def test_strip_compression_can_keep_to_the_case():
 def test_json_names_for_both(name):
     loader = Loader.__new__(Loader)
     assert loader.json_name(name)
-    assert sniff._wanted_member(name)
+    assert sniff.ArchiveSniffer.wanted(name)
 
 
 @pytest.mark.parametrize("name", ["a.csv", "README.txt", "records.tgz"])
 def test_not_json_for_either(name):
     assert not Loader.__new__(Loader).json_name(name)
-    assert not sniff._wanted_member(name)
+    assert not sniff.ArchiveSniffer.wanted(name)
 
 
 def test_a_tgz_name_is_a_tar():
@@ -95,5 +95,5 @@ def test_the_sniffer_and_the_loader_leave_out_the_same_names(tmp_path):
     for typ in ("dir/json", "dirs/json"):
         ldr, _ = load(d, typ)
         assert list(ldr.out_cache) == ["a"], typ
-    files, subdirs = sniff._listing(str(d))
+    files, subdirs = sniff.DirectorySniffer.listing(str(d))
     assert [os.path.basename(f) for f in files] == ["a.json"] and subdirs == []
