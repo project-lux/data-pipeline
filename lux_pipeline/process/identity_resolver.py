@@ -6,7 +6,7 @@ flow whose output is a pure function of the input assertions,
 independent of worker count and scheduling:
 
 1. During reconciliation each worker slice logs sameAs *assertions*
-   (subject, object, asserter) to an append-only file via AssertionWriter.
+   (subject, object, asserter) to an append-only file, its `AssertionLog`.
    URIs are shortened to the same curie form the idmap stores internally
    (``aat:300010001##quaType``) and each line is written in canonical order
    -- lesser URI, greater URI, then the asserting record -- so the file can
@@ -117,99 +117,29 @@ class DSU:
         return rx
 
 
-class IdentityResolver(object):
-    """Two roles. Each reconcile slice (`reconcile_slice`) builds one as
-    the slice's append-only log of sameAs assertions; identify builds one
-    with no slice to resolve every slice's logs (`resolve_identity`).
+class _AssertionFiles(object):
+    """What the assertion log and its resolver share: the files' URI form
+    (the idmap's short curies, `shorten` / `expand` over its prefix maps),
+    where the files are (`work_dir`, `work_files`) and the byte order they
+    are sorted in (`_sort_env`)."""
 
-    The log is written to the temp directory, named assertions-{slice}.tsv. Each line is
-    ``lo<TAB>hi<TAB>asserter`` where (lo, hi) are the two URIs of the
-    assertion in sorted order and asserter is the record that made it (one
-    of the two, in short form). A record with no equivalents logs a
-    self-assertion (``s  s  s``) so it still receives a YUID.
-    """
-
-    # Only resolve_identity() builds one. reconcile_slice constructs this class
-    # purely as an assertion writer, and the timing helpers below have to be
-    # harmless there.
-    _timer = None
-    # The step currently running, so _sort can record itself as nested inside
-    # it. The name matters: split_stages() treats a dotted name as a child of
-    # its prefix, and a sort recorded under a name that does not start with
-    # its enclosing step's would be summed alongside it -- which is the
-    # double-count that made a phase report -53% unattributed.
-    _step_label = None
-    # assertions not written because a URI had a control character in it
-    # (a tab or newline would split the line into lines nobody wrote);
-    # canonicalize refuses such identifiers, so this guards the record's own
-    # key and anything that reached here another way
-    refused = 0
-    refused_example = None
-    # where the assertion log is written instead of temp_dir (an update's
-    # ``P/work``), and the assertion files `apply_incremental` reads (None:
-    # `work_files.assertion_files`); `resolve_identity` reads neither
+    # where the assertion logs are instead of temp_dir (an update's
+    # ``P/work``): the log writes there, `apply_incremental` reads there;
+    # `resolve_identity` does not read it
     work_dir = None
-    files = None
 
-    @property
-    def work_files(self):
-        """The `WorkFiles` the assertion log is written to: `work_dir`'s,
-        else ``temp_dir``'s."""
-        return WorkFiles.for_run(self.configs, self.work_dir)
-
-    def __init__(self, configs, idmap, my_slice=-1, max_slice=-1, work_dir=None, files=None):
+    def __init__(self, configs, idmap, work_dir=None):
         self.configs = configs
         self.idmap = idmap
-        self.my_slice = my_slice
-        self.max_slice = max_slice        
         self.work_dir = work_dir
-        self.files = list(files) if files is not None else None
-
-        self.batch_size = 5000
-        # `sort -S`: a share of physical memory, not a fixed 1G. The inputs
-        # are 45M-line files, several GB each; a buffer smaller than the
-        # input means temporary runs on the disk the build is already bound
-        # by, and identify runs alone on the box. `sort` takes a percentage
-        # (GNU and BSD both); LUX_SORT_BUFFER overrides.
-        self.sort_buffer_size = os.getenv("LUX_SORT_BUFFER", "25%")
-        # `sort --parallel`: GNU sort stops at 8 threads on its own
-        self.sort_parallel = os.getenv("LUX_SORT_PARALLEL") or str(min(os.cpu_count() or 1, 16))
-
-        self.sorted_path = "assertions.sorted"
-        self.edges_path = "edges.tsv"
-        self.selfs_path = "selfs.tsv"
-        self.selfs_sorted_path = "selfs.sorted"
-        self.edges_by_vote_path = "edges.byvote"
-        self.clusters_path = "clusters.tsv"
-        self.clusters_sorted_path = "clusters.sorted"
-        self.prior_path = "clusters.prior"
-        self.map_dump_path = "map.tsv"
-        self.map_sorted_path = "map.sorted"
-        self.members_by_member_path = "clusters.bymember"
-        self.prior_by_member_path = "prior.bymember"
-        self.claims_path = "claims.tsv"
-        self.claims_sorted_path = "claims.sorted"
-        self.detail_path = "detail.tsv"
-        self.detail_sorted_path = "detail.sorted"
-        self.won_path = "won.tsv"
-        self.won_sorted_path = "won.sorted"
-        self.touched_path = "touched.tsv"
-        self.touched_sorted_path = "touched.sorted"
-        self.seen_path = "seen.tsv"
-        self.seen_sorted_path = "seen.sorted"
-        self.registry_dump_path = "registry.tsv"
-        self.registry_sorted_path = "registry.sorted"
-        # whether map_sorted_path carries the members' missing_since (the
-        # bulk prior path, on a map that keeps member presence)
-        self._map_has_presence = False
-
         self.prefix_in = idmap.prefix_map_in
         self.prefix_out = idmap.prefix_map_out
 
-        self.filename = self.work_files.assertions(my_slice)
-        # opened on the first write, not here -- see _writer()
-        self.fh = None
-        
+    @property
+    def work_files(self):
+        """The `WorkFiles` the assertion logs are in: `work_dir`'s, else
+        ``temp_dir``'s."""
+        return WorkFiles.for_run(self.configs, self.work_dir)
 
     def shorten(self, uri):
         if uri.startswith("http"):
@@ -227,23 +157,63 @@ class IdentityResolver(object):
         return uri
 
 
+    @staticmethod
+    def _sort_env():
+        """``LC_ALL=C``: byte order == Python str order for UTF-8, so the
+        on-disk order matches every in-memory min/max the code does."""
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        return env
+
+
+class AssertionLog(_AssertionFiles):
+    """One reconcile slice's append-only log of sameAs assertions
+    (`reconcile_slice`), which identify's `IdentityResolver` reads.
+
+    The log is ``work_files.assertions(my_slice)``: assertions-{slice}.tsv
+    in temp_dir, or in `work_dir` for an update. Each line is
+    ``lo<TAB>hi<TAB>asserter`` where (lo, hi) are the two URIs of the
+    assertion in sorted order and asserter is the record that made it (one
+    of the two, in short form). A record with no equivalents logs a
+    self-assertion (``s  s  s``) so it still receives a YUID. `close`
+    presorts the file.
+    """
+
+    # assertions not written because a URI had a control character in it
+    # (a tab or newline would split the line into lines nobody wrote);
+    # canonicalize refuses such identifiers, so this guards the record's own
+    # key and anything that reached here another way
+    refused = 0
+    refused_example = None
+
+    def __init__(self, configs, idmap, my_slice=-1, work_dir=None):
+        super().__init__(configs, idmap, work_dir)
+        self.my_slice = my_slice
+        self.filename = self.work_files.assertions(my_slice)
+        # opened on the first write, not here -- see _writer()
+        self.fh = None
+
+
     def _writer(self):
         """Open the assertion log on the first write, never in __init__.
 
-        Identify (`phases/identify.resolve_identity`) constructs this class
-        purely to *resolve*, with no slice. When __init__ opened the log, it
-        took the `my_slice == -1` branch and opened "assertions-single.tsv"
-        in "w" mode as a side effect. In an unsliced build that is exactly
-        the file the reconcile slice had just written, so
-        identify truncated its own input before reading it, then resolved an
-        empty assertion set: nodes=0, pairs=0, clusters=0, nothing written to
-        the idmap, exit 0. Silent, because the zero-byte file it had just
-        created was enough to satisfy resolve_identity's "did reconcile run?"
-        glob guard, which counts files rather than bytes.
+        Until 2026-12 the log and the resolver were one class,
+        `IdentityResolver`, and identify (`phases/identify.resolve_identity`)
+        constructed it purely to *resolve*, with no slice. When __init__
+        opened the log, it took the `my_slice == -1` branch and opened
+        "assertions-single.tsv" in "w" mode as a side effect. In an
+        unsliced build that is exactly the file the reconcile slice had just
+        written, so identify truncated its own input before reading it, then
+        resolved an empty assertion set: nodes=0, pairs=0, clusters=0,
+        nothing written to the idmap, exit 0. Silent, because the zero-byte
+        file it had just created was enough to satisfy resolve_identity's
+        "did reconcile run?" glob guard, which counts files rather than
+        bytes.
 
-        A resolver that never writes now never creates a file. That also
-        sharpens the guard: a build where every slice emitted nothing leaves
-        no files at all and raises, instead of succeeding with an empty map.
+        A resolver has no log to open now, and a log that is never written
+        never creates a file. That also sharpens the guard: a build where
+        every slice emitted nothing leaves no files at all and raises,
+        instead of succeeding with an empty map.
         """
         if self.fh is None:
             if self.work_dir:
@@ -316,14 +286,67 @@ class IdentityResolver(object):
         except (OSError, subprocess.CalledProcessError) as e:
             logger.warning(f"could not presort {self.filename}: {e}")
 
-    @staticmethod
-    def _sort_env():
-        """``LC_ALL=C``: byte order == Python str order for UTF-8, so the
-        on-disk order matches every in-memory min/max the code does."""
-        env = dict(os.environ)
-        env["LC_ALL"] = "C"
-        return env
 
+class IdentityResolver(_AssertionFiles):
+    """Resolves every reconcile slice's assertion log (`AssertionLog`) into
+    the identity map: identify's `resolve_identity`, and an update's
+    `apply_incremental`.
+    """
+
+    # Built by resolve_identity() only: apply_incremental and the pure
+    # helpers run with none, and the timing helpers below are harmless then.
+    _timer = None
+    # The step currently running, so _sort can record itself as nested inside
+    # it. The name matters: split_stages() treats a dotted name as a child of
+    # its prefix, and a sort recorded under a name that does not start with
+    # its enclosing step's would be summed alongside it -- which is the
+    # double-count that made a phase report -53% unattributed.
+    _step_label = None
+    # the assertion files `apply_incremental` reads (None:
+    # `work_files.assertion_files`); `resolve_identity` does not read it
+    files = None
+
+    def __init__(self, configs, idmap, work_dir=None, files=None):
+        super().__init__(configs, idmap, work_dir)
+        self.files = list(files) if files is not None else None
+
+        self.batch_size = 5000
+        # `sort -S`: a share of physical memory, not a fixed 1G. The inputs
+        # are 45M-line files, several GB each; a buffer smaller than the
+        # input means temporary runs on the disk the build is already bound
+        # by, and identify runs alone on the box. `sort` takes a percentage
+        # (GNU and BSD both); LUX_SORT_BUFFER overrides.
+        self.sort_buffer_size = os.getenv("LUX_SORT_BUFFER", "25%")
+        # `sort --parallel`: GNU sort stops at 8 threads on its own
+        self.sort_parallel = os.getenv("LUX_SORT_PARALLEL") or str(min(os.cpu_count() or 1, 16))
+
+        self.sorted_path = "assertions.sorted"
+        self.edges_path = "edges.tsv"
+        self.selfs_path = "selfs.tsv"
+        self.selfs_sorted_path = "selfs.sorted"
+        self.edges_by_vote_path = "edges.byvote"
+        self.clusters_path = "clusters.tsv"
+        self.clusters_sorted_path = "clusters.sorted"
+        self.prior_path = "clusters.prior"
+        self.map_dump_path = "map.tsv"
+        self.map_sorted_path = "map.sorted"
+        self.members_by_member_path = "clusters.bymember"
+        self.prior_by_member_path = "prior.bymember"
+        self.claims_path = "claims.tsv"
+        self.claims_sorted_path = "claims.sorted"
+        self.detail_path = "detail.tsv"
+        self.detail_sorted_path = "detail.sorted"
+        self.won_path = "won.tsv"
+        self.won_sorted_path = "won.sorted"
+        self.touched_path = "touched.tsv"
+        self.touched_sorted_path = "touched.sorted"
+        self.seen_path = "seen.tsv"
+        self.seen_sorted_path = "seen.sorted"
+        self.registry_dump_path = "registry.tsv"
+        self.registry_sorted_path = "registry.sorted"
+        # whether map_sorted_path carries the members' missing_since (the
+        # bulk prior path, on a map that keeps member presence)
+        self._map_has_presence = False
 
     # --- merge assertion files and load clusters ---
     
@@ -1196,9 +1219,8 @@ class IdentityResolver(object):
             cluster took as missing, clear the ones that came back
         """
 
-        # Not built in __init__: reconcile_slice constructs this class purely as
-        # an assertion writer, and a PhaseTimer there would steal the global
-        # that timing.stage() reads out from under reconcile's own timer.
+        # Not built in __init__: only this method times its steps, and a
+        # PhaseTimer sets the global that timing.stage() reads.
         self._timer = PhaseTimer("identify", out_dir=timing_out_dir(self.configs))
 
         # temp_dir's, always: a build's identify, whatever work_dir is

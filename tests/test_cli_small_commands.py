@@ -354,8 +354,8 @@ def resolver(monkeypatch):
     calls = []
 
     class Resolver:
-        def __init__(self, cfgs, idmap, my_slice=-1, max_slice=-1):
-            calls.append(("IdentityResolver", idmap.update_token, my_slice))
+        def __init__(self, cfgs, idmap, work_dir=None, files=None):
+            calls.append(("IdentityResolver", idmap.update_token, work_dir))
             cfgs.log.append("IdentityResolver")
 
         def resolve_identity(self):
@@ -371,8 +371,8 @@ def test_identify_resolves_logs_and_vacuums(tmp_path, cwd, resolver, caplog):
     cfgs = StubConfigs(tmp_path, token="__20261027__")
     stats = run(identify.CommandHandler, cfgs)
     assert cfgs.log == ["get_idmap", "IdentityResolver", "optimize"]
-    # the whole map, unsliced, stamped with the idmap's token
-    assert resolver[0] == ("IdentityResolver", "__20261027__", -1)
+    # the whole map, a build's (no update's work_dir), stamped with the idmap's token
+    assert resolver[0] == ("IdentityResolver", "__20261027__", None)
     assert stats["clusters"] == 2 and "seconds" in stats
     # logged, so they are in the step's log a build's watch shows
     out = [r.getMessage() for r in caplog.records]

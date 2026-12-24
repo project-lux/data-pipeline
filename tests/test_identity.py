@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog, IdentityResolver
 
 
 class StubConfigs:
@@ -215,7 +215,7 @@ def load_assertions(paths):
 
 def test_assertion_writer_round_trip(tmp_path):
     cfgs = StubConfigs(temp_dir=tmp_path)
-    w = IdentityResolver(cfgs, StubIdmap(cfgs), 3)
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 3)
     w.write_record({"data": {
         "id": "http://example.org/rec/1", "type": "Material",
         "equivalent": [{"id": "http://vocab.getty.edu/aat/1", "type": "Type"},
@@ -238,5 +238,5 @@ def test_assertion_writer_round_trip(tmp_path):
     # asserter (col3) is always the record's own id
     assert all(a == rec1 for a in edges[tuple(sorted([rec1, aat1]))])
     # self assertions register the node but never merge anything
-    clusters, _ = w.cluster(edges, set())
+    clusters, _ = resolver(cfgs).cluster(edges, set())
     assert len(clusters) == 2

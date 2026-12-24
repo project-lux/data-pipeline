@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog, IdentityResolver
 
 
 # ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ def write_assertions(cfgs, clusters, n_slices, rng):
 
     Writes into cfgs.temp_dir, which is where resolve_identity globs."""
     idmap = FakeIdMap(cfgs)
-    writers = [IdentityResolver(cfgs, idmap, s) for s in range(n_slices)]
+    writers = [AssertionLog(cfgs, idmap, s) for s in range(n_slices)]
     jobs = []
     for members in clusters:
         for m in members:
@@ -487,7 +487,7 @@ def test_single_file_matches_sliced(tmp_path):
         if n_slices:
             write_assertions(cfgs, clusters, n_slices, random.Random(5))
         else:
-            w = IdentityResolver(cfgs, idmap)
+            w = AssertionLog(cfgs, idmap)
             for members in clusters:
                 for m in members:
                     w.write_record({"data": {

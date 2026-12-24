@@ -1,9 +1,9 @@
 """run-identify.py must not destroy its own input.
 
-`IdentityResolver` is two things behind one class: run-reconcile.py builds it
-per slice to *write* an assertion log, and run-identify.py builds it once, with
-no slice, to *resolve* those logs. `__init__` used to open the log file
-unconditionally, in `"w"` mode:
+`IdentityResolver` used to be two things behind one class: run-reconcile.py
+built it per slice to *write* an assertion log, and run-identify.py built it
+once, with no slice, to *resolve* those logs. `__init__` used to open the log
+file unconditionally, in `"w"` mode:
 
     if my_slice > -1:
         fn = f"assertions-{my_slice}.tsv"
@@ -22,7 +22,8 @@ to the idmap, exit status 0.
 It was silent because resolve_identity's guard counts files, not bytes, and
 the zero-byte file it had just created satisfied it.
 
-The log is now opened on the first write. These tests pin that.
+The log was then opened on the first write, and is now its own class,
+`AssertionLog`, which identify never builds. These tests pin both.
 """
 
 import sys
@@ -32,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog, IdentityResolver
 
 
 class StubConfigs:
@@ -74,7 +75,7 @@ def test_construction_does_not_truncate_an_existing_log(tmp_path):
     cfgs = StubConfigs(tmp_path)
     log = tmp_path / "assertions-single.tsv"
 
-    writer = IdentityResolver(cfgs, StubIdmap(cfgs))     # unsliced reconcile
+    writer = AssertionLog(cfgs, StubIdmap(cfgs))         # unsliced reconcile
     for n in range(50):
         writer.write_record(a_record(n))
     writer.close()
@@ -96,16 +97,52 @@ def test_a_resolver_that_never_writes_creates_no_file(tmp_path):
 def test_close_without_a_write_is_safe(tmp_path):
     """close() has to cope with a handle that was never opened."""
     cfgs = StubConfigs(tmp_path)
-    r = IdentityResolver(cfgs, StubIdmap(cfgs))
+    r = AssertionLog(cfgs, StubIdmap(cfgs))
     r.close()
     r.close()                                            # idempotent
     assert list(tmp_path.glob("assertions-*.tsv")) == []
 
 
+def test_constructing_either_creates_no_file(tmp_path):
+    """Neither class opens anything in __init__, sliced, unsliced or in an
+    update's work directory (which the log creates only on a write)."""
+    cfgs = StubConfigs(tmp_path)
+    work = tmp_path / "work"
+    AssertionLog(cfgs, StubIdmap(cfgs))
+    AssertionLog(cfgs, StubIdmap(cfgs), 3)
+    AssertionLog(cfgs, StubIdmap(cfgs), 3, work_dir=str(work))
+    IdentityResolver(cfgs, StubIdmap(cfgs))
+    IdentityResolver(cfgs, StubIdmap(cfgs), work_dir=str(work), files=[])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_resolver_cannot_write_assertions(tmp_path):
+    """The resolver has no log: nothing it does can open one."""
+    cfgs = StubConfigs(tmp_path)
+    r = IdentityResolver(cfgs, StubIdmap(cfgs))
+    for name in ("write_record", "close", "_writer", "filename", "fh", "my_slice"):
+        assert not hasattr(r, name), name
+
+
+def test_the_log_takes_its_name_from_work_files(tmp_path):
+    """An update's log goes to its work directory, a build's to temp_dir."""
+    cfgs = StubConfigs(tmp_path)
+    work = tmp_path / "work"
+    assert AssertionLog(cfgs, StubIdmap(cfgs)).filename == \
+        str(tmp_path / "assertions-single.tsv")
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 5, work_dir=str(work))
+    assert w.filename == str(work / "assertions-5.tsv")
+    w.write_record(a_record(1))
+    w.close()
+    assert (work / "assertions-5.tsv").exists()
+    assert IdentityResolver(cfgs, StubIdmap(cfgs), work_dir=str(work)).work_files.assertion_files() == \
+        [str(work / "assertions-5.tsv")]
+
+
 def test_writer_still_creates_and_fills_its_own_slice_file(tmp_path):
     """The lazy open must not cost the writer anything."""
     cfgs = StubConfigs(tmp_path)
-    w = IdentityResolver(cfgs, StubIdmap(cfgs), 7)
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 7)
     assert not (tmp_path / "assertions-7.tsv").exists()   # nothing yet
     w.write_record(a_record(1))
     w.close()
@@ -117,7 +154,7 @@ def test_writer_still_creates_and_fills_its_own_slice_file(tmp_path):
 def test_a_record_the_writer_skips_creates_no_file(tmp_path):
     """The early return in write_record runs before the file is opened."""
     cfgs = StubConfigs(tmp_path)
-    w = IdentityResolver(cfgs, StubIdmap(cfgs), 2)
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 2)
     w.write_record({})
     w.write_record({"data": {"type": "Type"}})           # no id
     w.close()

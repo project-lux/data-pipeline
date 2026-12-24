@@ -103,7 +103,7 @@ def make_tail(log, stats=None):
     their calls in `log`."""
 
     class Resolver:
-        def __init__(self, cfgs, idmap, my_slice=-1, max_slice=-1):
+        def __init__(self, cfgs, idmap, work_dir=None, files=None):
             log.append(("IdentityResolver", idmap.update_token))
 
         def resolve_identity(self):

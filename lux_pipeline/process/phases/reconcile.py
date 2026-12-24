@@ -18,7 +18,7 @@ what these loops produce, so the loops are the phase.
 import datetime
 import logging
 
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog
 from lux_pipeline.process.phases.merge import read_update_token
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.process.reconciler import Reconciler
@@ -241,7 +241,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     in_work_dir = {"work_dir": work_dir} if work_dir else {}
     ref_mgr = ReferenceManager(cfgs, idmap, workers=max_slice if max_slice > 0 else 1,
                                **in_work_dir)
-    assertion_log = IdentityResolver(cfgs, idmap, my_slice, **in_work_dir)
+    assertion_log = AssertionLog(cfgs, idmap, my_slice, **in_work_dir)
     dropped = DistanceLog(distance_log)
     debug = cfgs.debug_reconciliation
 

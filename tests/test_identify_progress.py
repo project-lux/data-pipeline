@@ -88,11 +88,11 @@ def test_the_phase_is_named_so_the_rollup_finds_it():
     assert r._timer.summary()["phase"] == "identify"
 
 
-# --- the writer path must not break ----------------------------------------
+# --- without a timer nothing breaks ----------------------------------------
 
 def test_the_helpers_are_harmless_without_a_timer(caplog):
-    """run-reconcile constructs this class purely as an assertion writer and
-    never calls resolve_identity, so _timer is never set there."""
+    """Only resolve_identity sets _timer; apply_incremental runs the same
+    helpers with none."""
     r = resolver(with_timer=False)
     assert r._timer is None
     with caplog.at_level("INFO", logger="lux_pipeline"):
@@ -102,8 +102,9 @@ def test_the_helpers_are_harmless_without_a_timer(caplog):
 
 
 def test_the_class_default_means_no_attribute_error():
-    """A partially built instance -- which is what run-reconcile has before
-    resolve_identity would ever run -- must not explode on _timer."""
+    """A resolver that never runs resolve_identity -- an update's
+    apply_incremental, or one built with object.__new__ -- must not explode
+    on _timer."""
     assert IdentityResolver._timer is None
 
 
