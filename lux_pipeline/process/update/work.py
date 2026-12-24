@@ -2,18 +2,20 @@
 one `lux update` hand to each other, by name. They are read and written
 here and nowhere else (docs/update.md)."""
 
-import glob
 import os
 from datetime import datetime
 
 import ujson as json
 
 from lux_pipeline.process.utils.io import read_json, write_json, write_lines
+from lux_pipeline.process.work_files import WorkFiles
 
 
-class WorkDir:
+class WorkDir(WorkFiles):
     """``<prefix>/work`` of the update at ``<prefix>``: every file an
-    update writes but its exports."""
+    update writes but its exports. The files reconcile and merge write
+    there (the assertion logs, metatypes, ``reference_uris.txt``) are
+    named as a build's are, by `WorkFiles`."""
 
     # its name in the update's prefix
     NAME = "work"
@@ -23,8 +25,6 @@ class WorkDir:
     # written by the changes step
     CHANGES = "changes.json"
     DELETED = "deleted.json"
-    # by reconcile's workers
-    ASSERTIONS = "assertions-*.tsv"
     # by identify
     IDENTITY = "identity.json"
     # by merge
@@ -36,16 +36,10 @@ class WorkDir:
     # by the export
     EXPORT = "export.json"
 
-    def __init__(self, path):
-        self.path = str(path)
-
     @classmethod
     def of(cls, prefix):
         """The work directory of the update at `prefix`."""
         return cls(os.path.join(prefix, cls.NAME))
-
-    def file(self, name):
-        return os.path.join(self.path, name)
 
     def has(self, name):
         return os.path.exists(self.file(name))
@@ -62,10 +56,6 @@ class WorkDir:
         os.makedirs(self.path, exist_ok=True)
         write_json(self.file(name), data, dumps=json.dumps, newline=True, indent=1,
                    escape_forward_slashes=False)
-
-    def assertion_files(self):
-        """The assertion logs the update's reconcile wrote, sorted."""
-        return sorted(glob.glob(os.path.join(glob.escape(self.path), self.ASSERTIONS)))
 
     def merge_list(self):
         """``[(yuid, base member)]`` of ``to_merge.txt`` (base ``""`` when

@@ -36,7 +36,6 @@ writes (``dist|yuid|uri``), which the references pass reads
 import logging
 
 from lux_pipeline.process.merger import ClusterClaims
-from lux_pipeline.process.reference_manager import references_path
 from lux_pipeline.process.update.base import UpdateStep
 from lux_pipeline.process.utils.io import write_lines
 
@@ -89,7 +88,7 @@ class MergeStep(UpdateStep):
             logger.info(f"merge: {y} from {base or '(no base record)'}: {'; '.join(wanted[y])}")
 
         self.work.write_merge_list(clusters)
-        write_lines(references_path(cfgs, self.work.path), refs)
+        write_lines(self.work.references(), refs)
         ordered = {name: sorted(set(internal[name])) for name in cfgs.internal if name in internal}
         n_int = sum(len(v) for v in ordered.values())
         logger.info(f"merge: {len(clusters)} cluster(s) to build, {n_int} from an internal record "

@@ -57,14 +57,14 @@ import os
 
 from lux_pipeline.process.base.reconciler import (index_unusable, reconciler_indexes,
                                                    unusable_indexes)
-from lux_pipeline.process.identity_resolver import assertions_pattern
 from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
                                                   vacuum_idmap)
 from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
                                                    write_refs)
-from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
+from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.update.work import WorkDir
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.progress import Run
 from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager, remove_stale
@@ -288,13 +288,13 @@ class ReconcileManager(TaskManager):
         that failed kept (a slice this run does not have would otherwise be
         read with this run's). A single slice, ``--recid`` or ``--baseline``
         run leaves them: they may be another run's."""
+        files = WorkFiles.for_run(self.configs, self.work_dir)
         if self.work_dir is not None:
             # an earlier attempt at this update's reconcile; never temp_dir's
-            return remove_stale(metatypes_pattern(self.configs, self.work_dir),
-                                assertions_pattern(self.configs, self.work_dir))
+            return remove_stale(files.metatypes_pattern(), files.assertions_pattern())
         if self.my_slice > -1 or self.recids or self.baseline:
             return 0
-        return remove_stale(metatypes_pattern(self.configs), assertions_pattern(self.configs))
+        return remove_stale(files.metatypes_pattern(), files.assertions_pattern())
 
     def release_claims(self):
         """Before a run over every slice: let go of references a worker of

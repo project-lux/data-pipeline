@@ -21,6 +21,7 @@ The rest of the code is divided according to function:
   * merger: merge records that describe the same entity down to one record
   * reidentifier: rewrite external URIs in a record to internal identifiers
   * reference_manager: manage the references between records (`ReferenceManager`), and what a merged record says in the reference graph (`RecordGraph`)
+  * work_files: the files reconcile, identify and merge hand each other (`WorkFiles`), in `temp_dir` for a build and `P/work` for an update (`update/work.py` `WorkDir`, its subclass)
   * backup: one backup, its files and its manifest (`Backup`), for `lux backup`, `lux restore` and the idmap's upload
   * validator: validate the JSON structure of a record
   * phases/, tasks/: the build phases and the managers that run them (below)

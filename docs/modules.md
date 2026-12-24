@@ -346,8 +346,11 @@ judgements from here: `cpu_grade` (`CPU_GOOD` 80, `CPU_FAIR` 50), `PhaseSummary.
 `select_sources`, `reconcile_slice`: `run-reconcile.py`'s body; the loops are moved verbatim, never
 edited; `next_update_token` / `new_update_token(cfgs, idmap=None)` (`manage-data.py --new-token`;
 reads the file when no idmap); `write_refs` (`--write-refs`). The files the phases hand each other
-live under `temp_dir`: `reference_manager.metatypes_path` / `metatypes_pattern`
-(`metatypes-<n>.json`) and `references_path` (`reference_uris.txt`), never the working directory
+live under `temp_dir`, never the working directory: `process/work_files.py` `WorkFiles` names them
+(`assertions(n)`, `metatypes(n)`, `references()`, the patterns), `WorkFiles.for_run(cfgs,
+work_dir=None)` the one place an update's directory replaces `temp_dir`; `metatypes`,
+`metatypes_pattern` and `references` create the directory, the assertion names do not (the log is
+opened on its first write)
 
 ## `process/phases/identify.py`
 
@@ -380,7 +383,8 @@ builds the idmap; `lux identify` is always a run (`BaseHandler.always_a_run`: `_
 `default_prefix` when no `--prefix` is), and each link it refuses (a different-from pair spanning
 the two clusters) is a `diffs` event, `failure: refused_link` with the pair, votes, cluster sizes
 and asserters, in the run's `errors/diffs-driver.jsonl` (`IdentityResolver.report_conflicts`; it was
-`identity_conflicts.jsonl` in the working directory)
+`identity_conflicts.jsonl` in the working directory); `lux metatypes` and `lux write-refs` read and
+write `temp_dir`'s files (`WorkFiles.for_run(cfgs)`)
 
 ## `process/tasks/reconcile_task.py`, `cli/reconcile.py`
 
@@ -392,7 +396,8 @@ None in each worker, and `lux build --skip-missing-indexes` does not refuse to s
 driver tail (identify, `ReferenceManager.merge_metatypes`, write-refs) is skipped for `--no-finish`,
 `--my-worker`, `--recid`, `--baseline`; `--fresh` (`lux build --clear` passes it) maps each
 main-loop record without looking in the recordcache first (`Acquirer.acquire(cached=False)`;
-performance-backlog §4.4), the references pass still looks
+performance-backlog §4.4), the references pass still looks; `clear_stale` removes the
+`WorkFiles` metatypes and assertion patterns, `--work-dir`'s for an update
 
 ## `artifacts/indexes.py`, `process/tasks/index_task.py`, `process/base/index_loader.py`, `storage/lmdb/index.py`
 
@@ -511,7 +516,7 @@ listed from one is sorted first (`equivalent`: `Reidentifier._cap_equivs`)
 
 `MergeManager` and `lux merge`: workers call `merge_slice`; `--recid` is one unsliced worker with no
 references pass; `--only-refs`; the driver checks the token and `<temp_dir>/reference_uris.txt`
-before any worker starts; no tail
+(`WorkFiles.references`; `--work-dir`'s for an update) before any worker starts; no tail
 
 ## `process/phases/export.py`
 
@@ -858,7 +863,8 @@ the idmap
 ## `cli/update.py`, `process/update/`
 
 docs/update.md, docs/incremental-update-spec.md. `process/update/work.py` `WorkDir(path)` is
-`P/work`: every file's name (`CHANGES`, `DELETED`, `IDENTITY`, `MERGE_LIST`, `CASCADE*`, `EXPORT`)
+`P/work`, a `WorkFiles` (the assertion logs, metatypes and `reference_uris.txt` named as a build's,
+`assertion_files()`): every other file's name (`CHANGES`, `DELETED`, `IDENTITY`, `MERGE_LIST`, `CASCADE*`, `EXPORT`)
 and the reading and writing of them (`read(name, missing=)`: no `missing`, no file, an error;
 `write`, `merge_list`, `built`, `clusters_left`), `of(prefix)`, `label`. `base.py` `UpdateStep(cfgs,
 work, idmap=, graph=)` is one step: `run`, what the records say of it (`own_record(result)` for the
@@ -911,8 +917,9 @@ stubbed by conftest `_uploads_ready`; refuses unless `--force`), after identify 
 the files `P/work/export.json` names, the update found through `LUX_PARENT_RUN`, or `lux upload
 --type NAME --file P` by hand); a failed upload step carries on and the update ends failed.
 Everything an update writes is under `P/work`: `reconcile_slice`, `IdentityResolver`,
-`ReferenceManager`, `write_refs`, `assertions_pattern`, `metatypes_path` / `metatypes_pattern` /
-`references_path` take `work_dir=None` (None: `temp_dir`, a build's, unchanged).
+`ReferenceManager`, `write_refs` and `WorkFiles.for_run` take `work_dir=None` (None: `temp_dir`, a
+build's, unchanged); `resolve_identity` reads `temp_dir`'s assertion logs whatever the resolver's
+`work_dir`.
 `process/update/changes.py` `ChangesStep`: `ChangeLog.take` per internal source (label the run's
 time, `_2`... on a clash) plus `taken`, external logs to done unread, `fold` (newest `time` wins,
 read order breaks ties), `resolve_deleted` (`member_keys`: `make_qua`, or the namespace plus
