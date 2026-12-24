@@ -13,8 +13,16 @@ The one reader of a run's files (web UI item W01): a `Run` is a run's directory,
 (`status_path`, `log_path`, `timing_path`, ...; `log_path()` is the driver's), its `record()` and its
 workers' `progress()` (`RunProgress`: every worker's status and the totals, which `BuildView` renders);
 `describe()` reads all of it once (`RunDescription`: `state`, by `Run.state_of`, `current_step`);
-`Runs(log_dir)` finds them (`describe`, `records`, `unfinished_workers`, `drivers`); `LogTailer`. The
-run record `<prefix>/run.json` (`RunRecord`) is written by the driver, never a worker
+`Runs(log_dir)` (`Runs.of(cfgs)`) finds them (`describe`, `records`, `unfinished_workers`, `drivers`);
+`LogTailer`. The run record `<prefix>/run.json` (`RunRecord`) is written by the driver, never a worker.
+The life of a run is methods of these: `Runs.default_prefix(command)` / `free_prefix(command, taken)`
+(a new run's directory, `-2`, `-3`... while one is there); `Runs.refuse_while_building(command,
+force)` (the build guard every command that changes what a build reads calls; `DRIVER_COMMANDS`,
+`NOT_BUILDS`) and `refuse_while_downloading(sources, command, force)` (`lux load`); `RunRecord.for_command(prefix, args,
+**fields)` (argv as typed, the parent from `LUX_PARENT_RUN`, `extra_from_env`: `LUX_RUN_EXTRA`),
+`finish_from(exc)` (exit 0, 1, 130 or a `SystemExit`'s code, `exit_code`; the worker count from the
+status files; never raises); `Run.finish_unfinished(exit, error)` (whoever started a run detached
+finishing a record its driver did not)
 
 ## `runtime.py`
 
@@ -45,7 +53,7 @@ errors as one event a record, the merged mapper's `no_names` and `image_license`
 source mapper could not build), `exports` (the MarkLogic or QLever mapper failing on a record,
 `failure: record`, or a field, `field`; both mappers' `transform` name the record). In a run each
 worker writes `<prefix>/errors/<kind>-w<n>.jsonl` (the driver `<kind>-driver.jsonl`;
-`send_events_to` from `attach_worker_log_handler` / `ensure_driver_log`, `logs_state` /
+`send_events_to` from `attach_worker_log_handler` / `send_driver_log_to`, `logs_state` /
 `restore_logs` for these and the timing) and logs one count a kind at the end (`event_summary`, in
 `_run_worker` and `_entry.run`); with no prefix an event is a plain log line as before. Each line
 names the record worked on (`about_record` on `Acquirer.acquire`, `Reconciler.reconcile`,
@@ -199,10 +207,10 @@ instantiated; writes refuse while a build runs (`--force`)
 
 `lux` dispatcher, `BaseHandler` / `CommandHandler` (`needs_configs`, `resolve_sources`,
 `make_manager`, `make_view`). Given `--prefix`, every command logs this process's `lux_pipeline`
-records to `<prefix>/driver.log` (`_handler.ensure_driver_log`, the workers' line format;
+records to `<prefix>/driver.log` (`log.send_driver_log_to`, the workers' line format;
 `CommandHandler.process` attaches it for a defaulted prefix) and a command with no record of its own
 (`own_record = False`: the one-shot `BaseHandler`s) gets `<prefix>/run.json` from
-`_entry.start_record`, finished on the way out, once its options parse (`BaseHandler.parse_args`
+`_entry.start_record` (`RunRecord.for_command`), finished on the way out (`RunRecord.finish_from`), once its options parse (`BaseHandler.parse_args`
 into a copy: a mistake exits 2 with no record, which `--background`'s wait relies on);
 `uses_prefix = False` (watch, serve, help) opts out.
 The null engine's `_run_worker` puts the driver's handlers back after the worker. The global
@@ -269,11 +277,11 @@ uvicorn server, since `TestClient` holds a stream until it ends), config (W07: F
 with `ConfigCache.write`, JSON tab with `write_text`; actions at `/config/_new`,
 `/config/_reload`), health, commands (W10: `web/runner.py` `Runner` starts `python -m
 lux_pipeline.cli._entry <cmd> ... --no-ui --prefix P` in its own session, output in `P/stdout.log`,
-a provisional `P/run.json` at once; `LUX_RUN_EXTRA` (JSON, `_handler.run_extra`) puts `web`/`stdout`
+a provisional `P/run.json` at once; `LUX_RUN_EXTRA` (JSON, `RunRecord.extra_from_env`) puts `web`/`stdout`
 into the driver's record, `lux build` drops it for its phases; a reaper thread finishes records the
-process left unfinished (cancel: exit -15, read as interrupted); `cancel` signals the process group,
-web runs only; `adopt` after a restart; the build guard per `refuse_while_building` (never for a
-download, `_handler.NOT_BUILDS`, which is not one of the phases run one at a time either); forms from
+process left unfinished (`Run.finish_unfinished`; cancel: exit -15, read as interrupted); `cancel` signals the process group,
+web runs only; `adopt` after a restart; the build guard per `Runs.refuse_while_building` (never for a
+download, `progress.NOT_BUILDS`, which is not one of the phases run one at a time either); forms from
 `_introspect.command_spec` minus `_introspect.HIDDEN`, read by `api/commands.form_values` for
 preview, start and prefill; "run again" via `_introspect.values_from_argv`; `/commands/build` with
 phase boxes and `lux build --dry-run` steps), artifacts (`web/api/artifacts.py` `artifacts_data` /
@@ -325,7 +333,7 @@ reconcile, merge and export; the JSON's `rusage` is the worker's page faults and
 minute-by-minute rates, cpu and stage shares and the finishing table, go to the
 `lux_pipeline.timing` logger (`log.timing_logger`), which a worker with a prefix sends only to
 `<prefix>/w<n>.timing` and the driver to `<prefix>/driver.timing` (`log.send_timing_to`, called by
-`attach_worker_log_handler` and `ensure_driver_log`), so the log `lux watch` and the web UI show
+`attach_worker_log_handler` and `send_driver_log_to`), so the log `lux watch` and the web UI show
 gets one `<phase> finished: N records in M min` line; with no prefix it propagates; a `stream=` gets
 them instead; its JSON carries `started_at` / `updated_at` clock times, and `host_cpu` start / now
 readings (`HostCpu`, `process/utils/host.py`): postgres's cpu and the machine's busy / iowait split,
@@ -376,11 +384,11 @@ tests); `lux pg-maintain --expire-yuids DAYS` deletes the long-missing, YUIDs an
 ## `cli/identify.py`, `new_token.py`, `metatypes.py`, `write_refs.py`
 
 the steps between reconcile and merge as `BaseHandler`s; all refuse while a build runs
-(`_handler.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
+(`Runs.refuse_while_building`, `--force`; a `lux download`'s workers, `NOT_BUILDS`, are not a
 build: its run record says so, and a slice with no record counts; `lux load` instead refuses a source
-a running download names, `refuse_while_downloading`); `new-token` has `needs_configs = False` and never
+a running download names, `Runs.refuse_while_downloading`); `new-token` has `needs_configs = False` and never
 builds the idmap; `lux identify` is always a run (`BaseHandler.always_a_run`: `_entry.run` gives it
-`default_prefix` when no `--prefix` is), and each link it refuses (a different-from pair spanning
+`Runs.free_prefix` when no `--prefix` is), and each link it refuses (a different-from pair spanning
 the two clusters) is a `diffs` event, `failure: refused_link` with the pair, votes, cluster sizes
 and asserters, in the run's `errors/diffs-driver.jsonl` (`IdentityResolver.report_conflicts`; it was
 `identity_conflicts.jsonl` in the working directory); `lux metatypes` and `lux write-refs` read and
@@ -912,7 +920,7 @@ then `update_<label>.json` (`manifest`: label, created, each other file's basena
 counts; renamed last, an earlier one removed first); `export.json`, read into the record's `counts`,
 `exports` and `change_logs.done`. Refuses before the first step while a build runs, when the
 reference graph does not answer or `check` says error (stale is one; `check_ready`; `QLEVER_MISSING` only
-when it does not answer), with no update token; `_handler.refuse_while_building` also refuses while
+when it does not answer), with no update token; `Runs.refuse_while_building` also refuses while
 the driver of a `lux build` or `lux update` (`DRIVER_COMMANDS`) is alive with its record unfinished
 (`progress.Runs.drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
 excluded), so build and update refuse each other. The uploads run as a build's (`uploads_after`):
@@ -1134,7 +1142,9 @@ caller keeps its own `dumps` and arguments (ujson with `escape_forward_slashes` 
 files, `WorkDir.write`). `write_lines(path, lines)` writes each line and a newline (its directory
 made), and `read_json(path)` reads a JSON file back. `write_private` writes a file its owner's alone (0600,
 an existing file made so before anything is written) in place, not renamed: the machine's `.env`
-may be a link to `~/.lux/default.env`. Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
+may be a link to `~/.lux/default.env`. `last_lines(path, n)` / `last_line(path)`: a file's last
+non-empty lines, from its last 4 KB (a detached run's error, `--background` and the web runner).
+Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
 
 ## `process/utils/host.py`
 
@@ -1329,7 +1339,7 @@ pid, planned and final worker count, sources, `parent` (a `lux build`'s
 prefix, from `LUX_PARENT_RUN`), start, finish and exit status (130 for an
 interrupt). `CommandHandler.process` writes it for every worker command
 (not for one `--my-worker` slice) and `_entry.run` re-finishes it when a
-command fails after its workers; `lux build` writes its own with
+command fails after its workers (`RunRecord.for_command`, `finish_from`); `lux build` writes its own with
 `phases`, `current` and `steps`, and makes every step the run
 `<build prefix>/<phase>` in its directory. A run the web UI starts also has `stdout.log`
 (its output) and `"web": true` / `"stdout"` in its record (passed in

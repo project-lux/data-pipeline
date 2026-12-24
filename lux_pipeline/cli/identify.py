@@ -32,8 +32,9 @@ import logging
 
 from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
                                                   vacuum_idmap)
+from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -53,7 +54,7 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs
-        refuse_while_building(cfgs, "identify", args.force)
+        Runs.of(cfgs).refuse_while_building("identify", args.force)
         idmap = cfgs.get_idmap()
         stats = resolve_identity(cfgs, idmap)
         # logged, not printed: the step's log is what `lux watch` and the

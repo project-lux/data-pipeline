@@ -16,10 +16,8 @@ import sys
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
 
 from lux_pipeline import runtime
-from lux_pipeline.log import event_summary
-from lux_pipeline.cli._handler import (PARENT_RUN_ENV, command_argv, ensure_driver_log, exit_code,
-                                       finish_record, free_prefix, run_extra)
-from lux_pipeline.progress import RunRecord
+from lux_pipeline.log import event_summary, send_driver_log_to
+from lux_pipeline.progress import RunRecord, Runs
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -199,9 +197,9 @@ def run(argv=None):
     own = None
     if (not args.prefix and cfgs is not None and getattr(hdlr, "always_a_run", False)
             and getattr(hdlr, "uses_prefix", True)):
-        args.prefix = free_prefix(cfgs, args.command)
+        args.prefix = Runs.of(cfgs).free_prefix(args.command)
     if args.prefix and getattr(hdlr, "uses_prefix", True):
-        ensure_driver_log(args.prefix, args.log)
+        send_driver_log_to(args.prefix, args.log)
         if not getattr(hdlr, "own_record", False):
             # a mistake in the options ends the command before its run has
             # a record: `lux --background` reports the child's exit status
@@ -216,10 +214,11 @@ def run(argv=None):
         # a command may fail after its workers succeeded and its record was
         # finished (harvest with failed sources, validate --strict): the
         # record says how the command ended, not how the workers did
-        if not (isinstance(e, SystemExit) and exit_code(e) == 0):
-            finish_record(getattr(hdlr, "run_record", None), e, getattr(hdlr, "run_prefix", None))
+        if not (isinstance(e, SystemExit) and RunRecord.exit_code(e) == 0):
+            if getattr(hdlr, "run_record", None) is not None:
+                hdlr.run_record.finish_from(e)
         elif own is not None:
-            finish_record(own)
+            own.finish_from()
         # as before: only an Exception becomes a one-line error and exit 1
         if not isinstance(e, Exception) or args.debug:
             raise
@@ -229,7 +228,7 @@ def run(argv=None):
         for line in event_summary(args.prefix or getattr(hdlr, "run_prefix", None)):
             logger.warning(line)
     if own is not None:
-        finish_record(own)
+        own.finish_from()
     return 0
 
 
@@ -257,8 +256,7 @@ def start_record(hdlr, args):
     own, so it is a run like the others (`lux_pipeline.progress.Runs`);
     set on the handler so a failure finishes it. Never raises."""
     try:
-        record = RunRecord(args.prefix, args.command, command_argv(args), engine=None, workers=0,
-                           parent=os.environ.get(PARENT_RUN_ENV) or None, extra=run_extra()).start()
+        record = RunRecord.for_command(args.prefix, args, engine=None, workers=0).start()
     except Exception as e:
         logger.debug(f"could not write the run record for {args.prefix}: {e}")
         return None

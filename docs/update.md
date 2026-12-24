@@ -286,7 +286,7 @@ Before its first step `lux update` refuses to start:
 - while a `lux build` runs: a build's worker not done, or a `lux build`
   driver alive with its record unfinished (between its steps). `lux build`
   refuses while an update runs the same way: one guard,
-  `_handler.refuse_while_building`, which every command that changes what
+  `Runs.refuse_while_building`, which every command that changes what
   a build depends on calls. `--force` runs anyway;
 - when the reference graph does not answer, was never built, or is stale
   (built from refs files older than the last build's export): `lux

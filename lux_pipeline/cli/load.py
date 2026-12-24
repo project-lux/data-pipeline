@@ -23,8 +23,9 @@ source's configured one; `--file-type` gives its loader-DSL type
 import os
 
 from lux_pipeline.process.tasks.load_task import LOAD_TYPES, LoadManager
+from lux_pipeline.progress import Runs
 
-from ._handler import CommandHandler as CH, refuse_while_downloading
+from ._handler import CommandHandler as CH
 
 
 def existing_path(value):
@@ -55,5 +56,5 @@ class CommandHandler(CH):
                         help="Load a source even while it is being downloaded")
 
     def make_manager(self, wks, args):
-        refuse_while_downloading(self.configs, self.resolve_sources(args), "load", args.force)
+        Runs.of(self.configs).refuse_while_downloading(self.resolve_sources(args), "load", args.force)
         return LoadManager(self.configs, wks, args)

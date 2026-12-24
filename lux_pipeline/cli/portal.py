@@ -15,8 +15,9 @@ walks.
 """
 
 from lux_pipeline.process.phases.portal import portal_sources, tag_portal
+from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
@@ -26,7 +27,7 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        refuse_while_building(self.configs, "portal", args.force)
+        Runs.of(self.configs).refuse_while_building("portal", args.force)
         sources = portal_sources(self.configs)
         if not sources:
             print("Portal: no source has 'portal' set in its configuration; nothing to tag")

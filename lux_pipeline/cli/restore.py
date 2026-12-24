@@ -23,9 +23,10 @@ import logging
 import os
 
 from lux_pipeline.process.backup import IDMAP_JSONL, Backup, BackupRefused
+from lux_pipeline.progress import Runs
 
 from . import _targets as targets
-from ._handler import BaseHandler, refuse_while_building
+from ._handler import BaseHandler
 from .backup import add_target_args, index_file
 
 logger = logging.getLogger("lux_pipeline")
@@ -130,7 +131,7 @@ class CommandHandler(BaseHandler):
             print(render_manifest(backup))
             return backup.manifest
 
-        refuse_while_building(self.configs, "restore", args.force)
+        Runs.of(self.configs).refuse_while_building("restore", args.force)
         chosen = self.select(args, backup.entries)
         if not chosen:
             raise ValueError(f"{backup.directory} holds no entries")

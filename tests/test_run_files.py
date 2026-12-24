@@ -105,6 +105,51 @@ def test_a_record_that_cannot_be_written_does_not_raise(tmp_path):
     assert Run(str(tmp_path / "file" / "x")).record() is None
 
 
+def test_a_commands_record_takes_its_argv_parent_and_extra(tmp_path, monkeypatch):
+    prefix = str(tmp_path / "merge-1")
+    monkeypatch.setenv("LUX_PARENT_RUN", "/l/build-1")
+    monkeypatch.setenv("LUX_RUN_EXTRA", '{"web": true, "step": "from env"}')
+    args = types.SimpleNamespace(command="merge", cli_argv=["merge", "--source", "ycba"])
+    rec = RunRecord.for_command(prefix, args, engine="mp", workers=3, extra={"step": "mine"})
+    assert Run(prefix).record() is None                    # not started
+    rec.start()
+    got = Run(prefix).record()
+    assert (got["command"], got["argv"], got["engine"], got["workers"], got["parent"]) == \
+        ("merge", ["lux", "merge", "--source", "ycba"], "mp", 3, "/l/build-1")
+    assert got["web"] is True and got["step"] == "mine"    # the caller's extra wins
+    # its own command and parent; argv from this process without cli_argv
+    monkeypatch.setattr(sys, "argv", ["lux", "update", "--step", "changes"])
+    rec = RunRecord.for_command(prefix, types.SimpleNamespace(command="x"), command="update",
+                                parent=None)
+    assert (rec.data["command"], rec.data["argv"], rec.data["parent"]) == \
+        ("update", ["lux", "update", "--step", "changes"], None)
+
+
+@pytest.mark.parametrize("exc, exit, error", [
+    (None, 0, None),
+    (ValueError("no"), 1, "ValueError: no"),
+    (KeyboardInterrupt(), 130, "interrupted"),
+    (SystemExit(0), 0, "SystemExit: 0"),
+    (SystemExit(2), 2, "SystemExit: 2"),
+    (SystemExit("why"), 1, "SystemExit: why"),
+])
+def test_a_record_finishes_from_how_its_command_ended(tmp_path, exc, exit, error):
+    prefix = str(tmp_path / "merge-1")
+    rec = RunRecord(prefix, "merge", ["lux"], workers=4).start()
+    StatusWriter(Run(prefix).status_path(1), 1, throttle=0)(done=True)
+    rec.finish_from(exc)
+    got = Run(prefix).record()
+    assert (got["exit"], got["error"], got["workers"]) == (exit, error, 2)   # the files' count
+    if exc is not None:
+        assert RunRecord.exit_code(exc) == exit
+
+
+def test_finishing_a_record_never_raises(tmp_path, monkeypatch):
+    rec = RunRecord(str(tmp_path / "x"), "merge", ["lux"]).start()
+    monkeypatch.setattr(RunRecord, "finish", lambda self, **kw: 1 / 0)
+    rec.finish_from(ValueError("no"))
+
+
 def test_pid_alive():
     assert pid_alive(os.getpid())
     assert not pid_alive(dead_pid())
@@ -285,8 +330,7 @@ def test_whoever_starts_a_command_can_add_to_its_record(tmp_path, monkeypatch):
     rec = Run(args.prefix).record()
     assert rec["web"] is True and rec["stdout"] == "/x/run.out" and rec["exit"] == 0
     monkeypatch.setenv("LUX_RUN_EXTRA", "[1, 2")
-    from lux_pipeline.cli._handler import run_extra
-    assert run_extra() == {}
+    assert RunRecord.extra_from_env() == {}
 
 
 def test_one_slice_of_many_writes_no_record(tmp_path):

@@ -28,6 +28,7 @@ from lux_pipeline.cli import _entry as entry, refgraph as refgraph_cli
 from lux_pipeline.cli._introspect import GROUPS, command_spec, confirm_needed
 from lux_pipeline.config import Config
 from lux_pipeline.config_schema import SETTING
+from lux_pipeline.progress import Runs
 from lux_pipeline.storage.qlever import refgraph
 from lux_pipeline.storage.qlever.base import QleverError, QleverStorage, SparqlClient
 from lux_pipeline.storage.qlever.refgraph import NS, ReferenceGraph
@@ -591,12 +592,12 @@ def test_lux_refgraph_build_refuses_while_a_build_runs(tmp_path, qlever, monkeyp
     refs_files(cfgs, "export_merged_recordcache_refs.nt.gz")
     monkeypatch.setattr(ReferenceGraph, "running", lambda self: False)
     calls = []
-    monkeypatch.setattr(refgraph_cli, "refuse_while_building",
-                        lambda c, what, force: calls.append((what, force)))
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, what, force: calls.append((what, force)))
     run(cfgs, "build", "--force")
     assert calls == [("refgraph build", True)]
-    monkeypatch.setattr(refgraph_cli, "refuse_while_building",
-                        lambda c, what, force: (_ for _ in ()).throw(RuntimeError("a build is running")))
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, what, force: (_ for _ in ()).throw(RuntimeError("a build is running")))
     with pytest.raises(RuntimeError, match="a build is running"):
         run(cfgs, "build")
 

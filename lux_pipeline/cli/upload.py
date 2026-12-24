@@ -42,8 +42,9 @@ from lux_pipeline import runtime
 from lux_pipeline.process.base.uploader import (BUILD_PHASES, UPLOAD_AFTER, idmap_backups,
                                                  make_uploader, uploader_class)
 from lux_pipeline.process.tasks.upload_task import UploadManager
+from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, CommandHandler as CH, refuse_while_building
+from ._handler import BaseHandler, CommandHandler as CH
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -252,7 +253,7 @@ class CommandHandler(CH):
         if not args.check and any(reads_build(self.configs, n)
                                   for n in upload_names(self.configs, args)):
             # it reads what a build is writing
-            refuse_while_building(self.configs, "upload", args.force)
+            Runs.of(self.configs).refuse_while_building("upload", args.force)
         if args.list or args.check:
             names = upload_names(self.configs, args)
             if args.list:

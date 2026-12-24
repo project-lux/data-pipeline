@@ -86,17 +86,17 @@ def test_the_build_guard_sees_workers_in_run_directories(tmp_path):
     assert [fn for fn, _ in Runs(str(tmp_path)).unfinished_workers()] == [Run(step).status_path(0)]
     cfgs = SimpleNamespace(log_dir=str(tmp_path))
     with pytest.raises(RuntimeError, match="a build is running"):
-        _handler.refuse_while_building(cfgs, "identify")
-    assert _handler.refuse_while_building(cfgs, "identify", force=True) == [step]
+        Runs.of(cfgs).refuse_while_building("identify")
+    assert Runs.of(cfgs).refuse_while_building("identify", force=True) == [step]
 
 
 def test_two_runs_in_the_same_second_get_their_own_directories(tmp_path, monkeypatch):
-    monkeypatch.setattr(_handler, "default_prefix",
-                        lambda cfgs, cmd: os.path.join(cfgs.log_dir, f"{cmd}-T"))
+    monkeypatch.setattr(Runs, "default_prefix",
+                        lambda runs, cmd: os.path.join(runs.log_dir, f"{cmd}-T"))
     cfgs = SimpleNamespace(log_dir=str(tmp_path))
-    first = _handler.free_prefix(cfgs, "merge")
+    first = Runs.of(cfgs).free_prefix("merge")
     os.makedirs(first)
-    assert _handler.free_prefix(cfgs, "merge") == f"{first}-2"
+    assert Runs.of(cfgs).free_prefix("merge") == f"{first}-2"
 
 
 def test_a_detached_runs_output_is_in_its_directory(tmp_path):

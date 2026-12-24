@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.artifacts.cache import ArtifactCache
 from lux_pipeline.cli import build, _entry as entry
-from lux_pipeline.progress import Run
+from lux_pipeline.progress import Run, Runs
 from lux_pipeline.cli._handler import BaseHandler
 
 
@@ -370,8 +370,8 @@ def test_a_dry_run_writes_no_record(tmp_path, monkeypatch):
 def test_refuses_while_a_build_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)
-    monkeypatch.setattr(build, "refuse_while_building",
-                        lambda cfgs, cmd, force: (_ for _ in ()).throw(RuntimeError("running")))
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, cmd, force: (_ for _ in ()).throw(RuntimeError("running")))
     with pytest.raises(RuntimeError, match="running"):
         run(hdlr, [])
     assert hdlr.ran == []

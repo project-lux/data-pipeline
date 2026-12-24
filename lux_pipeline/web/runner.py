@@ -17,7 +17,7 @@ runner finishes it with the exit code and the last line of output.
 
 The same guard as the shell's: a phase, or a command that rewrites what a
 build depends on, is refused while a build is running
-(`refuse_while_building`), unless forced (only a command with ``--force``
+(`Runs.refuse_while_building`), unless forced (only a command with ``--force``
 can be); and two phases the web started are never run at once.
 """
 
@@ -34,11 +34,11 @@ import time
 from dataclasses import dataclass, field
 
 from lux_pipeline import runtime
-from lux_pipeline.cli._handler import (PARENT_RUN_ENV, RUN_EXTRA_ENV, finish_file,  # noqa: F401
-                                       NOT_BUILDS, free_prefix, last_line, lux_argv,
-                                       refuse_while_building, start_detached)
+from lux_pipeline.cli._handler import lux_argv, start_detached
 from lux_pipeline.cli._introspect import GROUPS, listed_command_spec
-from lux_pipeline.progress import Run, RunRecord, Runs, pid_alive
+from lux_pipeline.process.utils.io import last_line
+from lux_pipeline.progress import (NOT_BUILDS, PARENT_RUN_ENV, RUN_EXTRA_ENV, Run, RunRecord, Runs,
+                                   pid_alive)
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -103,7 +103,7 @@ class Runner:
         return d if d and os.path.isdir(d) else None
 
     def new_prefix(self, cfgs, command):
-        return free_prefix(cfgs, command, taken=self.handles)
+        return Runs.of(cfgs).free_prefix(command, taken=self.handles)
 
     # --- starting --------------------------------------------------------------------
 
@@ -118,7 +118,7 @@ class Runner:
             guarded = spec["confirms"] is not None
         if command not in NOT_BUILDS and (command in PHASES or guarded):
             has_force = any(o["dest"] == "force" for o in spec["options"])
-            refuse_while_building(self.state.configs(), command, force and has_force)
+            Runs.of(self.state.configs()).refuse_while_building(command, force and has_force)
         if command in PHASES:
             with self.lock:
                 for h in self.handles.values():
@@ -272,9 +272,10 @@ class Runner:
         else:
             code = None
         if prefix in self.cancelled:
-            finish_file(prefix, code if code is not None else -signal.SIGTERM, CANCEL_ERROR)
+            Run(prefix).finish_unfinished(code if code is not None else -signal.SIGTERM, CANCEL_ERROR)
         elif code is not None:
-            finish_file(prefix, code, None if code == 0 else (last_line(h.stdout) or f"exit {code}"))
+            Run(prefix).finish_unfinished(code, None if code == 0 else
+                                          (last_line(h.stdout) or f"exit {code}"))
         with self.lock:
             self.handles.pop(prefix, None)
         try:

@@ -66,10 +66,9 @@ import os
 
 from lux_pipeline import runtime
 from lux_pipeline.process.update.work import WorkDir
-from lux_pipeline.progress import RunRecord
+from lux_pipeline.progress import RunRecord, Runs
 
-from ._handler import (PARENT_RUN_ENV, add_profile_arg, command_argv, default_prefix,
-                       finish_record, refuse_while_building, run_extra)
+from ._handler import add_profile_arg
 from ._steps import StepsHandler
 
 logger = logging.getLogger("lux_pipeline")
@@ -221,7 +220,7 @@ class CommandHandler(StepsHandler):
         if args.my_worker > -1:
             raise ValueError("lux update runs every step itself; --my-worker does not apply")
         cfgs = self.configs or runtime.get_configs(instantiate=False)
-        prefix = args.prefix or default_prefix(cfgs, "update")
+        prefix = args.prefix or Runs.of(cfgs).default_prefix("update")
         work = WorkDir.of(prefix)
         steps = self.steps(args, prefix)
         if args.dry_run:
@@ -231,7 +230,7 @@ class CommandHandler(StepsHandler):
             raise ValueError(f"--from {steps[0][0]}: {work.path} has no {work.CHANGES}; give the "
                              f"--prefix of the update to take up")
 
-        refuse_while_building(cfgs, "update", args.force)
+        Runs.of(cfgs).refuse_while_building("update", args.force)
         check_ready(cfgs)
         self.check_uploads(args, prefix)
         self.start(args, prefix, steps, ["internal"], work_dir=work.path, changes=None,
@@ -248,15 +247,16 @@ class CommandHandler(StepsHandler):
             raise ValueError("--step needs --work-dir (the update's <prefix>/work)")
         if args.prefix:
             self.run_prefix = args.prefix
-            self.run_record = RunRecord(args.prefix, "update", command_argv(args), workers=0,
-                                        parent=os.environ.get(PARENT_RUN_ENV) or None,
-                                        extra={**run_extra(), "step": step}).start()
+            self.run_record = RunRecord.for_command(args.prefix, args, command="update", workers=0,
+                                                    extra={"step": step}).start()
         try:
             result = self.run_own_step(step, args.work_dir)
         except BaseException as e:
-            finish_record(self.run_record, e)
+            if self.run_record is not None:
+                self.run_record.finish_from(e)
             raise
-        finish_record(self.run_record)
+        if self.run_record is not None:
+            self.run_record.finish_from()
         return result
 
     def run_own_step(self, step, work):

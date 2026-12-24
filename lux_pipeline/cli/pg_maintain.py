@@ -85,7 +85,8 @@ import time
 from contextlib import contextmanager
 
 from lux_pipeline.cli import _targets as targets
-from lux_pipeline.cli._handler import BaseHandler, refuse_while_building
+from lux_pipeline.cli._handler import BaseHandler
+from lux_pipeline.progress import Runs
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -303,7 +304,7 @@ class CommandHandler(BaseHandler):
             if not getattr(args, "cache", None):
                 raise ValueError("--rewrite needs --cache: the cache types to rewrite")
         if any(a != "bloat" for a in chosen):
-            refuse_while_building(self.configs, "pg-maintain", getattr(args, "force", False))
+            Runs.of(self.configs).refuse_while_building("pg-maintain", getattr(args, "force", False))
 
         # resolve everything before touching anything, so a typo does nothing
         tables = self.tables(args)

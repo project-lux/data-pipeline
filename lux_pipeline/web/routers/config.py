@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 
 from lux_pipeline import config_schema as schema
 from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, warnings_only
-from lux_pipeline.cli._handler import refuse_while_building
+from lux_pipeline.progress import Runs
 from lux_pipeline.web.api.config import (config_index, data_from_fields, parse_text,
                                          record_data)
 from lux_pipeline.web import actions
@@ -82,7 +82,7 @@ async def create(request: Request):
     typ = form.get("type") or None
     again = dict(record_type=typ, key=key, store_key=store_key, text=text)
     try:
-        refuse_while_building(cfgs, "config", bool(form.get("force")))
+        Runs.of(cfgs).refuse_while_building("config", bool(form.get("force")))
     except RuntimeError as e:
         return new_page(request, 409, error=str(e), **again)
     data, error = parse_text(text)
@@ -111,7 +111,7 @@ async def save(request: Request, key: str):
     text = form.get("text") if mode == "text" else None
     keep = dict(text=text, tab=mode, form=form)
     try:
-        refuse_while_building(cfgs, "config", bool(form.get("force")))
+        Runs.of(cfgs).refuse_while_building("config", bool(form.get("force")))
     except RuntimeError as e:
         return record_page(request, key, 409, error=str(e), **keep)
     try:
@@ -147,7 +147,7 @@ async def delete(request: Request, key: str):
     if (form.get("confirm") or "").strip() != key:
         return record_page(request, key, 400, error=f"Not deleted: type {key} to confirm")
     try:
-        refuse_while_building(cfgs, "config", bool(form.get("force")))
+        Runs.of(cfgs).refuse_while_building("config", bool(form.get("force")))
     except RuntimeError as e:
         return record_page(request, key, 409, error=str(e))
     path = ConfigRecords(cfgs).find(key).delete(key)

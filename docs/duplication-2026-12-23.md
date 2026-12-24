@@ -285,7 +285,8 @@ Facts about a command are in parallel tables keyed by its name.
   start, record, redirect. Owner: one `DetachedRun` class (argv, env, record,
   finish), with the run-lifecycle helpers (`refuse_while_building`,
   `finish_file`, `start_detached`, `free_prefix`) in `progress.py` beside
-  `Run`/`RunRecord`.
+  `Run`/`RunRecord`. **[done #692]** for the helpers but `start_detached`,
+  which goes with the `DetachedRun`.
 - The web builds `CommandHandler`s with a fake `argparse.Namespace`
   (`web/api/counts.py:32-34`, `maintenance.py:56-61`, `health.py:41`) and
   imports `cli.counts`, `cli.list.source_rows`, `cli.show.subsidiary_text`,

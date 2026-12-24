@@ -99,7 +99,6 @@ from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.timing_report import TimingReport
 from lux_pipeline.progress import Runs
 
-from ._handler import default_prefix, refuse_while_building
 from ._steps import StepsHandler
 
 logger = logging.getLogger("lux_pipeline")
@@ -496,14 +495,14 @@ class CommandHandler(StepsHandler):
                     raise ValueError(f"Unknown source: {n}")
         if not self.sheet_configured() and ALL_ARTIFACTS in self.phases(args):
             logger.info(f"no {SHEET_ARTIFACT} record in the configuration: no sheet to fetch")
-        prefix = args.prefix or default_prefix(cfgs, "build")
+        prefix = args.prefix or Runs.of(cfgs).default_prefix("build")
         steps = self.steps(args, prefix)
 
         if args.dry_run:
             self.print_steps(args, prefix, steps)
             return steps
 
-        refuse_while_building(cfgs, "build", args.force)
+        Runs.of(cfgs).refuse_while_building("build", args.force)
         self.status_file = args.status_file
         if self.status_file is None and getattr(cfgs, "log_dir", None):
             self.status_file = os.path.join(cfgs.log_dir, "pipeline_process_status.txt")

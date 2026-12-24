@@ -212,7 +212,7 @@ def configure_logging(level="INFO", stream=None):
     `stream` defaults to whatever ``sys.stdout`` is *when called*, so a
     redirected stdout (a test capturing output, a shell wrapper) is honoured.
     Other handlers are attached elsewhere: driver.log
-    (``cli._handler.ensure_driver_log``), each worker's file
+    (``log.send_driver_log_to``), each worker's file
     (``_task_manager.make_file_handler``) and the timing file
     (``log.send_timing_to``). The console UI installs its own handler instead
     when it is on.

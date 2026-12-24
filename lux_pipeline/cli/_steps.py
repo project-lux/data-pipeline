@@ -17,10 +17,10 @@ import subprocess
 import time
 
 from lux_pipeline import runtime
-from lux_pipeline.progress import PARENT_RUN_ENV, RunRecord
+from lux_pipeline.log import send_driver_log_to
+from lux_pipeline.progress import PARENT_RUN_ENV, RUN_EXTRA_ENV, RunRecord
 
-from ._handler import (RUN_EXTRA_ENV, BaseHandler, command_argv, ensure_driver_log,
-                       finish_record, lux_argv, run_extra)
+from ._handler import BaseHandler, lux_argv
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -168,11 +168,12 @@ class StepsHandler(BaseHandler):
         self.own_prefix = prefix
         self.run_prefix = None      # no workers of its own to count
         # <prefix>/driver.log: which step is running, and when one failed
-        ensure_driver_log(prefix, args.log)
-        self.run_record = RunRecord(prefix, self.command, command_argv(args), engine=args.engine,
-                                    workers=0, sources=sources,
-                                    extra={**run_extra(), "phases": self.step_names(args),
-                                           "current": None, "steps": [], **extra}).start()
+        send_driver_log_to(prefix, args.log)
+        # parent=None: a build's or an update's record names no parent
+        self.run_record = RunRecord.for_command(prefix, args, command=self.command, engine=args.engine,
+                                                workers=0, sources=sources, parent=None,
+                                                extra={"phases": self.step_names(args),
+                                                       "current": None, "steps": [], **extra}).start()
 
     def step_names(self, args):
         """The steps this run goes through, in order, uploads not named."""
@@ -186,9 +187,11 @@ class StepsHandler(BaseHandler):
         try:
             self._run_steps(args, prefix, steps)
         except BaseException as e:
-            finish_record(self.run_record, e)
+            if self.run_record is not None:
+                self.run_record.finish_from(e)
             raise
-        finish_record(self.run_record)
+        if self.run_record is not None:
+            self.run_record.finish_from()
         self.status(f"[Success] {self.command.capitalize()} was successful")
         print(f"{self.command.capitalize()} finished")
         return steps

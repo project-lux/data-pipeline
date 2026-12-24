@@ -4,8 +4,8 @@ set of include and exclude globs wants (`wanted`), files opened through
 their compression (`open_compressed`, `open_maybe_compressed`), files
 written whole or not at all (`Replacing`, `write_json`, `write_lines`;
 `read_json` reads one back) or for their owner
-alone (`write_private`), and counts and checksums of files that are
-there."""
+alone (`write_private`), counts and checksums of files that are
+there, and a file's last lines (`last_lines`, for a failed run's error)."""
 
 import bz2
 import fnmatch
@@ -284,3 +284,23 @@ def write_private(path, text, mode=0o600):
         raise
     with os.fdopen(fd, "w") as fh:
         fh.write(text)
+
+
+def last_lines(path, n=1, limit=4096):
+    """The last `n` non-empty lines of a file (from its last `limit`
+    bytes), for a failed run's error; ``[]`` when there are none."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - limit))
+            lines = [l.strip() for l in fh.read().decode("utf-8", "replace").splitlines() if l.strip()]
+    except OSError:
+        return []
+    return lines[-n:]
+
+
+def last_line(path, limit=4096):
+    """The last non-empty line of a file, or None."""
+    lines = last_lines(path, 1, limit)
+    return lines[-1] if lines else None
