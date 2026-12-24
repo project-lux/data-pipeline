@@ -468,7 +468,8 @@ def test_check_levels(tmp_path, qlever, monkeypatch, server):
     assert levels() == [("warning", "the server is not running at http")]
     stamp = os.path.getmtime(files[0]) + 60
     os.utime(files[0], (stamp, stamp))
-    assert levels()[0] == ("warning", "stale, run lux refgraph build")
+    # an error: lux update refuses it, and check exits 1
+    assert levels()[0] == ("error", "stale, run lux refgraph build")
     g.build()
     # running and answering: nothing to say
     g.url = server.url
@@ -618,6 +619,17 @@ def test_lux_refgraph_check_and_status(tmp_path, qlever, capsys):
     run(cfgs, "status")
     out = capsys.readouterr().out
     assert "built:" in out and "server:      not running" in out
+    # an export after the build: what lux update refuses, check exits 1 on
+    files = refs_files(cfgs, "export_merged_recordcache_refs.nt.gz")
+    stamp = os.path.getmtime(files[0]) + 60
+    os.utime(files[0], (stamp, stamp))
+    with pytest.raises(SystemExit) as e:
+        run(cfgs, "check")
+    assert e.value.code == 1
+    assert "ERROR stale, run lux refgraph build: export_merged_recordcache_refs.nt.gz is " \
+        "newer than the index" in capsys.readouterr().out
+    run(cfgs, "build")
+    capsys.readouterr()
     run(cfgs, "status", "--json")
     assert json.loads(capsys.readouterr().out)["built_from"] == \
         ["export_merged_recordcache_refs.nt.gz"]

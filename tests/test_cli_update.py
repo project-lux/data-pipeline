@@ -290,7 +290,7 @@ def test_a_dry_run_runs_and_writes_nothing(tmp_path, capsys):
 
 @pytest.mark.parametrize("problems,answers,match", [
     ([], False, "does not answer"),
-    ([("warning", "stale, run lux refgraph build: x.nt.gz is newer than the index")], True,
+    ([("error", "stale, run lux refgraph build: x.nt.gz is newer than the index")], True,
      "stale"),
     ([("error", "never built: lux refgraph build")], True, "never built"),
 ])

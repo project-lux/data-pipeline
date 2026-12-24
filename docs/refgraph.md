@@ -62,10 +62,11 @@ it, QLever keeps SPARQL updates in memory only and they are lost when it
 stops.
 
 `check` (and `lux testinstall`'s *reference graph* check, not required)
-reports errors: `qlever` not on PATH, no refs files, never built, a server
-listening but not answering; and warnings: stale (a refs file newer than
-the index, or not the files it was built from: run `lux refgraph build`),
-server not running.
+reports errors, which `lux update` refuses and which make `check` exit 1:
+`qlever` not on PATH, no refs files, never built, stale (a refs file newer
+than the index, or not the files it was built from: run `lux refgraph
+build`), a server listening but not answering; and a warning: server not
+running.
 
 ## Queries
 

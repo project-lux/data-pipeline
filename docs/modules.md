@@ -447,7 +447,8 @@ idmap, what)` is a `SnapshotIdMap` (the read calls, same answers as live, writes
 ## `storage/qlever/base.py`
 
 `QleverStorage`: a store in a QLever index of its own (a subclass says `name`, `command`, `dataset`,
-`input_pattern`, `input_command`, `docs`, `prefix`; `server_settings`, `batch_size`), its HTTP
+`input_pattern`, `input_command`, `docs`, `prefix`; `server_settings`, `batch_size`; `STALE`, the
+`check` level of an index older than its files: a warning, the reference graph's an error), its HTTP
 client `SparqlClient`, `QleverError`, `iri`; the HTTP, writing, lifecycle and token of the next row
 are its
 
@@ -896,7 +897,7 @@ reference graph's, gzipped, the text `ReferenceGraph.remove` / `replace` send, b
 then `update_<label>.json` (`manifest`: label, created, each other file's basename and size, the
 counts; renamed last, an earlier one removed first); `export.json`, read into the record's `counts`,
 `exports` and `change_logs.done`. Refuses before the first step while a build runs, when the
-reference graph does not answer or `check` says error / stale (`check_ready`; `QLEVER_MISSING` only
+reference graph does not answer or `check` says error (stale is one; `check_ready`; `QLEVER_MISSING` only
 when it does not answer), with no update token; `_handler.refuse_while_building` also refuses while
 the driver of a `lux build` or `lux update` (`DRIVER_COMMANDS`) is alive with its record unfinished
 (`progress.Runs.drivers`; the run this process is a step of, `LUX_PARENT_RUN`, and its own pid
