@@ -113,6 +113,10 @@ class QleverStorage:
     """A store in a QLever index: see the module. `nt_dir` is where the
     files it is built from are."""
 
+    # check's level for an index older than its files: a warning, the
+    # store still answers about what it was built from
+    STALE = "warning"
+
     # --- what a subclass says ---
 
     # what messages call it
@@ -463,7 +467,7 @@ class QleverStorage:
 
     def check(self):
         """``[(level, message)]``, level ``error`` or ``warning``: what
-        stops the store being used, and what is out of date."""
+        stops the store being used, and what is out of date (`STALE`)."""
         problems = []
         if self.qlever() is None:
             problems.append(("error", self._no_qlever()))
@@ -473,7 +477,7 @@ class QleverStorage:
         if stale == "never built":
             problems.append(("error", f"never built: {self.command} build"))
         elif stale and self.input_files():
-            problems.append(("warning", f"stale, run {self.command} build: {stale}"))
+            problems.append((self.STALE, f"stale, run {self.command} build: {stale}"))
         if not self.running():
             problems.append(("warning", f"the server is not running at {self.url}: "
                                         f"{self.command} start"))

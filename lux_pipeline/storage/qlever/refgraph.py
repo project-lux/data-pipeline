@@ -69,6 +69,9 @@ class ReferenceGraph(QleverStorage):
     input_command = "lux export --type refs"
     docs = "docs/refgraph.md"
     prefix = PREFIX
+    # an error: `lux update` refuses a graph built before the last export,
+    # whose answers are about the build before
+    STALE = "error"
 
     def __init__(self, cfgs):
         self.configs = cfgs

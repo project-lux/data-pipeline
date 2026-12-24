@@ -102,7 +102,7 @@ def check_ready(cfgs):
             # by hand; an update only queries it
             logger.info(f"reference graph: {msg}; it answers at {graph.url}, so not needed")
             continue
-        if level == "error" or msg.startswith("stale"):
+        if level == "error":
             problems.append(f"reference graph: {msg}")
     if not answers and not any(graph.url in p for p in problems):
         problems.append(f"reference graph: it does not answer at {graph.url} "

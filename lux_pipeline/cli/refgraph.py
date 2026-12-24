@@ -16,8 +16,9 @@ needs ``qlever`` on PATH (``apt install qlever``).
 updates the server persisted against the previous index; a running server
 is stopped first and started again after. It refuses while a build runs
 (``--force``). ``check`` reports what stops the graph being used (an
-error, exit 1: no qlever, no refs files, never built, a server that does
-not answer) and what is out of date (a warning: stale, not running).
+error, exit 1: no qlever, no refs files, never built, stale, a server that
+does not answer: what `lux update` refuses) and a server not running (a
+warning).
 """
 
 import json
