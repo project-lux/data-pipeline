@@ -119,21 +119,26 @@ class UploadManager(TaskManager):
                 self.finish_failed.append(name)
 
     def summary(self):
-        """``{"uploaded", "files", "bytes", "failed"}`` summed over the
-        workers that reported, plus a failed `finish`."""
+        """``{"uploaded", "files", "bytes", "failed", "tally"}`` summed over
+        the workers that reported, plus a failed `finish`; ``tally`` is the
+        uploaders' own counts (`BaseUploader.tally`), by what they count."""
         out = {"uploaded": 0, "files": 0, "bytes": 0, "failed": 0}
+        tally = {}
         for r in self.results or []:
             if isinstance(r, dict):
                 for k in out:
                     out[k] += r.get(k, 0)
+                add_tally(tally, r.get("tally"))
         out["failed"] += len(self.finish_failed)
+        out["tally"] = tally
         return out
 
     # ----------------------------------------------------------- workers
 
     def _distributed(self, n, cfgs, progress):
         mine = self.my_uploads(n)
-        counts = {"uploaded": 0, "files": 0, "bytes": 0, "failed": 0, "failed_names": []}
+        counts = {"uploaded": 0, "files": 0, "bytes": 0, "failed": 0, "failed_names": [],
+                  "tally": {}}
         if not mine:
             return counts
         progress(phase="upload", total=len(mine), completed=0)
@@ -155,4 +160,13 @@ class UploadManager(TaskManager):
             counts["uploaded"] += 1
             counts["files"] += files
             counts["bytes"] += size
+        # a failed upload's too: the edits it made before it failed were made
+        for uploader in uploaders.values():
+            add_tally(counts["tally"], uploader.tally)
         return counts
+
+
+def add_tally(into, tally):
+    """Add the counts of `tally` (``{what: n}``, or None) into `into`."""
+    for what, n in (tally or {}).items():
+        into[what] = into.get(what, 0) + n

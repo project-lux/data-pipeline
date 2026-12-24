@@ -742,7 +742,10 @@ decides which files go (`get_uploads`, in the driver; may make them first), as a
 what a source needs, and the transfer for `dest` (`network.base.transfer_for`: `S3Transfer.upload`, the
 machine's own credentials) moves them; `dest` is `s3://bucket/prefix/` with `{name}` / `{machine}`
 (the machine alias) / `{host}` / `{date}` / `{token}` filled in once (`destination`); `finish` runs
-in the driver once all of an uploader's uploads arrived; `get_uploads` raising `NothingDue` (all
+in the driver once all of an uploader's uploads arrived; `process` returns `(files, bytes)`, and
+what else it counts goes in `tally` (`{what: n}`: `WikidataTransfer.upload(tally=)`, its `TALLY`
+names, a failed upload's too), summed by `UploadManager.summary` into the run's last line
+(`cli/upload.summary_line`); `get_uploads` raising `NothingDue` (all
 of it sent already) is logged and succeeds; `check_writable`; `stale`; `reads_build` (refuses while
 a build runs by hand, `--force`; with `needs_review`, left out of `--all`);
 `config_checks.UploadCheck` (`common_problems`: `after` one of `BUILD_PHASES`, `required`).

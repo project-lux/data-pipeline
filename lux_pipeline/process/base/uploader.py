@@ -201,6 +201,9 @@ class BaseUploader(Sliced):
         # the run's directory in a worker (`UploadManager`), for an uploader
         # that writes a file of its own there (the Wikidata edits)
         self.run_prefix = None
+        # what `process` did beyond files and bytes, {what: n} (the Wikidata
+        # sender's edits), added up over the run's workers (`UploadManager.summary`)
+        self.tally = {}
 
     @classmethod
     def record_problems(cls, record):
@@ -294,7 +297,8 @@ class BaseUploader(Sliced):
                          f"backup)")
 
     def process(self, upload):
-        """Send one of `get_uploads`'s uploads; ``(files, bytes)`` sent."""
+        """Send one of `get_uploads`'s uploads; ``(files, bytes)`` sent.
+        Anything else to count goes in `tally`."""
         label = upload.get("label") or f"{self.name}/{os.path.basename(upload['src'])}"
         return transfer_for(upload["dest"], self.configs).upload(
             upload["src"], upload["dest"], self.progress, label, last=upload.get("last") or (),

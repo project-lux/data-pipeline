@@ -805,4 +805,4 @@ class LuxIdUploader(LuxIdPlans):
         return self._wikidata.upload(
             upload["src"], upload["dest"], self.progress, upload["label"], rows=upload["rows"],
             prop=LUX_ID_PROPERTY, summaries=self.SUMMARIES, kind=WikidataItem.class_of,
-            per_minute=self.per_minute(), log_path=log)
+            per_minute=self.per_minute(), log_path=log, tally=self.tally)
