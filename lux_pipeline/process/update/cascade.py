@@ -58,7 +58,7 @@ import collections
 import json
 import logging
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.reference_manager import INTERNAL, REFS
 from lux_pipeline.process.update.base import UpdateStep, uuid_of
 

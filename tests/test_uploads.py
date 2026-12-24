@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lux_pipeline.config_store import upload_problems
+from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as uploader_mod
 from lux_pipeline.process.base.uploader import BaseUploader, FileUploader, make_uploader
 from lux_pipeline.process.tasks.upload_task import UploadManager
@@ -136,11 +136,11 @@ def test_check_writable(tmp_path, monkeypatch):
     monkeypatch.setattr(uploader_mod, "transfer_for",
                         lambda dest, cfgs=None: (FakeTransfer([], writable=False) if dest.startswith("s3:")
                                       else uploader_mod.__dict__["_real_transfer_for"](dest)))
-    from lux_pipeline.process.base.transfers import transfer_for
+    from lux_pipeline.process.network.base import transfer_for
     monkeypatch.setitem(uploader_mod.__dict__, "_real_transfer_for", transfer_for)
     assert make_uploader(cfgs, "a").check_writable() == \
         "upload a: cannot write to s3://b/a/: AccessDenied"
-    assert "only s3:// destinations" in make_uploader(cfgs, "c").check_writable()
+    assert "only s3:// and https://www.wikidata.org/ destinations" in make_uploader(cfgs, "c").check_writable()
 
 
 # --- the manager ---------------------------------------------------------------------
@@ -160,10 +160,10 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
                      b={"dest": "s3://b/b/", "from": "exports_dir", "uploaderClass": path,
                         "path": "nt"})
     monkeypatch.setattr(uploader_mod, "resolve_object", None, raising=False)
-    import lux_pipeline.config as config_mod
+    import lux_pipeline.process.utils.objects as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
-                        lambda p: (Finishing, None, None) if p == path else real(p))
+                        lambda p: (Finishing, None) if p == path else real(p))
     sent = []
     bad = os.path.join(cfgs.exports_dir, "export_merged_2.jsonl.gz")
     monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer(sent, fail=(bad,)))
@@ -190,18 +190,18 @@ def test_manager_refuses_with_nothing_to_send(tmp_path):
 def test_upload_problems():
     ok = {"name": "u", "type": "upload", "dest": "s3://b/{host}/", "from": "exports_dir",
           "include": ["*.gz"]}
-    assert upload_problems("u", ok) == []
-    assert "must be its key" in upload_problems("v", ok)[0]
-    assert "{who}" in " ".join(upload_problems("u", {**ok, "dest": "s3://b/{who}/"}))
-    assert "s3://bucket/prefix/" in " ".join(upload_problems("u", {**ok, "dest": "/tmp/x"}))
-    assert "from is required" in " ".join(upload_problems("u", {**ok, "from": None}))
-    assert "from should be one of" in " ".join(upload_problems("u", {**ok, "from": "home"}))
-    assert "include should be a list" in " ".join(upload_problems("u", {**ok, "include": "*.gz"}))
-    assert "path should be a directory" in " ".join(upload_problems("u", {**ok, "path": "../x"}))
-    assert upload_problems("u", {**ok, "incldue": []}) == [
+    assert UploadCheck("u", ok).own_problems() == []
+    assert "must be its key" in UploadCheck("v", ok).own_problems()[0]
+    assert "{who}" in " ".join(UploadCheck("u", {**ok, "dest": "s3://b/{who}/"}).own_problems())
+    assert "s3://bucket/prefix/" in " ".join(UploadCheck("u", {**ok, "dest": "/tmp/x"}).own_problems())
+    assert "from is required" in " ".join(UploadCheck("u", {**ok, "from": None}).own_problems())
+    assert "from should be one of" in " ".join(UploadCheck("u", {**ok, "from": "home"}).own_problems())
+    assert "include should be a list" in " ".join(UploadCheck("u", {**ok, "include": "*.gz"}).own_problems())
+    assert "path should be a directory" in " ".join(UploadCheck("u", {**ok, "path": "../x"}).own_problems())
+    assert UploadCheck("u", {**ok, "incldue": []}).own_problems() == [
         "warning: incldue is not a key of FileUploader or of every upload: a typo is ignored"]
     assert "not an uploader" in " ".join(
-        upload_problems("u", {**ok, "uploaderClass": "lux_pipeline.config.Config"}))
+        UploadCheck("u", {**ok, "uploaderClass": "lux_pipeline.config.Config"}).own_problems())
 
 
 def test_config_files_upload_records_and_disables_them(tmp_path):
@@ -283,7 +283,8 @@ def test_upload_command_is_listed_and_confirmed():
 
 
 def test_machine_placeholder_is_the_machine_alias(tmp_path):
-    from lux_pipeline.config import machine_alias_problem
+    from lux_pipeline.config_schema import SETTING
+    machine_alias_problem = SETTING["machine_alias"].problem
     cfgs = cfgs_with(tmp_path, b={"dest": "s3://yale-lux-data/backup/{machine}/idmap/",
                                   "from": "backup_dir"})
     with pytest.raises(ValueError, match="has no alias: set LUX_MACHINE_ALIAS"):
@@ -380,9 +381,9 @@ def test_update_patch_uploader_refuses_a_missing_file_or_record(tmp_path):
 def test_after_update_is_a_phase_and_the_bad_value_names_it():
     rec = {"name": "u", "type": "upload", "dest": "s3://b/p/", "from": "exports_dir",
            "after": "update"}
-    assert upload_problems("u", rec) == []
+    assert UploadCheck("u", rec).own_problems() == []
     rec["after"] = "updates"
-    assert any("'update', not 'updates'" in p for p in upload_problems("u", rec))
+    assert any("'update', not 'updates'" in p for p in UploadCheck("u", rec).own_problems())
 
 
 def test_lux_upload_build_check_takes_the_update_phase(installation, caplog):

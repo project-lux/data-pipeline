@@ -43,7 +43,7 @@ and diffs.
 """
 
 from lux_pipeline import runtime
-from lux_pipeline.process.utils import timing_report
+from lux_pipeline.process.utils.timing_report import DEFAULT_TOP, Comparison, TimingReport
 
 from ._handler import BaseHandler
 
@@ -58,36 +58,34 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--phase", help="Only this phase, e.g. merge or reconcile-refs")
         ap.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"),
                         help="Two runs' or builds' directories, side by side")
-        ap.add_argument("--profile", nargs="?", const=timing_report.DEFAULT_TOP, type=int,
+        ap.add_argument("--profile", nargs="?", const=DEFAULT_TOP, type=int,
                         metavar="N",
-                        help=f"Also the top N (default {timing_report.DEFAULT_TOP}) functions "
+                        help=f"Also the top N (default {DEFAULT_TOP}) functions "
                              "from the profile-*.prof files a --profile run leaves")
 
     def process(self, args, rest):
         super().process(args, rest)
         plain = getattr(args, "no_ui", False)
         if args.compare:
-            before, after = args.compare
+            comparison = Comparison(*args.compare, args.phase)
             if plain:
-                return self._print(timing_report.compare_lines(before, after, args.phase))
-            data = timing_report.compare_data(before, after, args.phase)
+                return self._print(comparison.lines())
             from ._timing_view import render_compare
             from ._view import make_console
-            render_compare(make_console(), before, after, data)
-            return data
+            render_compare(make_console(), comparison)
+            return comparison
 
         directory = args.dir
         if directory is None:
             cfgs = self.configs or runtime.get_configs(instantiate=False)
             directory = cfgs.log_dir
+        report = TimingReport(directory, args.phase, args.profile)
         if plain:
-            return self._print(timing_report.directory_report(directory, args.phase,
-                                                              args.profile))
-        phases, no_profiles = timing_report.directory_data(directory, args.phase, args.profile)
-        from ._timing_view import render_directory
+            return self._print(report.lines())
+        from ._timing_view import render_report
         from ._view import make_console
-        render_directory(make_console(), directory, phases, no_profiles)
-        return phases
+        render_report(make_console(), report)
+        return report
 
     @staticmethod
     def _print(lines):

@@ -1,11 +1,11 @@
-from lux_pipeline.process.base.mapper import Mapper
+from lux_pipeline.sources.yale.unit_mapper import UnitMapper
 from lux_pipeline.process.utils.mapper_utils import validate_timespans
 import ujson as json
 
-class YuagMapper(Mapper):
+class YuagMapper(UnitMapper):
 
     def transform(self, rec, rectype=None, reference=False):
-        rec = Mapper.transform(self, rec, rectype)
+        rec = UnitMapper.transform(self, rec, rectype)
 
         primaryNameJson = {"id": "http://vocab.getty.edu/aat/300404670",
             "type": "Type",
@@ -34,12 +34,7 @@ class YuagMapper(Mapper):
             del data['_used_for']
 
         if 'referred_to_by' in data:
-            to_kill = []
-            for rtb in data['referred_to_by']:
-                if not 'content' in rtb:
-                    to_kill.append(rtb)
-            for k in to_kill:
-                data['referred_to_by'].remove(k)
+            self.drop_without(data['referred_to_by'], 'content')
 
         # identified_as :(
         if 'identified_as' in data:
@@ -49,12 +44,7 @@ class YuagMapper(Mapper):
         # Missing ID in classifications
         # https://media.art.yale.edu/content/lux/agt/1562.json 
         if 'classified_as' in data:
-            to_kill = []
-            for c in data['classified_as']:
-                if not 'id' in c:
-                    to_kill.append(c)
-            for k in to_kill:
-                data['classified_as'].remove(k)
+            self.drop_without(data['classified_as'], 'id')
 
         # At least exhibitions have integer Identifier content
         if 'identified_by' in data:
@@ -132,23 +122,7 @@ class YuagMapper(Mapper):
 
         # 2022-01-14: Add item classified_as to make finding items easier
         # Rely on things in collection having accession numbers
-        item = False
-        if "identified_by" in data:
-            ids = [x for x in data['identified_by'] if x['type'] == 'Identifier']
-            for i in ids:
-                if 'classified_as' in i:
-                    for c in i['classified_as']:
-                        if c['id'] == "http://vocab.getty.edu/aat/300312355":
-                            # we're an item
-                            item = True
-                            break
-        if item:
-            if 'classified_as' in data:
-                classes = data['classified_as']
-            else:
-                classes = []
-            classes.append({"id": "http://vocab.getty.edu/aat/300404024", "type":"Type", "_label": "Collection Item"})
-            data['classified_as'] = classes
+        self.mark_collection_item(data)
 
 
         return rec

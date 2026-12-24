@@ -36,7 +36,7 @@ while mapping.
 
 import logging
 
-from lux_pipeline.config import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -111,7 +111,7 @@ class Rule:
     @classmethod
     def record_problems(cls, record):
         """What ``lux config check`` should say of the rule's own keys in
-        `record`: ``[]``, or problems as `config_store.rule_problems`
+        `record`: ``[]``, or problems as `config_checks.RuleCheck`
         gives them."""
         return []
 
@@ -122,7 +122,7 @@ def rule_class(record):
     path = record.get("ruleClass")
     if not path:
         return None, "no ruleClass"
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if error:
         return None, error
     if not (isinstance(cls, type) and issubclass(cls, Rule)):

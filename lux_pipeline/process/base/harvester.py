@@ -12,8 +12,8 @@ default), so one used outside a harvest run reports nowhere.
 **Drivers** (`ASHarvester`, `PmhHarvester`, and source subclasses such as
 `GettyHarvester`) own a protocol instance, chosen from the
 ``harvestProtocolClass`` config key or the driver's `protocol_class`
-default, and apply each change to the caches through
-`UpdateManager.process_change`, which logs it in the change log
+default, and apply each change to the caches through their
+`HarvestChanges`, which logs it in the change log
 (`process/change_log.py`, ``<data_dir>/changes/<source>.jsonl``) for
 ``lux update``; harvesting never touches the idmap. A driver is `Sliced`: the
 harvest manager (process/tasks/harvest_task.py) calls ``prepare(n, max_workers, progress=...)``
@@ -24,8 +24,9 @@ then one of
 * ``get_record_list()`` then ``harvest_from_list()`` — two-phase: write
   ``all_<name>_uris.txt`` / ``deleted_<name>_uris.txt`` to ``temp_dir``
   from the feed, then, with every worker taking its share of the lines,
-  apply the deletes as ``process()`` does and fetch the listed records
-  (each stored one logged as a create or update);
+  apply the deletes and store the fetched records as ``process()`` does
+  (`HarvestChanges.apply`: the feed's time as ``record_time``,
+  ``harvest_overwrite`` respected, each logged as a create or update);
 * ``harvest_pages(my_slice, max_slice)`` — fetch every ``max_slice``-th
   page into the page cache (``lux harvest --pages``).
 
@@ -50,11 +51,6 @@ Configuration keys read here, all per source:
 ``set_endpoint(url)`` (``lux harvest --endpoint``) replaces the configured
 feed for a run: the one ActivityStreams collection to walk, or the
 OAI-PMH endpoint, whichever protocol the source uses.
-
-The legacy names `Harvester`, `ASHarvester`, `PmhHarvester` stay
-importable: ``harvesterClass`` values in existing configs are unchanged,
-and `UpdateManager` keeps reading ``last_harvest``, ``fetcher`` and
-``page_cache`` and calling ``crawl()`` on the driver.
 """
 
 import datetime
@@ -66,8 +62,8 @@ import requests
 import ujson as json
 from lux_pipeline.process.utils import safe_xml
 
-from lux_pipeline.config import importObject
-from lux_pipeline.process.update_manager import UpdateManager
+from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.utils.io import count_lines
 from lux_pipeline.progress import Sliced, null_progress
 
@@ -75,6 +71,84 @@ logger = logging.getLogger("lux_pipeline")
 
 DEFAULT_LAST_HARVEST = "0001-01-01T00:00:00"
 DEFAULT_HARVEST_FROM = "9999-01-01T00:00:00"
+
+
+# ---------------------------------------------------------------------------
+# Applying the changes
+
+
+class HarvestChanges(object):
+    """Apply a harvest's changes to a source's caches and log them.
+
+    `apply` stores a created or updated record in the datacache, or
+    deletes a record from the datacache and recordcache, and appends each
+    to the change log (`process/change_log.py`) for `lux update` to act
+    on. It never touches the idmap or the merged records: harvest only
+    harvests. One per harvester (`ASHarvester.changes`); `counts` are the
+    entries it has logged.
+    """
+
+    def __init__(self, configs):
+        self.configs = configs
+        self.change_log = ChangeLog(configs)
+        self.counts = {change: 0 for change in ("create", "update", "delete")}
+
+    def log(self, config, change, ident, data, changeTime):
+        """Append one entry to `config`'s change log; `data` is the record
+        (``id`` / ``type`` read from it), None when not known."""
+        data = data if isinstance(data, dict) else {}
+        self.change_log.record(config["name"], {
+            "change": change,
+            "identifier": ident,
+            "uri": data.get("id"),
+            "type": data.get("type"),
+            "time": changeTime,
+        })
+        self.counts[change] += 1
+
+    def apply(self, config, change, ident, record, changeTime):
+        """Apply one change; True when a record was stored or a delete
+        applied. An upsert stores ``record["data"]`` with `changeTime` as
+        its ``record_time``, unless ``harvest_overwrite`` is false and the
+        record is already in the datacache."""
+        storage = config["datacache"]
+        overwrite = config.get("harvest_overwrite", True)
+
+        if change == "delete":
+            storage2 = config["recordcache"]
+            rec = storage[ident]
+            data = None
+            if rec:
+                data = rec["data"]
+                del storage[ident]
+                if config["type"] == "internal":
+                    del storage2[ident]
+                elif data.get("type") in self.configs.ok_record_types:
+                    quaUri = self.configs.make_qua(data["id"], data["type"])
+                    del storage2[quaUri.rsplit("/", 1)[-1]]
+                else:
+                    # raw data that is not Linked Art (Wikidata's) does not
+                    # say what its record was mapped to
+                    for key in {self.configs.make_qua(ident, cls)
+                                for cls in self.configs.ok_record_types}:
+                        del storage2[key]
+            # a delete of a record never harvested is logged too (no uri or
+            # type): the update checks the idmap itself
+            self.log(config, "delete", ident, data, changeTime)
+            return True
+        # upsert
+        # not in the datacache before == create
+        existed = ident in storage
+        if record is None or not (overwrite or not existed):
+            return False
+        try:
+            storage.set(record["data"], identifier=ident, record_time=changeTime)
+        except:
+            logger.error(f"Failed to process {ident}")
+            logger.debug(f"Got: {record['data']}")
+            return False
+        self.log(config, "update" if existed else "create", ident, record["data"], changeTime)
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +548,7 @@ class ASHarvester(Sliced):
         self.configs = config.get("all_configs")
         self.name = config.get("name", "")
         self.until = None
-        self._update_manager = None
+        self._changes = None
         self.protocol = self.make_protocol()
 
     def default_protocol_class(self):
@@ -487,43 +561,6 @@ class ASHarvester(Sliced):
         protocol = cls(self.config)
         protocol.progress = self.progress
         return protocol
-
-    # Pass-throughs so UpdateManager keeps working
-    @property
-    def last_harvest(self):
-        return self.protocol.last_harvest
-
-    @last_harvest.setter
-    def last_harvest(self, value):
-        self.protocol.last_harvest = value
-
-    @property
-    def harvest_from(self):
-        return self.protocol.harvest_from
-
-    @harvest_from.setter
-    def harvest_from(self, value):
-        self.protocol.harvest_from = value
-
-    @property
-    def fetcher(self):
-        return self.protocol.fetcher
-
-    @fetcher.setter
-    def fetcher(self, value):
-        self.protocol.fetcher = value
-
-    @property
-    def page_cache(self):
-        return self.protocol.page_cache
-
-    @page_cache.setter
-    def page_cache(self, value):
-        self.protocol.page_cache = value
-
-    @property
-    def changed(self):
-        return self.update_manager.changed
 
     def crawl(self, last_harvest=None, refsonly=False):
         return self.protocol.crawl(last_harvest=last_harvest, refsonly=refsonly)
@@ -538,18 +575,19 @@ class ASHarvester(Sliced):
 
     # Managed component API
     @property
-    def update_manager(self):
-        if self._update_manager is None:
-            self._update_manager = UpdateManager(self.configs)
-        return self._update_manager
+    def changes(self):
+        """This harvester's `HarvestChanges`, made when first asked."""
+        if self._changes is None:
+            self._changes = HarvestChanges(self.configs)
+        return self._changes
 
     @property
     def change_counts(self):
         """``{"create", "update", "delete"}``: the entries this driver has
         written to the change log."""
-        if self._update_manager is None:
+        if self._changes is None:
             return {"create": 0, "update": 0, "delete": 0}
-        return dict(self._update_manager.counts)
+        return dict(self._changes.counts)
 
     def prepare(self, my_slice=-1, max_slice=-1, progress=null_progress, until=None):
         super().prepare(my_slice, max_slice, progress)
@@ -565,8 +603,9 @@ class ASHarvester(Sliced):
         return self
 
     def process_change(self, change, ident, record, changeTime):
-        """Apply one change and log it, through `UpdateManager`."""
-        self.update_manager.process_change(self.config, change, ident, record, changeTime)
+        """Apply one change and log it (`HarvestChanges.apply`); True when
+        a record was stored or a delete applied."""
+        return self.changes.apply(self.config, change, ident, record, changeTime)
 
     def process(self, refsonly=False):
         """Walk the feed and apply every change. Returns the number applied."""
@@ -634,7 +673,7 @@ class ASHarvester(Sliced):
 
     def delete_from_list(self, my_slice=None, max_slice=None):
         """Phase 2: apply this worker's share of ``deleted_<name>_uris.txt``
-        through `UpdateManager`, exactly as ``process()`` applies a delete
+        exactly as ``process()`` applies a delete
         (the datacache and recordcache rows go, the delete is logged in the
         change log). Returns the count applied."""
         if my_slice is None:
@@ -655,9 +694,11 @@ class ASHarvester(Sliced):
 
     def harvest_from_list(self, my_slice=None, max_slice=None):
         """Phase 2: apply this worker's share of the deletes, then fetch its
-        share of ``all_<name>_uris.txt``, logging each record stored as a
-        create (not in the datacache before) or an update. Returns the
-        count of records deleted and stored."""
+        share of ``all_<name>_uris.txt`` and store them as ``process()``
+        stores a change (`process_change`: the listed change time as
+        ``record_time``, ``harvest_overwrite`` respected, each logged as a
+        create or an update). Returns the count of records deleted and
+        stored."""
         if my_slice is None:
             my_slice = self.my_slice
         if max_slice is None:
@@ -698,12 +739,12 @@ class ASHarvester(Sliced):
             if itjs is None:
                 logger.warning(f"Got None for {ident}")
                 continue
-            existed = tm is not None or ident in storage
-            storage[ident] = itjs
-            stored += 1
-            data = itjs.get("data") if isinstance(itjs, dict) else None
-            self.update_manager.log_change(self.config, "update" if existed else "create",
-                                           ident, data, dt)
+            if not isinstance(itjs, dict) or not isinstance(itjs.get("data"), dict):
+                logger.warning(f"{self.name}: the fetcher gave {ident} as something other "
+                               f"than a record ({{'data': ...}}); not stored")
+                continue
+            if self.process_change("update", ident, itjs, dt):
+                stored += 1
         return deleted + stored
 
 

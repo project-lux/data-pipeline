@@ -19,14 +19,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.artifacts.indexes import LoadRows, latest_load_rows, rows_root
+from lux_pipeline.artifacts.indexes import LoadRows, latest_load_rows, load_rows
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.config_store import index_problems
+from lux_pipeline.config_checks import SourceCheck
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.tasks.index_task import IndexManager
 from lux_pipeline.process.tasks.load_task import LoadManager
-from lux_pipeline.storage.lmdb.index import (latest_rows, merge_index, open_index,
-                                                   read_rows_record, rows_complete, rows_sets)
+from lux_pipeline.storage.lmdb.index import LoadedRows, open_index
 from webui_fixtures import make_configs, make_installation, use_installation
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -45,11 +44,14 @@ def _fresh(monkeypatch):
 
 
 class RowsLoader(Loader):
-    """A legacy sliced ``load``: its slice of `DUMP` into the datacache, and
-    the identifier index's rows as it goes (as the wikidata and VIAF
-    loaders do); the record's ``fail`` makes it raise half way."""
+    """A loader that writes its own rows: its slice of `DUMP` into the
+    datacache, and the identifier index's rows as it goes; the record's
+    ``fail`` makes it raise half way."""
 
     index_rows = ("reconcile_id",)
+
+    def process(self, overwrite=True):
+        return self.load(self.my_slice, self.max_slice)
 
     def load(self, slicen=None, maxSlice=None):
         slices = maxSlice or 1
@@ -111,12 +113,12 @@ def read(path):
 def test_a_load_writes_a_complete_set_of_rows(tmp_path):
     cfgs = configs(tmp_path)
     load(cfgs, "load-1")
-    root = rows_root(cfgs, "ulan", "reconcile_id")
-    assert root == os.path.join(cfgs.indexes_dir, "artifacts", ".rows", IDS)
-    directory, record = latest_load_rows(cfgs, "ulan", "reconcile_id")
+    assert load_rows(cfgs, "ulan", "reconcile_id").root == os.path.join(cfgs.indexes_dir, "artifacts", ".rows", IDS)
+    rows = latest_load_rows(cfgs, "ulan", "reconcile_id")
+    directory = rows.directory
     assert os.path.basename(directory) == "load-1"
-    assert record == {"run": "load-1", "prefix": "/logs/load-1", "started": "2026-12-11T01",
-                      "slices": 2, "source": "ulan", "index": "reconcile_id"}
+    assert rows.record == {"run": "load-1", "prefix": "/logs/load-1", "started": "2026-12-11T01",
+                           "slices": 2, "source": "ulan", "index": "reconcile_id"}
     assert sorted(f for f in os.listdir(directory) if f.endswith(".done")) == [
         "w0000.done", "w0001.done"]
     assert set(cfgs.external["ulan"]["datacache"].iter_keys()) == {d[0] for d in DUMP}
@@ -127,23 +129,22 @@ def test_a_set_with_a_slice_missing_or_failed_is_not_complete(tmp_path):
     load(cfgs, "load-1", only=[0])
     assert latest_load_rows(cfgs, "ulan", "reconcile_id") is None
     load(cfgs, "load-1", only=[1], fail=True)
-    root = rows_root(cfgs, "ulan", "reconcile_id")
-    [(directory, record)] = rows_sets(root)
-    assert not rows_complete(directory, record)
+    [rows] = load_rows(cfgs, "ulan", "reconcile_id").all()
+    assert not rows.complete()
     # the slice run again completes it
     load(cfgs, "load-1", only=[1])
-    assert latest_load_rows(cfgs, "ulan", "reconcile_id")[0] == directory
+    assert latest_load_rows(cfgs, "ulan", "reconcile_id").directory == rows.directory
 
 
 def test_a_newer_complete_set_replaces_the_older_ones(tmp_path):
     cfgs = configs(tmp_path)
-    root = rows_root(cfgs, "ulan", "reconcile_id")
+    sets = load_rows(cfgs, "ulan", "reconcile_id")
     load(cfgs, "load-1")
     load(cfgs, "load-2", only=[0])          # not complete: load-1 stays
-    assert [os.path.basename(d) for d, _ in rows_sets(root)] == ["load-1", "load-2"]
-    assert os.path.basename(latest_rows(root)[0]) == "load-1"
+    assert [s.run for s in sets.all()] == ["load-1", "load-2"]
+    assert sets.latest().run == "load-1"
     load(cfgs, "load-2", only=[1])
-    assert [os.path.basename(d) for d, _ in rows_sets(root)] == ["load-2"]
+    assert [s.run for s in sets.all()] == ["load-2"]
 
 
 def test_a_key_too_long_for_lmdb_is_dropped(tmp_path, caplog):
@@ -155,8 +156,7 @@ def test_a_key_too_long_for_lmdb_is_dropped(tmp_path, caplog):
             rows.add("reconcile_id", "ok", "2")
             rows.add("reconcile_id", "", "3")
     assert "1 index rows dropped" in caplog.text
-    directory, record = latest_load_rows(cfgs, "ulan", "reconcile_id")
-    merge_index(str(tmp_path / "x.lmdb"), directory, record["slices"], remove_runs=False)
+    latest_load_rows(cfgs, "ulan", "reconcile_id").merge(str(tmp_path / "x.lmdb"), 2**30)
     assert read(tmp_path / "x.lmdb") == {"ok": "2"}
 
 
@@ -164,7 +164,7 @@ def test_an_index_the_source_does_not_configure_gets_no_rows(tmp_path):
     cfgs = configs(tmp_path, indexes={"reconcile_label": {}},
                    indexLoaderClass="lux_pipeline.process.base.index_loader.IndexLoader")
     load(cfgs, "load-1")
-    assert not os.path.exists(rows_root(cfgs, "ulan", "reconcile_id"))
+    assert not os.path.exists(load_rows(cfgs, "ulan", "reconcile_id").root)
 
 
 def test_lux_load_names_the_run_for_its_prefix():
@@ -180,7 +180,7 @@ def test_lux_load_writes_the_rows(tmp_path, monkeypatch):
     assert entry.run(["--engine", "null", "--max-workers", "1", "--prefix", str(prefix),
                       "load", "--source", "ulan", "--no-ui"]) == 0
     cfgs = make_configs(root, sources=SOURCES)
-    directory, record = latest_load_rows(cfgs, "ulan", "reconcile_id")
+    record = latest_load_rows(cfgs, "ulan", "reconcile_id").record
     assert record["run"] == "load-x" and record["prefix"] == str(prefix)
     assert record["slices"] == 1
 
@@ -243,7 +243,7 @@ def test_the_manager_merges_rows_without_workers(tmp_path):
     called = []
     m._distributed = lambda *a: called.append(a)
     assert m.process(cache, "mp", None) == {"made": [IDS], "failed": {}}
-    assert called == [] and m.plans[IDS]["rows"][1]["run"] == "load-1"
+    assert called == [] and m.plans[IDS]["rows"].run == "load-1"
     assert cache.entry(IDS)["from"]["rows"] == "load-1"
     assert read(cfgs.index_path("ulan", "reconcile_id"))["isni:1"] == "500000001"
 
@@ -271,11 +271,11 @@ def test_lux_artifact_makes_it(tmp_path, monkeypatch):
 def test_a_load_fed_index_needs_no_index_loader(tmp_path):
     rec = {"name": "ulan", "loaderClass": f"{__name__}.RowsLoader",
            "indexes": {"reconcile_id": {}}}
-    assert index_problems(rec) == []
-    assert index_problems(dict(rec, indexLoaderClass="x.Y")) == [
+    assert SourceCheck(None, rec).index_problems() == []
+    assert SourceCheck(None, dict(rec, indexLoaderClass="x.Y")).index_problems() == [
         "warning: indexLoaderClass is not used: the loader writes every index's rows as it "
         "loads"]
-    assert index_problems(dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}})) == [
+    assert SourceCheck(None, dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}})).index_problems() == [
         "indexes: no indexLoaderClass to make reconcile_label (the loader does not write its "
         "rows as it loads)"]
 
@@ -283,9 +283,9 @@ def test_a_load_fed_index_needs_no_index_loader(tmp_path):
 def test_the_rows_record_is_read_back(tmp_path):
     cfgs = configs(tmp_path)
     load(cfgs, "load-1")
-    directory, _ = latest_load_rows(cfgs, "ulan", "reconcile_id")
-    assert read_rows_record(directory)["slices"] == 2
-    assert read_rows_record(str(tmp_path / "nowhere")) is None
+    assert latest_load_rows(cfgs, "ulan", "reconcile_id").slices == 2
+    nowhere = LoadedRows(str(tmp_path / "nowhere"))
+    assert nowhere.record is None and not nowhere.complete()
 
 
 def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
@@ -304,26 +304,26 @@ def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
     assert backup.verify(entry) == []
     # the disk lost: the index, its entry and the rows
     Path(cfgs.index_path("ulan", "reconcile_id")).unlink()
-    shutil.rmtree(rows_root(cfgs, "ulan", "reconcile_id"))
+    shutil.rmtree(load_rows(cfgs, "ulan", "reconcile_id").root)
     manifest = json.loads(Path(cache.manifest_path).read_text())
     del manifest[IDS]
     Path(cache.manifest_path).write_text(json.dumps(manifest))
     assert backup.restore(index_file(cfgs, "ulan", "reconcile_id"), entry) == 3
     assert cache.entry(IDS) == made and cache.stale(IDS) is None
     # and it can be made again from the rows restored, with no load
-    assert latest_load_rows(cfgs, "ulan", "reconcile_id")[1]["run"] == "load-1"
+    assert latest_load_rows(cfgs, "ulan", "reconcile_id").run == "load-1"
     cache.make(IDS)
     assert cache.check(IDS) == []
 
 
 def test_lux_artifact_lists_the_rows_size(tmp_path):
-    from lux_pipeline.cli.artifact import status_lines
+    from lux_pipeline.cli._artifact_listing import Listing
     cfgs = configs(tmp_path)
     load(cfgs, "load-1")
     row = {r["name"]: r for r in cfgs.artifacts_cache.status()}[IDS]
     assert row["load_rows"]["run"] == "load-1" and row["load_rows"]["bytes"] > 0
     assert row["load_rows"]["slices"] == 2
-    assert any("[rows of load-1: " in line for line in status_lines([row]))
+    assert any("[rows of load-1: " in line for line in Listing([row]).lines())
 
 
 def test_a_stand_in_with_no_rows_is_left_by_stale(tmp_path, monkeypatch, caplog):
@@ -358,3 +358,15 @@ def test_an_error_stale_cannot_mend_fails_after_the_rest(tmp_path, monkeypatch, 
     assert "not made: ulan.reconcile_id" in capsys.readouterr().err
     manifest = json.loads((Path(root) / "data/files/artifacts/manifest.json").read_text())
     assert "other" in manifest and IDS not in manifest
+
+
+def test_a_key_at_the_limit_is_kept(tmp_path):
+    from lux_pipeline.storage.lmdb.base import MAX_KEY_BYTES
+
+    cfgs = configs(tmp_path)
+    run = {"run": "load-1", "prefix": None, "started": "2026-12-11T01"}
+    with LoadRows(cfgs, "ulan", ["reconcile_id"], run) as rows:
+        rows.add("reconcile_id", "x" * MAX_KEY_BYTES, "1")
+        rows.add("reconcile_id", "y" * (MAX_KEY_BYTES + 1), "2")
+    latest_load_rows(cfgs, "ulan", "reconcile_id").merge(str(tmp_path / "x.lmdb"), 2**30)
+    assert read(tmp_path / "x.lmdb") == {"x" * MAX_KEY_BYTES: "1"}

@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck, RuleCheck
 from lux_pipeline.artifacts.copied import TableDownload, TableFile, table_file_rows
 from lux_pipeline.artifacts.stores.rule_tables import TableStore
 from lux_pipeline.artifacts.rules.identifiers import IdentifierLookup
@@ -148,10 +148,10 @@ def test_another_property():
 def test_record_problems(tmp_path):
     root, cfgs = install(tmp_path, STORE)
     good = rule("ils_ycba_objects", "HumanMadeObject")
-    assert config_store.rule_problems("ils_ycba_objects", good, cfgs) == []
-    found = config_store.rule_problems("ils_ycba_objects", {
+    assert RuleCheck("ils_ycba_objects", good, cfgs).own_problems() == []
+    found = RuleCheck("ils_ycba_objects", {
         **{k: v for k, v in good.items() if k != "prefix"}, "referenceType": "Nothing",
-        "mode": "sometimes", "colour": "red"}, cfgs)
+        "mode": "sometimes", "colour": "red"}, cfgs).own_problems()
     assert "mode should be one of append, replace, add_if_none, not 'sometimes'" in found
     assert "prefix is required by IdentifierLookup" in found
     assert "referenceType: Nothing is not a Linked Art class" in found
@@ -165,7 +165,7 @@ def test_table_file_record_problems(tmp_path):
     assert "tables should be {file: table name}" in TableFile.record_problems(
         {**FILES, "tables": ["x"]})
     _, cfgs = install(tmp_path, FILES)
-    assert config_store.artifact_problems("ils_ycba_links", FILES, cfgs) == []
+    assert ArtifactCheck("ils_ycba_links", FILES, cfgs).own_problems() == []
 
 
 # --- the tables downloaded (YCBA's S3 bucket) -------------------------------------------------
@@ -206,7 +206,7 @@ def test_downloaded_tables_are_the_same_tables(tmp_path, served):
     rec = download(base)
     root, cfgs = install(tmp_path, rule("ils_ycba_objects", "HumanMadeObject"),
                          rule("ils_ycba_exhibitions", "Activity"), rec, STORE)
-    assert config_store.artifact_problems("ils_ycba_links", rec, cfgs) == []
+    assert ArtifactCheck("ils_ycba_links", rec, cfgs).own_problems() == []
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["ils_ycba_links"]):
         cache.make(name)

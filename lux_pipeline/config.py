@@ -3,10 +3,13 @@ import json
 import os
 import re
 import logging
-import importlib
-import multiprocessing
-from .config_schema import SOURCE_TYPES
+from .config_schema import (COMPONENT, COMPONENTS, DISABLEABLE, INDEX, POSTGRES_SETTINGS, RECORD,
+                            RECORDS, SETTING, SETTINGS, SOURCE_TYPES, Index, RecordType, Setting,
+                            StoreName)
 from .log import warn_once
+from .process.utils.io import write_json
+from .process.utils.merge_patch import merge_patch
+from .process.utils.objects import importObject
 from .process.utils.uricache import URICache, _MISSING
 
 
@@ -31,366 +34,6 @@ def match_at_start(uri, m):
     i = uri.find(m)
     return i >= 0 and MATCH_PREFIX.fullmatch(uri, 0, i) is not None
 
-# Object paths from configs written before the package was renamed from
-# `pipeline` to `lux_pipeline` and the category level (`sources.authorities.lc`
-# -> `sources.lc`) was removed. Each distinct legacy path is warned about once.
-_LEGACY_PACKAGE_PREFIX = "pipeline."
-_LEGACY_SOURCE_CATEGORY = re.compile(
-    r"^((?:lux_pipeline\.)?sources\.)(?:archives|authorities|general|libraries|museums)\.(.+)$"
-)
-
-
-def _warn_legacy_once(old, new):
-    warn_once(f"Config refers to '{old}'; update it to '{new}'", key=("legacy path", old))
-
-
-def modern_object_path(path):
-    """`path` rewritten from the pre-rename layout: ``pipeline.`` became
-    ``lux_pipeline.``, and ``sources.<category>.`` lost its category.
-    No logging."""
-    new = path
-    if new.startswith(_LEGACY_PACKAGE_PREFIX):
-        new = "lux_pipeline." + new[len(_LEGACY_PACKAGE_PREFIX):]
-    m = _LEGACY_SOURCE_CATEGORY.match(new)
-    if m:
-        new = m.group(1) + m.group(2)
-    return new
-
-
-def _modernize_object_type(objectType):
-    """`modern_object_path`, warning once per path when it rewrites."""
-    new = modern_object_path(objectType)
-    if new != objectType:
-        _warn_legacy_once(objectType, new)
-    return new
-
-
-def _resolve(path):
-    """``(object, exception, message, modern)`` for a dotted object path,
-    without logging or raising: the object or None; when it cannot be
-    had, the exception importObject raises and a sentence for people;
-    and the path to write instead when `path` uses the pre-rename layout
-    (else None). A path not under ``lux_pipeline.`` is tried as given and
-    then under it; a module that exists but fails to import (a missing
-    dependency, say) is that module's error, not "no module"."""
-    modern = modern_object_path(path)
-    legacy = modern if modern != path else None
-    if "." not in modern:
-        return (None, ValueError(f"Need module.class instead of {modern}"),
-                f"{path!r} is not a module.Class path", legacy)
-    candidates = [modern] if modern.startswith("lux_pipeline.") else [modern, f"lux_pipeline.{modern}"]
-    first, message = None, None
-    for cand in candidates:
-        modname, _, clsname = cand.rpartition(".")
-        try:
-            module = importlib.import_module(modname)
-        except ModuleNotFoundError as e:
-            if e.name and (modname == e.name or modname.startswith(e.name + ".")):
-                first = first or e
-                message = f"no module {modname}"
-                continue
-            return None, e, f"importing {modname}: {e}", legacy
-        except Exception as e:
-            return None, e, f"importing {modname}: {type(e).__name__}: {e}", legacy
-        if not hasattr(module, clsname):
-            return (None, AttributeError(f"module {modname!r} has no attribute {clsname!r}"),
-                    f"{modname} has no {clsname}", legacy)
-        return getattr(module, clsname), None, None, legacy
-    return None, first, message, legacy
-
-
-def resolve_object(path):
-    """``(object or None, error or None, modern path or None)`` for a
-    dotted object path, resolved exactly as `importObject` resolves it but
-    without logging or raising: for checking a configuration (the error
-    is a sentence, the modern path is what to write instead of a
-    pre-rename one)."""
-    obj, _, message, modern = _resolve(path)
-    return obj, message, modern
-
-
-# c.f. https://github.com/cheshire3/cheshire3/blob/develop/cheshire3/dynamic.py#L43
-def importObject(objectType):
-    """The object a dotted path names (a ``*Class`` value, say); None for
-    an empty one. A pre-rename path works, with a warning once. Raises
-    ValueError (no dot), ModuleNotFoundError, AttributeError (no such
-    class), or the module's own import error, logged as critical."""
-    if not objectType:
-        return None
-    obj, exc, _, modern = _resolve(objectType)
-    if modern:
-        _warn_legacy_once(objectType, modern)
-    if exc is not None:
-        if not isinstance(exc, (ValueError, AttributeError)):
-            logger.critical(f"Could not import {modern or objectType}: {exc}")
-        raise exc
-    return obj
-
-
-# --- source indexes ------------------------------------------------------------
-#
-# A source's reconciliation indexes are named in its ``indexes`` block:
-#
-#     "indexes": {"reconcile_label": {}, "reconcile_id": {"maxAgeDays": 60}}
-#
-# Each entry is an artifact derived from the source's record when the
-# configuration is read (`Config.derive_index_artifacts`, docs/artifacts.md
-# "Source indexes"): ``<source>.<index>``, one single-file LMDB,
-# ``<source>.<index>.lmdb`` under ``<indexes_dir>/artifacts``, made by
-# `lux_pipeline.artifacts.indexes.SourceIndex`.
-
-INDEX_NAMES = ("reconcile_label", "reconcile_id")
-# the short words `lux counts` / `lux list` print for each index
-INDEX_LABELS = {"reconcile_label": "name", "reconcile_id": "id"}
-INDEX_GENERATOR = "lux_pipeline.artifacts.indexes.SourceIndex"
-# an index entry's keys, with their defaults (mapExponent: the source's
-# mapSizeExponent, else 30)
-INDEX_ENTRY_KEYS = {"maxAgeDays": 90, "errorAgeDays": None, "maxShrink": None,
-                    "mapExponent": None}
-# the source's keys that decide what its index holds: a change to one makes
-# the index stale (the derived record's SHA-256 changes)
-INDEX_BASIS_KEYS = ("indexLoaderClass", "reconcilerClass", "mapperClass", "namespace")
-
-
-def index_artifact_name(source, index):
-    """The artifact `index` of source `source` is: ``<source>.<index>``."""
-    return f"{source}.{index}"
-
-
-def index_record(cfg, index, entry):
-    """The artifact record derived from source record `cfg`'s index
-    `index` (its ``indexes`` entry `entry`, a dict)."""
-    source = cfg["name"]
-    name = index_artifact_name(source, index)
-    exp = entry.get("mapExponent") or cfg.get("mapSizeExponent") or 30
-    rec = {"type": "artifact", "name": name, "derived_from": source, "index": index,
-           "generatorClass": INDEX_GENERATOR, "files": [f"{name}.lmdb"], "sources": [source],
-           "mapExponent": int(exp),
-           # what decides the index's contents, so the record's SHA-256 changes
-           # with any of them
-           "basis": {"index": entry, **{k: cfg.get(k) for k in INDEX_BASIS_KEYS}}}
-    for key in ("maxAgeDays", "errorAgeDays", "maxShrink"):
-        value = entry.get(key, INDEX_ENTRY_KEYS[key])
-        if value is not None:
-            rec[key] = value
-    return rec
-
-
-def source_index_entries(cfg):
-    """``{index: entry}`` of source record `cfg`'s ``indexes`` block, the
-    canonical names only, in `INDEX_NAMES` order; an entry that is not a
-    dict but is set counts as ``{}``."""
-    block = cfg.get("indexes") or {}
-    if not isinstance(block, dict):
-        return {}
-    out = {}
-    for name in INDEX_NAMES:
-        entry = block.get(name)
-        if entry is None or entry is False:
-            continue
-        out[name] = dict(entry) if isinstance(entry, dict) else {}
-    return out
-
-
-def record_origin(cache, key, store=None):
-    """``{"store": store, "path": <the record's file>}`` for record `key`
-    of a configuration cache; the path is None for a store that is not a
-    directory of files."""
-    path_of = getattr(cache, "_path", None)
-    path = os.path.abspath(path_of(key)) if path_of is not None else None
-    return {"store": store, "path": path}
-
-
-# A source's name starts each of its Postgres tables (<name>_data_cache,
-# <name>_ext_record_cache, ...), and a map without a tableName is a table of
-# its name; both go into SQL unquoted. So only what Postgres reads unquoted,
-# in lower case (it folds the rest, and the table is then not found again by
-# its name), and short enough to leave room for the suffixes within its
-# 63-byte names.
-STORE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]*")
-MAX_STORE_NAME = 40
-
-
-def store_name_problem(name, what="name"):
-    """Why `name` cannot name a source or a map's table, as a sentence; None
-    when it can."""
-    if not isinstance(name, str) or not name:
-        return f"{what} is missing: it names the source's tables"
-    if not STORE_NAME_RE.fullmatch(name):
-        bad = sorted({c for c in name if not (c.isascii() and (c.islower() or c.isdigit() or c == "_"))})
-        why = (f"it has {', '.join(repr(c) for c in bad)}" if bad
-               else "it starts with a digit")
-        return (f"{what} {name!r} cannot name a Postgres table: {why}; use lower case letters, "
-                f"digits and _, starting with a letter or _")
-    if len(name) > MAX_STORE_NAME:
-        return f"{what} {name!r} is {len(name)} characters; at most {MAX_STORE_NAME}"
-    return None
-
-
-# The class a configuration directory or sub-config store is read with
-# (lux_pipeline.config_store.ConfigCache: an FsCache writing normalized JSON
-# checked against the catalogue's schema). A "config" record naming plain
-# FsCache, or no class, gets it.
-CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
-# Machine settings from the environment (env.template): what differs from
-# one machine to the next, kept out of the configuration records so one
-# configuration (pipeline-configs) serves every machine. `runtime` loads
-# ./.env and ~/.lux/.env into the environment before the Config is built,
-# and every worker, child lux and Ray task gets the same environment. A
-# value here wins over the system record's; with neither, the code's
-# default (temp_dir, indexes_dir, nt_dir, ... below) as before.
-ENV_SETTINGS = {
-    "LUX_BASE_DIR": "base_dir",
-    "LUX_DATA_DIR": "data_dir",
-    "LUX_EXPORTS_DIR": "exports_dir",
-    "LUX_DUMPS_DIR": "dumps_dir",
-    "LUX_INDEXES_DIR": "indexes_dir",
-    "LUX_TEMP_DIR": "temp_dir",
-    "LUX_LOG_DIR": "log_dir",
-    "LUX_NT_DIR": "nt_dir",
-    "LUX_DISTRIBUTION_DIR": "distribution_dir",
-    "LUX_BACKUP_DIR": "backup_dir",
-    "LUX_ARTIFACTS_DIR": "artifacts_dir",
-    # the reference graph (storage/qlever/refgraph.py, docs/refgraph.md): its
-    # QLever index, Qleverfile and access token; and the server's URL
-    "LUX_REFGRAPH_DIR": "refgraph_dir",
-    "LUX_REFGRAPH_URL": "refgraph_url",
-    "LUX_MAX_WORKERS": "max_workers",
-    "LUX_IDMAP_NAME": "idmap_name",
-    # this machine's name where machines share a place: an upload's
-    # {machine} (backups under backup/<alias>/); lux initialize asks for it
-    "LUX_MACHINE_ALIAS": "machine_alias",
-    # on the production machine only: the name of the idmap LUX is published
-    # from (sources/wikidata/uploader.py, which reads it from the environment
-    # alone: the system record is every machine's)
-    "LUX_CANONICAL_IDMAP": "canonical_idmap",
-    # the curators' Google Sheet (the google_sheets artifact): not in the
-    # configuration, which is public
-    "LUX_GOOGLE_SHEET_ID": "google_sheet_id",
-    # ... and the key file of a Google service account to read it as, instead
-    # of the OAuth token (process/sheets.py GoogleSheetImport)
-    "LUX_GOOGLE_SERVICE_ACCOUNT": "google_service_account",
-    # chai's Postgres, where the AI artifacts are pulled from (a libpq
-    # connection string or postgresql:// URL; artifacts/ai.py): a secret
-    "LUX_CHAI_DSN": "chai_dsn",
-    # the ~/.aws profile S3 reads and writes use (S3Transfer.for_configs):
-    # boto3's own chain otherwise (AWS_* variables, AWS_PROFILE, the
-    # instance role), which a .env cannot set (only LUX_ variables)
-    "LUX_AWS_PROFILE": "aws_profile",
-    # this machine's changes to the configuration's records (LocalOverrides)
-    "LUX_LOCAL_CONFIG": "local_config_dir",
-}
-# ... and the Postgres connection, over the cache defaults (every Postgres
-# cache and map reads them unless its own record says otherwise)
-ENV_POSTGRES = {
-    "LUX_PG_HOST": "host",
-    "LUX_PG_PORT": "port",
-    "LUX_PG_USER": "user",
-    "LUX_PG_PASSWORD": "password",
-    "LUX_PG_DBNAME": "dbname",
-}
-ENV_INTS = {"max_workers", "port"}
-# the reference graph's server when LUX_REFGRAPH_URL does not say
-DEFAULT_REFGRAPH_URL = "http://localhost:7019"
-# with no default in the code: the environment or the system record says
-REQUIRED_SETTINGS = ("base_dir", "data_dir", "exports_dir")
-
-
-# a machine alias: one segment of a path or an S3 key
-MACHINE_ALIAS = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
-
-
-def machine_alias_problem(alias):
-    """Why `alias` cannot be a machine alias, or None: lower-case letters,
-    digits, ``-`` and ``_``, starting with a letter or digit, at most 40."""
-    if not isinstance(alias, str) or not MACHINE_ALIAS.fullmatch(alias):
-        return (f"machine_alias {alias!r} should be lower-case letters, digits, - and _ "
-                f"(at most 40, starting with a letter or digit)")
-    return None
-
-
-def env_values(names, environ=None):
-    """``{key: value}`` for the variables of `names` (``{variable: key}``)
-    set and not empty in `environ` (default ``os.environ``); a number where
-    the key wants one. Raises ``ValueError`` naming a variable that is not."""
-    environ = os.environ if environ is None else environ
-    out = {}
-    for var, key in names.items():
-        value = environ.get(var)
-        if value is None or not value.strip():
-            continue
-        value = value.strip()
-        if key in ENV_INTS:
-            try:
-                value = int(value)
-            except ValueError:
-                raise ValueError(f"{var}={value!r}: a whole number is wanted")
-        out[key] = value
-    return out
-
-
-# The record types a "disabled": true takes out of the configuration: the
-# record is read but treated as not there (Config.handle_config_record),
-# so ``lux config set <key> disabled true`` (or a local override) switches
-# a source, map, store, artifact, rule or upload off and ``unset`` brings it back.
-DISABLEABLE = (*SOURCE_TYPES, "map", "config", "artifact", "rule", "upload")
-
-# A record's key is shared by every store: one in a later store replaces
-# one of the same key read before, but only a record of the same kind (a
-# source by a source, an artifact by an artifact). Two kinds under one key
-# stop the configuration loading (`Config.handle_config_record`): both
-# would be filed, `lux config` would find only one, and disabling either
-# would take out both.
-def record_kind(typ):
-    """The kind a record of type `typ` is: ``source`` for the three source
-    types (a source may move from one to another in a later store), else
-    its type."""
-    return "source" if typ in SOURCE_TYPES else typ
-
-
-# --- local overrides ---------------------------------------------------------------
-
-# a local override file named "@<type>.json" changes every record of that type
-TYPE_PATCH_PREFIX = "@"
-
-
-def merge_patch(target, patch):
-    """`target` with the JSON merge patch `patch` applied (RFC 7386): an
-    object's keys are merged one by one, ``null`` removes a key, anything
-    else replaces the value; a patch that is not an object replaces the
-    whole value (``null``: none). `target` is not changed."""
-    if not isinstance(patch, dict):
-        return copy.deepcopy(patch)
-    out = dict(target) if isinstance(target, dict) else {}
-    for k, v in patch.items():
-        if v is None:
-            out.pop(k, None)
-        else:
-            out[k] = merge_patch(out.get(k), v)
-    return out
-
-
-def patch_between(old, new):
-    """The merge patch that makes `old` into `new` (``{}``: none needed;
-    ``None`` when `new` is None: the record removed)."""
-    if new is None:
-        return None
-    if not isinstance(old, dict) or not isinstance(new, dict):
-        return copy.deepcopy(new)
-    out = {}
-    for k in old:
-        if k not in new:
-            out[k] = None
-    for k, v in new.items():
-        if k not in old:
-            out[k] = copy.deepcopy(v)
-        elif old[k] != v:
-            if isinstance(old[k], dict) and isinstance(v, dict):
-                out[k] = patch_between(old[k], v)
-            else:
-                out[k] = copy.deepcopy(v)
-    return out
-
 
 class LocalOverrides:
     """This machine's changes to the configuration, kept out of it: the
@@ -409,6 +52,9 @@ class LocalOverrides:
     record. Read once, when `Config` is built; a file that is not JSON, or
     is not an object (or ``null``), stops it, naming the file."""
 
+    # a file named "@<type>.json" changes every record of that type
+    TYPE_PATCH_PREFIX = "@"
+
     def __init__(self, directory):
         self.directory = directory
         self.patches = {}         # record key -> (path, patch)
@@ -424,7 +70,7 @@ class LocalOverrides:
             except ValueError as e:
                 raise ValueError(f"local override {path} is not JSON: {e}") from None
             key = name[:-len(".json")]
-            if key.startswith(TYPE_PATCH_PREFIX):
+            if key.startswith(self.TYPE_PATCH_PREFIX):
                 if not isinstance(patch, dict):
                     raise ValueError(f"local override {path} should be an object (a merge patch "
                                      f"for every {key[1:]} record)")
@@ -441,8 +87,8 @@ class LocalOverrides:
     def get(self, key):
         """The patch for `key` (``@<type>`` for a type's), ``{}`` when
         there is none: a copy, to change and `write`."""
-        if key.startswith(TYPE_PATCH_PREFIX):
-            found = self.type_patches.get(key[len(TYPE_PATCH_PREFIX):])
+        if key.startswith(self.TYPE_PATCH_PREFIX):
+            found = self.type_patches.get(key[len(self.TYPE_PATCH_PREFIX):])
         else:
             found = self.patches.get(key)
         return copy.deepcopy(found[1]) if found else {}
@@ -455,7 +101,7 @@ class LocalOverrides:
         patches = patches or {}
         paths = []
         typ = rec.get("type") if isinstance(rec, dict) else None
-        tkey = TYPE_PATCH_PREFIX + str(typ)
+        tkey = self.TYPE_PATCH_PREFIX + str(typ)
         if tkey in patches or typ in self.type_patches:
             patch = patches[tkey] if tkey in patches else self.type_patches[typ][1]
             rec = merge_patch(rec, patch)
@@ -471,8 +117,8 @@ class LocalOverrides:
     def unused(self):
         """The files that patched nothing: ``[(path, key or @type)]``."""
         out = [(p, k) for k, (p, _) in self.patches.items() if k not in self.applied]
-        out += [(p, TYPE_PATCH_PREFIX + t) for t, (p, _) in self.type_patches.items()
-                if TYPE_PATCH_PREFIX + t not in self.applied]
+        out += [(p, self.TYPE_PATCH_PREFIX + t) for t, (p, _) in self.type_patches.items()
+                if self.TYPE_PATCH_PREFIX + t not in self.applied]
         return sorted(out)
 
     def write(self, key, patch):
@@ -483,23 +129,25 @@ class LocalOverrides:
             if os.path.exists(path):
                 os.remove(path)
             self.patches.pop(key, None)
-            self.type_patches.pop(key[len(TYPE_PATCH_PREFIX):], None)
+            self.type_patches.pop(key[len(self.TYPE_PATCH_PREFIX):], None)
             return path
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(patch, indent=2, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
-        if key.startswith(TYPE_PATCH_PREFIX):
-            self.type_patches[key[len(TYPE_PATCH_PREFIX):]] = (path, patch)
+        write_json(path, patch, newline=True, indent=2, ensure_ascii=False)
+        if key.startswith(self.TYPE_PATCH_PREFIX):
+            self.type_patches[key[len(self.TYPE_PATCH_PREFIX):]] = (path, patch)
         else:
             self.patches[key] = (path, patch)
         return path
 
 
-PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache", "lux_pipeline.storage.cache.filesystem.FsCache")
-
-
 class Config(object):
+    # The class a configuration directory or sub-config store is read with
+    # (lux_pipeline.config_store.ConfigCache: an FsCache writing normalized
+    # JSON checked against the catalogue's schema). A "config" record naming
+    # plain FsCache, or no class, gets it.
+    CONFIG_CACHE_CLASS = "lux_pipeline.config_store.ConfigCache"
+    PLAIN_FS_CACHES = ("storage.cache.filesystem.FsCache",
+                       "lux_pipeline.storage.cache.filesystem.FsCache")
+
     def __init__(self, configcache=None, basepath=None):
         self.internal = {}
         self.external = {}
@@ -537,7 +185,7 @@ class Config(object):
         # main directory, in key order; see load_subconfig_store()
         self.subconfig_stores = {}
         # the order they were read in: a later store's record replaces an
-        # earlier one with the same key (config_store.locations)
+        # earlier one with the same key (config_store.ConfigRecords.locations)
         self.subconfig_order = []
         # {record key: {"store": None | sub-config store key, "path": file or
         # None}}: where each record was read from, so it can be written back
@@ -555,10 +203,10 @@ class Config(object):
         # otherwise treated as not there (DISABLEABLE)
         self.disabled = {}
         # {key: type} of every record filed or disabled: a later record of
-        # the same key must be of the same kind (record_kind)
+        # the same key must be of the same kind (RecordType.kind_of)
         self.record_types = {}
-        # {key: variable} of the settings the environment gave (ENV_SETTINGS,
-        # and "cache.<key>" for ENV_POSTGRES): what `lux config show` reports
+        # {key: variable} of the settings the environment gave (SETTINGS,
+        # and "cache.<key>" for POSTGRES_SETTINGS): what `lux config show` reports
         self.settings_from_env = {}
         # Flattened (match, source) pairs; built lazily on first split_uri()
         self._match_pairs = None
@@ -581,7 +229,7 @@ class Config(object):
                 basepath = os.path.dirname(__file__)
             bootstrap = {
                 "name": "config",
-                "datacacheClass": CONFIG_CACHE_CLASS,
+                "datacacheClass": self.CONFIG_CACHE_CLASS,
                 "base_dir": basepath,
                 "tabletype": "cache",
                 "all_configs": self,
@@ -608,10 +256,9 @@ class Config(object):
                 f"Could not find the base configuration (system.json or base.json) in {basepath}"
             )
         # the environment's first: process_base keeps what is already set
-        by_key = {key: var for var, key in ENV_SETTINGS.items()}
-        for key, value in env_values(ENV_SETTINGS).items():
+        for key, value in Setting.from_env(SETTINGS).items():
             setattr(self, key, value)
-            self.settings_from_env[key] = by_key[key]
+            self.settings_from_env[key] = SETTING[key].variable
         base_data = base["data"]
         self.local = self.read_local_overrides(base_data)
         if self.local is not None:
@@ -620,69 +267,13 @@ class Config(object):
                 raise ValueError(f"local override {self.local.path(self.base_record_key)} removes "
                                  f"the {self.base_record_key} record")
         self.process_base(base_data)
-        missing = [k for k in REQUIRED_SETTINGS if not getattr(self, k, None)]
+        missing = [s.key for s in SETTINGS if s.required and not getattr(self, s.key, None)]
         if missing:
             raise ValueError(
-                "not set: " + ", ".join(f"{k} ({by_key[k]})" for k in missing)
+                "not set: " + ", ".join(f"{k} ({SETTING[k].variable})" for k in missing)
                 + f": set them in the .env (env.template) or in {self.base_record_key}.json")
 
-        if not self.data_dir.startswith("/"):
-            self.data_dir = os.path.join(self.base_dir, self.data_dir)
-        if not self.exports_dir.startswith("/"):
-            self.exports_dir = os.path.join(self.base_dir, self.exports_dir)
-        # Where the N-Triples go (`lux export --type nt`). Optional:
-        # on the build machine they have always gone to a sibling of
-        # exports_dir, elsewhere exports_dir itself will do.
-        if not getattr(self, "nt_dir", None):
-            self.nt_dir = self.exports_dir
-        elif not self.nt_dir.startswith("/"):
-            self.nt_dir = os.path.join(self.base_dir, self.nt_dir)
-        # Where the LMDB distribution stores go (`lux export --format lmdb`).
-        # Optional: falls back to exports_dir.
-        if not getattr(self, "distribution_dir", None):
-            self.distribution_dir = self.exports_dir
-        elif not self.distribution_dir.startswith("/"):
-            self.distribution_dir = os.path.join(self.base_dir, self.distribution_dir)
-        # Where `lux backup` writes (`--dest` overrides). Optional; set it on
-        # a machine whose data_dir is on a small disk.
-        if not getattr(self, "backup_dir", None):
-            self.backup_dir = os.path.join(self.data_dir, "backups")
-        elif not self.backup_dir.startswith("/"):
-            self.backup_dir = os.path.join(self.base_dir, self.backup_dir)
-        # Where artifacts and their manifest.json live (docs/artifacts.md).
-        # Optional: falls back to <data_dir>/artifacts.
-        if not getattr(self, "artifacts_dir", None):
-            self.artifacts_dir = os.path.join(self.data_dir, "artifacts")
-        elif not self.artifacts_dir.startswith("/"):
-            self.artifacts_dir = os.path.join(self.base_dir, self.artifacts_dir)
-        if hasattr(self, "log_dir") and not self.log_dir.startswith("/"):
-            self.log_dir = os.path.join(self.base_dir, self.log_dir)
-        if hasattr(self, "temp_dir") and not self.temp_dir.startswith("/"):
-            self.temp_dir = os.path.join(self.base_dir, self.temp_dir)
-        if hasattr(self, "dumps_dir") and not self.dumps_dir.startswith("/"):
-            self.dumps_dir = os.path.join(self.base_dir, self.dumps_dir)
-        if hasattr(self, "indexes_dir") and not self.indexes_dir.startswith("/"):
-            self.indexes_dir = os.path.join(self.base_dir, self.indexes_dir)
-
-        # How many workers a parallel phase may start by default: three less
-        # than the cores (postgres and the controlling process need
-        # some), never fewer than one. The base record may set it explicitly.
-        if not hasattr(self, "max_workers"):
-            self.max_workers = max(1, multiprocessing.cpu_count() - 3)
-        if not hasattr(self, "temp_dir"):
-            self.temp_dir = os.path.join(self.base_dir, "tmp")
-        if not hasattr(self, "indexes_dir"):
-            self.indexes_dir = self.data_dir
-        # The reference graph's directory (its QLever index, a build
-        # intermediate like the idmap snapshot) and its server's URL
-        # (storage/qlever/refgraph.py). Optional: <indexes_dir>/refgraph, and a
-        # server on this machine.
-        if not getattr(self, "refgraph_dir", None):
-            self.refgraph_dir = os.path.join(self.indexes_dir, "refgraph")
-        elif not self.refgraph_dir.startswith("/"):
-            self.refgraph_dir = os.path.join(self.base_dir, self.refgraph_dir)
-        if not getattr(self, "refgraph_url", None):
-            self.refgraph_url = DEFAULT_REFGRAPH_URL
+        self.settle_settings()
 
         if hasattr(self, "validatorClass"):
             vcls = importObject(self.validatorClass)
@@ -693,7 +284,7 @@ class Config(object):
 
         for k in configcache.iter_keys():
             rec = configcache[k]["data"]
-            self.handle_config_record(k, rec, origin=record_origin(configcache, k))
+            self.handle_config_record(k, rec, origin=self.record_origin(configcache, k))
 
         # Sub-config stores, after every record of the main directory so the
         # defaults they may need are complete. A store may itself hold a
@@ -715,14 +306,28 @@ class Config(object):
             self.defaults["cache"] = self.caches
         # the environment's Postgres connection over the cache defaults (a
         # copy: the record stays as it was read)
-        pg = env_values(ENV_POSTGRES)
+        pg = Setting.from_env(POSTGRES_SETTINGS)
         if pg:
             self.defaults["cache"] = {**self.defaults["cache"], **pg}
-            by_key = {key: var for var, key in ENV_POSTGRES.items()}
-            self.settings_from_env.update({f"cache.{k}": by_key[k] for k in pg})
+            self.settings_from_env.update({f"cache.{s.key}": s.variable
+                                           for s in POSTGRES_SETTINGS if s.key in pg})
 
         # every source read: its indexes are artifacts too
         self.derive_index_artifacts()
+
+    def settle_settings(self):
+        """Give each machine setting (`config_schema.SETTINGS`, in its
+        order) its final value: one not set (or empty) its default, when it
+        has one; a directory that is relative put under ``base_dir``."""
+        for setting in SETTINGS:
+            value = getattr(self, setting.key, None)
+            if value is None or value == "":
+                if setting.default is None:
+                    continue
+                value = setting.default_for(self)
+            elif setting.directory and not value.startswith("/"):
+                value = os.path.join(self.base_dir, value)
+            setattr(self, setting.key, value)
 
     def read_local_overrides(self, base_data):
         """The `LocalOverrides` of ``LUX_LOCAL_CONFIG`` (relative to
@@ -772,22 +377,19 @@ class Config(object):
                 self.record_origins[k] = {**origin, "disabled": True}
             return
         self.disabled.pop(k, None)
-        if typ in (*SOURCE_TYPES, "map"):
-            problems = [store_name_problem(rec.get("name", k))]
+        if typ in RECORD and RECORD[typ].tables:
+            problems = [StoreName.problem(rec.get("name", k))]
             if typ == "map" and "tableName" in rec:
-                problems.append(store_name_problem(rec["tableName"], "tableName"))
+                problems.append(StoreName.problem(rec["tableName"], "tableName"))
             problems = [p for p in problems if p]
             if problems:
                 where = f" ({origin['path']})" if origin and origin.get("path") else ""
                 raise ValueError(f"Config record {k}{where}: {'; '.join(problems)}")
         if origin is not None:
             self.record_origins[k] = origin
-        if typ == "internal":
-            self.internal[k] = rec
-        elif typ == "external":
-            self.external[k] = rec
-        elif typ == "results":
-            self.results[k] = rec
+        filed = RECORD[typ].filed if typ in RECORD else ""
+        if filed:
+            getattr(self, filed)[rec["name"] if RECORD[typ].by_name else k] = rec
         elif typ == "caches":
             self.caches = rec
         elif typ == "default":
@@ -803,29 +405,26 @@ class Config(object):
             self.globals_cfg = rec
         elif typ in ("base", "system"):
             pass
-        elif typ == "map":
-            self.map_stores[rec["name"]] = rec
-        elif typ == "config":
-            self.subconfig_stores[k] = rec
-        elif typ == "artifact":
-            self.artifacts[k] = rec
-        elif typ == "rule":
-            self.rules[k] = rec
-        elif typ == "upload":
-            self.uploads[k] = rec
         else:
             logger.critical(f"Unknown config type: {typ} in {k}")
+
+    @staticmethod
+    def record_origin(cache, key, store=None):
+        """``{"store": store, "path": <the record's file>}`` for record `key`
+        of a configuration cache; the path is None for a store that is not a
+        directory of files (`AbstractCache.path`)."""
+        return {"store": store, "path": cache.path(key)}
 
     def check_key_clash(self, k, typ, origin):
         """Note that key `k` is a record of type `typ`; a `ValueError`
         naming both files when it was a record of another kind
-        (`record_kind`) already, from another store. A source of another
+        (`RecordType.kind_of`) already, from another store. A source of another
         source type replaces the earlier one (`forget`)."""
         before = self.record_types.get(k)
         self.record_types[k] = typ
         if before is None or before == typ:
             return
-        if record_kind(before) == record_kind(typ):
+        if RecordType.kind_of(before) == RecordType.kind_of(typ):
             self.forget(k, {"type": before})
             return
         self.record_types[k] = before
@@ -842,12 +441,13 @@ class Config(object):
         """Drop an earlier record of key `k` (or, for a map, of
         `rec`'s name) from where it was filed: a disabled record
         replaces it with nothing."""
-        for where in (self.internal, self.external, self.results, self.artifacts, self.rules,
-                      self.uploads, self.subconfig_stores):
-            where.pop(k, None)
+        for kind in RECORDS:
+            if kind.filed and not kind.by_name:
+                getattr(self, kind.filed).pop(k, None)
         name = rec.get("name", k)
-        if self.map_stores.get(name) is not None and rec.get("type") == "map":
-            del self.map_stores[name]
+        kind = RECORD.get(rec.get("type"))
+        if kind is not None and kind.by_name and getattr(self, kind.filed).get(name) is not None:
+            del getattr(self, kind.filed)[name]
 
     @property
     def artifacts_cache(self):
@@ -996,7 +596,7 @@ class Config(object):
         name = source.get("name")
         if name not in fixers:
             fixers[name] = None
-            path = source.get("mapperClass", "process.base.mapper.Mapper")
+            path = self.component_path(source, "mapper")
             try:
                 cls = importObject(path) if path else None
             except Exception as e:
@@ -1226,7 +826,7 @@ class Config(object):
                 raise ValueError(f"Sub-config store {key} points at a directory that "
                                  f"does not exist: {directory}")
         cls_name = cfg.get("datacacheClass")
-        if not cls_name or cls_name in PLAIN_FS_CACHES:
+        if not cls_name or cls_name in self.PLAIN_FS_CACHES:
             from .config_store import ConfigCache as cls
         else:
             cls = importObject(cls_name)
@@ -1252,27 +852,38 @@ class Config(object):
         n = 0
         for k in cache.iter_keys():
             rec = cache[k]["data"]
-            self.handle_config_record(k, rec, origin=record_origin(cache, k, key))
+            self.handle_config_record(k, rec, origin=self.record_origin(cache, k, key))
             n += 1
         logger.debug(f"Read {n} configuration records from sub-config store {key}")
         return n
 
     def derive_index_artifacts(self):
         """Add an artifact record to ``artifacts`` for each index a source's
-        ``indexes`` block names (`index_record`); ``derived_artifacts`` is
+        ``indexes`` block names (`config_schema.Index.record`); ``derived_artifacts`` is
         ``{artifact: source}``. A record of ``artifacts_cache`` with a
         derived artifact's name is replaced (``lux config check`` says so:
-        `config_store.index_problems`)."""
+        `config_checks.SourceCheck.index_problems`)."""
         self.derived_artifacts = {}
         for group in SOURCE_TYPES:
             for source, cfg in getattr(self, group).items():
-                for index, entry in source_index_entries(cfg).items():
-                    rec = index_record(cfg, index, entry)
+                for index, entry in Index.entries(cfg).items():
+                    rec = INDEX[index].record(cfg, entry)
                     if rec["name"] in self.artifacts:
                         logger.error(f"artifact record {rec['name']} has the name of {source}'s "
                                      f"{index} index; the index replaces it")
                     self.artifacts[rec["name"]] = rec
                     self.derived_artifacts[rec["name"]] = source
+
+    def source_group(self, name):
+        """The group source `name` is configured in (`SOURCE_TYPES`), or
+        None."""
+        return next((g for g in SOURCE_TYPES if name in (getattr(self, g, None) or {})), None)
+
+    def source_config(self, name):
+        """The configuration of source `name`, whichever group it is in, or
+        None."""
+        group = self.source_group(name)
+        return getattr(self, group)[name] if group else None
 
     def source_index_names(self, source):
         """``{index: artifact name}`` for each index source `source`
@@ -1285,7 +896,7 @@ class Config(object):
         file, `ArtifactCache.file_path`, made or not), ``""`` when the
         source does not configure it. With `warn`, a stale index is logged
         once per process (as `artifact_path` does), when it exists."""
-        name = index_artifact_name(source, index)
+        name = Index.of(index).artifact_name(source)
         rec = self.artifacts.get(name)
         if not rec or rec.get("derived_from") != source:
             return ""
@@ -1298,6 +909,58 @@ class Config(object):
                 warn_once(f"index {name} is stale ({level}: {why}): lux artifact --type {name} "
                           f"makes it again", level=level)
         return path
+
+    # --- a source's components ---------------------------------------------------
+    #
+    # What a source is built from, the class each is by default and what is
+    # particular to one are `config_schema.COMPONENTS`; nothing else states
+    # a default class.
+
+    def component_path(self, cfg, name):
+        """The class path of component `name` (``"mapper"``,
+        ``"datacache"``, ...) of source configuration `cfg`: what its record
+        names, else the default for its type; None for none."""
+        comp = COMPONENT[name]
+        return cfg.get(comp.key, comp.default_for(cfg.get("type")))
+
+    def component_class(self, cfg, name):
+        """The class of component `name` of source configuration `cfg`,
+        imported and not built; None for none. Raises as `importObject`
+        does."""
+        path = self.component_path(cfg, name)
+        return importObject(path) if path else None
+
+    def build_component(self, cfg, name):
+        """Component `name` of source configuration `cfg`, built and not
+        stored: None when its type has none or its record names none
+        (ValueError where it must have one). `instantiate` builds them all,
+        in order, into `cfg`; this is for the one part something needs of a
+        source that is not built (an artifact's generator reading a
+        datacache)."""
+        comp = COMPONENT[name]
+        typ = cfg.get("type")
+        if comp.types and typ not in comp.types:
+            return None
+        cls = self.component_class(cfg, name)
+        if cls is None:
+            if typ in comp.required_for:
+                raise ValueError(f"{cfg.get('name')}: {comp.why.format(type=typ)}")
+            return None
+        if comp.cache:
+            return cls(self.merge_configs(cfg, (self.defaults or {}).get("cache", {})))
+        return cls(cfg)
+
+    def give_networkmap(self, cfg):
+        """Give source `cfg`'s fetcher its network map (``networkmap_name``,
+        default ``networkmap``), built if it is not."""
+        nmap_name = cfg.get("networkmap_name", "networkmap")
+        if nmap_name not in self.map_stores:
+            raise ValueError(f"{cfg['name']} references network map store that does not exist: "
+                             f"{nmap_name}")
+        nmap_c = self.map_stores[nmap_name]
+        if nmap_c.get("store") is None:
+            nmap_c = self.instantiate_map(nmap_name)
+        cfg["fetcher"].networkmap = nmap_c["store"]
 
     def instantiate(self, key, which=None):
         # build the set of components for a configured source
@@ -1330,118 +993,13 @@ class Config(object):
         cfg["all_configs"] = self
 
         try:
-            # Harvester needs the datacache to be in config
-            dcc = cfg.get("datacacheClass", "storage.cache.postgres.DataCache")
-            cls3 = importObject(dcc)
-            tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-            cfg["datacache"] = cls3(tmp_cfg)
-
-            # a fetcher for a source with a fetch template; null, as left
-            # out, says it has none
-            if cfg.get("fetch") is not None:
-                cls1 = importObject(cfg.get("fetcherClass", "process.base.fetcher.Fetcher"))
-                cfg["fetcher"] = cls1(cfg)
-
-                nmap_name = cfg.get("networkmap_name", "networkmap")
-                if nmap_name in self.map_stores:
-                    nmap_c = self.map_stores[nmap_name]
-                    if "store" in nmap_c and nmap_c["store"] is not None:
-                        nmap = nmap_c["store"]
-                    else:
-                        nmap = self.instantiate_map(nmap_name)["store"]
-                else:
-                    raise ValueError(f"{cfg['name']} references network map store that does not exist: {nmap_name}")
-                cfg["fetcher"].networkmap = nmap
-
-            rcl = cfg.get("reconcilerClass", None)
-            if rcl:
-                rclcls = importObject(rcl)
-                cfg["reconciler"] = rclcls(cfg)
-            else:
-                cfg["reconciler"] = None
-
-            idx = cfg.get("indexLoaderClass", None)
-            if idx:
-                idxcls = importObject(idx)
-                cfg["indexLoader"] = idxcls(cfg)
-            else:
-                cfg["indexLoader"] = None
-
-            if cfg["type"] == "external":
-                hclsName = cfg.get("harvesterClass", None)
-                if hclsName:
-                    hcls = importObject(hclsName)
-                    cfg["harvester"] = hcls(cfg)
-                else:
-                    cfg["harvester"] = None
-
-                rcc = cfg.get("recordcacheClass", "storage.cache.postgres.ExternalRecordCache")
-            else:
-                rcc = cfg.get("recordcacheClass", "storage.cache.postgres.InternalRecordCache")
-
-                if cfg["type"] == "internal":
-                    cls1 = importObject(cfg.get("harvesterClass", "process.base.harvester.ASHarvester"))
-                    cfg["harvester"] = cls1(cfg)
-                else:
-                    cfg["harvester"] = None
-
-            # Different default classes for record caches based on internal/external
-            cls4 = importObject(rcc)
-            if cls4 is None:
-                # "recordcacheClass": null: a results record with no records
-                # of its own (marklogic: the MarkLogic mapper's
-                # configuration; its documents are made as they are exported)
-                if cfg["type"] != "results":
-                    raise ValueError(f"{cfg['name']}: only a results record can have no "
-                                     f"recordcacheClass; a {cfg['type']} source keeps its records")
-                cfg["recordcache"] = None
-            else:
-                tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
-                cfg["recordcache"] = cls4(tmp_cfg)
-
-            # Everything needs a mapper to get from data to record
-            cls2 = importObject(cfg.get("mapperClass", "process.base.mapper.Mapper"))
-            if cls2:
-                cfg["mapper"] = cls2(cfg)
-            else:
-                cfg["mapper"] = None
-
-            ldr = cfg.get("loaderClass", "process.base.loader.Loader")
-            if ldr:
-                ldrcls = importObject(ldr)
-                cfg["loader"] = ldrcls(cfg)
-            else:
-                cfg["loader"] = None
-
-            # Every source gets a downloader; the base class answers
-            # get_urls() from remoteDumpFile / input_files and returns []
-            # when neither is configured. Set downloaderClass to null to
-            # opt out
-            dldr = cfg.get("downloaderClass", "process.base.downloader.BaseDownloader")
-            if dldr:
-                dldrcls = importObject(dldr)
-                cfg["downloader"] = dldrcls(cfg)
-            else:
-                cfg["downloader"] = None
-
-            acq = importObject(cfg.get("acquirerClass", "process.base.acquirer.Acquirer"))
-            if acq:
-                try:
-                    cfg["acquirer"] = acq(cfg)
-                except:
-                    # maybe a config that doesn't need one? e.g. marklogic and merged
-                    # then should be null in the config
-                    raise
-            else:
-                cfg["acquirer"] = None
-
-            tstr = cfg.get("testerClass", None)
-            if tstr:
-                cls6 = importObject(tstr)
-                cfg["tester"] = cls6(cfg)
-            else:
-                cfg["tester"] = None
-        except Exception as e:
+            for comp in COMPONENTS:
+                if comp.needs and cfg.get(comp.needs) is None:
+                    continue
+                cfg[comp.name] = self.build_component(cfg, comp.name)
+                if comp.after and cfg[comp.name] is not None:
+                    getattr(self, comp.after)(cfg)
+        except Exception:
             logger.error(f"Failed to build component for {cfg['name']}")
             raise
 

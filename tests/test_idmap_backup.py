@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.cli import build
 from lux_pipeline.cli.upload import build_check, check_lines
-from lux_pipeline.config_store import upload_problems
+from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as uploader_mod
 from lux_pipeline.process.base.uploader import (IdmapBackupUploader, backup_reminder,
                                                 idmap_backups, make_uploader)
@@ -226,7 +226,7 @@ def test_an_upload_that_cannot_write_makes_nothing(tmp_path, monkeypatch):
 def test_no_boto3_is_found_before_the_backup_is_made(tmp_path, monkeypatch):
     """What happened on prod: the real S3 transfer with boto3 missing. The
     write check says so, and no backup is made."""
-    from lux_pipeline.process.base.transfers import S3Transfer
+    from lux_pipeline.process.network.s3 import S3Transfer
     cfgs = Cfgs(tmp_path)
     cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup when it cannot be sent")
     monkeypatch.setitem(sys.modules, "boto3", None)
@@ -280,13 +280,13 @@ def test_idmap_backups_and_the_reminder(tmp_path):
 def test_upload_record_checks():
     ok = {"name": "idmap_backup", "type": "upload", "uploaderClass": IDMAP_BACKUP, "dest": DEST,
           "after": "identify", "required": True, "keep": 3}
-    assert upload_problems("idmap_backup", ok) == []
+    assert UploadCheck("idmap_backup", ok).own_problems() == []
     assert "after should be a lux build phase" in " ".join(
-        upload_problems("idmap_backup", {**ok, "after": "identfy"}))
+        UploadCheck("idmap_backup", {**ok, "after": "identfy"}).own_problems())
     assert "required should be true or false" in " ".join(
-        upload_problems("idmap_backup", {**ok, "required": "yes"}))
+        UploadCheck("idmap_backup", {**ok, "required": "yes"}).own_problems())
     assert "keep should be a whole number" in " ".join(
-        upload_problems("idmap_backup", {**ok, "keep": 0}))
+        UploadCheck("idmap_backup", {**ok, "keep": 0}).own_problems())
 
 
 def test_build_phases_are_the_builds():

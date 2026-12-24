@@ -40,6 +40,8 @@ import os
 import re
 import tarfile
 
+from lux_pipeline.process.utils.io import open_maybe_compressed
+
 from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_rows, tsv_iri
 from .copied import PACKAGE, CopiedFile, is_uri, package_path  # noqa: F401 (callers)
 from .download import Download
@@ -240,8 +242,7 @@ def text_triples(fh):
 def nt_triples(path):
     """Yield ``(line, subject, predicate, object)`` for each line of the
     N-Triples file at `path` (gzipped or not) whose object is an IRI."""
-    opener = gzip.open if str(path).endswith(".gz") else open
-    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+    with open_maybe_compressed(path, "rt", encoding="utf-8", errors="replace") as fh:
         yield from text_triples(fh)
 
 

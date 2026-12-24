@@ -1,7 +1,6 @@
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
-from lux_pipeline.process.utils import safe_xml
 
 # BnfXmlMapper (the configured mapper): names from skos:prefLabel and
 # skos:altLabel (foaf:name, or rdfs:label for a place, only when there is no
@@ -15,6 +14,7 @@ from lux_pipeline.process.utils import safe_xml
 
 
 class BnfXmlMapper(Mapper):
+    XML_ROOT = "/rdf:RDF"
 
     def __init__(self, config):
         Mapper.__init__(self, config)
@@ -32,22 +32,6 @@ class BnfXmlMapper(Mapper):
             "rdagroup2elements":"http://rdvocab.info/ElementsGr2/"
         }
         self.lang = self.process_langs.get("fr","")
-
-    def parse_xml(self, xml):
-        nss = self.nss
-        if '<?xml' in xml:
-            xml = bytes(xml, 'utf-8')
-        try:
-            dom = safe_xml.XML(xml)
-        except:
-            raise
-            return None
-        try:
-            top = dom.xpath('/rdf:RDF', namespaces=nss)[0]
-        except:
-            # Likely a redirection record
-            return None
-        return top
 
     def guess_type(self, rec, ident):
         nss = self.nss
@@ -78,47 +62,19 @@ class BnfXmlMapper(Mapper):
 
         return (topcls, rectype)
 
+    # make_timespan's event names: the class of the event and the property
+    # of the record that holds it
+    DATED_EVENTS = {
+        "Birth": (model.Birth, "born"),
+        "Death": (model.Death, "died"),
+        "Formation": (model.Formation, "formed_by"),
+        "Dissolution": (model.Dissolution, "dissolved_by"),
+    }
+
     def make_timespan(self, date, top, event=""):
-        try:
-            b,e = make_datetime(date)
-        except:
-            b = None
-        if b:
-            if event == "Birth":
-                birth = model.Birth()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=date)
-                birth.timespan = ts
-                top.born = birth
-
-            elif event == "Death":
-                death = model.Death()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=date)
-                death.timespan = ts
-                top.died = death
-
-            elif event == "Formation":
-                formation = model.Formation()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=date)
-                formation.timespan = ts
-                top.formed_by = formation
-
-            elif event == "Dissolution":
-                dissolution = model.Dissolution()
-                ts = model.TimeSpan()
-                ts.begin_of_the_begin = b
-                ts.end_of_the_end = e
-                ts.identified_by = vocab.DisplayName(content=date)
-                dissolution.timespan = ts
-                top.dissolved_by = dissolution
+        if event in self.DATED_EVENTS:
+            cls, prop = self.DATED_EVENTS[event]
+            self.dated_event(top, prop, cls, date)
 
     def handle_person(self, rec, ident, top):
         #FIXME: add more property backups or nah?

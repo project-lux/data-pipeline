@@ -86,7 +86,7 @@ Keys every artifact has:
 |---|---|
 | `name` | required; the record's key, as for sources |
 | `type` | `"artifact"` |
-| `generatorClass` | the generator, resolved with `importObject` like every `*Class`. Optional when the record has a download key (`input_files`, `remoteDumpFile`, `downloaderClass`): it then defaults to `lux_pipeline.artifacts.download.Download` ("Downloaded or generated"); with neither, `lux config check` says nothing makes it |
+| `generatorClass` | the generator, resolved with `importObject` (`process/utils/objects.py`) like every `*Class`. Optional when the record has a download key (`input_files`, `remoteDumpFile`, `downloaderClass`): it then defaults to `lux_pipeline.artifacts.download.Download` ("Downloaded or generated"); with neither, `lux config check` says nothing makes it |
 | `files` | required; the files the artifact is, relative to `artifacts_dir`, unique across artifacts, no `..` |
 | `sources` | optional: the sources the artifact is derived from, by name (`["wikidata"]`). Each must be configured and loaded before the artifact is made ("Sources an artifact needs") |
 | `maxAgeDays` | optional; older than this is stale, a warning. Absent or `null`: never stale by age |
@@ -100,7 +100,7 @@ included, so the record is where to look to see the URL or query in use and
 where to change it; the class's `optional_keys` defaults are only a
 fallback for a record that leaves one out. Each generator class lists its keys
 (`required_keys`, and `optional_keys` as `{key: default}`) and
-`lux config check` checks them (`config_store.artifact_problems`): a
+`lux config check` checks them (`config_checks.ArtifactCheck`): a
 required key missing is an error; a key neither the generator nor the
 catalogue knows is a warning, not an error, since the catalogue never
 forbids a key, but a typo would be silently ignored. The catalogue in
@@ -184,7 +184,7 @@ points each entry's `path` into `make`'s temporary directory instead of
 the transfer. So everything `lux download` does for a source, an artifact
 download does too, and a fix to one is a fix to both. Rows are counted by
 the file's kind (`line_rows` for CSV, TSV, N-Triples and JSON lines, also
-gzipped; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
+compressed: gz, bz2, z; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
 download that comes back nearly empty.
 
 An `rsync` or `s3` entry brings a directory, not a list of files known in advance,
@@ -811,7 +811,7 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   required; `classes` (default: the class's), `mode` (one of the class's
   `modes`, the first its default: `replace`, `add_if_none`, `append`),
   `note`, and the class's own keys (`required_keys`, `optional_keys`, as
-  an artifact generator's). `lux config check` (`config_store.rule_problems`):
+  an artifact generator's). `lux config check` (`config_checks.RuleCheck`):
   the class a `Rule`, the sources configured and the classes Linked Art
   classes (warnings for sources), the mode, the class's required keys and
   a warning for a key it does not know, and warnings for no
@@ -1052,7 +1052,7 @@ Members:
   key), now module constants in `sources/wikidata/base.py` with
   `EQUIVALENT_URIS` / `property_uri` (the mapper's equivalent URIs).
   `lux config check` warns where a source's `wikidata_property` and the
-  lists disagree (`config_store.wikidata_problems`, when the source sets
+  lists disagree (`config_checks.SourceCheck.wikidata_problems`, when the source sets
   the key or a wikidata source is configured). Made to agree: P268 (bnf),
   P950 (bne) and P1584 (pleiades) added to the lists (the mapper now
   gives bne and pleiades equivalents), and `http://viaf.org/viaf/`, VIAF's
@@ -1100,7 +1100,7 @@ Members:
   slips like `dataf.bnf.fr`, short ids with no ark, LC URIs without
   `subjects/`), left out as bad pairs. `lux config check` takes a
   `generatorClass` that is a `Download` with download keys as a download
-  (`config_store._downloads`), not as the unsupported generate-and-
+  (`config_checks.ArtifactCheck.downloads`), not as the unsupported generate-and-
   download. The DNB mapper's `process_macs_nt_file` and the equivalents
   it added are gone.
 * BnF's links to other authorities (2026-12-03): `bnf_links`, `NtPairs`
@@ -1339,7 +1339,7 @@ companion PR.
      `lux list --artifacts`, `lux testinstall`, `artifact_path`, and
      `lux build` refusing on an error before its first phase;
    * catalogue (`config_schema.ARTIFACT`: `sources`, `errorAgeDays`, the
-     download keys) and `config_store.artifact_problems`;
+     download keys) and `config_checks.ArtifactCheck`;
    * pipeline-configs: the two records get every setting written out
      (endpoints, queries, properties) and `errorAgeDays: 365`
      (pipeline-configs #16).
@@ -1553,7 +1553,7 @@ companion PR.
      makes every store compiled from it again (`ArtifactCache.make_order`);
      a store whose member failed is made from the files that member has from
      before, with a warning, and is not made only when it has none to use.
-   * `lux config check` (`config_store.store_problems`): `artifacts` on a
+   * `lux config check` (`config_checks.ArtifactCheck.member_problems`): `artifacts` on a
      generator that compiles nothing, a member listed twice, the store
      itself, a member not configured, a member whose generator does not
      implement the store's method, a cycle of stores.
@@ -1947,11 +1947,11 @@ key changes:
 * `inputs` is read by `ArtifactCache` beside `artifacts`: `inputs(name)`,
   `input_problems` (a refusal in `generator`, "make its inputs first"),
   `input_versions` (the entry's `inputs`), `inputs_made_since` (the
-  warning), and `make_order` / `cannot_make` through `needed_names`
-  (members, then inputs). The generator gets `self.inputs`.
+  warning), and `make_order` / `cannot_make` through
+  `ArtifactRecord.needed` (members, then inputs). The generator gets `self.inputs`.
 * `lux artifact` does not make a reader when an input failed ("its input
   ... was not made"); a stand-in input makes its readers, one waiting for
-  another input not made. `lux config check`: `config_store.input_problems`
+  another input not made. `lux config check`: `config_checks.ArtifactCheck.input_problems`
   (a list of names, none twice nor itself, each configured, no cycle
   through members and inputs); `PlaceParentheticals.record_problems`
   wants each of its `authorities`' label indexes among its inputs.
@@ -1964,14 +1964,14 @@ key changes:
 * `lux backup --index` copies an index's file as it is, with its manifest
   entry, and `lux restore` writes both back (`artifacts.indexes.IndexFile`).
 * `lux config show <source>.<index>` came after PR 5 (2026-12-14):
-  `config_store.derived_record`, the record `Config` derives from the
+  `config_store.ConfigRecords.derived_record`, the record `Config` derives from the
   source's file (`--effective`: the source with its local overrides, which
   is what `cfgs.artifacts` holds); stderr names the source's file and the
   `lux config set <source> indexes.<index>.<key>` that changes it, and
   `--path` prints that file. `lux config check <source>.<index>` checks
   the source's record. Any other action on the name, and the web
   configuration page, say it is no record of its own and where to change
-  it (`config_store.unknown`, `derived_from`).
+  it (`config_store.ConfigRecords.unknown`, `derived_from`).
 
 ### As built (PR 4)
 
@@ -1982,7 +1982,7 @@ key changes:
   indexes the source configures get rows. `WdFileIndexLoader`,
   `ViafIndexLoader` and the `temp_dir` CSVs (`wd_equivs_<n>.csv`,
   `viaf_equivs_<n>.csv`, `viaf_sort_equivs.csv`) are gone; such a source
-  needs no `indexLoaderClass` (`config_store.index_problems` warns when
+  needs no `indexLoaderClass` (`config_checks.SourceCheck.index_problems` warns when
   one is set and unused).
 * **A set per load run.** The rows go in
   `<indexes_dir>/artifacts/.rows/<source>.<index>/<run>/`, `<run>` the
@@ -1991,10 +1991,10 @@ key changes:
   beside `rows.json` (run, prefix, started, slices, source, index, and
   `max_records` for a partial load). A set is complete when every slice
   has its `w<n>.done`; the slice that completes it removes the sets before
-  it (`index.prune_rows`). A load that fails leaves its set
+  it (`LoadedRowSets.prune`). A load that fails leaves its set
   incomplete, and the index keeps being made from the set before.
 * **The index.** `SourceIndex` merges the newest complete set
-  (`merge_rows`, the rows kept); the manifest entry's `from` names the run
+  (`LoadedRows.merge`, the rows kept); the manifest entry's `from` names the run
   (`rows`, `load`, `loaded`, `slices`). `IndexManager` plans it as a merge
   in the driver, with no worker. No complete set is an error naming
   `lux load --source <source>`, and one making it again cannot mend

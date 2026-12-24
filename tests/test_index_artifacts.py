@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.artifacts.base import ArtifactError
-from lux_pipeline.config_store import artifact_problems, index_problems
+from lux_pipeline.config_checks import ArtifactCheck, SourceCheck
 from lux_pipeline.process.base.index_loader import IndexLoader
 from lux_pipeline.process.base.reconciler import (LmdbReconciler, skip_unusable_indexes,
                                                   unusable_indexes)
@@ -114,13 +114,13 @@ def test_only_the_two_index_names_and_the_map_size_from_the_source(tmp_path):
 
 
 def test_a_change_to_what_decides_the_index_changes_its_record(tmp_path):
-    from lux_pipeline.artifacts.cache import record_sha256
+    from lux_pipeline.artifacts.record import ArtifactRecord
     root = installation(tmp_path)
-    before = record_sha256(make_configs(root).artifacts[LABEL])
+    before = ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256
     edit_record(root, "aat", namespace="http://vocab.getty.edu/aat2/")
-    assert record_sha256(make_configs(root).artifacts[LABEL]) != before
+    assert ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256 != before
     edit_record(root, "aat", namespace="http://vocab.getty.edu/aat/", merge_order=99)
-    assert record_sha256(make_configs(root).artifacts[LABEL]) == before
+    assert ArtifactRecord(make_configs(root).artifacts[LABEL]).sha256 == before
 
 
 def test_a_record_with_an_index_name_is_replaced_and_checked(tmp_path, caplog):
@@ -132,14 +132,14 @@ def test_a_record_with_an_index_name_is_replaced_and_checked(tmp_path, caplog):
     assert cfgs.artifacts[LABEL]["derived_from"] == "aat"
     assert "has the name of aat's reconcile_label index" in caplog.text
     assert any("is the name of source aat's index" in p
-               for p in artifact_problems(LABEL, clash, cfgs))
+               for p in ArtifactCheck(LABEL, clash, cfgs).own_problems())
 
 
 def test_the_indexes_block_is_checked():
     rec = {"name": "aat", "indexes": {"reconcile_label": {"path": "label_to_aat.lmdb",
                                                           "indexClass": "storage.x"},
                                       "labels": {}, "reconcile_id": {"maxAgeDays": -1, "mapExp": 3}}}
-    problems = index_problems(rec)
+    problems = SourceCheck(None, rec).index_problems()
     assert "indexes.reconcile_label.path is retired: the index is the artifact " \
            "aat.reconcile_label (<indexes_dir>/artifacts/aat.reconcile_label.lmdb)" in problems
     assert any(p.startswith("indexes.reconcile_label.indexClass is retired") for p in problems)
@@ -147,9 +147,9 @@ def test_the_indexes_block_is_checked():
     assert any(p.startswith("indexes.reconcile_id.maxAgeDays should be a number") for p in problems)
     assert any(p.startswith("warning: indexes.reconcile_id.mapExp is not") for p in problems)
     assert any(p.startswith("indexes: no indexLoaderClass to make") for p in problems)
-    assert index_problems({"indexes": {"reconcile_id": {}},
-                           "indexLoaderClass": "process.base.index_loader.IndexLoader"}) == []
-    assert index_problems({"indexes": []}) != []
+    assert SourceCheck(None, {"indexes": {"reconcile_id": {}},
+                           "indexLoaderClass": "process.base.index_loader.IndexLoader"}).index_problems() == []
+    assert SourceCheck(None, {"indexes": []}).index_problems() != []
 
 
 # --- making one ----------------------------------------------------------------------

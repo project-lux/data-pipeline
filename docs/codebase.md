@@ -5,7 +5,7 @@ Ordered from Easiest to Most Diabolical to understand
 
 ### Code Layout
 
-Data source specific code is in lux_pipeline/sources/, one directory per source (plus yale/ for Yale units and lux/ for LUX's own outputs).
+Data source specific code is in lux_pipeline/sources/, one directory per source (plus yale/ for Yale units and lux/ for LUX's own outputs). What the Yale units share is a base beside them: `yale/archive_loader.py` for their loaders, `yale/unit_mapper.py` (`UnitMapper`) for their mappers.
 
 The rest of the code is divided according to function:
 
@@ -13,7 +13,8 @@ The rest of the code is divided according to function:
 * runtime.py, log.py, progress.py: the per-process configuration, logging, and the progress protocol (below)
 * cli/: the `lux` command, one module per command
 * process/: the work itself
-  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances); `transfers.py` (how files move: HTTP, rsync, S3) and `uploader.py` (which files an upload record sends where)
+  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances) and `uploader.py` (which files an upload record sends where)
+  * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`). Nothing here knows of sources; the classes sources instantiate are in base/
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
   * identity_resolver: resolve the identity map from the assertions reconcile logs
@@ -32,7 +33,7 @@ The sources each contain:
 * fetcher: retrieve a record over the network
 * index_loader: what the source's reconciliation indexes hold, read from its datacache records; the indexes are artifacts `lux artifact` makes (docs/artifacts.md, "Source indexes")
 * loader: load a cache with records from a dataset dump file
-* mapper: transform from raw data into linked art
+* mapper: transform from raw data into linked art; what several sources' mappers do the same way is a method of the base (`time_span` and `dated_event`: a birth, death, formation or dissolution from a date; Wikidata overrides `time_span` for its dates with a precision)
 * reconciler: dataset specific reconciliation details, called from higher level reconciler
 
 There is also at the sources level:
@@ -53,13 +54,14 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | compiles several artifacts into one lookup | a store | `artifacts/stores/base.py` `CompiledStore` |
 | changes records as they are mapped, from a table | a rule | `artifacts/rules/base.py` `Rule` |
 | decides what leaves the machine after a build | an uploader | `process/base/uploader.py` `BaseUploader` |
-| moves files or data to or from a kind of place | a transfer | `process/base/transfers.py` `Transfer` |
+| moves files or data to or from a kind of place | a transfer | `process/network/` `Transfer` (`base.py`; a module per protocol) |
 | keeps records | a cache | `storage/cache/abstract.py` `AbstractCache` |
 | keeps values by key | a map | `storage/idmap/abstract.py` `AbstractMap` |
 | says which YUID a URI has | an identity map | `storage/idmap/abstract.py` `AbstractIdmap` |
 | keeps anything in Postgres | that, and a Postgres storage: a second base class | `storage/postgres/base.py` `PostgresStorage` |
 | keeps triples in a QLever index of its own | a QLever storage | `storage/qlever/base.py` `QleverStorage` |
 | spreads work over the workers | a manager, with its command | `process/tasks/_task_manager.py` `TaskManager`, `cli/_handler.py` `CommandHandler` |
+| checks a type of configuration record | that type's check | `config_checks.py` `RecordCheck` |
 | is one step in one process | a command | `cli/_handler.py` `BaseHandler` |
 | runs other `lux` commands in turn | a command | `cli/_steps.py` `StepsHandler` |
 | is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |
@@ -171,7 +173,7 @@ A source config describes its dump files as `input_files`: a dict of load type (
     (container[.compression]/)*format[.compression]
 
     containers:  dir dirs pair zip tar lines dict array arraylines xmls marc lmdb
-    formats:     json raw other tabjson
+    formats:     json raw other tabjson tabtext
     compression: gz bz2 z
 
     dir         a directory of files
@@ -186,6 +188,7 @@ A source config describes its dump files as `input_files`: a dict of load type (
     lmdb        an LMDB distribution store (lux export --format lmdb); each value is a member
     json        a JSON record (a file, a member, or an already parsed item)
     tabjson     <identifier><TAB><JSON record>, as lux export --format tabjson writes
+    tabtext     <identifier><TAB><text>: the text goes to post_process_other(text, identifier)
     raw         an already parsed item: JSON (from dict / array) or a MARC record, stored as MARC-in-JSON
     other       anything else, kept as text under {"data": ...}
 ```

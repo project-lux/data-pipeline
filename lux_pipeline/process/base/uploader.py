@@ -6,8 +6,8 @@ backup to a bucket kept for disaster recovery, the MarkLogic export to the
 bucket it is loaded from, the distribution LMDBs to the published datasets.
 Its uploader decides *which* files go and to *where*, as a downloader
 (`lux_pipeline.process.base.downloader`) decides which files a source
-needs; the transfer for the destination (`transfers.transfer_for`:
-`S3Transfer` so far) moves them::
+needs; the transfer for the destination (`network.base.transfer_for`:
+`S3Transfer`, `WikidataTransfer`) moves them::
 
     {
         "name": "marklogic_export",
@@ -61,20 +61,21 @@ uploads apart from another's.
 `lux upload --type NAME` (or ``--all``) runs them: the driver asks each
 uploader for its uploads (`get_uploads`: it may make files first), the
 workers send them, one upload each in turn, and the driver calls
-`finish` for each uploader all of whose uploads arrived. ``--list`` says
+`finish` for each uploader all of whose uploads arrived. An uploader with
+nothing new to send says so (`NothingDue`), which is not a failure. ``--list`` says
 what would go where; ``--check`` puts one small object at each
 destination (`check_writable`).
 """
 
 import datetime
-import fnmatch
 import json
 import logging
 import os
 import shutil
 import socket
 
-from lux_pipeline.process.base.transfers import transfer_for
+from lux_pipeline.process.network.base import transfer_for
+from lux_pipeline.process.utils.io import wanted
 from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -107,6 +108,12 @@ DIRECTORIES = ("data_dir", "exports_dir", "nt_dir", "distribution_dir", "indexes
                "artifacts_dir", "backup_dir", "dumps_dir", "log_dir")
 
 
+class NothingDue(Exception):
+    """Raised by `get_uploads` when what it would send has been sent
+    already (the Wikidata sender's latest plan): `lux upload` says so and
+    succeeds, sending nothing."""
+
+
 def short_host():
     """This machine's host name up to the first dot."""
     return socket.gethostname().split(".", 1)[0]
@@ -128,9 +135,9 @@ def placeholder_problem(dest):
 def uploader_class(record):
     """``(class, None)`` for an upload record's uploader, or ``(None, why
     not)``."""
-    from lux_pipeline.config import resolve_object
+    from lux_pipeline.process.utils.objects import resolve_object
     path = record.get("uploaderClass") or DEFAULT_UPLOADER
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if cls is None:
         return None, error or f"cannot import {path}"
     if not (isinstance(cls, type) and issubclass(cls, BaseUploader)):
@@ -176,6 +183,10 @@ class BaseUploader(Sliced):
     # it is made, only by ``lux upload --type NAME --file PATH``; ``--all``
     # and ``after`` leave it out
     needs_review = False
+    # it reads what a build writes (the idmap, the merged records): by hand,
+    # ``lux upload`` refuses it while a build runs (``--force``); as a step
+    # of a build or update it runs after what it reads
+    reads_build = False
     # the ``lux upload`` options it takes, by name; their values for one run
     # are its ``params``
     options = ()
@@ -187,6 +198,9 @@ class BaseUploader(Sliced):
         self.region = record.get("region")
         self._dest = None
         self.params = {}
+        # the run's directory in a worker (`UploadManager`), for an uploader
+        # that writes a file of its own there (the Wikidata edits)
+        self.run_prefix = None
 
     @classmethod
     def record_problems(cls, record):
@@ -218,13 +232,13 @@ class BaseUploader(Sliced):
         values = {"name": self.name, "host": short_host(),
                   "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")}
         if "{machine}" in (self.record.get("dest") or ""):
-            from lux_pipeline.config import machine_alias_problem
+            from lux_pipeline.config_schema import SETTING
             alias = getattr(self.configs, "machine_alias", None)
             if not alias:
                 raise ValueError(f"upload {self.name}: dest names {{machine}}, and this machine "
                                  f"has no alias: set LUX_MACHINE_ALIAS in its .env (lux "
                                  f"initialize asks for it)")
-            problem = machine_alias_problem(alias)
+            problem = SETTING["machine_alias"].problem(alias)
             if problem:
                 raise ValueError(f"upload {self.name}: {problem} (LUX_MACHINE_ALIAS)")
             values["machine"] = alias
@@ -266,7 +280,8 @@ class BaseUploader(Sliced):
         "last": [names sent after the rest], "label": ...}]``, run in the
         driver before any worker starts. A directory's files keep their
         paths below ``dest``, a file its name. May make the files first
-        (a backup); raises when it cannot say what to send."""
+        (a backup); raises when it cannot say what to send, and
+        `NothingDue` when it has sent it all already."""
         raise NotImplementedError(f"{type(self).__name__}.get_uploads")
 
     def uploads_from(self, path):
@@ -351,14 +366,7 @@ class FileUploader(BaseUploader):
         name = rel.rsplit("/", 1)[-1]
         if name.startswith(".") or name.endswith(self.SKIP_SUFFIXES):
             return False
-
-        def matches(globs):
-            return any(fnmatch.fnmatch(name, g) or fnmatch.fnmatch(rel, g) for g in globs)
-
-        include = self.record.get("include") or []
-        if include and not matches(include):
-            return False
-        return not matches(self.record.get("exclude") or [])
+        return wanted(rel, self.record.get("include"), self.record.get("exclude"))
 
     def get_uploads(self):
         top = self.directory()

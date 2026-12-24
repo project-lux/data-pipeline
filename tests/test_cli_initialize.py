@@ -254,12 +254,12 @@ def test_the_shipped_samples_check_clean(tmp_path):
     """Every sample record passes lux config check: the base record names the
     idmap (it was in globals.json, so Config had no idmap_name and creating
     the database failed), classes resolve, matches end at the namespace."""
-    from lux_pipeline import config_store as store
+    from lux_pipeline.config_store import ConfigRecords
     root = tmp_path / "inst"
     init([str(root)])
     cfgs = Config(basepath=str(root))
     assert cfgs.idmap_name == "idmap"
-    problems = {k: store.find(cfgs, k).check(k) for k in cfgs.record_origins}
+    problems = {k: ConfigRecords(cfgs).find(k).check(k) for k in cfgs.record_origins}
     assert {k: p for k, p in problems.items() if p} == {}
 
 
@@ -620,23 +620,18 @@ def test_the_real_pipeline_configs_checkout_installs_and_loads(tmp_path):
 
 
 def tuned_server(monkeypatch, pending=(), srv=True, seen=None):
-    """`pg_tune.analyse` and `pending_changes` stubbed: a server (or none)
-    whose settings differ from the recommendation by `pending`."""
-    from lux_pipeline.storage.postgres import pg_tune
+    """`Tuning.measure` and `pending` stubbed: a server (or none) whose
+    settings differ from the recommendation by `pending`."""
+    from lux_pipeline.storage.postgres.pg_tune import Machine, Server, Tuning
 
-    def analyse(db, no_db=False, idmap_table="idmap", unreadable=None):
+    def measure(cls, db, workers, idmap_table="idmap"):
         if seen is not None:
-            seen.update(db=db, idmap_table=idmap_table)
-        return ({"ram": {"total": 1}}, {"version": "PostgreSQL 16.4"} if srv else None,
-                "could not connect (connection refused)")
+            seen.update(db=db, idmap_table=idmap_table, workers=workers)
+        return cls(Machine(1, 1), Server({}, version="PostgreSQL 16.4") if srv else None,
+                   "could not connect (connection refused)", workers, idmap_table)
 
-    def pending_changes(m, s, workers):
-        if seen is not None:
-            seen["workers"] = workers
-        return list(pending)
-
-    monkeypatch.setattr(pg_tune, "analyse", analyse)
-    monkeypatch.setattr(pg_tune, "pending_changes", pending_changes)
+    monkeypatch.setattr(Tuning, "measure", classmethod(measure))
+    monkeypatch.setattr(Tuning, "pending", lambda self: list(pending))
 
 
 def stub_build(monkeypatch):
@@ -866,7 +861,7 @@ def test_testinstall_skip_pg_tune(installed, monkeypatch, capsys):
     def boom(*a, **kw):
         raise AssertionError("pg-tune ran")
     from lux_pipeline.storage.postgres import pg_tune
-    monkeypatch.setattr(pg_tune, "analyse", boom)
+    monkeypatch.setattr(pg_tune.Tuning, "measure", boom)
     assert run_testinstall(["--skip-workers", "--skip-pg-tune"], cwd=installed,
                            monkeypatch=monkeypatch) is True
     assert "postgres tuned" not in capsys.readouterr().out
@@ -1034,16 +1029,31 @@ def test_every_dotenv_written_is_mode_0600(tmp_path, monkeypatch, capsys):
         os.umask(old)
 
 
-def test_set_env_values_makes_the_file_private(tmp_path):
-    from lux_pipeline.cli.initialize import set_env_values, write_private
+def test_setting_a_value_makes_the_file_private(tmp_path):
+    from lux_pipeline.cli._env_file import EnvFile
     env = tmp_path / ".env"
     env.write_text("LUX_BASEPATH=/x\n")
     env.chmod(0o664)
-    assert set_env_values(env, {"LUX_PG_PASSWORD": "secret"}) == ["LUX_PG_PASSWORD"]
+    assert EnvFile(env).set({"LUX_PG_PASSWORD": "secret"}) == ["LUX_PG_PASSWORD"]
     assert mode(env) == 0o600
     assert env.read_text() == "LUX_BASEPATH=/x\nLUX_PG_PASSWORD=secret\n"
-    write_private(tmp_path / "new", "x\n")
+    EnvFile(tmp_path / "new").write("x\n")
     assert mode(tmp_path / "new") == 0o600
+
+
+def test_an_env_file_read_and_what_it_says(tmp_path):
+    from lux_pipeline.cli._env_file import EnvFile, EnvHome
+    env = EnvFile(tmp_path / ".env")
+    assert (env.values, env.basepath, env.is_of(tmp_path)) == ({}, "", False)
+    env.write(f"# mine\nLUX_BASEPATH='{tmp_path}/inst/system'\nOTHER=1\nLUX_LOG_DIR=here\nLUX_DATA_DIR=\n")
+    assert env.basepath == f"{tmp_path}/inst/system"
+    assert env.is_of(tmp_path / "inst") and not env.is_of(tmp_path / "ins")
+    assert set(env.values) == {"LUX_BASEPATH", "LUX_LOG_DIR", "LUX_DATA_DIR"}
+    # an empty one leaves the record's
+    assert env.settings({"data_dir": "d", "log_dir": "l"}) == {"data_dir": "d", "log_dir": "here"}
+    assert env.set({"LUX_LOG_DIR": "there", "LUX_TEMP_DIR": "t"}) == ["LUX_TEMP_DIR"]
+    assert env.set({"LUX_LOG_DIR": "there"}, replace=True) == ["LUX_LOG_DIR"]
+    assert str(env) == ".env" and str(EnvFile(EnvHome().path / "a.env")) == "~/.lux/a.env"
 
 
 # --- the machine alias ---------------------------------------------------------------

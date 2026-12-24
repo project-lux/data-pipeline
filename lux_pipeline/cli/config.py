@@ -61,10 +61,8 @@ import sys
 import tempfile
 
 from lux_pipeline import config_schema, runtime
-from lux_pipeline import config_store as store
-from lux_pipeline.config_store import ConfigError
-
-from lux_pipeline.config import TYPE_PATCH_PREFIX
+from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, parse_value, set_key, unset_key
+from lux_pipeline.config import LocalOverrides
 
 from ._handler import BaseHandler, refuse_while_building
 
@@ -155,20 +153,20 @@ class CommandHandler(BaseHandler):
             print(w)
         print(f"wrote {path}")
 
-    def write(self, cfgs, key, data):
-        diff = store.find(cfgs, key).diff(key, data)
+    def write(self, records, key, data):
+        diff = records.find(key).diff(key, data)
         if not diff:
             print("no change")
             return None
-        path, warnings = store.find(cfgs, key).write(key, data)
+        path, warnings = records.find(key).write(key, data)
         sys.stdout.write(diff)
         self.say_written(path, warnings)
         return path
 
     # --- the actions ------------------------------------------------------------------
 
-    def do_list(self, cfgs, args):
-        rows = store.records(cfgs)
+    def do_list(self, records, args):
+        rows = records.rows()
         if getattr(args, "disabled", False):
             rows = [r for r in rows if r["disabled"]]
         if getattr(args, "record_type", None):
@@ -187,71 +185,71 @@ class CommandHandler(BaseHandler):
             print("  ".join(cells) + "  " + (r["path"] or "-") + local
                   + ("  (disabled)" if r["disabled"] else "")
                   + (f"  ({r['error']})" if r["error"] else ""))
-        for key, paths in getattr(cfgs, "local_removed", {}).items():
+        for key, paths in getattr(records.configs, "local_removed", {}).items():
             print(f"{key}: removed here by {', '.join(paths)}")
         return rows
 
-    def do_show(self, cfgs, args):
+    def do_show(self, records, args):
         (key,) = self.one_key(args, "show")
-        if store.derived_from(cfgs, key) is not None:
-            return self.show_derived(cfgs, args, key)
+        if records.derived_from(key) is not None:
+            return self.show_derived(records, args, key)
         if args.only_path:
-            print(store.find(cfgs, key).path(key))
-            return store.find(cfgs, key).path(key)
-        local = (cfgs.record_origins.get(key) or {}).get("local")
+            print(records.find(key).path(key))
+            return records.find(key).path(key)
+        local = (records.configs.record_origins.get(key) or {}).get("local")
         if args.effective:
-            data = store.effective(cfgs, key)
-            text = store.find(cfgs, key).dumps(data)
+            data = records.effective(key)
+            text = records.find(key).dumps(data)
         else:
-            text = store.find(cfgs, key).text(key)
+            text = records.find(key).text(key)
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
         if local and not args.effective:
             print(f"# changed here by {', '.join(local)}: --effective shows the record as lux "
                   f"reads it", file=sys.stderr)
         return text
 
-    def show_derived(self, cfgs, args, key):
+    def show_derived(self, records, args, key):
         """A source's index (``aat.reconcile_label``): no record of its own,
         but an artifact record derived from the source's ``indexes`` block
         (docs/artifacts.md, "Source indexes"). Printed as `Config` derives
         it, from the source's file, or with --effective from the source as
         lux reads it here; --path prints the source's file. Where it comes
         from goes to stderr."""
-        source, index = store.derived_from(cfgs, key)
-        cache = store.find(cfgs, source)
+        source, index = records.derived_from(key)
+        cache = records.find(source)
         path = cache.path(source)
         if args.only_path:
             print(path)
             return path
-        text = cache.dumps(store.derived_record(cfgs, key, local=args.effective))
+        text = cache.dumps(records.derived_record(key, local=args.effective))
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
         print(f"# derived from source {source}'s indexes.{index} entry in {path}: change it "
               f"there (lux config set {source} indexes.{index}.maxAgeDays 30)", file=sys.stderr)
-        local = (cfgs.record_origins.get(source) or {}).get("local")
+        local = (records.configs.record_origins.get(source) or {}).get("local")
         if local and not args.effective:
             print(f"# {source} is changed here by {', '.join(local)}: --effective shows the "
                   f"index as lux reads it", file=sys.stderr)
-        if key in cfgs.record_origins:
-            print(f"# the record {key} in {cfgs.record_origins[key].get('path')} has the same "
+        if key in records.configs.record_origins:
+            print(f"# the record {key} in {records.configs.record_origins[key].get('path')} has the same "
                   f"name, and is replaced by it (an error: lux config check)", file=sys.stderr)
         return text
 
-    def do_check(self, cfgs, args):
-        keys = args.items or list(cfgs.record_origins)
+    def do_check(self, records, args):
+        keys = args.items or list(records.configs.record_origins)
         errors = warnings = 0
         found = {}
         for key in keys:
-            derived = store.derived_from(cfgs, key) if args.items else None
-            if derived is not None and key not in cfgs.record_origins:
+            derived = records.derived_from(key) if args.items else None
+            if derived is not None and key not in records.configs.record_origins:
                 # a source's index: its source's record is what is checked
-                problems = store.find(cfgs, derived[0]).check(derived[0])
-            elif key in cfgs.record_origins:
-                problems = store.find(cfgs, key).check(key)
+                problems = records.find(derived[0]).check(derived[0])
+            elif key in records.configs.record_origins:
+                problems = records.find(key).check(key)
             else:
-                problems = [str(store.unknown(cfgs, key))]
+                problems = [str(records.unknown(key))]
             found[key] = problems
         # the local overrides: each record as changed, and any that changes nothing
-        for key, problem in store.local_problems(cfgs):
+        for key, problem in records.local_problems():
             if args.items and key not in args.items:
                 continue
             found.setdefault(key, []).append(problem)
@@ -267,50 +265,50 @@ class CommandHandler(BaseHandler):
             raise RuntimeError(f"{errors} error(s) in the configuration")
         return found
 
-    def do_set(self, cfgs, args):
+    def do_set(self, records, args):
         key, path, value = self.one_key(args, "set", 2)
         if args.local:
-            patch = self.local_patch(cfgs, key)
-            return self.write_local(cfgs, key, store.set_key(patch, path, store.parse_value(value)))
-        data = store.set_key(store.find(cfgs, key).read(key), path, store.parse_value(value))
-        return self.write(cfgs, key, data)
+            patch = self.local_patch(records, key)
+            return self.write_local(records, key, set_key(patch, path, parse_value(value)))
+        data = set_key(records.find(key).read(key), path, parse_value(value))
+        return self.write(records, key, data)
 
-    def do_unset(self, cfgs, args):
+    def do_unset(self, records, args):
         key, path = self.one_key(args, "unset", 1)
         if args.local:
-            if not key.startswith(TYPE_PATCH_PREFIX):
+            if not key.startswith(LocalOverrides.TYPE_PATCH_PREFIX):
                 # there to remove, as lux reads it here
-                store.unset_key(copy.deepcopy(store.effective(cfgs, key)), path)
+                unset_key(copy.deepcopy(records.effective(key)), path)
             # null in a merge patch removes the key
-            return self.write_local(cfgs, key, store.set_key(self.local_patch(cfgs, key), path, None))
-        data = store.unset_key(store.find(cfgs, key).read(key), path)
-        return self.write(cfgs, key, data)
+            return self.write_local(records, key, set_key(self.local_patch(records, key), path, None))
+        data = unset_key(records.find(key).read(key), path)
+        return self.write(records, key, data)
 
     # --- local overrides ---------------------------------------------------------------
 
     @staticmethod
-    def local_patch(cfgs, key):
-        patch = store.local_overrides(cfgs).get(key)
+    def local_patch(records, key):
+        patch = records.local_overrides().get(key)
         if patch is None:
             raise ConfigError(f"{key} is removed here by its local override; "
                               f"lux config revert {key} first")
         return patch
 
-    def write_local(self, cfgs, key, patch):
-        path, diff, warnings = store.local_change(cfgs, key, patch)
+    def write_local(self, records, key, patch):
+        path, diff, warnings = records.change_local(key, patch)
         if not diff:
             print("no change to the record as lux reads it")
         sys.stdout.write(diff)
         self.say_written(path, warnings)
         return path
 
-    def do_revert(self, cfgs, args):
+    def do_revert(self, records, args):
         """Take a local change back out: KEY, every one to that record (or
         type), or KEY PATH, one key of it."""
         items = args.items or []
         if len(items) not in (1, 2):
             raise ValueError("lux config revert takes KEY [PATH]")
-        local = store.local_overrides(cfgs)
+        local = records.local_overrides()
         key = items[0]
         if not os.path.exists(local.path(key)):
             raise ConfigError(f"no local override of {key} ({local.path(key)})")
@@ -321,18 +319,18 @@ class CommandHandler(BaseHandler):
             if not isinstance(patch, dict):
                 raise ConfigError(f"the local override of {key} removes the record: "
                                   f"lux config revert {key}")
-            store.unset_key(patch, items[1])
+            unset_key(patch, items[1])
             prune_empty(patch)
-        return self.write_local(cfgs, key, patch)
+        return self.write_local(records, key, patch)
 
     def edit_file(self, path):
         """Run the editor on `path` (``$VISUAL``, ``$EDITOR``, else vi)."""
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
         subprocess.run([*shlex.split(editor), path], check=True)
 
-    def do_edit(self, cfgs, args):
+    def do_edit(self, records, args):
         (key,) = self.one_key(args, "edit")
-        text = store.find(cfgs, key).text(key)
+        text = records.find(key).text(key)
         fd, tmp = tempfile.mkstemp(prefix=f"lux-config-{key}-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
@@ -344,23 +342,23 @@ class CommandHandler(BaseHandler):
             print("no change")
             return None
         try:
-            path, warnings = store.find(cfgs, key).write_text(key, edited)
+            path, warnings = records.find(key).write_text(key, edited)
         except ConfigError as e:
             raise ConfigError(f"{e}. Your edit is kept in {tmp}") from None
         os.remove(tmp)
         self.say_written(path, warnings)
         return path
 
-    def do_diff(self, cfgs, args):
+    def do_diff(self, records, args):
         (key,) = self.one_key(args, "diff")
         data = self.parse(self.read_input(args))
-        diff = store.find(cfgs, key).diff(key, data)
+        diff = records.find(key).diff(key, data)
         sys.stdout.write(diff or "no change\n")
-        for p in store.find(cfgs, key).validate(key, data):
+        for p in records.find(key).validate(key, data):
             print(p if p.startswith("warning:") else f"error: {p}")
         return diff
 
-    def do_new(self, cfgs, args):
+    def do_new(self, records, args):
         (key,) = self.one_key(args, "new")
         text = self.read_input(args, required=False)
         if text is None:
@@ -368,8 +366,8 @@ class CommandHandler(BaseHandler):
             if not typ:
                 raise ValueError("give --type for a template, or the record with --file or on stdin")
             data = config_schema.template(typ, key)
-            print(store.store_cache(cfgs, args.store).dumps(data), end="")
-            missing = store.errors_only(store.store_cache(cfgs, args.store).validate(key, data, new=True))
+            print(records.cache(args.store).dumps(data), end="")
+            missing = errors_only(records.cache(args.store).validate(key, data, new=True))
             if missing:
                 print("Fill in: " + "; ".join(missing), file=sys.stderr)
             print(f"Then: lux config new {key}"
@@ -379,7 +377,7 @@ class CommandHandler(BaseHandler):
         data = self.parse(text)
         if args.record_type and isinstance(data, dict) and data.get("type") != args.record_type:
             raise ValueError(f"--type {args.record_type}, but the record says {data.get('type')!r}")
-        path, warnings = store.store_cache(cfgs, args.store).create(key, data)
+        path, warnings = records.cache(args.store).create(key, data)
         self.say_written(path, warnings)
         return path
 
@@ -389,13 +387,13 @@ class CommandHandler(BaseHandler):
         answer = input(f"Delete {path}? Type the key ({key}) to confirm: ")
         return answer.strip() == key
 
-    def do_delete(self, cfgs, args):
+    def do_delete(self, records, args):
         (key,) = self.one_key(args, "delete")
-        path = store.find(cfgs, key).path(key)
+        path = records.find(key).path(key)
         if not args.force and not self.confirm(key, path):
             print("not deleted")
             return None
-        store.find(cfgs, key).delete(key)
+        records.find(key).delete(key)
         print(f"deleted {path}")
         return path
 
@@ -406,4 +404,4 @@ class CommandHandler(BaseHandler):
         cfgs = self.configs_for()
         if args.action in WRITES:
             refuse_while_building(cfgs, "config", args.force)
-        return getattr(self, f"do_{args.action}")(cfgs, args)
+        return getattr(self, f"do_{args.action}")(ConfigRecords(cfgs), args)

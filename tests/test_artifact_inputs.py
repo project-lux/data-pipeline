@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import _entry as entry
 from webui_fixtures import make_configs, make_installation, use_installation
@@ -173,8 +173,8 @@ def test_a_stand_in_input_makes_its_reader(tmp_path, monkeypatch, caplog):
 
 def test_a_good_inputs_list_has_no_problems(tmp_path):
     cfgs = make_configs(install(tmp_path, lines("a"), reader(["a"])), sources=SOURCES)
-    assert config_store.input_problems("reader", cfgs.artifacts["reader"], cfgs) == []
-    assert config_store.input_problems("a", cfgs.artifacts["a"], cfgs) == []
+    assert ArtifactCheck("reader", cfgs.artifacts["reader"], cfgs).input_problems() == []
+    assert ArtifactCheck("a", cfgs.artifacts["a"], cfgs).input_problems() == []
 
 
 @pytest.mark.parametrize("inputs, problem", [
@@ -185,17 +185,17 @@ def test_a_good_inputs_list_has_no_problems(tmp_path):
 ])
 def test_inputs_problems(tmp_path, inputs, problem):
     cfgs = make_configs(install(tmp_path, lines("a")), sources=SOURCES)
-    assert problem in config_store.input_problems("reader", reader(inputs), cfgs)
+    assert problem in ArtifactCheck("reader", reader(inputs), cfgs).input_problems()
 
 
 def test_a_cycle_through_inputs_and_members_is_a_problem(tmp_path):
     cfgs = make_configs(install(tmp_path, reader(["pairs"]), store(["reader"])),
                         sources=SOURCES)
-    assert config_store.input_problems("reader", cfgs.artifacts["reader"], cfgs) == [
+    assert ArtifactCheck("reader", cfgs.artifacts["reader"], cfgs).input_problems() == [
         "inputs: pairs is made from reader: a cycle"]
 
 
 def test_lux_config_check_reports_an_input_not_configured(tmp_path):
     cfgs = make_configs(install(tmp_path, reader(["nonesuch"])), sources=SOURCES)
-    problems = config_store.artifact_problems("reader", cfgs.artifacts["reader"], cfgs)
+    problems = ArtifactCheck("reader", cfgs.artifacts["reader"], cfgs).own_problems()
     assert "inputs: nonesuch is not an artifact of this configuration" in problems

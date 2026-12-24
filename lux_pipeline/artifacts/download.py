@@ -35,7 +35,8 @@ are refused until an artifact needs them.
 import logging
 import os
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.config_schema import COMPONENT
 
 from .base import ArtifactError, ArtifactGenerator, file_rows
 
@@ -44,7 +45,6 @@ logger = logging.getLogger("lux_pipeline")
 # the keys that make a record a download (any one of them): a
 # downloaderClass may find its URLs itself, behind a splash page
 DOWNLOAD_KEYS = ("input_files", "remoteDumpFile", "rsync", "s3", "downloaderClass")
-DEFAULT_DOWNLOADER = "lux_pipeline.process.base.downloader.BaseDownloader"
 GENERATOR = "lux_pipeline.artifacts.download.Download"
 
 
@@ -103,7 +103,8 @@ class Download(ArtifactGenerator):
 
     def downloader(self, out_dir):
         """The record's downloader, its files resolved under `out_dir`."""
-        path = self.config.get("downloaderClass") or DEFAULT_DOWNLOADER
+        # a downloaded artifact is downloaded as a source is
+        path = self.config.get("downloaderClass") or COMPONENT["downloader"].default
         try:
             cls = importObject(path)
         except Exception as e:

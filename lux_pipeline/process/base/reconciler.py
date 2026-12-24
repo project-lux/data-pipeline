@@ -1,7 +1,8 @@
 import logging
 from lux_pipeline.process.utils.mapper_utils import get_year_from_timespan
 from lux_pipeline.storage.lmdb.index import open_index
-from lux_pipeline.config import index_artifact_name, resolve_object
+from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.config_schema import INDEXES, Index
 import re
 import time
 
@@ -349,7 +350,8 @@ class LmdbReconciler(LazyIndexes, Reconciler):
 
 # ------------------------------------------------- indexes not usable
 
-INDEX_KINDS = (("name", "reconcile_label"), ("id", "reconcile_id"))
+# (the word a reconciler knows an index by, its name): `config_schema.INDEXES`
+INDEX_KINDS = tuple((index.label, index.name) for index in INDEXES)
 
 
 def index_unusable(cache, name):
@@ -375,11 +377,11 @@ def reconciler_indexes(cfgs):
             r = cfg.get("reconciler")
             cls = type(r) if r is not None else None
             if cls is None and cfg.get("reconcilerClass"):
-                cls, _err, _modern = resolve_object(cfg["reconcilerClass"])
+                cls, _err = resolve_object(cfg["reconcilerClass"])
             if not isinstance(cls, type) or not issubclass(cls, LazyIndexes):
                 continue
             for which, index in INDEX_KINDS:
-                name = index_artifact_name(source, index)
+                name = Index.of(index).artifact_name(source)
                 if name in cfgs.artifacts:
                     yield source, which, index, name
 
@@ -415,7 +417,7 @@ def skip_unusable_indexes(reconcilers, cfgs):
         r._ensure_index_state()
         source = (getattr(r, "config", None) or {}).get("name", "?")
         for which, index in INDEX_KINDS:
-            name = index_artifact_name(source, index)
+            name = Index.of(index).artifact_name(source)
             if not r._index_paths.get(which) or r._indexes.get(which) is not _UNOPENED:
                 continue
             if name in cfgs.artifacts and index_unusable(cache, name):

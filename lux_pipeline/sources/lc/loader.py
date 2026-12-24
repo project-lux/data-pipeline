@@ -8,12 +8,12 @@ authorities from LC's ``external_links.nt``
 is). The source's ``externalLinksPath`` (default ``external_links.nt``)
 names it: absolute, or under ``data_dir``, else under ``dumps_dir``; at
 each place the ``.nt`` is read, else ``<path>.zip`` in place, as ``lux
-download`` leaves it (lcsh's ``input_files``, downloads only:
-``reads_own_files``). Without either the records are loaded without the
+download`` leaves it (lcsh's ``input_files`` key ``links``: downloaded,
+not loaded). Without either the records are loaded without the
 links, with a warning.
 
-The dump is one JSON-LD record per line (``lines.gz/json``, the class's
-``dump_type``), read by the DSL and sliced across the workers by a hash of
+The dump is one JSON-LD record per line (the source's ``dumpFileType``,
+``lines.gz/json``), read by the DSL and sliced across the workers by a hash of
 each record's identifier (`slice_of`), not by its position: a worker then
 keeps only the links of its own records, of its own source's namespace,
 and the memory the links take is shared out with the records.
@@ -91,9 +91,6 @@ def open_links(path):
 
 
 class LcLoader(Loader):
-    # its input_files (the links zip) are downloads, never the records
-    reads_own_files = True
-    dump_type = "lines.gz/json"
     # filled by process(); empty until then (another entry point maps
     # records without the links rather than failing)
     extAuths = {}

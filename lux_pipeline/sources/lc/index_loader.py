@@ -8,37 +8,11 @@ logger = logging.getLogger("lux_pipeline")
 
 class LCIndexLoader(IndexLoader):
     def acquire_record(self, record):
-        if "data" in record:
-            rec = record["data"]
-
-        if "@id" in rec and rec["@id"].startswith("/authorities/"):
-            ident = rec["@id"].rsplit("/", 1)[1]
-            topid = f"{self.namespace}{ident}"
-        elif "@context" in rec and type(rec["@context"]) == dict:
-            topid = rec["@context"]["about"]
-            ident = topid.rsplit("/", 1)[-1]
-        else:
-            ident = rec["identifier"]
-            topid = f"{self.namespace}{ident}"
-        if len(rec.keys()) == 1 and "value" in rec:
-            rec["@graph"] = rec["value"]
-            del rec["value"]
-
-        nodes = {}
-        for node in rec["@graph"]:
-            try:
-                nodes[node["@id"]] = node
-            except:
-                pass
-        try:
-            new = self.mapper.reconstitute(nodes[topid], nodes)
-        except:
+        # the record as the mapper reads it
+        root = self.mapper.graph_root(record)
+        if root is None:
             return None
-        if "@type" in new:
-            for bad_type in self.mapper.ignore_types:
-                if bad_type in new["@type"]:
-                    # Trash it
-                    return None
+        ident, new = root
 
         # NOTE - the externallinks file is merged in loader,
         #        so is present in the datacache already

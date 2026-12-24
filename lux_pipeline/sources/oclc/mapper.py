@@ -2,13 +2,14 @@ import logging
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
-from lux_pipeline.process.utils import safe_xml
 import re
 
 logger = logging.getLogger("lux_pipeline")
 
 
 class ViafMapper(Mapper):
+    XML_ROOT = "/viaf:VIAFCluster"
+
     def __init__(self, config):
         Mapper.__init__(self, config)
 
@@ -116,22 +117,6 @@ class ViafMapper(Mapper):
                 out.append(eq)
         return out
 
-    def parse_xml(self, xml):
-        nss = self.nss
-        if "<?xml" in xml:
-            xml = bytes(xml, "utf-8")
-        try:
-            dom = safe_xml.XML(xml)
-        except:
-            raise
-            return None
-        try:
-            top = dom.xpath("/viaf:VIAFCluster", namespaces=nss)[0]
-        except:
-            # Likely a redirection record
-            return None
-        return top
-
     def transform(self, record, rectype=None, reference=False):
         nss = self.nss
         rec = record["data"]
@@ -218,33 +203,11 @@ class ViafMapper(Mapper):
                 if birthdate and birthdate[0]:
                     bd = birthdate[0].strip()
                     if bd != "0":
-                        try:
-                            b, e = make_datetime(bd)
-                        except:
-                            b = None
-                        if b and e:
-                            birth = model.Birth()
-                            ts = model.TimeSpan()
-                            ts.begin_of_the_begin = b
-                            ts.end_of_the_end = e
-                            birth.timespan = ts
-                            rec.born = birth
-                            ts.identified_by = vocab.DisplayName(content=bd)
+                        self.dated_event(rec, "born", model.Birth, bd, require_end=True)
                 if deathdate and deathdate[0]:
                     dd = deathdate[0].strip()
                     if dd not in ["0", "2050", "9800"]:
-                        try:
-                            b, e = make_datetime(dd)
-                        except:
-                            b = None
-                        if b and e:
-                            death = model.Death()
-                            ts = model.TimeSpan()
-                            ts.begin_of_the_begin = b
-                            ts.end_of_the_end = e
-                            death.timespan = ts
-                            rec.died = death
-                            ts.identified_by = vocab.DisplayName(content=dd)
+                        self.dated_event(rec, "died", model.Death, dd, require_end=True)
             elif dateType == "flourished":
                 if birthdate and birthdate[0] and deathdate and deathdate[0]:
                     bd = birthdate[0].strip()

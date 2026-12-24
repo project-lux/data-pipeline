@@ -20,6 +20,31 @@ class GnMapper(Mapper):
             "rdfs":"http://www.w3.org/2000/01/rdf-schema#"
         }
 
+    @classmethod
+    def place_from_columns(cls, namespace, columns, parent=None):
+        """The Linked Art Place of one ``allCountries`` line (`columns`, as
+        the file documents them: geonameid, name, asciiname,
+        alternatenames, latitude, longitude, ...), part of GeoNames place
+        `parent` when it has one. What `GnLoader` stores; `transform`
+        passes such a record through."""
+        gnid = columns[0]
+        name = columns[1]
+        alts = columns[3].split(',')
+        lat = columns[4]
+        lng = columns[5]
+
+        ident = f"{namespace}{gnid}"
+        top = model.Place(ident=ident,label=name)
+        top.identified_by = vocab.PrimaryName(content=name)
+        for a in alts:
+            if a != name:
+                top.identified_by = vocab.AlternateName(content=a)
+        if lat and lng:
+            top.defined_by = f"POINT ( {lng} {lat} )"
+        if parent:
+            top.part_of = model.Place(ident=f"{namespace}{parent}")
+        return model.factory.toJSON(top)
+
     def guess_type(self, data):
         # every GeoNames record is a Place
         return model.Place
@@ -30,8 +55,8 @@ class GnMapper(Mapper):
         try:
             xml = record['data']['value']
         except:
-            # a Place GnLoader built from allCountries (already Linked Art):
-            # pass it through
+            # a Place GnLoader stored from allCountries (`place_from_columns`,
+            # already Linked Art): pass it through
             data = record['data']
             if 'id' in data and 'type' in data and data['type'] == 'Place':
                 return {'identifier': record['identifier'], 'data': data, 'source': 'geonames'}

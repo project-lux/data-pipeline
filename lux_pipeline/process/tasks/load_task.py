@@ -2,18 +2,15 @@
 one slice per worker. The manager behind `lux load`; replaces
 `manage-data.py --load` and `import_parallel.sh`.
 
-Which loader entry point a worker calls depends on the loader (decided
-per source in `_distributed`):
+What a worker calls (decided per source in `_distributed`):
 
 * a records load of a source with no records files but an ``export``
   entry (aat, tgn, ulan) reads the export (`Loader.effective_load_type`);
-* ``--type export``: ``load_export2()`` on worker 0 (the export loader
+* ``--type export``: ``load_export()`` on worker 0 (the export loader
   is not sliced) unless the config's ``input_files`` describes the export
   file, in which case the DSL loads it like anything else;
-* a loader whose config describes its files (``uses_dsl``): ``process()``,
-  every worker taking its slice;
-* a legacy ``load(my_slice, max_slice)``: called with this worker's slice;
-* a legacy ``load()``: worker 0 only, the other workers idle.
+* otherwise the loader's ``process()``, every worker taking its slice of
+  the files the config describes (the loader DSL).
 
 ``--clear`` empties each source's datacache in the driver before any worker
 starts, which is what `manage-data.py --load` did for the simple sources.
@@ -28,7 +25,6 @@ prefix (docs/artifacts.md, "Read the big files once").
 """
 
 import datetime
-import inspect
 import logging
 import os
 
@@ -38,18 +34,6 @@ from ._task_manager import TaskManager
 logger = logging.getLogger("lux_pipeline")
 
 LOAD_TYPES = ("records", "export", "lmdb")
-
-
-def accepts_slices(fn):
-    """True when ``fn`` (a bound ``load``) takes a slice and a slice count
-    positionally, like ``load(self, slicen=None, maxSlice=None)``."""
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    positional = [p for p in params
-                  if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
-    return len(positional) >= 2
 
 
 class LoadManager(TaskManager):
@@ -134,21 +118,13 @@ class LoadManager(TaskManager):
         ldr.prepare(n, self.max_workers, self.load_type, self.max_records,
                     progress=progress, path=self.file, path_type=self.file_type)
         ldr.rows_run = self.rows_run
-        if self.load_type == "export" and not (ldr.uses_dsl and ldr.my_files):
+        if self.load_type == "export" and not ldr.my_files:
             if n != 0:
                 return None
-            ldr.load_export2()
-            return "load_export2"
-        if ldr.uses_dsl:
-            ldr.process(overwrite=self.overwrite)
-            return "process"
-        if accepts_slices(ldr.load):
-            ldr.load(n, self.max_workers)
-            return "load(slice)"
-        if n != 0:
-            return None
-        ldr.load()
-        return "load"
+            ldr.load_export()
+            return "load_export"
+        ldr.process(overwrite=self.overwrite)
+        return "process"
 
     def _distributed(self, n, cfgs, progress):
         """Load every selected source for slice `n`. A source that fails is

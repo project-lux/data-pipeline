@@ -78,13 +78,17 @@ class DownloadManager(TaskManager):
 
     def summary(self):
         """``{"downloaded", "kept", "failed"}`` summed over the workers
-        that reported."""
+        that reported, and ``chosen``: ``{source: {entry: copied from}}``
+        for the entries naming the newest of a pattern."""
         out = {"downloaded": 0, "kept": 0, "failed": 0}
+        chosen = {}
         for r in self.results or []:
             if isinstance(r, dict):
                 for k in out:
                     out[k] += r.get(k, 0)
-        return out
+                for src, entries in (r.get("chosen") or {}).items():
+                    chosen.setdefault(src, {}).update(entries)
+        return {**out, "chosen": chosen}
 
     # ----------------------------------------------------------- workers
 
@@ -106,4 +110,6 @@ class DownloadManager(TaskManager):
                 counts["failed"] += 1
                 continue
             counts["downloaded" if written else "kept"] += 1
+            if getattr(dl, "chosen", None):
+                counts.setdefault("chosen", {})[src] = dict(dl.chosen)
         return counts

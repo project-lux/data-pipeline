@@ -190,6 +190,23 @@ def test_two_phases_from_here_never_run_at_once(runner, monkeypatch):
     wait_for(finished(h.prefix))
 
 
+def test_a_download_runs_beside_a_build_and_beside_a_phase(runner, monkeypatch):
+    """A download replaces only its source's dump files, which no build
+    step reads: wikidata's downloads while aat loads, or a merge runs."""
+    monkeypatch.setenv("FAKE_LUX", "sleep")
+    dl = runner.start("download", ["--source", "wikidata"], guarded=True)
+    # one started from here holds up no phase ...
+    load = runner.start("load", ["--source", "aat"])
+    # ... and is held up neither by a phase started from here nor by a build
+    write_fake_run(runner.state.configs().log_dir, "merge", 2, updated=time.time())
+    dl2 = runner.start("download", ["--source", "lcsh"], guarded=True)
+    with pytest.raises(RuntimeError, match="a build is running"):
+        runner.start("reconcile", [])
+    for h in (dl, load, dl2):
+        runner.cancel(h.prefix, grace=0.5)
+        wait_for(finished(h.prefix))
+
+
 def test_a_command_the_web_does_not_run(runner):
     with pytest.raises(ValueError, match="not run from the web"):
         runner.start("serve", [])

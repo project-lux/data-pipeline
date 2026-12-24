@@ -54,7 +54,7 @@ import os
 import shutil
 
 from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import lux_home_file, md5_file, write_private
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -272,9 +272,9 @@ class SheetImport:
             fh.write(EMPTY[which])
         return f"no previous {SHEET_FILES[which]}: written empty"
 
-    def fetch(self, out_dir=None, keep=None):
+    def fetch(self, out_dir, keep=None):
         """Read every tab, then write the five files (`SHEET_FILES`) under
-        `out_dir` (default ``data_dir``). Returns
+        `out_dir` (the artifact's directory, `SheetArtifact`). Returns
         ``{"equivs", "diffs", "fixes", "judgments", "places"}`` counts, ``None`` for a tab the
         spreadsheet does not have. An empty or missing tab keeps the
         previous file (`keep`; an empty Fixes tab still writes an empty
@@ -290,7 +290,6 @@ class SheetImport:
         finally:
             self.close()
 
-        out_dir = out_dir or self.data_dir
         paths = {which: os.path.join(out_dir, rel) for which, rel in SHEET_FILES.items()}
         counts = {}
         for which, name in (("diffs", DIFFERENT_SHEET), ("equivs", SAME_SHEET)):
@@ -462,13 +461,6 @@ TOKEN, CREDENTIALS = "google-token.json", "google-credentials.json"
 OLD_NAMES = {TOKEN: "token.json", CREDENTIALS: "credentials.json"}
 
 
-def lux_home_file(name):
-    """``~/.lux/<name>``: where a person's Google credentials live, beside
-    the ``.env`` (runtime.dotenv_paths), never in a data directory that is
-    copied and backed up."""
-    return os.path.join(os.path.expanduser("~"), ".lux", name)
-
-
 def oauth_paths(data_dir):
     """``(token, credentials)``: each the file in ``~/.lux`` (`TOKEN`,
     `CREDENTIALS`) when it is there, else its old name in `data_dir` when
@@ -490,14 +482,7 @@ def write_secret(path, text):
     """Write `text` to `path`, its owner's alone (0600), its directory
     created 0700 when it is not there."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
+    write_private(path, text)
 
 
 def service_account_path(cfgs):

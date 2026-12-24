@@ -47,6 +47,7 @@ class Cfgs:
     def __init__(self, sources):
         self.sources = sources
         self.internal = {n: {"name": n, "namespace": NS[n]} for n in sources}
+        self.external = {}
 
     def split_qua(self, uri):
         return uri.split("##qua")
@@ -318,3 +319,16 @@ def test_the_cached_answer_matches_the_uncached_one():
     cached = make_claim_member(srcs_b)(cluster, key="YU")
     assert plain[0] == cached[0]
     assert plain[1]["name"] == cached[1]["name"]
+
+
+def test_external_members_are_tried_in_merge_order():
+    """The references pass (merge_slice) and an update's plan (MergeStep)
+    read this one list: the external sources with a merge_order, by it, a
+    tie in the configuration's order."""
+    cfgs = Cfgs({})
+    cfgs.external = {"wd": {"namespace": "wd:", "merge_order": 2},
+                     "lc": {"namespace": "lc:", "merge_order": 0},
+                     "viaf": {"namespace": "viaf:"},
+                     "aat": {"namespace": "aat:", "merge_order": 2},
+                     "bnf": {"namespace": "bnf:", "merge_order": -1}}
+    assert ClusterClaims(cfgs).pref_order == ["lc:", "wd:", "aat:"]

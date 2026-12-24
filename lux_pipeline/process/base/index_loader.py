@@ -16,20 +16,19 @@ writes them as sorted runs (`lux_pipeline.storage.lmdb.index`), so every
 worker writes its slice and the index is merged from them; where several
 records give the same key, the smallest recid wins, whatever the order
 (compared by its number: `storage.lmdb.index.recid_rank`).
-Names longer than `MAX_KEY_BYTES` bytes are dropped (LMDB keys are limited
-to 511 bytes).
+Names longer than `MAX_KEY_BYTES` bytes (`storage/lmdb/base.py`) are
+dropped (LMDB keys are limited to 511 bytes).
 """
 
 import logging
 import time
 
 from lux_pipeline.progress import Sliced
+from lux_pipeline.storage.lmdb.base import MAX_KEY_BYTES
 from lux_pipeline.storage.lmdb.index import IndexRunWriter
 
 logger = logging.getLogger("lux_pipeline")
 
-# LMDB keys are limited to 511 bytes; names at or above this are dropped
-MAX_KEY_BYTES = 499
 LOG_EVERY = 100000
 # what `rows` calls each index's rows
 WHICH = {"reconcile_label": "names", "reconcile_id": "uris"}
@@ -113,10 +112,11 @@ class IndexLoader(Sliced):
                 for nm in self.extract_names(res["data"]).keys():
                     if not nm:
                         continue
-                    if len(nm.encode("utf-8")) < MAX_KEY_BYTES:
+                    if len(nm.encode("utf-8")) <= MAX_KEY_BYTES:
                         yield "names", nm.lower(), recid, typ
                     else:
-                        logger.warning(f"Dropping name as too long ({len(nm)}>500):\n\t{nm}")
+                        logger.warning(f"Dropping name as too long "
+                                       f"({len(nm.encode('utf-8'))} bytes > {MAX_KEY_BYTES}):\n\t{nm}")
             if want_uris:
                 for eq in self.extract_uris(res["data"]):
                     if eq:

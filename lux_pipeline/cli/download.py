@@ -28,7 +28,6 @@ class CommandHandler(CH):
                              "records or export (default all)")
         ap.add_argument("--no-overwrite", dest="overwrite", action="store_false",
                         help="Keep files that are already downloaded")
-        self.extra_args = {"download_type": "type", "overwrite": "overwrite"}
 
     def make_manager(self, wks, args):
         return DownloadManager(self.configs, wks, args)
@@ -38,6 +37,9 @@ class CommandHandler(CH):
         if manager is None:
             return None
         s = manager.summary()
+        if s["chosen"] and self.run_record is not None:
+            # which export a build is made from: the prefix each pattern took
+            self.run_record.update(chosen=s["chosen"])
         logger.info(f"downloaded {s['downloaded']}, kept {s['kept']}, failed {s['failed']}")
         if s["failed"]:
             raise RuntimeError(f"{s['failed']} download(s) failed; see the worker logs")

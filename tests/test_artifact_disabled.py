@@ -14,10 +14,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.stores.entity_judgments import JudgmentStore
-from lux_pipeline.cli.artifact import status_sections
+from lux_pipeline.cli._artifact_listing import Listing
 from webui_fixtures import make_configs, make_installation
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -90,9 +90,9 @@ def test_a_store_is_compiled_without_a_disabled_member(tmp_path):
     row = {r["name"]: r for r in cache.status()}["entity_judgments"]
     assert row["artifacts"] == ["m"] and row["level"] is None
     # the tree shows no member that is "not configured"
-    nodes = [n for _, section in status_sections(cache.status()) for n in section]
-    store_node = next(n for n in nodes if n["name"] == "entity_judgments")
-    assert [c["name"] for c in store_node["children"]] == ["m"]
+    nodes = [n for _, section in Listing(cache.status()).sections for n in section]
+    store_node = next(n for n in nodes if n.name == "entity_judgments")
+    assert [c.name for c in store_node.children] == ["m"]
 
 
 def test_disabling_a_member_makes_its_store_stale_until_compiled_again(tmp_path):
@@ -134,7 +134,7 @@ def test_config_check_passes_a_disabled_member_and_warns_of_a_disabled_input(tmp
     root = make_installation(tmp_path, sources=SOURCES)
     write(root, M, {**N, "disabled": True}, lines("b", disabled=True))
     cfgs = make_configs(tmp_path, sources=SOURCES)
-    assert config_store.artifact_problems("entity_judgments", store(["m", "n"]), cfgs) == []
-    assert config_store.artifact_problems("reader", reader(["b"]), cfgs) == [
+    assert ArtifactCheck("entity_judgments", store(["m", "n"]), cfgs).own_problems() == []
+    assert ArtifactCheck("reader", reader(["b"]), cfgs).own_problems() == [
         "warning: inputs: b is disabled, and this artifact's generator reads it: it cannot "
         "be made until b is enabled"]

@@ -192,7 +192,7 @@ def test_yul_without_input_files_reads_dump_file_path_by_file(tmp_path):
     for n in range(2):
         ldr = yul(tmp_path, dumpFilePath=str(tmp_path / "yul"))
         ldr.prepare(n, 2)
-        assert ldr.uses_dsl and ldr.my_files[0]["slice"] == "files"
+        assert ldr.my_files[0]["slice"] == "files"
         ldr.process()
         got.append(sorted(ldr.out_cache))
     names = sorted(expected)
@@ -215,13 +215,6 @@ def test_yul_default_does_not_change_the_source_config(tmp_path):
     (tmp_path / "yul").mkdir()
     YulLoader(cfg).prepare(0, 1)
     assert "input_files" not in cfg
-
-
-def test_yul_legacy_load_entry_point_loads_its_slice(tmp_path):
-    expected = write_dump(tmp_path / "yul", files=2, ns=NAMESPACE)
-    ldr = yul(tmp_path, dumpFilePath=str(tmp_path / "yul"))
-    assert ldr.load(1, 2) == 3
-    assert sorted(ldr.out_cache) == expected["part-01.jsonl.gz"]
 
 
 # --- include: the files a directory step reads -----------------------------------

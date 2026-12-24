@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build, _entry as entry, testinstall
 from webui_fixtures import make_configs, make_installation, use_installation
@@ -105,8 +105,8 @@ def test_a_source_not_configured_is_an_error_everywhere(tmp_path):
         cache.make("lines")
     assert cache.entries() == {}
     assert "made from wikidata, which this configuration does not have: lux artifact will " \
-           "refuse to make it" in config_store.artifact_problems("lines", cfgs.artifacts["lines"],
-                                                                  cfgs)
+           "refuse to make it" in ArtifactCheck("lines", cfgs.artifacts["lines"],
+                                                                  cfgs).own_problems()
 
 
 def test_an_empty_datacache_stops_the_artifact_being_made(tmp_path):
@@ -178,13 +178,13 @@ def test_a_datacache_that_cannot_be_read_is_a_warning(tmp_path, monkeypatch):
 def test_record_checks_for_sources_and_ages(tmp_path):
     install(tmp_path)
     cfgs = make_configs(tmp_path)
-    found = config_store.artifact_problems(
-        "lines", record(sources="aat", maxAgeDays=30, errorAgeDays=10), cfgs)
+    found = ArtifactCheck(
+        "lines", record(sources="aat", maxAgeDays=30, errorAgeDays=10), cfgs).own_problems()
     assert "sources should be a list of source names, not 'aat'" in found
     assert "warning: errorAgeDays (10) is less than maxAgeDays (30): it is an error before it " \
            "is a warning" in found
-    assert config_store.artifact_problems("lines", record(sources=["aat"], errorAgeDays=-1),
-                                          cfgs) == ["errorAgeDays should not be negative, not -1"]
+    assert ArtifactCheck("lines", record(sources=["aat"], errorAgeDays=-1),
+                                          cfgs).own_problems() == ["errorAgeDays should not be negative, not -1"]
 
 
 # --- where the levels count ---------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""ViafLoader.load: the clusters into the datacache and their links as the
+"""ViafLoader: the clusters into the datacache and their links as the
 identifier index's rows (docs/artifacts.md, "Read the big files once"),
 which the index artifact viaf.reconcile_id is merged from.
 
@@ -13,8 +13,8 @@ import gzip
 import os
 from types import SimpleNamespace
 
-from lux_pipeline.artifacts.indexes import latest_load_rows, merge_rows
-from lux_pipeline.storage.lmdb.index import IndexRuns, open_index
+from lux_pipeline.artifacts.indexes import load_rows
+from lux_pipeline.storage.lmdb.index import open_index
 from lux_pipeline.sources.oclc.loader import ViafLoader, index_key
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler
@@ -53,28 +53,28 @@ def load(tmp_path):
     with gzip.open(dump, "wt") as fh:
         for what, xml in [("102333412", PERSON), ("999", REDIRECT), ("777", WORK)]:
             fh.write(f"{what}\t{xml}\n")
-    cfgs = SimpleNamespace(artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
-    loader = object.__new__(ViafLoader)
-    loader.in_path = str(dump)
-    loader.out_cache = Cache()
-    loader.config = {"mapper": mapper(), "name": "viaf", "all_configs": cfgs,
-                     "indexes": {"reconcile_id": {}}}
-    loader.configs = cfgs
-    loader.start_progress = lambda **kw: None
-    loader.progress = lambda **kw: None
-    loader.load(0, 1)
-    found = latest_load_rows(cfgs, "viaf", "reconcile_id")
-    rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found[0]))
-            if name.endswith(".run") for k, r, _t in IndexRuns(found[0]).read(os.path.join(found[0], name))]
+    cfgs = SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path),
+                           artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
+    loader = ViafLoader({"mapper": mapper(), "name": "viaf", "all_configs": cfgs, "datacache": Cache(),
+                         "dumpFilePath": str(dump), "dumpFileType": "lines.gz/tabtext",
+                         "indexes": {"reconcile_id": {}}})
+    loader.prepare(0, 1)
+    assert loader.total == 14000000
+    loader.process()
+    found = load_rows(cfgs, "viaf", "reconcile_id").latest()
+    rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found.directory))
+            if name.endswith(".run") for k, r, _t in found.runs.read(os.path.join(found.directory, name))]
     return loader, found, rows
 
 
 def test_every_line_is_stored_and_the_links_written(tmp_path):
     loader, found, rows = load(tmp_path)
     assert set(loader.out_cache) == {"102333412", "999", "777"}
+    # the cluster's line as it is in the dump, its end included
+    assert loader.out_cache["999"] == {"xml": REDIRECT + "\n"}
     assert rows == [("bnf:cb11904052q", "102333412"), ("dnb:118540238", "102333412"),
                     ("lcnaf:n79021164", "102333412"), ("wikidata:Q5879", "102333412")]
-    assert found[1]["slices"] == 1 and found[1]["index"] == "reconcile_id"
+    assert found.slices == 1 and found.record["index"] == "reconcile_id"
 
 
 def test_index_keys():
@@ -87,7 +87,7 @@ def test_index_keys():
 
 def test_the_index_has_dnb_and_bnf_keys_the_reconciler_finds(tmp_path, monkeypatch):
     _, found, _ = load(tmp_path)
-    result = merge_rows(str(tmp_path / "viaf.reconcile_id.lmdb"), found, 2**20)
+    result = found.merge(str(tmp_path / "viaf.reconcile_id.lmdb"), 2**20)
     assert result["entries"] == 4
     idx = open_index(str(tmp_path / "viaf.reconcile_id.lmdb"))
     index = dict(idx.items())

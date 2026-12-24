@@ -6,6 +6,7 @@ from lxml import etree
 
 from lux_pipeline.log import event
 from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
+from lux_pipeline.process.utils import safe_xml
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 
 logger = logging.getLogger("lux_pipeline")
@@ -18,6 +19,9 @@ model.Group._all_properties["members_exemplified_by"] = mebInfo
 
 
 class Mapper(object):
+    # the XPath of the root element of an XML record (parse_xml)
+    XML_ROOT = None
+
     def __init__(self, config):
         self.factory = model.factory
         self.factory.auto_assign_id = False
@@ -229,6 +233,20 @@ class Mapper(object):
 
     def to_plain_string(self, value):
         return str(value) if isinstance(value, etree._ElementUnicodeResult) else value
+
+    def parse_xml(self, xml):
+        """The root element of a record's XML: the first match of the
+        mapper's `XML_ROOT` in its namespaces (`self.nss`). None when the
+        XML has no such element (a redirection record, likely); XML that
+        does not parse raises."""
+        if "<?xml" in xml:
+            # lxml refuses a str with an encoding declaration
+            xml = bytes(xml, "utf-8")
+        dom = safe_xml.XML(xml)
+        try:
+            return dom.xpath(self.XML_ROOT, namespaces=self.nss)[0]
+        except Exception:
+            return None
 
     def extract_index_data(self, record):
         """From a datacache record, the entries the loader writes to
@@ -446,6 +464,37 @@ class Mapper(object):
         changes, so it changes nothing: the type overrides it used to apply
         are applied as the record is mapped (`apply_judgments`)."""
         return None
+
+    def time_span(self, text, display=True, require_end=False):
+        """The TimeSpan of the date in `text`, or None when `make_datetime`
+        reads no date from it. `display` keeps the text as the TimeSpan's
+        display name; `require_end` also refuses a date read without an
+        end. A source whose dates are not text (Wikidata's, which carry a
+        precision) overrides this."""
+        try:
+            begin, end = make_datetime(text)
+        except Exception:
+            begin = None
+        if not begin or (require_end and not end):
+            return None
+        ts = model.TimeSpan()
+        ts.begin_of_the_begin = begin
+        ts.end_of_the_end = end
+        if display:
+            ts.identified_by = vocab.DisplayName(content=text)
+        return ts
+
+    def dated_event(self, top, prop, cls, text, display=True, require_end=False):
+        """Give `top` an event of class `cls` (a Birth, a Formation, ...) as
+        its `prop`, dated by `text` (`time_span`), and return the event;
+        None, and `top` untouched, when the text holds no date."""
+        ts = self.time_span(text, display=display, require_end=require_end)
+        if ts is None:
+            return None
+        dated = cls()
+        dated.timespan = ts
+        setattr(top, prop, dated)
+        return dated
 
     def transform(self, record, rectype, reference=False):
         # No op

@@ -55,9 +55,11 @@ logger = logging.getLogger("lux_pipeline")
 # The format a manifest entry names (process/backup)
 LMDB_COPY = "lmdb-copy"
 
-# LMDB's own ceiling is 511 bytes (env.max_key_size()). This stays at 500
-# because the index loaders check their names against 500 before writing, and
-# moving it would change which names get dropped.
+# the longest key, in bytes, a store is given: a longer one is refused here
+# and dropped by the index loaders and the loads' index rows before it gets
+# here (process/base/index_loader, artifacts/indexes). LMDB's own ceiling is
+# 511 bytes (env.max_key_size()); the margin leaves room for a key that
+# grows when an index lower-cases it.
 MAX_KEY_BYTES = 500
 
 def remove_lmdb(path, missing_ok=True):

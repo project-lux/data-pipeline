@@ -54,7 +54,6 @@ read-only transaction.
 """
 
 import datetime
-import gzip
 import json
 import logging
 import os
@@ -62,7 +61,7 @@ import re
 import zlib
 
 from .base import ArtifactError, ArtifactGenerator
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import md5_file, open_maybe_compressed
 from lux_pipeline.storage.lmdb.base import LmdbFile, LmdbWriter
 
 logger = logging.getLogger("lux_pipeline")
@@ -214,8 +213,7 @@ class DumpSource:
 
     def __enter__(self):
         rows = []
-        opener = gzip.open if str(self.path).endswith(".gz") else open
-        with opener(self.path, "rt", encoding="utf-8") as fh:
+        with open_maybe_compressed(self.path, "rt", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -708,8 +706,8 @@ class AiResults(ArtifactGenerator):
         path = record.get("processorClass")
         if not path:
             return None
-        from lux_pipeline.config import resolve_object
-        obj, error, _ = resolve_object(path)
+        from lux_pipeline.process.utils.objects import resolve_object
+        obj, error = resolve_object(path)
         return obj if not error and isinstance(obj, type) else None
 
     @classmethod
@@ -727,7 +725,7 @@ class AiResults(ArtifactGenerator):
         if not path:
             return None
         if self._processor is None:
-            from lux_pipeline.config import importObject
+            from lux_pipeline.process.utils.objects import importObject
             self._processor = importObject(path)(self.config, self.configs)
         return self._processor
 
@@ -835,17 +833,9 @@ def min_confidence_problems(record):
 def ai_artifacts(configs):
     """``{name: record}`` of the configured artifacts made by `AiResults`
     (or a subclass)."""
-    from .cache import generator_path
-    from lux_pipeline.config import resolve_object
-    out = {}
-    for name, rec in (getattr(configs, "artifacts", None) or {}).items():
-        path = generator_path(rec) or ""
-        if not path.endswith("AiResults"):
-            obj, error, _ = resolve_object(path)
-            if error or not isinstance(obj, type) or not issubclass(obj, AiResults):
-                continue
-        out[name] = rec
-    return out
+    from .record import ArtifactRecord
+    return {name: rec for name, rec in (getattr(configs, "artifacts", None) or {}).items()
+            if isinstance(cls := ArtifactRecord(rec).generator_class, type) and issubclass(cls, AiResults)}
 
 
 def ai_store(configs, name):

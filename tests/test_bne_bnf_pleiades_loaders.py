@@ -16,7 +16,7 @@ from lxml import etree
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import CONTAINERS, Loader
 from lux_pipeline.sources.bne.loader import BneLoader
 from lux_pipeline.sources.bnf.loader import BnfLoader
@@ -33,7 +33,6 @@ def make(cls, tmp_path, name, records, **extra):
     cfg.update(extra)
     ldr = cls(cfg)
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     return ldr
 
 
@@ -193,7 +192,7 @@ def test_graph_is_a_base_container():
 
 @pytest.mark.parametrize("cls", [BneLoader, BnfLoader, PleiadesLoader])
 def test_no_legacy_load(cls):
-    assert cls.load is Loader.load
+    assert not hasattr(cls, "load")
 
 
 @pytest.mark.parametrize("sample", ["bne.json", "bnf.json", "pleiades.json"])

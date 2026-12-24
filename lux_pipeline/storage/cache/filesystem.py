@@ -5,6 +5,8 @@ import logging
 import os
 import ujson as json
 
+from lux_pipeline.process.utils.io import Replacing
+
 from lux_pipeline.storage.cache.abstract import (AbstractCache, METADATA_FIELDS,
                                                  WRITABLE_METADATA_FIELDS)
 
@@ -285,10 +287,8 @@ class FsCache(AbstractCache):
     def _write_meta(self, path, meta):
         meta = {k: v for k, v in meta.items() if v is not None}
         if meta:
-            tmp = path + ".meta.tmp"
-            with open(tmp, "w") as fh:
+            with Replacing(path + ".meta") as fh:
                 fh.write(json.dumps(meta))
-            os.replace(tmp, path + ".meta")
         elif os.path.exists(path + ".meta"):
             os.remove(path + ".meta")
 
@@ -393,10 +393,8 @@ class FsCache(AbstractCache):
         self.warn_problems(key, value)
 
         # atomic write: a crash mid-write must not leave a truncated record
-        tmp = fn + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with Replacing(fn) as fh:
             fh.write(self.dumps(value))
-        os.replace(tmp, fn)
         if record_time is not None:
             t = _as_datetime(record_time).timestamp()
             os.utime(fn, (t, t))
@@ -444,10 +442,6 @@ class FsCache(AbstractCache):
     def iter_keys_since(self, timestamp=None):
         for file in self._since(timestamp):
             yield self._file_to_key(file)
-
-    def iter_records_since(self, timestamp=None):
-        for file in self._since(timestamp):
-            yield self.get(self._file_to_key(file))
 
 
 class DataCache(FsCache):

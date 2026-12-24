@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_tune import pipeline_settings
 from lux_pipeline.process.utils.io import size_text
-from lux_pipeline.storage.postgres import pg_tune
+from lux_pipeline.storage.postgres.pg_tune import Tuning
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.security import from_this_server
 
@@ -33,20 +33,18 @@ def tune_data(state, workers=None):
     cfgs = state.configs()
     db, default_workers, table = pipeline_settings(cfgs)
     workers = int(workers or default_workers)
-    m, srv, why = pg_tune.analyse(db, False, table)
-    args = Namespace(workers=workers, measure_io=False, io_path=None, all=False,
-                     idmap_table=table, no_db=False)
-    lines, _status = pg_tune.report(m, srv, why, args)
-    pending = pg_tune.pending_changes(m, srv, workers)
-    c, r = m["cpus"], m["ram"]
+    tuning = Tuning.measure(db, workers, table)
+    lines, _status = tuning.report()
+    pending = tuning.pending()
+    m, server = tuning.machine, tuning.server
     return {
-        "workers": workers, "why": why if srv is None else None,
-        "machine": {"cpus": c["logical"], "physical": c["physical"], "cpus_limited_by": c["limited_by"],
-                    "ram_gb": round(r["total"] / GB, 1) if r["total"] else None,
-                    "ram_limited_by": r["limited_by"], "storage": m["storage"]["kind"],
-                    "storage_why": m["storage"]["why"]},
-        "server": None if srv is None else {"version": srv.get("version"),
-                                            "data_dir": srv.get("data_dir")},
+        "workers": workers, "why": tuning.why if server is None else None,
+        "machine": {"cpus": m.cpus, "physical": m.physical, "cpus_limited_by": m.cpus_limited_by,
+                    "ram_gb": round(m.ram / GB, 1) if m.ram else None,
+                    "ram_limited_by": m.ram_limited_by, "storage": m.storage,
+                    "storage_why": m.storage_why},
+        "server": None if server is None else {"version": server.version,
+                                               "data_dir": server.data_dir},
         "pending": None if pending is None else [{"name": n, "current": cur, "recommended": want}
                                                 for n, cur, want in pending],
         "report": lines,
@@ -76,19 +74,19 @@ def iter_bloat(state, source="", cache=""):
             end = getattr(store, "end_read", None)
             if end:
                 end()
+        # the store says whether it is worth rewriting (`PooledCache.bloat`)
         free = b["free_percent"]
-        dead_share = b["dead"] / max(b["live"] + b["dead"], 1) * 100 if b["dead"] else 0
-        rewrite = (free or 0) > 30 or (b["dead"] and b["dead"] > b["live"] * 0.3)
         notes = []
-        if not b["live"] and b["total"]:
+        if b["no_statistics"]:
             notes.append("no statistics: ANALYZE has never run on it")
-        if rewrite:
+        if b["rewrite"]:
             notes.append(f"lux pg-maintain --rewrite --source {name} --cache {t}")
         yield {"source": name, "cache": t, "table": b["name"], "live": b["live"], "dead": b["dead"],
-               "total": b["total"], "rewrite": bool(rewrite),
+               "total": b["total"], "rewrite": b["rewrite"],
                "cells": [name, t, f"{b['live']:,}", size_text(b["total"]), size_text(b["heap"]),
                          size_text(b["toast"]), size_text(b["indexes"]),
-                         f"{free:.0f}%" if free is not None else (f"{dead_share:.0f}% dead" if b["dead"] else "-"),
+                         f"{free:.0f}%" if free is not None
+                         else (f"{b['dead_share']:.0f}% dead" if b["dead"] else "-"),
                          "; ".join(notes)]}
 
 

@@ -15,7 +15,7 @@ import requests
 
 from lux_pipeline.process.base import downloader as dl_mod
 from lux_pipeline.process.base.downloader import BaseDownloader
-from lux_pipeline.process.base.transfers import HttpTransfer
+from lux_pipeline.process.network.http import HttpTransfer
 
 
 class Recorder:
@@ -443,7 +443,7 @@ def test_process_refuses_a_stream_cut_short(served, tmp_path):
 
 
 def test_decompressor_refuses_an_unknown_kind():
-    from lux_pipeline.process.base.transfers import Decompressor
+    from lux_pipeline.process.network.http import Decompressor
     with pytest.raises(ValueError, match="cannot decompress 'xz'"):
         Decompressor("xz")
 

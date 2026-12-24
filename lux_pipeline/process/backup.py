@@ -43,7 +43,8 @@ import shutil
 import socket
 import time
 
-from lux_pipeline.artifacts.cache import code_version
+from lux_pipeline.process.utils.checkout import code_version
+from lux_pipeline.process.utils.io import write_json
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.lmdb.base import LMDB_COPY, Lmdb
 from lux_pipeline.storage.portable import (BY_KIND, IDMAP_JSONL, JSONL, PortableCopy,
@@ -188,11 +189,7 @@ class Backup:
         does, and in one step, so one that did not finish has none."""
         self.manifest.update(more)
         path = self.path(MANIFEST)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(self.manifest, fh, indent=2)
-            fh.write("\n")
-        os.replace(tmp, path)
+        write_json(path, self.manifest, newline=True, indent=2)
 
     # --- reading one back ---
 

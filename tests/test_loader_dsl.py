@@ -1,6 +1,6 @@
 """The loader micro-DSL: every fixture case from the stale
 rob_refactor:tests/test-loader.py as a pytest, plus slicing, max_records,
-the legacy fallback, the post_process_json shim, deferred commits, index
+the post_process_json shim, deferred commits, index
 TSVs and the lmdb container."""
 
 import gzip
@@ -123,7 +123,6 @@ CASES = [
 def test_single_record_fixture(name, rel, typ):
     ldr, rec = load(BASE / rel, typ, name=name)
     assert len(ldr.out_cache) == 1, ldr.out_cache
-    assert ldr.uses_dsl is True
     assert rec.advances == 1
     assert rec.descriptions  # one per file
     (data,) = ldr.out_cache.values()
@@ -276,31 +275,29 @@ def test_url_without_path_uses_its_last_component():
     assert ldr.my_files[0]["path"] == str(BASE / "lines" / "records.jsonl")
 
 
-def test_legacy_config_does_not_use_the_dsl():
+def test_a_dump_file_with_no_type_is_read_as_its_name_suggests():
     cfg = {"name": "old", "all_configs": StubConfigs(BASE), "datacache": {},
            "dumpFilePath": str(BASE / "lines/records.jsonl.gz")}
     ldr = Loader(cfg)
     assert ldr.in_path.endswith("records.jsonl.gz")
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is False
-    assert ldr.my_files == []
-    assert ldr.process() == 0
+    assert [f["fmt"] for f in ldr.my_files] == [[["lines", "gz"], ["json"]]]
+    assert ldr.process() == 1 and list(ldr.out_cache) == ["1"]
 
 
-def test_dump_file_type_makes_a_legacy_path_a_dsl_source():
+def test_dump_file_type_says_how_the_dump_file_is_read():
     cfg = {"name": "typed", "all_configs": StubConfigs(BASE), "datacache": {},
            "dumpFilePath": str(BASE / "lines/records.jsonl.gz"), "dumpFileType": "lines.gz/json"}
     ldr = Loader(cfg)
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     ldr.process()
     assert list(ldr.out_cache) == ["1"]
 
 
-def test_unknown_load_type_loads_nothing_but_is_still_dsl(caplog):
+def test_a_load_type_with_no_entry_loads_nothing(caplog):
     ldr = make_loader(MULTI, "lines/json")
     ldr.prepare(0, 1, load_type="export")
-    assert ldr.uses_dsl is True and ldr.my_files == []
+    assert ldr.my_files == []
 
 
 def test_a_records_load_of_a_source_with_only_an_export_reads_the_export(caplog):
@@ -330,39 +327,6 @@ def test_records_are_read_when_there_are_any():
     ldr.config["input_files"] = dict(only_export)
     assert ldr.effective_load_type("records", path=str(MULTI)) == "records"
     assert ldr.effective_load_type("lmdb") == "lmdb"
-
-
-class OldStyleLoader(Loader):
-    """A source loader as several on main are written: its own __init__
-    that never calls the base, and its own load()."""
-
-    def __init__(self, config):
-        self.in_path = config["dumpFilePath"]
-        self.out_cache = config["datacache"]
-        self.total = config.get("totalRecords", -1)
-
-    def get_identifier_json(self, js):
-        return f"old-{js['id']}"
-
-
-def test_subclass_that_skips_base_init_still_prepares():
-    ldr = OldStyleLoader({"dumpFilePath": str(BASE / "lines/records.jsonl.gz"),
-                          "datacache": CommittingCache()})
-    ldr.prepare(0, 1)
-    assert ldr.uses_dsl is False
-    # and its legacy load() is main's, untouched
-    ldr.load()
-    assert list(ldr.out_cache) == ["old-1"]
-
-
-def test_legacy_load_default_gzipped_jsonl():
-    class L(Loader):
-        def get_identifier_json(self, js):
-            return js["id"]
-    ldr = L({"name": "l", "datacache": CommittingCache(),
-             "dumpFilePath": str(BASE / "lines/records.jsonl.gz")})
-    ldr.load()
-    assert ldr.out_cache == {"1": {"id": "1"}}
 
 
 # --- hooks -------------------------------------------------------------------
@@ -586,32 +550,11 @@ def test_file_override_guesses_without_a_single_configured_type():
     assert len(ldr.out_cache) == 1
 
 
-def test_file_override_for_a_legacy_loader_replaces_in_path():
-    class Legacy(Loader):
-        def __init__(self, config):
-            self.config = config
-            self.in_path = config["dumpFilePath"]
-
-        def load(self):
-            return self.in_path
-
-    ldr = Legacy({"name": "old", "dumpFilePath": "/configured.gz", "all_configs": StubConfigs(BASE)})
-    ldr.prepare(0, 1, path="/elsewhere.gz")
-    assert ldr.uses_dsl is False and ldr.load() == "/elsewhere.gz"
-    with pytest.raises(ValueError, match="reads its file its own way"):
-        ldr.prepare(0, 1, path="/elsewhere.gz", path_type="lines.gz/json")
-    with pytest.raises(ValueError, match="give --file-type"):
-        ldr.prepare(0, 1, load_type="lmdb", path="/elsewhere.lmdb")
-
-
-def test_file_override_with_a_type_puts_a_plain_dump_loader_on_the_dsl():
-    # base Loader, dumpFilePath and no type: load() would read in_path; a
-    # type sends it through the DSL instead
+def test_file_override_with_a_type_for_a_source_that_configures_none():
     cfg = {"name": "plain", "dumpFilePath": "/configured.jsonl.gz", "datacache": {},
            "all_configs": StubConfigs(BASE)}
     ldr = Loader(cfg)
     ldr.prepare(0, 1, path=str(BASE / "lines/records.jsonl"), path_type="lines/json")
-    assert ldr.uses_dsl is True
     ldr.process()
     assert len(ldr.out_cache) == 1
 
@@ -634,7 +577,7 @@ def test_file_override_for_an_export_goes_through_the_dsl(tmp_path):
     assert ldr.out_cache == {"r1": {"id": "1"}, "r2": {"id": "2"}}
 
 
-def test_file_override_with_unknown_content_and_no_export_configured_uses_load_export2(tmp_path):
+def test_file_override_with_unknown_content_and_no_export_configured_uses_load_export(tmp_path):
     fn = tmp_path / "export_test.bin"
     fn.write_bytes(b"\x00\x01 not anything")
     cache = DeferringCache()

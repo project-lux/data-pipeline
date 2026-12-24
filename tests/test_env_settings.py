@@ -1,7 +1,7 @@
 """A machine's settings from its .env (env.template): the directories,
 workers, identity map and Postgres connection as ``LUX_*`` variables, which
 win over the system record, which wins over the code's defaults
-(`config.ENV_SETTINGS`, `ENV_POSTGRES`). With none set, every default is
+(`config_schema.SETTINGS`, `POSTGRES_SETTINGS`). With none set, every default is
 what it was. On the W00 installation, no database."""
 
 import json
@@ -15,7 +15,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, env_values
+from lux_pipeline.config import Config
+from lux_pipeline.config_schema import MACHINE_VARIABLES, POSTGRES_SETTINGS, SETTING, Setting
 from lux_pipeline.process.tasks._task_manager import ray_env_names
 from webui_fixtures import make_installation
 
@@ -109,7 +110,7 @@ def test_an_empty_variable_is_not_set(tmp_path, monkeypatch):
 @pytest.mark.parametrize("missing", ["base_dir", "data_dir", "exports_dir"])
 def test_a_required_setting_set_nowhere_names_its_variable(tmp_path, missing):
     root = installation(tmp_path, drop=(missing,))
-    var = {v: k for k, v in ENV_SETTINGS.items()}[missing]
+    var = SETTING[missing].variable
     with pytest.raises(ValueError, match=f"not set: {missing} \\({var}\\)"):
         Config(basepath=str(root))
 
@@ -121,8 +122,8 @@ def test_a_number_that_is_not_one_is_an_error(tmp_path, monkeypatch):
         Config(basepath=str(root))
 
 
-def test_env_values_reads_only_what_is_set():
-    assert env_values(ENV_POSTGRES, {"LUX_PG_PORT": "5433", "LUX_PG_HOST": "", "OTHER": "x"}) == \
+def test_from_env_reads_only_what_is_set():
+    assert Setting.from_env(POSTGRES_SETTINGS, {"LUX_PG_PORT": "5433", "LUX_PG_HOST": "", "OTHER": "x"}) == \
         {"port": 5433}
 
 
@@ -210,12 +211,12 @@ def test_env_option_drops_the_shells_machine_settings(tmp_path, monkeypatch):
 
 def test_ray_workers_get_every_machine_setting():
     names = ray_env_names()
-    assert set(ENV_SETTINGS) | set(ENV_POSTGRES) | {"LUX_BASEPATH"} <= set(names)
+    assert set(MACHINE_VARIABLES) | {"LUX_BASEPATH"} <= set(names)
 
 
 def test_the_template_names_every_variable_and_sets_no_secret():
     text = (REPO / "env.template").read_text()
-    for var in ("LUX_BASEPATH", *ENV_SETTINGS, *ENV_POSTGRES):
+    for var in ("LUX_BASEPATH", *MACHINE_VARIABLES):
         assert f"{var}=" in text, var
     assert "\n#LUX_PG_PASSWORD=\n" in text
 

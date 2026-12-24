@@ -52,8 +52,8 @@ thousands of records, not millions. It writes six files into
                                  MarkLogic file's); a reader that sees it
                                  knows the set is complete
 
-All six are written every time, empty or not, each to ``<name>.tmp`` and
-renamed into place, so a rerun rewrites them; the manifest is written from
+All six are written every time, empty or not, each to a ``.tmp`` name beside it
+(`Replacing`) and renamed into place, so a rerun rewrites them; the manifest is written from
 the other five's final sizes once they are in place, and a rerun removes
 an earlier manifest before it replaces them, so a manifest never stands
 beside files it does not describe. Only when all six are in place are the
@@ -74,7 +74,6 @@ removes the record's old triples whole.
 """
 
 import copy
-import gzip
 import json
 import logging
 import os
@@ -84,26 +83,22 @@ from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases.export import GZIP_LEVEL, dumps
 from lux_pipeline.process.update.base import UpdateStep, uuid_of
+from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.ntriples import clean_iri
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.qlever.base import QleverStorage
 from lux_pipeline.storage.qlever.refgraph import PREFIX
 
 logger = logging.getLogger("lux_pipeline")
 
 
-class PatchFile:
-    """One file of an update's export, written as ``<path>.tmp`` (gzipped
-    when `path` ends ``.gz``) and renamed into place by `commit`; one never
-    committed is removed by `discard`."""
+class PatchFile(Replacing):
+    """One file of an update's export, written whole or not at all
+    (`Replacing`: a ``.tmp`` name beside it, renamed into place by `commit`,
+    removed by `discard`), gzipped when `path` ends ``.gz``."""
 
     def __init__(self, path):
-        self.path = path
-        self.tmp = f"{path}.tmp"
-        if path.endswith(".gz"):
-            self.fh = gzip.open(self.tmp, "wt", compresslevel=GZIP_LEVEL, encoding="utf-8")
-        else:
-            self.fh = open(self.tmp, "w", encoding="utf-8")
+        super().__init__(path, gz=path.endswith(".gz"), compresslevel=GZIP_LEVEL)
 
     def line(self, text):
         self.fh.write(text)
@@ -120,19 +115,6 @@ class PatchFile:
             n += 1
         if n:
             self.fh.write("\n")
-
-    def close(self):
-        if not self.fh.closed:
-            self.fh.close()
-
-    def commit(self):
-        self.close()
-        os.replace(self.tmp, self.path)
-
-    def discard(self):
-        self.close()
-        if os.path.exists(self.tmp):
-            os.remove(self.tmp)
 
 
 class PatchFiles:

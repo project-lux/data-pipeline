@@ -56,7 +56,7 @@ from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import estimated_records, null_progress
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.cache.postgres import PoolManager
 
 logger = logging.getLogger("lux_pipeline")

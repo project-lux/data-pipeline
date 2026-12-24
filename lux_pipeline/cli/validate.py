@@ -47,7 +47,6 @@ class CommandHandler(CH):
                         help="Where to write the error reports (default: <prefix>/errors)")
         ap.add_argument("--strict", action="store_true",
                         help="Exit 1 if any record is invalid or has no schema")
-        self.extra_args = {"caches": "cache", "ignore": "ignore", "report_dir": "out_dir"}
 
     def make_manager(self, wks, args):
         return ValidateManager(self.configs, wks, args)

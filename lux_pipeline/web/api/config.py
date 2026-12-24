@@ -1,7 +1,7 @@
 """The configuration as the pages show it: every record, by type and file;
 one record with a form field per key the catalogue knows; and checking,
 diffing and writing, through the `ConfigCache` each record is in
-(`lux_pipeline.config_store.find`), which writes exactly what `lux config`
+(`lux_pipeline.config_store.ConfigRecords.find`), which writes exactly what `lux config`
 writes.
 
 Two ways to save, as `lux config` has: the fields (`write`) and the
@@ -19,7 +19,8 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 
 from lux_pipeline import config_schema as schema
-from lux_pipeline import config_store as store
+from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.config_store import ConfigError, ConfigRecords, errors_only, warnings_only
 from lux_pipeline.cli._handler import refuse_while_building
 from lux_pipeline.cli.list import source_rows
 
@@ -80,12 +81,12 @@ def building(cfgs):
 
 def config_index(state):
     cfgs = state.configs()
-    rows = store.records(cfgs)
+    rows = ConfigRecords(cfgs).rows()
     by_type = {}
     for row in rows:
         try:
-            data = store.find(cfgs, row["key"]).read(row["key"]) if not row["error"] else {}
-        except store.ConfigError:
+            data = ConfigRecords(cfgs).find(row["key"]).read(row["key"]) if not row["error"] else {}
+        except ConfigError:
             data = {}
         row["summary"] = summary(data)
         by_type.setdefault(row["type"], []).append(row)
@@ -140,17 +141,14 @@ def resolve_path(cfgs, record_type, key, value):
 
 
 def class_state(value):
-    """``"ok"``, ``"off"`` (null), the current path for a pre-rename one,
-    or the import error."""
+    """``"ok"``, ``"off"`` (null), or the import error."""
     if value is None:
         return {"state": "off", "detail": "switched off (null)"}
     if not isinstance(value, str) or not value:
         return {"state": "error", "detail": "empty"}
-    _, error, modern = store.resolve_class(value)
+    _, error = resolve_object(value)
     if error:
         return {"state": "error", "detail": error}
-    if modern:
-        return {"state": "legacy", "detail": f"old path: write {modern}"}
     return {"state": "ok", "detail": ""}
 
 
@@ -187,8 +185,8 @@ def record_data(state, key, text=None):
     cfgs = state.configs()
     origin = cfgs.record_origins.get(key)
     if origin is None:
-        raise HTTPException(status_code=404, detail=str(store.unknown(cfgs, key)))
-    file_text = store.find(cfgs, key).text(key)
+        raise HTTPException(status_code=404, detail=str(ConfigRecords(cfgs).unknown(key)))
+    file_text = ConfigRecords(cfgs).find(key).text(key)
     raw = json.loads(file_text)
     known = schema.keys_for(raw)
     return {
@@ -198,7 +196,7 @@ def record_data(state, key, text=None):
         "fields": fields(cfgs, raw),
         "unknown": {k: v for k, v in raw.items() if k not in known and "*" not in known},
         "defaults": schema.class_defaults(raw.get("type")) if raw.get("type") in schema.KEYS else {},
-        "problems": store.find(cfgs, key).check(key),
+        "problems": ConfigRecords(cfgs).find(key).check(key),
         "building": building(cfgs),
     }
 
@@ -228,7 +226,7 @@ def data_from_fields(cfgs, key, form):
     """The record with the fields form's values applied: ``field:<key>``
     holds a value, ``unset:<key>`` removes the key. Keys the form has no
     field for keep their value. ``(data, problems)``."""
-    raw = store.find(cfgs, key).read(key)
+    raw = ConfigRecords(cfgs).find(key).read(key)
     data = dict(raw)
     problems = []
     keys = schema.keys_for(raw)
@@ -312,9 +310,9 @@ async def post_validate(request: Request, key: str):
             return {"json_error": error, "problems": [], "errors": 1, "warnings": 0}
     else:
         data = body["data"]
-    problems = store.find(cfgs, key).validate(key, data)
+    problems = ConfigRecords(cfgs).find(key).validate(key, data)
     return {"json_error": None, "problems": problems,
-            "errors": len(store.errors_only(problems)), "warnings": len(store.warnings_only(problems))}
+            "errors": len(errors_only(problems)), "warnings": len(warnings_only(problems))}
 
 
 @router.post("/{key}/diff")
@@ -328,9 +326,9 @@ async def post_diff(request: Request, key: str):
     if "text" in body:
         data, error = parse_text(body["text"])
         if error:
-            path = store.find(cfgs, key).path(key)
-            old = store.find(cfgs, key).text(key)
+            path = ConfigRecords(cfgs).find(key).path(key)
+            old = ConfigRecords(cfgs).find(key).text(key)
             new = body["text"] if body["text"].endswith("\n") else body["text"] + "\n"
             return {"diff": "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                                                          fromfile=path, tofile=path))}
-    return {"diff": store.find(cfgs, key).diff(key, data)}
+    return {"diff": ConfigRecords(cfgs).find(key).diff(key, data)}

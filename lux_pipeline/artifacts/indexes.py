@@ -8,21 +8,19 @@ LMDB, ``<source>.<index>.lmdb`` under ``<indexes_dir>/artifacts``. Its
 generator is `SourceIndex`, which drives the source's index loader
 (`lux_pipeline.process.base.index_loader.IndexLoader`).
 
-The work is in two functions the generator and the index manager
+The generator and the index manager
 (`lux_pipeline.process.tasks.index_task.IndexManager`, which makes several
-indexes at once across every worker) share:
-
-* `write_slice`: one worker's slice of a source's datacache, as sorted runs
-  for each index being made;
-* `merge_slices`: an index merged from every worker's runs into one file,
-  with its md5.
+indexes at once across every worker) share `write_slice`, one worker's
+slice of a source's datacache as sorted runs for each index being made, and
+`storage.lmdb.index.merge_index`, an index merged from every worker's runs
+into one file, with its md5.
 
 **Fed by the load** ("Read the big files once"): a source whose loader
 lists an index in its ``index_rows`` (wikidata's and VIAF's
 ``reconcile_id``) writes that index's rows while ``lux load`` reads the
 dump, each slice through a `LoadRows`, into ``<indexes_dir>/artifacts/
-.rows/<source>.<index>/<load run>/`` (`rows_root`). The index is merged
-from the newest complete set (`storage.lmdb.index.latest_rows`), with no
+.rows/<source>.<index>/<load run>/`` (`load_rows`). The index is merged
+from the newest complete set (`latest_load_rows`), with no
 datacache read and no index loader; none is an error naming ``lux load``
 (`SourceIndex.blockers`), and a newer complete set than the one an index
 was merged from makes it stale (`SourceIndex.changed`, a warning: Rob,
@@ -42,11 +40,12 @@ import logging
 import os
 import shutil
 
-from lux_pipeline.config import index_artifact_name, resolve_object
-from lux_pipeline.storage.lmdb.base import LMDB_COPY
-from lux_pipeline.storage.lmdb.index import (IndexRunWriter, index_entries, latest_rows,
-                                                   merge_index, prune_rows,
-                                                   rows_complete, rows_size, write_rows_record)
+from lux_pipeline.process.utils.io import Replacing
+from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.config_schema import Index
+from lux_pipeline.storage.lmdb.base import LMDB_COPY, MAX_KEY_BYTES
+from lux_pipeline.storage.lmdb.index import IndexRunWriter, LoadedRows, LoadedRowSets, \
+    index_entries, merge_index
 
 from .base import ArtifactError, ArtifactGenerator
 
@@ -55,15 +54,12 @@ logger = logging.getLogger("lux_pipeline")
 RUNS = "runs"
 # the directory of <indexes_dir>/artifacts the loads' index rows are in
 ROWS_DIR = ".rows"
-# LMDB keys are limited to 511 bytes; a load's rows at or above this are dropped
-MAX_KEY_BYTES = 499
 
 
-def rows_root(cfgs, source, index):
-    """Where the loads of `source` write `index`'s rows, a directory per
-    load run."""
-    return os.path.join(cfgs.artifacts_cache.lmdb_directory, ROWS_DIR,
-                        index_artifact_name(source, index))
+def load_rows(cfgs, source, index):
+    """The `LoadedRowSets` of `index` the loads of `source` write."""
+    return LoadedRowSets(os.path.join(cfgs.artifacts_cache.lmdb_directory, ROWS_DIR,
+                                      Index.of(index).artifact_name(source)))
 
 
 def source_loader_class(cfg):
@@ -72,7 +68,7 @@ def source_loader_class(cfg):
     path = cfg.get("loaderClass")
     if not path:
         return None
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     return None if error else cls
 
 
@@ -83,31 +79,19 @@ def load_fed(cfg, index):
 
 
 def latest_load_rows(cfgs, source, index):
-    """``(directory, record)`` of the newest complete set of `index` rows
-    the loads of `source` wrote, or None."""
-    return latest_rows(rows_root(cfgs, source, index))
-
-
-def load_rows_status(cfgs, record):
-    """``{"run", "bytes", "slices"}`` of the load rows index artifact
-    `record` would be merged from, None for an index not fed by the load
-    or with no complete set."""
-    from lux_pipeline.artifacts.cache import source_group
-    source, index = record.get("derived_from"), record.get("index")
-    group = source_group(cfgs, source) if source else None
-    if group is None or not load_fed(getattr(cfgs, group)[source], index):
+    """The newest complete `LoadedRows` source `source`'s `index` would be
+    merged from; None for an index not fed by the load, or with no complete
+    set."""
+    config = cfgs.source_config(source)
+    if config is None or not load_fed(config, index):
         return None
-    found = latest_load_rows(cfgs, source, index)
-    if found is None:
-        return None
-    return {"run": found[1].get("run"), "bytes": rows_size(found[0]),
-            "slices": found[1].get("slices")}
+    return load_rows(cfgs, source, index).latest()
 
 
 class LoadRows:
     """The index rows one slice of a load writes, for each of `indexes`
     (``{index: ...}`` or a list): a sorted-runs writer each, into the load
-    run's directory under `rows_root`, beside the record of the run
+    run's directory of `load_rows`, beside the record of the run
     (`run`: ``{"run", "prefix", "started"}``, and ``slices``, ``max_records``
     added). A context manager: leaving it normally writes the slice's done
     marker, and the slice that completes the set removes the sets before
@@ -122,10 +106,9 @@ class LoadRows:
         if max_records not in (None, -1):
             record["max_records"] = max_records
         for index in indexes:
-            root = rows_root(cfgs, source, index)
-            directory = os.path.join(root, run["run"])
-            write_rows_record(directory, dict(record, index=index))
-            self.writers[index] = (root, directory, IndexRunWriter(directory, slice_n))
+            sets = load_rows(cfgs, source, index)
+            rows = LoadedRows.start(sets.directory(run["run"]), dict(record, index=index))
+            self.writers[index] = (sets, rows, IndexRunWriter(rows.directory, slice_n))
 
     def add(self, index, key, recid, typ=""):
         """One row of `index`, when this load writes it: `key` to `recid`
@@ -134,7 +117,7 @@ class LoadRows:
         writer = self.writers.get(index)
         if writer is None or not key:
             return
-        if len(key.encode("utf-8")) >= MAX_KEY_BYTES:
+        if len(key.encode("utf-8")) > MAX_KEY_BYTES:
             self.dropped += 1
             return
         writer[2].add(key, recid, typ)
@@ -144,12 +127,12 @@ class LoadRows:
         sets before this one removed when this completes it. ``{index:
         rows}``."""
         out = {}
-        for index, (root, directory, writer) in self.writers.items():
+        for index, (sets, rows, writer) in self.writers.items():
             out[index] = writer.close()["rows"]
-            if rows_complete(directory):
-                removed = prune_rows(root, directory)
-                logger.info(f"{self.source}: {index_artifact_name(self.source, index)} rows "
-                            f"complete in {directory} ({rows_size(directory):,} bytes)"
+            if rows.complete():
+                removed = sets.prune(rows.directory)
+                logger.info(f"{self.source}: {Index.of(index).artifact_name(self.source)} rows "
+                            f"complete in {rows.directory} ({rows.size:,} bytes)"
                             + (f"; {len(removed)} older set(s) removed" if removed else ""))
         if self.dropped:
             logger.warning(f"{self.source}: {self.dropped:,} index rows dropped: keys too long "
@@ -171,7 +154,7 @@ def loader_class(cfg):
     path = cfg.get("indexLoaderClass")
     if not path:
         raise ArtifactError(f"source {cfg.get('name')} has indexes but no indexLoaderClass")
-    cls, error, _ = resolve_object(path)
+    cls, error = resolve_object(path)
     if error:
         raise ArtifactError(f"source {cfg.get('name')}: indexLoaderClass {path}: {error}")
     return cls
@@ -200,35 +183,9 @@ def write_slice(ldr, dirs, worker, workers, progress):
     return ldr.write_runs(dirs, worker=worker)
 
 
-def merge_slices(path, directory, workers, map_size):
-    """The index at `path` merged from the runs `workers` workers wrote in
-    `directory`; ``{"entries", "md5", "runs"}``."""
-    return merge_index(path, directory, workers, map_size=map_size)
-
-
-def merge_rows(path, found, map_size):
-    """The index at `path` merged from a load's complete set of rows
-    (`found`, ``(directory, record)``), which stay; ``{"entries", "md5",
-    "runs"}``."""
-    directory, record = found
-    return merge_index(path, directory, record["slices"], map_size=map_size, remove_runs=False)
-
-
-def rows_made_from(found):
-    """What an index merged from a load's rows says it was made from (its
-    manifest entry's ``from``): the load run, its prefix, when it started,
-    its slices."""
-    record = found[1]
-    out = {"rows": record.get("run"), "load": record.get("prefix"),
-           "loaded": record.get("started"), "slices": record.get("slices")}
-    if record.get("max_records") is not None:
-        out["max_records"] = record["max_records"]
-    return out
-
-
 class SourceIndex(ArtifactGenerator):
     """Makes one of a source's indexes. The record is derived
-    (`lux_pipeline.config.index_record`): ``derived_from`` the source,
+    (`lux_pipeline.config_schema.Index.record`): ``derived_from`` the source,
     ``index`` which, ``mapExponent`` its map size. `generate` builds it in
     this process; ``lux artifact`` makes several at once over every worker
     instead (`IndexManager`)."""
@@ -256,9 +213,7 @@ class SourceIndex(ArtifactGenerator):
         return 2 ** int(self.config.get("mapExponent") or 30)
 
     def source_config(self):
-        from lux_pipeline.artifacts.cache import source_group
-        group = source_group(self.configs, self.source)
-        return getattr(self.configs, group)[self.source] if group else {}
+        return self.configs.source_config(self.source) or {}
 
     def load_fed(self):
         """Whether this index is merged from the rows the source's loads
@@ -266,8 +221,7 @@ class SourceIndex(ArtifactGenerator):
         return load_fed(self.source_config(), self.index)
 
     def rows(self):
-        """``(directory, record)`` of the newest complete set of load rows,
-        or None."""
+        """The newest complete `LoadedRows`, or None."""
         return latest_load_rows(self.configs, self.source, self.index)
 
     def blocker_steps(self):
@@ -285,7 +239,7 @@ class SourceIndex(ArtifactGenerator):
         found = self.rows()
         if found is None:
             return None
-        run = found[1].get("run")
+        run = found.run
         if run != ((entry or {}).get("from") or {}).get("rows"):
             return f"the load {run} wrote newer {self.index} rows since it was made"
         return None
@@ -297,8 +251,8 @@ class SourceIndex(ArtifactGenerator):
             found = self.rows()
             if found is None:
                 raise ArtifactError(self.blockers()[0])
-            result = merge_rows(path, found, self.map_size)
-            self.made_from = rows_made_from(found)
+            result = found.merge(path, self.map_size)
+            self.made_from = found.made_from
             self.md5s[rel] = result["md5"]
             return {rel: result["entries"]}
         ldr = source_loader(self.configs, self.source)
@@ -306,7 +260,7 @@ class SourceIndex(ArtifactGenerator):
         written = write_slice(ldr, {self.index: runs}, 0, 1, self.progress)
         logger.info(f"{self.source}: {written.get('records', 0):,} records, "
                     f"{written.get(self.index, 0):,} {self.index} rows")
-        result = merge_slices(path, runs, 1, self.map_size)
+        result = merge_index(path, runs, 1, map_size=self.map_size)
         self.md5s[rel] = result["md5"]
         return {rel: result["entries"]}
 
@@ -329,12 +283,8 @@ class IndexFile:
         self.source, self.index = rec.get("derived_from"), rec.get("index")
 
     def rows(self):
-        """``(directory, record)`` of the load's newest complete rows, for an
-        index fed by the load; else None."""
-        from lux_pipeline.artifacts.cache import source_group
-        group = source_group(self.configs, self.source)
-        if group is None or not load_fed(getattr(self.configs, group)[self.source], self.index):
-            return None
+        """The load's newest complete `LoadedRows`, for an index fed by the
+        load; else None."""
         return latest_load_rows(self.configs, self.source, self.index)
 
     def __len__(self):
@@ -343,7 +293,7 @@ class IndexFile:
 
     def backup_size(self):
         rows = self.rows()
-        return os.path.getsize(self.path) + (rows_size(rows[0]) if rows else 0)
+        return os.path.getsize(self.path) + (rows.size if rows else 0)
 
     def backup(self, dest_dir, stem, progress=None):
         rel = f"{stem}.lmdb"
@@ -354,9 +304,9 @@ class IndexFile:
         extra = {"path": self.path, "artifact": self.name, "entry": self.cache.entry(self.name)}
         rows = self.rows()
         if rows is not None:
-            run = os.path.basename(rows[0])
+            run = os.path.basename(rows.directory)
             files.append(f"{stem}.rows")
-            shutil.copytree(rows[0], os.path.join(dest_dir, f"{stem}.rows", run))
+            shutil.copytree(rows.directory, os.path.join(dest_dir, f"{stem}.rows", run))
             extra["rows"] = run
         n = len(self)
         if progress is not None:
@@ -367,16 +317,15 @@ class IndexFile:
         """Put the copy back where the index is read, and its manifest
         entry; the entries restored."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = f"{self.path}.tmp-{os.getpid()}"
-        shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"), tmp)
-        os.replace(tmp, self.path)
+        with Replacing(self.path, mode=None) as out:
+            shutil.copyfile(os.path.join(src_dir, entry["files"][0], "data.mdb"), out.tmp)
         run = (entry.get("extra") or {}).get("rows")
         if run and len(entry["files"]) > 1:
-            root = rows_root(self.configs, self.source, self.index)
-            dest = os.path.join(root, run)
+            sets = load_rows(self.configs, self.source, self.index)
+            dest = sets.directory(run)
             shutil.rmtree(dest, ignore_errors=True)
             shutil.copytree(os.path.join(src_dir, entry["files"][1], run), dest)
-            prune_rows(root, dest)
+            sets.prune(dest)
         kept = (entry.get("extra") or {}).get("entry")
         if kept:
             self.cache._write_entry(self.name, kept)
@@ -448,7 +397,7 @@ def old_index_files(cfgs):
         artifact = None
         if index is not None:
             source = name[:-len(".lmdb")].split("_to_", 1)[1]
-            candidate = index_artifact_name(source, index)
+            candidate = Index.of(index).artifact_name(source)
             if getattr(cfgs, "derived_artifacts", {}).get(candidate) == source:
                 artifact = candidate
         entry = entries.get(artifact) if artifact else None

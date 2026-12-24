@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 import requests
 
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import write_private
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -61,19 +62,6 @@ def iri(uri):
     if not isinstance(uri, str) or not _IRI.match(uri):
         raise ValueError(f"not a usable IRI: {uri!r}")
     return f"<{uri}>"
-
-
-def _write_private(path, text):
-    """Write `text` to `path`, its owner's alone (0600) before anything is
-    in it."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
 
 
 class SparqlClient:
@@ -177,7 +165,7 @@ class QleverStorage:
             pass
         os.makedirs(self.directory, exist_ok=True)
         token = secrets.token_urlsafe(24)
-        _write_private(fn, token + "\n")
+        write_private(fn, token + "\n")
         logger.info(f"{self.name}: wrote a new access token to {fn}")
         return token
 
@@ -348,7 +336,7 @@ class QleverStorage:
         files = self.input_files() if files is None else files
         os.makedirs(self.directory, exist_ok=True)
         fn = self.path(QLEVERFILE)
-        _write_private(fn, self.qleverfile_text(self.link_inputs(files)))
+        write_private(fn, self.qleverfile_text(self.link_inputs(files)))
         return fn
 
     def _run(self, *args):

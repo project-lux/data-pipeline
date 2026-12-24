@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline.config import importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.yale.archive_loader import ArchiveJsonLoader, MIN_RECORD_BYTES
 from lux_pipeline.sources.yale.ipch.loader import IpchLoader
@@ -51,7 +51,6 @@ def make(cls, tmp_path, name, ns, **cfg):
     config.update(cfg)
     ldr = cls(config)
     ldr.prepare(0, 1)
-    assert ldr.uses_dsl is True
     return ldr
 
 
@@ -179,7 +178,7 @@ def test_archive_base_filters_and_sizes(tmp_path):
 
 @pytest.mark.parametrize("cls", [YcbaLoader, YpmLoader, YuagLoader, PmcLoader, IpchLoader])
 def test_the_legacy_load_is_gone(cls):
-    assert cls.load is Loader.load
+    assert not hasattr(cls, "load")
 
 
 @pytest.mark.parametrize("sample", ["ycba.json", "ypm.json", "yuag.json", "ipch.json", "pmc.json"])

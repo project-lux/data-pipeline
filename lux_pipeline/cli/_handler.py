@@ -128,6 +128,13 @@ def finish_file(prefix, exit, error=None):
 # is running for as long as they are, between its steps too
 DRIVER_COMMANDS = ("build", "update")
 
+# the commands whose runs are not a build: a download writes only its
+# source's dump files, which no build step reads (a load does: it refuses a
+# source being downloaded, `refuse_while_downloading`), so a download runs
+# beside a build, and a build or a guarded command beside a download
+NOT_BUILDS = ("download",)
+DOWNLOAD = "download"
+
 
 def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now=None):
     """Raise ``RuntimeError`` when a ``lux`` build looks to be running:
@@ -139,7 +146,8 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     does. The run this process is a step of (``LUX_PARENT_RUN``) and this
     process's own record do not count. ``force`` turns the refusal into a
     warning. Older unfinished workers are warned about (probably killed)
-    and do not block. Returns the running builds' prefixes.
+    and do not block. A run of a command in `NOT_BUILDS` (``lux
+    download``) is not a build. Returns the running builds' prefixes.
 
     For the steps that must not overlap a phase: identify rewrites the map
     from whatever assertions exist, write-refs clears the queue the workers
@@ -150,9 +158,15 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     now = time.time() if now is None else now
     running, stale = {}, {}
     runs = Runs(getattr(cfgs, "log_dir", None))
+    commands = {}
     for fn, st in runs.unfinished_workers():
         got = Run.of_status_file(fn)
         prefix = got[0] if got else fn
+        if got:
+            if prefix not in commands:
+                commands[prefix] = (Run(prefix).record() or {}).get("command")
+            if commands[prefix] in NOT_BUILDS:
+                continue
         age = now - (st.get("updated") or 0)
         group = running if age <= window else stale
         group.setdefault(prefix, []).append(age)
@@ -184,6 +198,32 @@ def refuse_while_building(cfgs, command, force=False, window=RUNNING_WINDOW, now
     out = list(running)
     out.extend(p for p, _rec in drivers if p not in out)
     return out
+
+
+def refuse_while_downloading(cfgs, sources, command, force=False):
+    """Raise ``RuntimeError`` when a ``lux download`` of one of `sources` is
+    running on this machine (its driver alive, its record unfinished:
+    `Runs.drivers`): a download replaces the source's dump files, and the
+    workers of a load beside it could read two versions of them. ``force``
+    turns the refusal into a warning. Returns the downloads' prefixes.
+
+    A download started after the load is not seen, and a slice of one
+    started by hand (``--my-worker``, no run record) is not either."""
+    wanted = set(sources)
+    found = []
+    for prefix, rec in Runs(getattr(cfgs, "log_dir", None)).drivers((DOWNLOAD,)):
+        both = [s for s in rec.get("sources") or [] if s in wanted]
+        if both:
+            found.append((prefix, rec, both))
+    if not found:
+        return []
+    msg = "; ".join(f"a download of {', '.join(both)} is running ({p}, pid {rec.get('pid')})"
+                    for p, rec, both in found)
+    if not force:
+        raise RuntimeError(f"{msg}; not running {command} during it: its workers could read "
+                           f"two versions of the dump. Wait for it to finish, or pass --force")
+    logger.warning(f"{msg}; running {command} anyway (--force)")
+    return [p for p, _rec, _both in found]
 
 
 def command_argv(args):
@@ -347,12 +387,6 @@ class BaseHandler:
 class CommandHandler(BaseHandler):
     # start_record writes the run's record itself: it knows the manager
     own_record = True
-
-    def __init__(self, cfgs):
-        super().__init__(cfgs)
-        # {manager keyword: args attribute}; managers read their own options
-        # from `args` in __init__, this is only for the record
-        self.extra_args = {}
 
     def make_manager(self, workers, args):
         """Build the manager that runs this command's phase over `workers`

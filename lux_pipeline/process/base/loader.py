@@ -8,7 +8,7 @@ entries, where ``type`` is a small path language::
 
     containers:  dir dirs pair zip tar lines dict array arraylines graph xmls marc
                  lmdb
-    formats:     json raw other tabjson
+    formats:     json raw other tabjson tabtext
     compression: gz bz2 z
 
     dir         a directory of files
@@ -26,6 +26,8 @@ entries, where ``type`` is a small path language::
     tabjson     ``<identifier><TAB><JSON record>``, as a line of
                 ``lux export --format tabjson``; a record of only ``{"data": ...}``
                 is unwrapped
+    tabtext     ``<identifier><TAB><text>``: the text (XML, or more tab-separated
+                columns) goes to ``post_process_other(text, identifier)``
     raw         an already parsed item: JSON (from dict / array / graph), or a MARC
                 record, stored as MARC-in-JSON under its 001
     other       anything else, kept as text under ``{"data": ...}``
@@ -58,7 +60,7 @@ dump directory also holds checksums and indexes. Files it leaves out are
 not counted for slicing either.
 
 An entry may say where each record's identifier comes from, with
-``"identifier"`` (for the ``json``, ``other`` and ``tabjson`` formats; ``raw``
+``"identifier"`` (for the ``json``, ``other``, ``tabjson`` and ``tabtext`` formats; ``raw``
 items are always identified from the record):
 
     (no key)    today's rule: the file or member name, its last component
@@ -93,14 +95,14 @@ itself; the rule then only chooses record over name.
 ``prepare(path=..., path_type=...)`` (``lux load --file`` / ``--file-type``)
 replaces the configured file for one run: see `Loader.override_file`.
 
-The legacy entry points are kept at the bottom for the sources that still
-override them: ``load()`` with its ``get_identifier_*`` hooks, and
-``load_export2()`` for ``lux load --type export``; ``load_export()`` is
-unused, and only wikidata's own ``load()`` calls ``filter_line``.
-``uses_dsl`` tells the load manager which path a source takes. A legacy
-loader whose ``load()`` finds its own files sets ``reads_own_files``: its
-``input_files`` are then only downloads. Such a loader may still be read by the DSL: a class
-``dump_type`` stands in for ``dumpFileType`` (sources/lc/loader.py).
+Every source is loaded this way (`process`): there is no ``load()`` of a
+source's own. ``load_export()``, at the bottom, reads a LUX export of a
+datacache for ``lux load --type export`` when the config does not describe
+the export file.
+
+Only the ``input_files`` entries of the load type are read here. A source's
+side files go under a key of their own, which ``lux download`` fetches and
+the loader class reads itself (LC's ``links``, GeoNames' ``hierarchy``).
 
 A loader whose class lists indexes in ``index_rows`` writes those indexes'
 rows as it loads (docs/artifacts.md, "Read the big files once"), so the
@@ -113,7 +115,6 @@ slice of one ``lux load`` the same ``rows_run``.
 import bz2
 import collections
 import datetime
-import fnmatch
 import gzip
 import inspect
 import io
@@ -130,13 +131,15 @@ from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
 
 from lux_pipeline.progress import Sliced, null_progress
+from lux_pipeline.process.utils.io import (JSON_EXTENSIONS, count_lines, is_ignored_name,
+                                          matches_any, open_compressed, strip_compression)
 from lux_pipeline.process.utils.sniff import sniff_spec
 
 logger = logging.getLogger("lux_pipeline")
 
 CONTAINERS = ("dir", "dirs", "pair", "zip", "tar", "lines", "dict", "array",
               "arraylines", "graph", "xmls", "marc", "lmdb")
-FORMATS = ("json", "raw", "other", "tabjson")
+FORMATS = ("json", "raw", "other", "tabjson", "tabtext")
 COMPRESSIONS = ("gz", "bz2", "z")
 DIRECTORIES = ("dir", "dirs", "pair")
 SLICES = ("records", "files")
@@ -144,28 +147,9 @@ SLICES = ("records", "files")
 IDENTIFIER_SOURCES = ("name", "record")
 IDENTIFIER_STEPS = ("namespace", "last", "extension")
 DEFAULT_IDENTIFIER_FORM = ["last", "extension"]
-COMPRESSION_SUFFIXES = (".gz", ".bz2")
 RECORD_EXTENSIONS = (".json", ".jsonld", ".xml", ".rdf", ".ttl", ".nt", ".txt")
 
-# files above this are not read through to count their lines for progress
-COUNT_LINES_BELOW = 100_000_000
-
-
-# files an operating system leaves in a directory or archive, never records:
-# macOS's __MACOSX/ tree and ._<name> AppleDouble files, Finder's .DS_Store,
-# Windows' Thumbs.db and desktop.ini
-OS_METADATA_DIRS = ("__MACOSX",
-                    # rsync's working directory while a transfer is under way
-                    # (lux download with an rsync entry: --delay-updates)
-                    ".~tmp~")
-OS_METADATA_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
 UTF8_BOM = b"\xef\xbb\xbf"
-# the json step reads a file or member found in a container (a zip, tar or
-# directory) only when its name has one of these extensions, or none (after
-# a compression suffix): the .csv or README.txt beside the records in a zip
-# is not a record. A file an entry names itself is read whatever its name.
-JSON_EXTENSIONS = (".json", ".jsonl", ".jsonc", ".jsonld")
-NAME_COMPRESSIONS = (".gz", ".bz2", ".z")
 
 
 def name_extension(name):
@@ -174,24 +158,11 @@ def name_extension(name):
     followed by up to five letters or digits counts, so ``1.2.3`` has
     none."""
     base = str(name).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    lower = base.lower()
-    for suffix in NAME_COMPRESSIONS:
-        if lower.endswith(suffix) and len(lower) > len(suffix):
-            lower = lower[: -len(suffix)]
-            break
+    lower = strip_compression(base)[0].lower()
     stem, dot, ext = lower.rpartition(".")
     if not dot or not stem or not ext[:1].isalpha() or len(ext) > 6 or not ext.isalnum():
         return ""
     return "." + ext
-
-
-def is_os_metadata(name):
-    """Whether a file or member name is an operating system's metadata."""
-    parts = [p for p in str(name).replace("\\", "/").split("/") if p]
-    if not parts:
-        return False
-    return (any(p in OS_METADATA_DIRS for p in parts[:-1])
-            or parts[-1] in OS_METADATA_FILES or parts[-1].startswith("._"))
 
 
 # extract_identifier's answer for a value outside the source's namespace
@@ -246,14 +217,6 @@ class Loader(Sliced):
     # and register their iterate_* functions in step_functions (see
     # sources/dnb/loader.py for one)
     extra_containers = ()
-    # a legacy loader whose load() finds and reads its own files: its
-    # input_files are only what lux download fetches, never DSL entries
-    # (sources/geonames/loader.py)
-    reads_own_files = False
-    # the dump's type when the config gives no ``dumpFileType``: a source
-    # whose dump has one known shape is read by the DSL, and sliced,
-    # without configuring it (sources/lc/loader.py)
-    dump_type = None
     # the indexes whose rows the loader writes as it loads, not an index
     # loader from the datacache (sources/wikidata/loader.py: reconcile_id)
     index_rows = ()
@@ -274,8 +237,7 @@ class Loader(Sliced):
     def _init_dsl(self):
         """The DSL's state. Separate from __init__ because many source
         loaders override __init__ without calling it; prepare() calls this
-        when it finds the state missing, so those sources still answer
-        uses_dsl (False) and the manager falls back to their load()."""
+        when it finds the state missing."""
         config = getattr(self, "config", None) or {}
         self.config = config
         self.name = config.get("name", "")
@@ -293,7 +255,6 @@ class Loader(Sliced):
         self.stored = 0        # records this slice stored
         self.running_total = 0
         self.my_files = []
-        self.uses_dsl = False
         self.load_type = "records"
         self.temp_file_handles = {}
         self.overwrite = True
@@ -304,6 +265,8 @@ class Loader(Sliced):
         self._slicing_files = False
         self._lmdb_envs = {}
         self._ppj_takes_identifier = None
+        self._ppo_takes_identifier = None
+        self._rows = None              # this slice's index rows, while process() runs
         self._identifier_rule = None   # the current entry's "identifier", parsed
         self._include = None           # the current entry's "include" globs
         self.not_included = 0          # files a dir step left out for "include"
@@ -325,6 +288,7 @@ class Loader(Sliced):
             "lmdb": self.iterate_lmdb,
             "json": self.make_json,
             "tabjson": self.make_tabjson,
+            "tabtext": self.make_tabtext,
             "raw": self.make_raw,
             "other": self.make_other,
         }
@@ -373,14 +337,7 @@ class Loader(Sliced):
                                  "set 'type' in input_files")
             logger.info(f"{self.name}: guessed {found.spec} for {path}")
             return self.process_fmt(found.spec)
-        comp = None
-        base = path
-        if base.endswith(".gz"):
-            comp, base = "gz", base[:-3]
-        elif base.endswith(".bz2"):
-            comp, base = "bz2", base[:-4]
-        elif base.endswith(".tgz"):
-            comp, base = "gz", base[:-4] + ".tar"
+        base, comp = strip_compression(path, ignore_case=False)
         step = lambda name: [name, comp] if comp else [name]
         if base.endswith(".jsonl"):
             return [step("lines"), ["json"]]
@@ -414,16 +371,6 @@ class Loader(Sliced):
     def _per_slice(self, n):
         return n // self.max_slice if self.max_slice > 1 else n
 
-    def start_progress(self, total=None, slices=None):
-        """For a loader with its own ``load()``: the bar's total, this
-        slice's share of `total` (default ``totalRecords``) over `slices`
-        (the slice count it was given; default 1, the whole input). Not
-        positive (unknown): the bar counts without a total. The loop then
-        reports each record it reads with ``self.progress(advance=1)``."""
-        total = self.total if total is None else total
-        if total and total > 0:
-            self.progress(total=max(1, total // max(1, slices or 1)))
-
     def _add_total(self, n):
         """A container learned how many children it has; the running total
         is for the whole input, reported as this slice's share."""
@@ -436,13 +383,13 @@ class Loader(Sliced):
     def included(self, name):
         """Whether the current entry's ``include`` lets a ``dir`` step read
         the file `name` (every file when it has none)."""
-        if not self._include or any(fnmatch.fnmatchcase(name, g) for g in self._include):
+        if not self._include or matches_any(name, self._include):
             return True
         self.not_included += 1
         return False
 
     def iterate_directory(self, path, comp, remaining):
-        files = [f for f in sorted(os.listdir(path)) if not is_os_metadata(f)]
+        files = [f for f in sorted(os.listdir(path)) if not is_ignored_name(f)]
         if self._include:
             files = [f for f in files if not os.path.isfile(os.path.join(path, f)) or self.included(f)]
         if len(remaining) == 1:
@@ -454,7 +401,7 @@ class Loader(Sliced):
 
     def iterate_directories(self, path, comp, remaining):
         for f in sorted(os.listdir(path)):
-            if f in OS_METADATA_DIRS or is_os_metadata(f):
+            if is_ignored_name(f):
                 continue
             full = os.path.join(path, f)
             if os.path.isfile(full):
@@ -474,7 +421,7 @@ class Loader(Sliced):
         else:
             compression = zipfile.ZIP_STORED
         with zipfile.ZipFile(path, compression=compression) as zh:
-            names = [n for n in zh.namelist() if not n.endswith("/") and not is_os_metadata(n)]
+            names = [n for n in zh.namelist() if not n.endswith("/") and not is_ignored_name(n)]
             if len(remaining) == 1:
                 self._add_total(len(names))
             for n in names:
@@ -491,7 +438,7 @@ class Loader(Sliced):
         with th:
             ti = th.next()
             while ti is not None:
-                if ti.isfile() and not is_os_metadata(ti.name):
+                if ti.isfile() and not is_ignored_name(ti.name):
                     yield TarPointer(th, ti)
                 ti = th.next()
 
@@ -548,37 +495,12 @@ class Loader(Sliced):
             return io.BytesIO(bytes(raw))
         if isinstance(path, Pointer):
             path = path.get_handle()
-        if isinstance(path, io.IOBase) and not comp:
-            return path
-        if comp == "gz":
-            return gzip.open(path)
-        if comp == "bz2":
-            return bz2.open(path)
-        if comp == "z":
-            with open(path, "rb") as fh:
-                return io.BytesIO(zlib.decompress(fh.read()))
-        return open(path, "rb")
-
-    def count_lines(self, fh):
-        """Lines in an open file, or -1 when counting would cost a full
-        read of a large or compressed stream."""
-        if isinstance(fh, (gzip.GzipFile, bz2.BZ2File)):
-            return -1
-        try:
-            length = fh.seek(0, os.SEEK_END)
-            fh.seek(0)
-        except (OSError, AttributeError, io.UnsupportedOperation):
-            return -1
-        if length >= COUNT_LINES_BELOW:
-            return -1
-        lines = sum(1 for _ in fh)
-        fh.seek(0)
-        return lines
+        return open_compressed(path, comp)
 
     def iterate_lines(self, path, comp, remaining):
         with self.file_opener(path, comp) as fh:
             if len(remaining) == 1:
-                self._add_total(self.count_lines(fh))
+                self._add_total(count_lines(fh))
             for line in fh:
                 if isinstance(line, str):
                     line = line.encode("utf-8")
@@ -590,7 +512,7 @@ class Loader(Sliced):
         and commas and yield each record."""
         with self.file_opener(path, comp) as fh:
             if len(remaining) == 1:
-                self._add_total(self.count_lines(fh))
+                self._add_total(count_lines(fh))
             for line in fh:
                 if isinstance(line, bytes):
                     line = line.decode("utf-8")
@@ -705,6 +627,7 @@ class Loader(Sliced):
                 raise ValueError(f"Could not get an identifier in {self.name} while in {parent}/{path}")
         return {"identifier": ident, "data": data}
 
+    # the .csv or README.txt beside the records in a zip is not a record
     json_extensions = JSON_EXTENSIONS
 
     def json_name(self, path):
@@ -733,18 +656,19 @@ class Loader(Sliced):
             return name
         return f"a record (in {parent[0] if parent else 'the file'})"
 
-    def make_tabjson(self, path, comp, parent):
-        """``<identifier><TAB><JSON>``: the identifier is the text before
-        the first tab, the record the JSON after it. ``{"data": record}``
-        (what the external export writes) is unwrapped. An entry's
-        ``identifier`` rule shapes the prefix (``from: name``; a prefix
-        outside the namespace skips the line before its JSON is parsed)
-        or ignores it for the record's fields (``from: record``)."""
+    def tab_prefix(self, path, comp, parent):
+        """``(identifier, text)`` of a ``<identifier><TAB><text>`` line: the
+        identifier is the text before the first tab, shaped by the entry's
+        ``identifier`` rule (``from: name``) or None for the record to say
+        (``from: record``); the text has only its line end taken off. None
+        for a line whose prefix is outside the namespace (counted and
+        skipped)."""
         with self.file_opener(path, comp) as fh:
             line = fh.read()
         if isinstance(line, bytes):
             line = line.decode("utf-8")
-        ident, sep, text = line.strip().partition("\t")
+        ident, sep, text = line.rstrip("\r\n").partition("\t")
+        ident = ident.strip()
         if not sep or not ident:
             raise ValueError(f"No <identifier><TAB> prefix in {self.name} while in {parent}: "
                              f"{line[:80]!r}")
@@ -755,17 +679,54 @@ class Loader(Sliced):
             else:
                 shaped = self.shape_identifier(ident, rule["form"])
                 if shaped is _OUTSIDE:
-                    return self._skip_outside(None, parent, None, value=ident)
+                    self._skip_outside(None, parent, None, value=ident)
+                    return None
                 if not shaped:
                     raise ValueError(f"Nothing is left of the identifier {ident!r} in "
                                      f"{self.name} while in {parent}")
                 ident = shaped
+        return ident, text
+
+    def make_tabjson(self, path, comp, parent):
+        """``<identifier><TAB><JSON>``: the identifier is the text before
+        the first tab, the record the JSON after it. ``{"data": record}``
+        (what the external export writes) is unwrapped. An entry's
+        ``identifier`` rule shapes the prefix (``from: name``; a prefix
+        outside the namespace skips the line before its JSON is parsed)
+        or ignores it for the record's fields (``from: record``)."""
+        found = self.tab_prefix(path, comp, parent)
+        if found is None:
+            return None
+        ident, text = found
         data = json.loads(text)
         if isinstance(data, dict) and list(data) == ["data"]:
             data = data["data"]
         data = self._post_process_json(data, ident)
         if data is None:
             return None
+        if ident is None:
+            ident = self.extract_identifier(data)
+            if ident is _OUTSIDE:
+                return self._skip_outside(data, parent, None)
+            if not ident:
+                raise ValueError(f"Could not get an identifier in {self.name} while in {parent}")
+        return {"identifier": ident, "data": data}
+
+    def make_tabtext(self, path, comp, parent):
+        """``<identifier><TAB><text>``, the text not JSON (XML, or more
+        tab-separated columns): `tab_prefix`, then the text to
+        ``post_process_other(text, identifier)``; what it returns that is
+        not a dict is kept under ``{"data": ...}``, and None drops the
+        line."""
+        found = self.tab_prefix(path, comp, parent)
+        if found is None:
+            return None
+        ident, text = found
+        data = self._post_process_other(text, ident)
+        if data is None:
+            return None
+        if not isinstance(data, dict):
+            data = {"data": data}
         if ident is None:
             ident = self.extract_identifier(data)
             if ident is _OUTSIDE:
@@ -856,10 +817,7 @@ class Loader(Sliced):
             elif step == "last":
                 value = value.rstrip("/").rsplit("/", 1)[-1]
             elif step == "extension":
-                for suffix in COMPRESSION_SUFFIXES:
-                    if value.endswith(suffix):
-                        value = value[: -len(suffix)]
-                        break
+                value = strip_compression(value, ignore_case=False)[0]
                 for ext in RECORD_EXTENSIONS:
                     if value.endswith(ext):
                         value = value[: -len(ext)]
@@ -918,7 +876,7 @@ class Loader(Sliced):
         if "namespace" in form:
             # a tabjson line's name is its prefix, often a URI; a file or
             # member name never is
-            if source == "name" and fmt != "tabjson":
+            if source == "name" and fmt not in ("tabjson", "tabtext"):
                 raise ValueError(f"{self.name}'s input_files identifier: 'namespace' "
                                  f"applies to record values and tabjson prefixes, not names")
             if not self.config.get("namespace"):
@@ -959,8 +917,22 @@ class Loader(Sliced):
         may shape it, or return None to drop it."""
         return record.json()
 
-    def post_process_other(self, data):
-        """After reading a non-JSON record and before the identifier is extracted."""
+    def _post_process_other(self, data, identifier):
+        """Call post_process_other with one or two arguments, whichever the
+        (sub)class defines, as `_post_process_json` does."""
+        if self._ppo_takes_identifier is None:
+            params = inspect.signature(self.post_process_other).parameters.values()
+            positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+            varargs = any(p.kind == p.VAR_POSITIONAL for p in params)
+            self._ppo_takes_identifier = varargs or len(positional) >= 2
+        if self._ppo_takes_identifier:
+            return self.post_process_other(data, identifier)
+        return self.post_process_other(data)
+
+    def post_process_other(self, data, identifier=None):
+        """After reading a non-JSON record and before the identifier is
+        extracted; `identifier` is a ``tabtext`` line's prefix. Return None
+        to drop the record."""
         return data
 
     # --- the walk --------------------------------------------------------------
@@ -988,8 +960,15 @@ class Loader(Sliced):
 
     def record_time(self, record):
         """When the source last changed the record, for one that says so:
-        stored as the row's ``record_time``. None is the time of loading."""
-        return None
+        stored as the row's ``record_time``. A post-process hook may set it
+        as the record's ``record_time``. None is the time of loading."""
+        return record.get("record_time")
+
+    def index_entries(self, record):
+        """``(index, key, value)`` for each row a stored record gives the
+        indexes the class writes as it loads (`index_rows`); none by
+        default."""
+        return ()
 
     def store_record(self, record):
         try:
@@ -1009,8 +988,13 @@ class Loader(Sliced):
         return True
 
     def post_store_record(self, record):
-        """Write what the mapper wants indexed to this slice's TSV files."""
+        """Write the record's index rows (`index_entries`), and what the
+        mapper wants indexed to this slice's TSV files."""
         entries = 0
+        if self._rows is not None:
+            for index, key, value in self.index_entries(record):
+                self._rows.add(index, key, value)
+                entries += 1
         if self.temp_file_handles and self.mapper is not None:
             fields = self.mapper.extract_index_data(record) or {}
             for f, vals in fields.items():
@@ -1024,8 +1008,8 @@ class Loader(Sliced):
 
     def loaded_indexes(self):
         """The indexes of `index_rows` the source configures."""
-        from lux_pipeline.config import source_index_entries
-        configured = source_index_entries(self.config)
+        from lux_pipeline.config_schema import Index
+        configured = Index.entries(self.config)
         return [index for index in self.index_rows if index in configured]
 
     def index_row_writers(self, slicen=None, maxSlice=None):
@@ -1095,28 +1079,20 @@ class Loader(Sliced):
                 if self.max_records > 0 and self.handled >= self.max_records:
                     raise _StopLoad()
 
-    def dump_file_type(self):
-        """The config's ``dumpFileType``, else the class's `dump_type`."""
-        return self.config.get("dumpFileType") or self.dump_type
-
     def configured_entries(self, load_type):
-        """The config's ``input_files`` entries for `load_type`; none for
-        a loader whose ``input_files`` are only downloads
-        (``reads_own_files``)."""
-        if self.reads_own_files:
-            return []
+        """The config's ``input_files`` entries for `load_type`."""
         return (self.config.get("input_files") or {}).get(load_type) or []
 
     def configured_type(self, load_type):
         """The spec the config gives its file for `load_type`, when it
         configures exactly one: an ``input_files`` entry's ``type``, or
-        ``dumpFileType`` (else `dump_type`) for records. ``None``
+        ``dumpFileType`` for records. ``None``
         otherwise."""
         entries = self.configured_entries(load_type)
         if len(entries) == 1:
             return entries[0].get("type")
         if not entries and load_type == "records":
-            return self.dump_file_type()
+            return self.config.get("dumpFileType")
         return None
 
     def entry_include(self, entry):
@@ -1164,16 +1140,12 @@ class Loader(Sliced):
         return found.spec if found.placed else None
 
     def override_file(self, path, path_type, load_type):
-        """Read `path` instead of the configured file. A loader whose
-        config describes its files (``uses_dsl``) reads it with
-        `path_type`, else the type its content shows, else the configured
-        file's type: the replacement need not be the shape the config
-        describes (an ``identifier<TAB>json`` export for a source whose
-        configured export is a zip, say). For ``export`` with none of
-        those (load_export2's format) and for a legacy ``load()`` loader
-        the path replaces ``export_path`` / ``in_path``, which those read.
-        A legacy loader decides for itself how to read a file, so
-        `path_type` is refused for one."""
+        """Read `path` instead of the configured file: with `path_type`,
+        else the type its content shows, else the configured file's type.
+        The replacement need not be the shape the config describes (an
+        ``identifier<TAB>json`` export for a source whose configured export
+        is a zip, say). For ``export`` with none of those (load_export's
+        format) the path replaces ``export_path``, which that reads."""
         sniffed = None if path_type else self.sniffed_type(path)
         if (load_type == "export" and not path_type and not sniffed
                 and not self.configured_type("export")):
@@ -1181,17 +1153,6 @@ class Loader(Sliced):
             self.my_files = []
             logger.info(f"{self.name}: loading the export from {path}")
             return
-        if not self.uses_dsl and load_type == "records":
-            # a legacy loader reads its records its own way, from in_path;
-            # only a base Loader can be put on the DSL with a type
-            if path_type and type(self).load is not Loader.load:
-                raise ValueError(f"{self.name}'s loader reads its file its own way; "
-                                 f"--file-type does not apply to it")
-            if not path_type:
-                self.in_path = path
-                logger.info(f"{self.name}: loading {path} instead of "
-                            f"{self.config.get('dumpFilePath')}")
-                return
         if path_type:
             fmt, why = path_type, "given"
         elif sniffed:
@@ -1200,7 +1161,6 @@ class Loader(Sliced):
             fmt, why = self.configured_type(load_type), "configured"
         if not fmt:
             raise ValueError(f"Cannot tell the type of {path}; give --file-type")
-        self.uses_dsl = True
         spec = self.process_fmt(fmt)
         # the configured slicing carries over to a directory read the same
         # way; a single file given in its place is sliced by record
@@ -1223,9 +1183,8 @@ class Loader(Sliced):
         ``dumpFilePath``) but an ``export`` entry reads the export: aat,
         tgn and ulan start from a LUX export and are harvested after, so
         ``lux load --source aat`` (or ``--source all``) loads it without
-        ``--type export``. Not with a `path` (``--file``) or a loader that
-        reads its own files."""
-        if load_type != "records" or path is not None or self.reads_own_files:
+        ``--type export``. Not with a `path` (``--file``)."""
+        if load_type != "records" or path is not None:
             return load_type
         ifs = self.config.get("input_files") or {}
         if ifs.get("records") or self.config.get("dumpFilePath") or not ifs.get("export"):
@@ -1237,10 +1196,11 @@ class Loader(Sliced):
     def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
                 progress=null_progress, path=None, path_type=None):
         """Work out which files this loader reads, as ``my_files``:
-        ``[{"path", "fmt"}]`` with the spec parsed. ``uses_dsl`` says
-        whether the config describes its files at all; when it does not,
-        the manager calls the legacy ``load()``. `path` (and `path_type`)
-        replace the configured file: see `override_file`."""
+        ``[{"path", "fmt"}]`` with the spec parsed: the ``input_files``
+        entries of the load type, else ``dumpFilePath`` read as
+        ``dumpFileType`` (without one, as its name suggests: `guess_fmt`).
+        `path` (and `path_type`) replace the configured file: see
+        `override_file`."""
         self._ensure_dsl()
         Sliced.prepare(self, my_slice, max_slice, progress)
         load_type = self.effective_load_type(load_type, path)
@@ -1252,8 +1212,7 @@ class Loader(Sliced):
 
         self.files_seen = 0
         files = []
-        ifs = {} if self.reads_own_files else (self.config.get("input_files") or {})
-        self.uses_dsl = bool(ifs) or bool(self.dump_file_type())
+        ifs = self.config.get("input_files") or {}
         self.export_path = None
         if path is not None:
             self.override_file(path, path_type, load_type)
@@ -1262,7 +1221,8 @@ class Loader(Sliced):
             self.increment_total = self.total < 0
             return self
         if ifs:
-            if load_type not in ifs:
+            if load_type not in ifs and not (load_type == "records"
+                                             and self.config.get("dumpFilePath")):
                 logger.error(f"No configured file for load type {load_type!r} in source {self.name}")
             for p in ifs.get(load_type, []):
                 path = p.get("path")
@@ -1287,11 +1247,8 @@ class Loader(Sliced):
                     info["identifier"] = rule
                 files.append(info)
         if not files and load_type == "records" and (dfp := self.config.get("dumpFilePath")):
-            fmt = self.dump_file_type()
-            if fmt:
-                files.append({"path": dfp, "fmt": self.process_fmt(fmt)})
-            elif self.uses_dsl:
-                files.append({"path": dfp, "fmt": self.guess_fmt(dfp)})
+            fmt = self.config.get("dumpFileType")
+            files.append({"path": dfp, "fmt": self.process_fmt(fmt) if fmt else self.guess_fmt(dfp)})
         self.my_files = files
 
         if load_type == "lmdb" and files:
@@ -1301,7 +1258,21 @@ class Loader(Sliced):
 
     def process(self, overwrite=True):
         """Load ``my_files``; return how many records this slice stored.
-        Commits are deferred and checkpointed per record as load_export2
+        A class that writes indexes as it loads (`index_rows`) has this
+        slice's rows open meanwhile (`index_row_writers`), for
+        `index_entries`: a slice that fails leaves its rows incomplete."""
+        self._ensure_dsl()
+        if not self.index_rows or not self.my_files:
+            return self._load_files(overwrite)
+        with self.index_row_writers(self.my_slice, self.max_slice) as rows:
+            self._rows = rows
+            try:
+                return self._load_files(overwrite)
+            finally:
+                self._rows = None
+
+    def _load_files(self, overwrite=True):
+        """`process`, less the index rows. Commits are deferred and checkpointed per record as load_export
         does; a file that fails is logged, the rest are still loaded, and
         the failures are raised together at the end so the worker is seen
         to fail."""
@@ -1311,7 +1282,8 @@ class Loader(Sliced):
         if self.total > 0:
             self.progress(total=self._per_slice(self.total))
         if not self.my_files:
-            logger.warning(f"{self.name}: process() called with no files to load")
+            # a harvested or fetched source
+            logger.info(f"{self.name}: no input_files or dumpFilePath; nothing to load")
             return 0
 
         cache = self.out_cache
@@ -1366,78 +1338,9 @@ class Loader(Sliced):
                                f"{', '.join(str(f) for f in self.failed_files)}")
         return self.stored
 
-    # --- legacy: loaders with their own load() --------------------------------
+    # --- the LUX export of a datacache ----------------------------------------
 
-    def get_identifier_raw(self, line):
-        # Find identifier from raw line
-        return None
-
-    def get_identifier_json(self, js):
-        return None
-
-    def filter_line(self, line):
-        return False
-
-    def load(self):
-        # default is to assume gzipped JSONL
-        # without headers/footers or other wrapping
-        # Dump in raw without parsing
-
-        if not self.in_path:
-            # a harvested or fetched source: no input_files, no dumpFilePath
-            logger.info(f"{self.name}: no input_files or dumpFilePath; nothing to load")
-            return
-        if self.in_path.endswith(".gz"):
-            fh = gzip.open(self.in_path)
-        elif self.in_path.endswith(".zip"):
-            zh = zipfile.ZipFile(self.in_path)
-            # Assume a single zipped file
-            names = zh.namelist()
-            if len(names) != 1:
-                raise ValueError("Too many zipped files")
-            else:
-                fh = zh.open(names[0])
-
-        self.start_progress()
-        x = 0
-        done_x = 0
-        l = 1
-        while l:
-            l = fh.readline()
-            if not l:
-                break
-            self.progress(advance=1)
-            # Find id and check if already exists before processing JSON
-            what = self.get_identifier_raw(l)
-            if what and what in self.out_cache:
-                done_x += 1
-                continue
-            # Cache assumes JSON as input, so need to parse it
-            try:
-                js = json.loads(l)
-            except:
-                raise
-            x += 1
-            try:
-                new = self.post_process_json(js)
-            except:
-                logger.error(f"Failed to process {l}")
-                raise
-            if new is not None:
-                if not what:
-                    what = self.get_identifier_json(new)
-                    if not what:
-                        logger.warning(l)
-                        raise NotImplementedError(
-                            f"is get_identifier_raw or _json implemented for {self.__class__.__name__}?"
-                        )
-                self.out_cache[what] = new
-        fh.close()
-        if done_x:
-            logger.info(f"{self.name}: {x} records loaded, {done_x} already in the cache")
-        self.out_cache.commit()
-
-    def load_export2(self):
+    def load_export(self):
         where = self.config["all_configs"].dumps_dir +"/harvested"
         fn = getattr(self, "export_path", None) or os.path.join(where, f"export_{self.config['name']}.jsonl.gz")
         if not os.path.exists(fn):
@@ -1461,38 +1364,3 @@ class Loader(Sliced):
                 logger.info(f"{x} in {t} = {xps}/s")
         fh.close()
         self.out_cache.flush()
-
-
-    def load_export(self):
-        where = self.config["all_configs"].dumps_dir
-        zipfn = os.path.join(where, f"export_{self.config['name']}.zip")
-        if not os.path.exists(zipfn):
-            zipfn = os.path.join(where, f"{self.config['name']}.zip")
-        if os.path.exists(zipfn):
-            zh = zipfile.ZipFile(zipfn, "r", compression=zipfile.ZIP_BZIP2)
-        else:
-            logger.error("Could not find export zip")
-            return None
-        start = time.time()
-        x = 0
-        idents = zh.namelist()
-        total = len(idents)
-        logger.info(total)
-        for ident in idents:
-            fh = zh.open(ident)
-            data = fh.read()
-            fh.close()
-            try:
-                data = data.decode("utf-8")
-                js = json.loads(data)
-            except Exception as e:
-                logger.error(e)
-                continue
-            x += 1
-            self.out_cache[ident] = js["data"]
-            if not x % 10000:
-                t = time.time() - start
-                xps = x / t
-                ttls = total / xps
-                logger.info(f"{x} in {t} = {xps}/s --> {ttls} total ({ttls / 3600} hrs)")
-        zh.close()

@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
-from lux_pipeline.config import _modernize_object_type, importObject
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap.filesystem import FsMap, IdMap
 from webui_fixtures import (DEFAULT_SOURCES, SOURCES, installation_records, make_configs,
@@ -69,7 +69,6 @@ def test_the_records_name_classes_that_exist_by_their_current_paths(tmp_path):
     for key, rec in installation_records(tmp_path, tuple(SOURCES)).items():
         for k, v in rec.items():
             if k.endswith("Class") and isinstance(v, str):
-                assert _modernize_object_type(v) == v, (key, k, v)
                 assert importObject(v) is not None, (key, k, v)
 
 

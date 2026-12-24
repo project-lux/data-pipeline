@@ -32,7 +32,7 @@ from lux_pipeline.process.phases.export import dumps
 from lux_pipeline.process.update.export import ExportStep, PatchFile, PatchFiles
 from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import Run
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 from lux_pipeline.storage.qlever.refgraph import PREFIX, ReferenceGraph
 
 from test_update_merge import Map  # noqa: E402

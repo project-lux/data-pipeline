@@ -157,17 +157,23 @@ goes on the step that reads the compressed bytes.
 | `marc` | A file of MARC 21 records in their exchange format (ISO 2709, `.mrc`), in UTF-8 | Each record, parsed only by the worker that stores it. Reads a file of any size. A MARC-8 file has to be converted first (`yaz-marcdump`). |
 | `lmdb` | An LMDB distribution store (a directory holding `data.mdb`) | Each value whose key starts `<source name>:`; the rest of the key is the name |
 
-Every container leaves out what operating systems put in directories and
-archives: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini`.
+Every container leaves out the names that are never records: any name, or
+directory on its path, that starts with a dot (`._*`, `.DS_Store`,
+`.gitkeep`, rsync's `.~tmp~/`), and what operating systems put in
+directories and archives: `__MACOSX/`, `Thumbs.db`, `desktop.ini`.
+`lux guess-dump-type` leaves out the same names (both read
+`process/utils/io.py`: `is_ignored_name`, `strip_compression`,
+`JSON_EXTENSIONS`).
 
 ### Formats
 
 | Format | Takes | Makes |
 |---|---|---|
-| `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.jsonc`, `.jsonld` or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
+| `json` | A file, member or line holding JSON | The parsed JSON (a UTF-8 byte-order mark is dropped). Inside a container, only names ending `.json`, `.jsonl`, `.ndjson`, `.jsonc`, `.jsonld` (after `.gz`, `.bz2`, `.z`) or with no extension are read; the others are skipped and counted in a warning at the end, so the `.csv` or `README.txt` next to the records in a zip does no harm. A file an entry names itself is read whatever its name. |
 | `raw` | An item already parsed by `array`, `dict` or `graph` | The item as it is |
 | | A record from `marc` | [MARC-in-JSON](https://github.com/marc4j/marc4j/wiki/MARC-in-JSON-Description): `{"leader", "fields": [{"001": ...}, {"245": {"ind1", "ind2", "subfields": [{"a": ...}]}}]}`, or what the loader's `post_process_marc` makes of it |
 | `tabjson` | A line `<identifier><TAB><JSON>`, as `lux export --format tabjson` writes | The JSON after the tab; a record that is only `{"data": ...}` is unwrapped. The prefix is the name. |
+| `tabtext` | A line `<identifier><TAB><text>` where the text is not JSON (XML, or more tab-separated columns) | What the loader's `post_process_other(text, identifier)` returns; text it leaves alone is kept as `{"data": "<the text>"}`. The prefix is the identifier, shaped by a rule as `tabjson`'s is. Only the line end is taken off: trailing empty columns stay |
 | `other` | Anything else (XML, text) | `{"data": "<the text>"}`, for a loader whose `post_process_other` or mapper reads it |
 
 ### Compression
@@ -195,10 +201,14 @@ compressed LMDB values.
 | `zip/json` | A zip of one JSON file per record | YUAG |
 | `zip.bz2/json` | An older LUX datacache export | None configured now |
 | `zip/arraylines/json` | A zip of JSON arrays written one record per line | BNE |
+| `arraylines.gz/json` | One gzipped JSON array, a record per line | Wikidata's entity dump |
 | `zip/array/raw` | A zip of one big JSON array | ROR, BNE materia |
 | `graph.gz/raw` | A gzipped JSON-LD `@graph` | Pleiades places |
 | `dir/lines.gz/json` | A directory of gzipped JSON Lines files | Yale library (with `"slice": "files"`) |
 | `lines.gz/tabjson` | `lux export --format tabjson` output | Re-loading an export of a cache |
+| `zip/lines/tabtext` | A zip of lines `<identifier><TAB><more columns>` | GeoNames |
+| `lines.gz/tabtext` | Gzipped lines of `<identifier><TAB><XML>` | VIAF's clusters |
+| `tar.gz/other` | A gzipped tar of XML files, each named for its record | ORCID's summaries archive (read from its shards, `lines.gz/tabjson` by file, once the download has split it) |
 | `lmdb/json.z` | An LMDB distribution store | `lux load --type lmdb` |
 | `tar.gz/lines.bz2/json` | A gzipped tar whose members are bzip2'd JSON Lines files | |
 | `xmls.gz/other` | A gzipped XML file of sibling record elements | |
@@ -484,7 +494,9 @@ and override only what differs. Each hook works with any type:
 | Hook | Use it to |
 |---|---|
 | `post_process_json(self, data)` (or `(self, data, identifier)`) | Reshape a parsed record before it is stored; return `None` to drop it (Wikipedia, LC, Ashmolean) |
-| `post_process_other(self, text)` | The same for an `other` record |
+| `post_process_other(self, text)` (or `(self, text, identifier)`) | The same for an `other` or `tabtext` record |
+| `index_entries(self, record)` | Yield `(index, key, value)` for each row a stored record gives an index the class lists in `index_rows`: the index is written as the dump is read, not from the datacache afterwards. `process` opens the slice's rows; a slice that fails leaves them incomplete |
+| `record_time(self, record)` | When the source last changed the record, stored as the row's `record_time` (NDL). By default the record's own `record_time`, which a hook may set |
 | `post_process_marc(self, record)` | The JSON to store for a MARC record (`process/utils/marc.py` `MarcRecord`; NDL's names). Without it the source's mapper reads MARC-in-JSON |
 | `extract_identifier(self, data)` | Work out an identifier no rule can express (DNB, BnF, Pleiades) |
 | `should_process_item(self, child)` | Skip container children, e.g. the files beside the records in an archive (ROR, the Yale library) |
@@ -513,20 +525,21 @@ used as `"type": "sachbegriff.gz/json"`. Register steps in `_init_dsl`, not
 `__init__`, and do not open files in `__init__`: every source's loader is
 built whenever the configuration is instantiated.
 
-A loader that overrides `load()` and whose config has no `input_files` or
-`dumpFileType` takes the legacy path: `lux load` calls its `load()` and the
-DSL is not used. Do not write new loaders that way. One that sets
-`reads_own_files = True` takes it even with `input_files`, which are then
-only what `lux download` fetches: GeoNames' `GnLoader` reads
-`allCountries.zip` and `hierarchy.zip` (or the `.txt` files) itself from
-its `dumpFilePath` directory.
+Every source is loaded through the DSL: `lux load` calls the loader's
+`process()` and nothing else. A `load()` method of a loader's own is not
+called (the loaders of sources with no configuration record still have
+theirs, until those sources are brought back or deleted). A `dumpFilePath`
+with no `dumpFileType` is read as its name suggests (`guess_fmt`).
 
-`reads_own_files` with the DSL: a loader class may give its dump's type
-as `dump_type`, used when the config has no `dumpFileType`, so its
-`dumpFilePath` is read by the DSL, and sliced, while its `input_files`
-stay downloads. LC's `LcLoader` is one (`"lines.gz/json"`): it reads
-LC's external links zip (`externalLinksPath`) in `process()` before the
-dump, and slices the dump by a hash of each record's identifier
+A source's side files go under an `input_files` key of their own, which
+`lux download` fetches and the loader class reads itself: GeoNames'
+`hierarchy.zip` is under `hierarchy`, and `GnLoader.process` reads it from
+beside the records file (`allCountries.zip`, `zip/lines/tabtext`) before
+the load, so each line's place gets its parent.
+
+LC's `LcLoader` is another: its links zip is under lcsh's `links` key, and
+it reads it (`externalLinksPath`) in `process()` before the dump
+(`dumpFileType` `"lines.gz/json"`), and slices the dump by a hash of each record's identifier
 (`should_make_record`) instead of by position, so each worker keeps only
 its own records' links.
 

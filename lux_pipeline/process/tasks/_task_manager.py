@@ -422,10 +422,10 @@ def private_ray_settings(token=True):
 
 def ray_env_names():
     """The variables a Ray task is given: where the configuration is, the
-    machine settings (`config.ENV_SETTINGS`, `config.ENV_POSTGRES`) and the
+    machine settings (`config_schema.MACHINE_VARIABLES`) and the
     switches a worker reads."""
-    from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS
-    return ("LUX_PROFILE", "LUX_BASEPATH", *ENV_SETTINGS, *ENV_POSTGRES)
+    from lux_pipeline.config_schema import MACHINE_VARIABLES
+    return ("LUX_PROFILE", "LUX_BASEPATH", *MACHINE_VARIABLES)
 
 
 class RayEngine(Engine):

@@ -15,7 +15,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from lux_pipeline import config_store, runtime
+from lux_pipeline import runtime
+from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts import base as artifact_base
 from lux_pipeline.artifacts import cache as artifact_cache
 from lux_pipeline.artifacts.base import ArtifactError
@@ -423,7 +424,7 @@ def test_what_a_stand_in_refuses(tmp_path, monkeypatch, capsys):
 
 def store_problems(tmp_path, key, data, *others):
     install(tmp_path, *others)
-    return config_store.artifact_problems(key, data, make_configs(tmp_path, sources=SOURCES))
+    return ArtifactCheck(key, data, make_configs(tmp_path, sources=SOURCES)).own_problems()
 
 
 def test_a_good_store_record_has_no_problems(tmp_path):

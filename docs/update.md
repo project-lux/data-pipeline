@@ -197,7 +197,7 @@ IRI as its subject (no blank nodes or nested subjects), so deleting the
 subject removes everything an earlier export wrote for it. The same holds
 for the reference graph's lines (`RecordGraph`).
 
-Each file is written to `<name>.tmp` and renamed into place once all five
+Each file is written to `<name>.<pid>.tmp` and renamed into place once all five
 are complete, then the manifest from their sizes, renamed into place last;
 a rerun removes an earlier manifest before it replaces the files, so a
 manifest never stands beside files it does not describe. A failure removes

@@ -5,7 +5,7 @@ import sys
 
 from lux_pipeline.cli import _targets as targets
 from lux_pipeline.cli._handler import BaseHandler
-from lux_pipeline.config import INDEX_LABELS
+from lux_pipeline.config_schema import Index
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -77,7 +77,7 @@ class CommandHandler(BaseHandler):
         which = getattr(args, "index", None)
         if not which:
             return []
-        return [(group, source, INDEX_LABELS.get(name, name), path)
+        return [(group, source, Index.of(name).label, path)
                 for group, source, name, path in targets.indexes(self.configs, which)]
 
     # --- counting (lux_pipeline.cli.counts.counts_data) ----------------------

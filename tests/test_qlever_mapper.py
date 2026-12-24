@@ -1,4 +1,4 @@
-"""QleverMapper (mapper2) -- the n-triples export for the qlever index.
+"""QleverMapper -- the n-triples export for the qlever index.
 
 This runs over every merged record in the build and emits tens of triples for
 each, so it is the innermost loop of `manage-data.py --nt`. The tests here do
@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 
 GLOBALS = {"primaryName": "urn:PN", "sortName": "urn:SN", "gender": "urn:GEN",
            "nationality": "urn:NAT", "occupation": "urn:OCC"}

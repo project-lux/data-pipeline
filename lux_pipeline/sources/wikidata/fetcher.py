@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from lux_pipeline.process.base.fetcher import Fetcher
 from lux_pipeline.process.utils.batches import in_batches
 
-from .api import WikidataApi
+from lux_pipeline.process.network.wikidata import WikidataApi
 
 logger = logging.getLogger("lux_pipeline")
 

@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import _handler, _entry as entry, identify, metatypes, new_token, write_refs
-from lux_pipeline.cli._handler import refuse_while_building
+from lux_pipeline.cli._handler import refuse_while_building, refuse_while_downloading
 from lux_pipeline.cli.help import list_commands
 from lux_pipeline.process.phases import identify as identify_phase
 from lux_pipeline.process.phases import reconcile as reconcile_phase
@@ -250,6 +250,83 @@ def test_a_long_silent_worker_was_killed_and_only_warns(tmp_path, caplog):
         assert refuse_while_building(cfgs, "identify") == []
     assert "probably killed" in caplog.text
     assert "reconcile-2026-10-26-090000: 1 worker(s)" in caplog.text
+
+
+def write_record(cfgs, run, command):
+    path = Path(cfgs.log_dir) / run / "run.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"command": command, "argv": ["lux", command]}))
+
+
+def test_a_download_is_not_a_build(tmp_path):
+    """A download writes only its source's dump files, which no build step
+    reads: it holds nothing up, and a build beside it still does."""
+    cfgs = StubConfigs(tmp_path)
+    write_status(cfgs, "download-2026-12-23-090000/w0.status")
+    write_status(cfgs, "download-2026-12-23-090000/w1.status")
+    write_record(cfgs, "download-2026-12-23-090000", "download")
+    assert refuse_while_building(cfgs, "identify") == []
+    write_status(cfgs, "load-2026-12-23-090500/w0.status")
+    write_record(cfgs, "load-2026-12-23-090500", "load")
+    with pytest.raises(RuntimeError) as e:
+        refuse_while_building(cfgs, "identify")
+    assert "load-2026-12-23-090500" in str(e.value) and "download-" not in str(e.value)
+
+
+def test_a_worker_with_no_record_counts(tmp_path):
+    """A slice started from a shell has no run record: what it runs is
+    unknown, so it is a build."""
+    cfgs = StubConfigs(tmp_path)
+    write_status(cfgs, "download-2026-12-23-090000/w0.status")
+    with pytest.raises(RuntimeError, match="a build is running"):
+        refuse_while_building(cfgs, "identify")
+
+
+def write_download(cfgs, run, sources, pid=None, exit=None):
+    """A download's run record: by default running, its driver this test's
+    parent (alive, and not this process, which `Runs.drivers` leaves out)."""
+    path = Path(cfgs.log_dir) / run / "run.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"command": "download", "argv": ["lux", "download"],
+                                "sources": sources, "pid": pid or os.getppid(), "exit": exit}))
+    return str(path.parent)
+
+
+def test_a_load_refuses_a_source_being_downloaded(tmp_path, caplog):
+    cfgs = StubConfigs(tmp_path)
+    prefix = write_download(cfgs, "download-2026-12-23-090000", ["wikidata", "lcsh"])
+    assert refuse_while_downloading(cfgs, ["aat"], "load") == []
+    with pytest.raises(RuntimeError) as e:
+        refuse_while_downloading(cfgs, ["aat", "wikidata"], "load")
+    msg = str(e.value)
+    assert f"a download of wikidata is running ({prefix}, pid {os.getppid()})" in msg
+    assert "not running load" in msg and "--force" in msg and "lcsh" not in msg
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        assert refuse_while_downloading(cfgs, ["wikidata"], "load", force=True) == [prefix]
+    assert "running load anyway (--force)" in caplog.text
+
+
+def test_a_finished_or_dead_download_does_not_refuse(tmp_path):
+    cfgs = StubConfigs(tmp_path)
+    write_download(cfgs, "download-2026-12-23-080000", ["wikidata"], exit=0)
+    # a pid no process has: killed without finishing its record
+    write_download(cfgs, "download-2026-12-23-090000", ["wikidata"], pid=2 ** 22 + 12345)
+    assert refuse_while_downloading(cfgs, ["wikidata"], "load") == []
+
+
+def test_lux_load_refuses_before_it_loads_anything(tmp_path, monkeypatch):
+    from lux_pipeline.cli import load
+    cfgs = StubConfigs(tmp_path)
+    cfgs.internal, cfgs.external, cfgs.results = {}, {"aat": {}, "wikidata": {}}, {}
+    write_download(cfgs, "download-2026-12-23-090000", ["wikidata"])
+    made = []
+    monkeypatch.setattr(load, "LoadManager", lambda *a: made.append(a) or "manager")
+    handler = load.CommandHandler(cfgs)
+    with pytest.raises(RuntimeError, match="a download of wikidata is running"):
+        handler.make_manager(1, Namespace(source="all", force=False))
+    assert not made
+    assert handler.make_manager(1, Namespace(source="aat", force=False)) == "manager"
+    assert handler.make_manager(1, Namespace(source="wikidata", force=True)) == "manager"
 
 
 def test_unreadable_status_files_are_skipped(tmp_path):

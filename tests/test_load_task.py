@@ -15,7 +15,7 @@ from lux_pipeline.cli.load import CommandHandler
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.tasks import _task_manager
 from lux_pipeline.process.tasks._task_manager import WorkerFailed
-from lux_pipeline.process.tasks.load_task import LOAD_TYPES, LoadManager, accepts_slices
+from lux_pipeline.process.tasks.load_task import LOAD_TYPES, LoadManager
 from lux_pipeline.progress import StatusWriter, null_progress
 
 
@@ -31,9 +31,9 @@ class StubCache:
 
 
 class FakeLoader(Loader):
-    """Records every call. Like most real source loaders it does not call
-    Loader.__init__. `dsl` says whether prepare() finds configured files;
-    `export_files` whether it finds them for --type export."""
+    """Records every call. It does not call Loader.__init__. `dsl` says
+    whether prepare() finds configured files; `export_files` whether it
+    finds them for --type export."""
 
     def __init__(self, name, dsl=False, export_files=False, fail=False):
         self.name = name
@@ -41,14 +41,12 @@ class FakeLoader(Loader):
         self.export_files = export_files
         self.fail = fail
         self.calls = []
-        self.uses_dsl = False
         self.my_files = []
 
     def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
                 progress=null_progress, path=None, path_type=None):
         self.calls.append(("prepare", my_slice, max_slice, load_type, max_records, progress))
         self.path_args = (path, path_type)
-        self.uses_dsl = self.dsl
         if self.dsl and (load_type == "records" or self.export_files):
             self.my_files = [{"path": f"{self.name}.{load_type}", "fmt": [["json"]]}]
         else:
@@ -61,26 +59,11 @@ class FakeLoader(Loader):
         self.calls.append(("process", overwrite))
         return 1
 
-    def load_export2(self):
-        self.calls.append(("load_export2",))
-
-    def load(self):
-        if self.fail:
-            raise OSError(f"{self.name} dump unreadable")
-        self.calls.append(("load",))
+    def load_export(self):
+        self.calls.append(("load_export",))
 
     def names(self):
         return [c[0] for c in self.calls]
-
-
-class SlicedLoader(FakeLoader):
-    def load(self, slicen=None, maxSlice=None):
-        self.calls.append(("load", slicen, maxSlice))
-
-
-class RequiredSlicesLoader(FakeLoader):
-    def load(self, slice, max_slice):
-        self.calls.append(("load", slice, max_slice))
 
 
 class StubConfigs:
@@ -173,41 +156,14 @@ def test_max_records_reaches_prepare():
     assert cfgs.loader("ror").calls[0][4] == 50
 
 
-def test_sliced_legacy_loader_gets_this_workers_slice():
-    cfgs = StubConfigs(wikidata=SlicedLoader("wikidata"))
-    m = manager(cfgs, ["wikidata"], workers=4)
-    assert m.run_single(3) == ["wikidata"]
-    assert cfgs.loader("wikidata").calls[-1] == ("load", 3, 4)
-    m.run_single(0)
-    assert cfgs.loader("wikidata").calls[-1] == ("load", 0, 4)
-
-
-def test_sliced_legacy_loader_with_one_worker_is_slice_0_of_1():
-    """A loader whose slice arguments are required (japan) still works."""
-    cfgs = StubConfigs(japan=RequiredSlicesLoader("japan"))
-    m = manager(cfgs, ["japan"], workers=1)
-    m.run_single(0)
-    assert cfgs.loader("japan").calls[-1] == ("load", 0, 1)
-
-
-def test_plain_legacy_loader_runs_on_worker_0_only():
-    cfgs = StubConfigs(ror=FakeLoader("ror"))
-    m = manager(cfgs, ["ror"], workers=4)
-    assert m.run_single(1) == []
-    assert m.run_single(2) == []
-    assert cfgs.loader("ror").names() == ["prepare", "prepare"]
-    assert m.run_single(0) == ["ror"]
-    assert cfgs.loader("ror").names() == ["prepare", "prepare", "prepare", "load"]
-
-
-def test_export_uses_load_export2_on_worker_0_only():
+def test_export_uses_load_export_on_worker_0_only():
     cfgs = StubConfigs(ycba=FakeLoader("ycba", dsl=True), ror=FakeLoader("ror"))
     m = manager(cfgs, ["ycba", "ror"], workers=2, type="export")
     assert m.run_single(1) == []
     assert m.run_single(0) == ["ycba", "ror"]
     for name in ("ycba", "ror"):
         ldr = cfgs.loader(name)
-        assert ldr.names() == ["prepare", "prepare", "load_export2"]
+        assert ldr.names() == ["prepare", "prepare", "load_export"]
         assert ldr.calls[0][3] == "export"
 
 
@@ -231,7 +187,7 @@ def test_several_sources_in_order_with_progress_description():
     def progress(**kw):
         seen.append(kw)
 
-    cfgs = StubConfigs(ror=FakeLoader("ror", dsl=True), ycba=SlicedLoader("ycba"))
+    cfgs = StubConfigs(ror=FakeLoader("ror", dsl=True), ycba=FakeLoader("ycba", dsl=True))
     m = manager(cfgs, ["ror", "ycba"], workers=2)
     assert m._distributed(1, cfgs, progress) == ["ror", "ycba"]
     assert [kw["description"] for kw in seen if "description" in kw] == ["ror", "ycba"]
@@ -251,17 +207,6 @@ def test_unknown_type_is_rejected():
     with pytest.raises(ValueError, match="Unknown load type 'tsv'"):
         LoadManager(StubConfigs(), 1, Namespace(type="tsv"))
     assert LOAD_TYPES == ("records", "export", "lmdb")
-
-
-@pytest.mark.parametrize("fn, expected", [
-    (FakeLoader("a").load, False),
-    (SlicedLoader("b").load, True),
-    (RequiredSlicesLoader("c").load, True),
-    (Loader.__new__(Loader).load, False),
-    (len, False),
-])
-def test_accepts_slices(fn, expected):
-    assert accepts_slices(fn) is expected
 
 
 # --- clearing ----------------------------------------------------------------
@@ -356,14 +301,6 @@ def test_command_rejects_an_unknown_type(tmp_path):
 def test_command_is_listed_by_help():
     from lux_pipeline.cli.help import list_commands
     assert ("load", "Load source dumps into their datacaches.") in list_commands()
-
-
-def test_real_loader_signatures():
-    """The sliced legacy loaders on main are recognised; ror's is not."""
-    from lux_pipeline.sources.ror.loader import RorLoader
-    from lux_pipeline.sources.wikidata.loader import WdLoader
-    assert accepts_slices(WdLoader.__new__(WdLoader).load)
-    assert not accepts_slices(RorLoader.__new__(RorLoader).load)
 
 
 # --- --file / --file-type ----------------------------------------------------

@@ -10,12 +10,13 @@ many files is spread over the workers. An upload that fails is logged and
 counted and the worker carries on; `finish` then calls each uploader's
 `finish` whose uploads all arrived, and the command exits non-zero when
 any failed. What an uploader with `needs_review` makes is not sent: it is
-left for a person to check and send with ``--file``.
+left for a person to check and send with ``--file``. One that has sent
+everything already (`NothingDue`) is logged and left out.
 """
 
 import logging
 
-from lux_pipeline.process.base.uploader import make_uploader
+from lux_pipeline.process.base.uploader import NothingDue, make_uploader
 
 from ._task_manager import TaskManager
 
@@ -37,12 +38,14 @@ class UploadManager(TaskManager):
         self.finish_failed = []
         # made and not sent, for a person to check: [(name, upload)]
         self.to_review = []
+        # the uploads with nothing new to send: [(name, why)]
+        self.nothing_due = []
 
     # ----------------------------------------------------------- uploads
 
     def prepare_single(self, name):
         uploader = make_uploader(self.configs, name, params={
-            "remove_unlinked": getattr(self.args, "remove_unlinked", False)})
+            k: getattr(self.args, k, None) for k in ("remove_unlinked", "remove", "limit")})
         existing = getattr(self.args, "file", None)
         if uploader.needs_review and not existing:
             self.to_review += [(name, u) for u in uploader.get_uploads()]
@@ -52,7 +55,12 @@ class UploadManager(TaskManager):
         problem = uploader.check_writable()
         if problem:
             raise RuntimeError(problem)
-        uploads = uploader.uploads_from(existing) if existing else uploader.get_uploads()
+        try:
+            uploads = uploader.uploads_from(existing) if existing else uploader.get_uploads()
+        except NothingDue as e:
+            logger.info(f"upload {name}: nothing to send: {e}")
+            self.nothing_due.append((name, str(e)))
+            return
         self.uploaders[name] = uploader
         for u in uploads:
             self.sources.append(("upload", name, u))
@@ -72,7 +80,7 @@ class UploadManager(TaskManager):
         for name, u in self.to_review:
             logger.info(f"upload {name}: made {u['src']}; nothing was sent. Check it, then: "
                         f"lux upload --type {name} --file {u['src']}")
-        if not self.sources and self.to_review:
+        if not self.sources and (self.to_review or self.nothing_due):
             return []
         if not self.sources:
             raise RuntimeError("nothing to upload")
@@ -134,6 +142,7 @@ class UploadManager(TaskManager):
             try:
                 if name not in uploaders:
                     uploaders[name] = make_uploader(cfgs, name)
+                    uploaders[name].run_prefix = self.prefix
                 uploader = uploaders[name].prepare(n, self.max_workers, progress=progress)
                 files, size = uploader.process(u)
             except Exception as e:

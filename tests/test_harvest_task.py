@@ -275,7 +275,7 @@ def test_summary_sums_over_workers_and_phases():
 
 class LoggingHarvester(FakeHarvester):
     """Writes `changes` to the change log as it runs (a real driver's
-    `change_counts` grow as its UpdateManager logs), then maybe fails."""
+    `change_counts` grow as its HarvestChanges logs), then maybe fails."""
 
     def __init__(self, name, changes, **kw):
         super().__init__(name, **kw)

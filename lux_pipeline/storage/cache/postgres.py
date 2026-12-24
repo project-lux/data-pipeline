@@ -1,5 +1,4 @@
 import logging
-import datetime
 import threading
 import time
 from contextlib import contextmanager
@@ -189,8 +188,13 @@ class PooledCache(AbstractCache, PostgresStorage):
     # mutated in place while empty.
     _batch = {}
 
+    # `bloat`'s rule for a table worth rewriting: more than this percent of
+    # it dead or free, or more dead tuples than this share of the live ones
+    REWRITE_FREE = 30
+    REWRITE_DEAD = 0.3
+
     # latest() is the only query that reads insert_time in an order, and it is
-    # only ever asked of the data caches (update_manager.harvest,
+    # only ever asked of the data caches (ASHarvester.prepare,
     # checkDataUpdates, populate-timestamps). Everywhere else the index cost
     # 11-21% of a load's WAL and about as much disk as the primary key, to
     # serve nothing -- see drop_time_index().
@@ -616,45 +620,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             rows["source"] = self.config["name"]
         return rows
 
-    def get_like(self, key, _key_type=None):
-        # Get a record either by YUID or internal identifier,
-        if _key_type is None:
-            _key_type = self.key
-        if _key_type == "yuid" and len(key) != 36:
-            logger.warning(f"{self.name} has UUIDs as keys")
-            return None
-
-        # ORDER BY in case we have multiple copies from different times:
-        # we want the most recent (the comment promised this but the query
-        # had no ORDER BY, so postgres returned an arbitrary matching row)
-        self._read_barrier()
-        qry = f"SELECT * FROM {self.name} WHERE {_key_type} LIKE %s ORDER BY insert_time DESC"
-        params = (key + "%",)
-        with self._cursor(internal=False) as cursor:
-            cursor.execute(qry, params)
-            rows = cursor.fetchone()
-        if rows:
-            rows["source"] = self.config["name"]
-        return rows
-
-    def list(self, timestamp=None):
-
-        raise NotImplementedError("list is not implemented for PostgresCache")
-
-        # List records changed since timestamp
-        # cast timestamp into datetime it not already
-        # FIXME: This should really be an iterator that pages through
-        if timestamp is None:
-            qry = f"SELECT {self.key} FROM {self.name}"
-            params = []
-        else:
-            qry = f"SELECT {self.key} FROM {self.name} WHERE insert_time >= %s"
-            params = (timestamp,)
-        with self._cursor() as cursor:
-            cursor.execute(qry, params)
-            rows = cursor.fetchall()
-        return [x[self.key] for x in rows]
-
     def _slice_predicate(self, mySlice, maxSlice):
         """WHERE clause partitioning the table into maxSlice disjoint parts.
 
@@ -714,20 +679,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             for res in cursor:
                 yield res[self.key]
 
-    def iter_keys_slice_mem(self, mySlice=0, maxSlice=10):
-        # DON'T use row_number() as it's freaking slow
-        if mySlice >= maxSlice:
-            raise ValueError(f"{mySlice} cannot be > {maxSlice}")
-
-        qry = f"""SELECT {self.key} FROM {self.name} ORDER BY {self.key} ASC"""
-        ct = 0
-        with self._cursor(iter=True, size=50000) as cursor:
-            cursor.execute(qry)
-            for res in cursor:
-                if (ct % maxSlice) - mySlice == 0:
-                    yield res[self.key]
-                ct += 1
-
     def iter_keys_since(self, timestamp=None):
         if timestamp is None:
             qry = f"SELECT {self.key} FROM {self.name} ORDER BY insert_time DESC"
@@ -739,18 +690,6 @@ class PooledCache(AbstractCache, PostgresStorage):
             cursor.execute(qry, params)
             for res in cursor:
                 yield res[self.key]
-
-    def iter_records_since(self, timestamp=None):
-        if timestamp is None:
-            qry = f"SELECT * FROM {self.name} ORDER BY insert_time DESC"
-            params = []
-        else:
-            qry = f"SELECT * FROM {self.name} WHERE record_time >= %s ORDER BY insert_time DESC"
-            params = (timestamp,)
-        with self._cursor(iter=True) as cursor:
-            cursor.execute(qry, params)
-            for res in cursor:
-                yield res
 
     def iter_records(self, raw=False):
         self._read_barrier()
@@ -1118,52 +1057,6 @@ class PooledCache(AbstractCache, PostgresStorage):
         for rec in self.iter_records():
             yield str(rec[self.key]), rec
 
-    def start_bulk(self):
-        if self.iterating_conn is None:
-            self.iterating_conn = self.pools.get_conn(self.pool_name, itr=True)
-        self.bulk_cursor = self.iterating_conn.cursor(cursor_factory=RealDictCursor)
-
-    def set_bulk(
-        self,
-        data,
-        identifier=None,
-        yuid=None,
-        format=None,
-        valid=None,
-        record_time=None,
-        refresh_time=None,
-        change=None,
-    ):
-        data = Json(data, dumps=_dumps)
-        insert_time = datetime.datetime.now()
-        if record_time is None:
-            record_time = insert_time
-        if refresh_time is None:
-            refresh_time = "9999-12-31T00:00:00Z"
-        if format is None:
-            format = "JSON-LD"
-
-        qnames = ["data", "identifier", "yuid", "insert_time", "record_time", "refresh_time", "valid", "change"]
-        qvals = (data, identifier, yuid, insert_time, record_time, refresh_time, valid, change)
-        qd = dict(zip(qnames, qvals))
-        qps = [qn for qn in qnames if qd[qn] is not None]
-        qvs = tuple([qv for qv in qvals if qv is not None])
-        pholders = ",".join(["%s"] * len(qps))
-        qpstr = ",".join(qps)
-
-        try:
-            qry = f"INSERT INTO {self.name} ({qpstr}) VALUES ({pholders})"
-            self.bulk_cursor.execute(qry, qvs)
-        except:
-            # Could be a psycopg2.errors.UniqueViolation if we're trying to insert without delete
-            # BUT this will rollback the entire transaction so bail
-            raise
-
-    def end_bulk(self):
-        self.iterating_conn.commit()
-        self.bulk_cursor.close()
-        self.bulk_cursor = None
-
     # VACUUM's index phase can use parallel workers (postgres 13+), and its
     # default 64MB of maintenance_work_mem makes it take repeated index passes
     # on a table of this size. Both are session-level, so they are set here
@@ -1249,7 +1142,14 @@ class PooledCache(AbstractCache, PostgresStorage):
         Either way the counts are main-heap tuples, and for these tables the
         documents are nearly all of the size (orcid: 100GB of TOAST behind a
         9GB heap), so treat a dead tuple count as a signal that a rewrite is
-        worth doing rather than as a measure of what it will return."""
+        worth doing rather than as a measure of what it will return.
+
+        Besides the sizes: ``dead_share`` (the dead tuples' percent of all),
+        ``no_statistics`` (it holds something and reads as empty: ANALYZE
+        has never run on it) and ``rewrite``, whether `rewrite` would
+        return space VACUUM will not (over `REWRITE_FREE` percent dead or
+        free, or dead tuples over `REWRITE_DEAD` of the live ones): `lux
+        pg-maintain --bloat` and the web's maintenance page both say so."""
         out = {"name": self.name, "live": 0, "dead": 0, "heap": 0, "indexes": 0,
                "toast": 0, "total": 0, "free_percent": None}
         with self._cursor(internal=False) as cursor:
@@ -1278,6 +1178,12 @@ class PooledCache(AbstractCache, PostgresStorage):
                 )
                 row = cursor.fetchone()
                 out["free_percent"] = float(row["approx_free_percent"]) + float(row["dead_tuple_percent"])
+        out["dead_share"] = out["dead"] / max(out["live"] + out["dead"], 1) * 100
+        # n_live_tup comes from the stats collector, so a table that has
+        # never been analysed reads as empty however much it holds
+        out["no_statistics"] = bool(not out["live"] and out["total"])
+        out["rewrite"] = bool((out["free_percent"] or 0) > self.REWRITE_FREE
+                              or (out["dead"] and out["dead"] > out["live"] * self.REWRITE_DEAD))
         return out
 
     def bloat_line(self):
@@ -1287,16 +1193,13 @@ class PooledCache(AbstractCache, PostgresStorage):
             f"({size_text(b['heap'])} heap + {size_text(b['toast'])} documents "
             f"+ {size_text(b['indexes'])} indexes)"
         ]
-        if not b["live"] and b["total"]:
-            # n_live_tup comes from the stats collector, so a table that has
-            # never been analysed reads as empty however much it holds
+        if b["no_statistics"]:
             parts.append("no statistics -- ANALYZE has never run on it")
         if b["free_percent"] is not None:
             parts.append(f"{b['free_percent']:.0f}% of it dead or free")
         elif b["dead"]:
-            parts.append(f"{b['dead']} dead rows "
-                         f"({b['dead'] / max(b['live'] + b['dead'], 1) * 100:.0f}%)")
-        if (b["free_percent"] or 0) > 30 or (b["dead"] and b["dead"] > b["live"] * 0.3):
+            parts.append(f"{b['dead']} dead rows ({b['dead_share']:.0f}%)")
+        if b["rewrite"]:
             parts.append("rewrite() would return that space; VACUUM will not")
         return " | ".join(parts)
 
@@ -1370,7 +1273,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         the same job without the lock where that extension is available.
 
         Key order is the useful order: it is how get() looks rows up and what
-        iter_keys_type_slice() / iter_keys_slice_mem() sort on. iter_records_slice() hashes the key
+        iter_keys_type_slice() sorts on. iter_records_slice() hashes the key
         instead so it gains nothing from the ordering -- but it scans the whole
         table, so it gets the full benefit of a smaller one."""
         idx = self._pk_index()

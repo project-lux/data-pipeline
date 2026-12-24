@@ -34,7 +34,7 @@ import logging
 import re
 import shutil
 
-from lux_pipeline.sources.wikidata.api import API, WikidataApi, WikidataApiError
+from lux_pipeline.process.network.wikidata import API, WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
 
 from .base import USER_AGENT, ArtifactError, ArtifactGenerator, tsv_literal
@@ -99,6 +99,11 @@ class SourceDifferents(SparqlPairs):
         return value
 
 
+# in the summary of every edit a plan makes (`LuxIdUploader`), and kept on
+# its action here: what the bot did by plan, not by a person's hand
+PLAN_MARK = "#luxplan"
+
+
 class BotEdits(ArtifactGenerator):
     """What a bot has done to one property of Wikidata's items, from its
     accounts' contributions: what is on an item now does not say who put it
@@ -112,7 +117,9 @@ class BotEdits(ArtifactGenerator):
     ``users`` is every account it has run as (before its approval YaleLuxBot
     ran as its operator's own, 2025-06-02 and 03). The file is a row an edit, oldest first (`COLS`): the revision, when,
     the item, the action as Wikidata names it (``wbcreateclaim-create``,
-    ``wbremoveclaims-remove``, ...) and the value. An edit never changes, so
+    ``wbremoveclaims-remove``, ...) and the value. An edit whose summary
+    has `PLAN_MARK` has it on its action too (``wbremoveclaims-remove
+    #luxplan``, `planned`). An edit never changes, so
     only the first make reads them all; a later one copies the published
     file and appends the edits since its last (one published with ``lux
     artifact --from-file`` too, so the first can be made anywhere). A
@@ -157,6 +164,18 @@ class BotEdits(ArtifactGenerator):
                 raise ArtifactError(f"{path} is not a file of edits ({', '.join(cls.COLS)})")
             yield from rows
 
+    @staticmethod
+    def planned(action):
+        """Whether the edit of `action` was a plan's."""
+        return action.endswith(PLAN_MARK)
+
+    @staticmethod
+    def parsed(rest):
+        """``(value, action's mark)`` from what follows the property in an
+        edit's comment: its value, then ``", <summary>"`` if it had one."""
+        value, _, summary = rest.partition(", ")
+        return " ".join(value.split()), (PLAN_MARK if PLAN_MARK in summary.split() else "")
+
     def contributions(self, api, user, since=None):
         """The edits of the account `user` to items, oldest first, from the
         time `since` on (that second's included)."""
@@ -193,7 +212,8 @@ class BotEdits(ArtifactGenerator):
             shutil.copyfile(previous, path)
         logger.info(f"artifact {self.name}: {', '.join(what['users'])}'s edits "
                     + (f"since {last}, after the {held:,} there are" if last else "from the first"))
-        # "/* wbcreateclaim-create:1| */ [[Property:P13591]]: person/<uuid>"
+        # "/* wbcreateclaim-create:1| */ [[Property:P13591]]: person/<uuid>", then
+        # ", <summary>" if the edit had one
         comment = re.compile(rf"/\* ([\w-]+):.*?\*/ \[\[Property:{what['property']}\]\]: (.*)", re.S)
         api = WikidataApi(self.option("api"), self.option("userAgent"), self.option("perMinute"))
         added = other = 0
@@ -210,8 +230,9 @@ class BotEdits(ArtifactGenerator):
                 if not m:
                     other += 1
                     continue
-                value = " ".join(m[2].split())
-                fh.write("\t".join((revision, edit["timestamp"], edit["title"], m[1], value)) + "\n")
+                value, mark = self.parsed(m[2])
+                fh.write("\t".join((revision, edit["timestamp"], edit["title"], m[1] + mark,
+                                    value)) + "\n")
                 last = edit["timestamp"]
                 added += 1
                 if added % 100_000 == 0:

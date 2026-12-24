@@ -30,7 +30,7 @@ machine alone is sized.
 import sys
 
 from lux_pipeline import runtime
-from lux_pipeline.storage.postgres import pg_tune
+from lux_pipeline.storage.postgres.pg_tune import Tuning
 
 from ._handler import BaseHandler
 
@@ -84,19 +84,17 @@ class CommandHandler(BaseHandler):
         except Exception as e:
             # a machine-only run is still useful
             unreadable = f"could not read the pipeline configuration ({e})"
-        args.workers = args.workers or workers
-        args.idmap_table = args.idmap_table or table
-        m, srv, why = pg_tune.analyse(db, args.no_db, args.idmap_table, unreadable)
-        lines, status = pg_tune.report(m, srv, why, args)
+        tuning = Tuning.measure(db, args.workers or workers, args.idmap_table or table,
+                                no_db=args.no_db, unreadable=unreadable)
+        lines, status = tuning.report(args.all, args.measure_io, args.io_path)
         # the report is the command's result: SQL to copy
         for line in lines:
             print(line)
         if status:
             sys.exit(status)
         if args.sql:
-            scripts, restart = pg_tune.sql_scripts(m, srv, args)
-            paths = pg_tune.write_sql(args.sql, scripts)
-            for line in pg_tune.sql_instructions(paths, restart, db, srv):
+            scripts = tuning.scripts(args.all)
+            for line in scripts.instructions(scripts.write(args.sql), db):
                 print(line)
                 lines.append(line)
         return lines

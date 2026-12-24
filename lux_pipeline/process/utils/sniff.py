@@ -16,8 +16,6 @@ bytes, `TEXT_RULES` for text the loader cannot read, `CONTENT_RULES` for
 what the first character of the content says.
 """
 
-import bz2
-import gzip
 import json
 import os
 import tarfile
@@ -28,6 +26,8 @@ from dataclasses import dataclass, field
 
 from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
+from lux_pipeline.process.utils.io import (JSON_EXTENSIONS, LINES_EXTENSIONS, is_ignored_name,
+                                          open_compressed, strip_compression)
 
 # how much content (after inflation) the decisions are made on
 SAMPLE_BYTES = 1024 * 1024
@@ -56,12 +56,7 @@ MAGIC = (
 
 # member names worth opening in an archive; anything else is ignored (the
 # .csv beside the .json in the ROR zip). A name without an extension is opened.
-MEMBER_EXTENSIONS = (".json", ".jsonl", ".ndjson", ".jsonld", ".xml",
-                     ".mrc", ".marc", ".dat")
-COMPRESSION_EXTENSIONS = {".gz": "gz", ".bz2": "bz2", ".tgz": "gz"}
-# one complete object on one line is a record or a one-line JSON Lines file;
-# these names say which
-LINES_EXTENSIONS = (".jsonl", ".ndjson")
+MEMBER_EXTENSIONS = JSON_EXTENSIONS + (".xml", ".mrc", ".marc", ".dat")
 
 
 class Unplaceable(Exception):
@@ -139,11 +134,11 @@ def _read(opener, limit, comp=None):
     inflated when `comp` is set. A truncated or corrupt stream gives what
     could be read."""
     with opener() as fh:
-        if comp == "gz":
-            src = gzip.GzipFile(fileobj=fh)
-        elif comp == "bz2":
-            src = bz2.BZ2File(fh)
+        if comp in ("gz", "bz2"):
+            src = open_compressed(fh, comp)
         elif comp == "z":
+            # inflated as it is read, only as far as `limit`: a big file is
+            # not inflated whole (open_compressed does that) for a peek
             out = bytearray()
             d = zlib.decompressobj()
             try:
@@ -342,11 +337,7 @@ CONTENT_RULES = {
 
 def _base_name(name):
     """The name without a compression extension, lower case."""
-    name = name.lower()
-    for ext in COMPRESSION_EXTENSIONS:
-        if name.endswith(ext):
-            return name[: -len(ext)] + (".tar" if ext == ".tgz" else "")
-    return name
+    return strip_compression(name)[0].lower()
 
 
 # --- one stream --------------------------------------------------------------
@@ -423,9 +414,9 @@ def _sniff_one(name, opener, size=-1, nested=False):
 
 def _wanted_member(name):
     """Whether an archive member is opened; ``False`` lists it as ignored."""
-    base = name.rstrip("/").rsplit("/", 1)[-1]
-    if base.startswith(".") or name.startswith("__MACOSX/"):
+    if is_ignored_name(name):
         return False
+    base = name.rstrip("/").rsplit("/", 1)[-1]
     base = _base_name(base)
     if "." not in base:
         return True
@@ -496,10 +487,11 @@ def _sniff_tar(found, opener, comp):
 
 
 def _listing(path):
-    """``(files, subdirs)``: sorted full paths, dot-names left out."""
+    """``(files, subdirs)``: sorted full paths, the names that are never
+    records (`is_ignored_name`) left out."""
     files, subdirs = [], []
     for name in sorted(os.listdir(path)):
-        if name.startswith("."):
+        if is_ignored_name(name):
             continue
         full = os.path.join(path, name)
         if os.path.isdir(full):
@@ -513,8 +505,8 @@ def _leaves(path, n):
     """The first `n` files under `path`, in the order dirs/ walks them."""
     out = []
     for root, dirs, files in os.walk(path):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-        out.extend(os.path.join(root, f) for f in sorted(files) if not f.startswith("."))
+        dirs[:] = sorted(d for d in dirs if not is_ignored_name(d))
+        out.extend(os.path.join(root, f) for f in sorted(files) if not is_ignored_name(f))
         if len(out) >= n:
             break
     return out[:n]

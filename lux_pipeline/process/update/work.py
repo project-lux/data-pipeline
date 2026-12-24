@@ -6,6 +6,8 @@ import glob
 import os
 from datetime import datetime
 
+import ujson as json
+
 from lux_pipeline.process.utils.io import read_json, write_json, write_lines
 
 
@@ -57,7 +59,9 @@ class WorkDir:
 
     def write(self, name, data):
         """`data` as the JSON file `name`, whole or not at all."""
-        write_json(self.file(name), data)
+        os.makedirs(self.path, exist_ok=True)
+        write_json(self.file(name), data, dumps=json.dumps, newline=True, indent=1,
+                   escape_forward_slashes=False)
 
     def assertion_files(self):
         """The assertion logs the update's reconcile wrote, sorted."""

@@ -14,7 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.process.utils import timing, timing_report
+from lux_pipeline.process.utils import timing
+from lux_pipeline.process.utils.timing_report import read_phases
 from lux_pipeline.process.utils.timing import PhaseTimer
 from test_reidentifier_batching import CountingIdMap, a_record, make_reidentifier
 
@@ -121,12 +122,12 @@ def test_the_report_shows_each_stages_cpu_share_and_the_rusage(tmp_path):
                "sort": {"calls": 1, "seconds": 5.0, "cpu_seconds": None}},
               rusage={"major_faults": 4000, "minor_faults": 10, "voluntary_switches": 50,
                       "involuntary_switches": 30000})
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["export"])
-    assert timing_report.cpu_share(s, "transform") == 40.0
-    assert timing_report.cpu_share(s, "read") == 10.0
-    assert timing_report.cpu_share(s, "sort") is None
-    assert s["rusage"]["major_faults"] == 8000
-    lines = timing_report.report_lines("export", s)
+    s = read_phases(str(tmp_path), "export")[0]
+    assert s.stages["transform"].cpu_share == 40.0
+    assert s.stages["read"].cpu_share == 10.0
+    assert s.stages["sort"].cpu_share is None
+    assert s.rusage["major_faults"] == 8000
+    lines = s.lines()
     text = "\n".join(lines)
     assert "workers: 8,000 major page faults (40.0/s a worker)" in text
     assert "paging: memory is short" in text
@@ -139,11 +140,11 @@ def test_the_report_shows_each_stages_cpu_share_and_the_rusage(tmp_path):
 
 def test_timing_files_from_before_read_as_before(tmp_path):
     write(tmp_path, 0, {"transform": {"calls": 500, "seconds": 50.0}})
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["export"])
-    assert s["stage_cpu"] == {} and s["rusage"] is None
-    assert timing_report.cpu_share(s, "transform") is None
-    assert timing_report.rusage_line(s) is None
-    assert any(l.strip().startswith("transform") for l in timing_report.report_lines("export", s))
+    s = read_phases(str(tmp_path), "export")[0]
+    assert s.rusage is None
+    assert s.stages["transform"].cpu_share is None
+    assert s.rusage_line() is None
+    assert any(l.strip().startswith("transform") for l in s.lines())
 
 
 def test_a_real_timer_round_trips_through_the_report(tmp_path):
@@ -152,6 +153,6 @@ def test_a_real_timer_round_trips_through_the_report(tmp_path):
         busy(0.2)
     t.step()
     t.finish()
-    s = timing_report.summarise(timing_report.load(str(tmp_path))["export"])
-    assert timing_report.cpu_share(s, "transform") is not None
-    assert s["rusage"] is not None
+    s = read_phases(str(tmp_path), "export")[0]
+    assert s.stages["transform"].cpu_share is not None
+    assert s.rusage is not None

@@ -44,7 +44,7 @@ they are: this machine's settings go in the ``.env`` (env.template),
 record does not set, then (with the database) ``LUX_PG_DBNAME`` and
 ``LUX_PG_USER``; a line already there is kept. Every ``.env`` it writes or
 changes, here or ``~/.lux/.env``, is left mode 0600, its owner's alone
-(`write_private`): it may hold the database's password. A rerun with no flags finds
+(`EnvFile.write`): it may hold the database's password. A rerun with no flags finds
 whichever is installed. Every ``*_dir`` the base record or the ``.env``
 names is created under ``<dir>``. The sample ``caches.json``
 placeholders (``USERNAME``, ``DBNAME``) become the current user and
@@ -96,13 +96,15 @@ from pathlib import Path
 
 import requests
 
-from lux_pipeline.config import ENV_POSTGRES, ENV_SETTINGS, Config, LocalOverrides, \
-    machine_alias_problem, patch_between
+from lux_pipeline.config import Config, LocalOverrides
+from lux_pipeline.process.utils.merge_patch import patch_between
+from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING
 from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, schema_file_names
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
 from . import _services
+from ._env_file import DEFAULT_ENV, HOME_ENV, EnvFile, EnvHome
 from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
@@ -127,7 +129,6 @@ ENV_LAYOUT = {
     # this machine's changes to the checkout's records (config.LocalOverrides)
     "LUX_LOCAL_CONFIG": "local",
 }
-MACHINE_VARS = {**ENV_SETTINGS, **ENV_POSTGRES}
 
 
 def configs_dir(checkout):
@@ -181,7 +182,7 @@ def find_base_record(config_cache):
 
 def make_directories(root, base):
     """Every ``*_dir`` `base` names (the base record's settings, with the
-    .env's over them: `machine_settings`), resolved under its ``base_dir``
+    .env's over them: `EnvFile.settings`), resolved under its ``base_dir``
     (else `root`) when relative; ``(created, existing)`` paths."""
     created, existing = [], []
     top = Path(base.get("base_dir") or root)
@@ -195,70 +196,8 @@ def make_directories(root, base):
     return created, existing
 
 
-def read_env_file(env_file):
-    """The ``LUX_`` variables a .env sets, ``{}`` when there is none."""
-    from dotenv import dotenv_values
-    if not Path(env_file).is_file():
-        return {}
-    return {k: v for k, v in dotenv_values(env_file).items() if k.startswith("LUX_") and v is not None}
-
-
-# the settings of the first installation in ~/.lux, and the name of the
-# symlink to it lux reads from anywhere (runtime.dotenv_paths)
-DEFAULT_ENV = "default.env"
-HOME_ENV = ".env"
 # a .env every installation gets, to fill in (env.template)
 BLANK_ENV_VALUES = {"LUX_GOOGLE_SHEET_ID": ""}
-
-
-def lux_home():
-    """``~/.lux``, where `choose_env_file` keeps an installation's .env."""
-    return Path.home() / ".lux"
-
-
-def env_name(root, home):
-    """A name for `root`'s file in `home`, ``<name>.env`` for ``lux --env
-    <name>``: the directory's name, made safe, never ``default``, with a
-    number added when another installation has it."""
-    base = re.sub(r"[^A-Za-z0-9_.-]+", "-", root.name).strip(".-") or "lux"
-    if base == "default":
-        base = "lux-default"
-    name, n = base, 1
-    while (home / f"{name}.env").exists() or (home / f"{name}.env").is_symlink():
-        n += 1
-        name = f"{base}-{n}"
-    return name
-
-
-def env_for_installation(root, home):
-    """The .env in `home` an earlier run wrote for the installation at
-    `root`: the one whose LUX_BASEPATH is `root` or under it (a layout
-    change since moves it: `ensure_dotenv` points it back). None for none."""
-    if not home.is_dir():
-        return None
-    found = []
-    for fn in sorted(home.iterdir()):
-        if fn.name == HOME_ENV or not fn.name.endswith(".env") or not fn.is_file():
-            continue
-        bp = dotenv_basepath(fn)
-        if bp and (Path(bp) == root or root in Path(bp).parents):
-            found.append(fn)
-    # the plain ~/.lux/.env of an installation from before default.env
-    plain = home / HOME_ENV
-    if not found and plain.is_file() and not plain.is_symlink():
-        bp = dotenv_basepath(plain)
-        if bp and (Path(bp) == root or root in Path(bp).parents):
-            found.append(plain)
-    return found[0] if found else None
-
-
-def shown(env):
-    """`env` as initialize reports it: ``~/.lux/<file>`` in ``~/.lux``,
-    ``.env`` in the installation."""
-    env = Path(env)
-    if env.parent == lux_home():
-        return f"~/.lux/{env.name}"
-    return env.name
 
 
 def ask_yes(question, assume=None):
@@ -269,80 +208,6 @@ def ask_yes(question, assume=None):
     if not sys.stdin.isatty():
         return True
     return input(f"{question} [Y/n] ").strip().lower() not in ("n", "no")
-
-
-# a .env's mode: its owner's alone. It may hold the database's password
-# (LUX_PG_PASSWORD), and runtime.dotenv_problem refuses one others can write
-ENV_MODE = 0o600
-
-
-def write_private(path, text):
-    """Write `text` to the file at `path`, readable and writable by its
-    owner only (`ENV_MODE`): a new file is created so, an existing one is
-    made so before anything is written to it."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, ENV_MODE)
-    try:
-        os.fchmod(fd, ENV_MODE)
-    except BaseException:
-        os.close(fd)
-        raise
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
-
-
-def set_env_values(env_file, values, replace=False):
-    """Write `values` (``{variable: value}``) into the .env at `env_file`:
-    a variable it does not set yet is appended; one it sets is kept,
-    unless `replace`. Every other line stays as it is; the file is left
-    its owner's alone (`write_private`). Returns the variables written."""
-    path = Path(env_file)
-    lines = path.read_text().splitlines() if path.exists() else []
-    written = []
-    for var, value in values.items():
-        line = f"{var}={value}"
-        at = [i for i, l in enumerate(lines) if l.strip().split("=", 1)[0].strip() == var]
-        if at:
-            if not replace or lines[at[0]] == line:
-                continue
-            lines[at[0]] = line
-        else:
-            lines.append(line)
-        written.append(var)
-    if written:
-        write_private(path, "\n".join(lines) + "\n")
-    return written
-
-
-def machine_settings(base, env_file):
-    """The installation's settings as `Config` will read them: the base
-    record's, with those the .env at `env_file` sets over them
-    (`config.ENV_SETTINGS`)."""
-    out = dict(base)
-    for var, value in read_env_file(env_file).items():
-        if var in ENV_SETTINGS and value.strip():
-            out[ENV_SETTINGS[var]] = value.strip()
-    return out
-
-
-def use_env_file(env_file):
-    """Make this process read the installation's machine settings, as a
-    ``lux`` started there would: every machine variable (`MACHINE_VARS`)
-    taken from the .env at `env_file`, none from elsewhere."""
-    for var in MACHINE_VARS:
-        os.environ.pop(var, None)
-    os.environ.update({k: v for k, v in read_env_file(env_file).items() if k in MACHINE_VARS})
-
-
-def dotenv_basepath(env_file):
-    """The LUX_BASEPATH an existing .env sets, or ``""``."""
-    try:
-        for line in Path(env_file).read_text().splitlines():
-            if line.strip().startswith("LUX_BASEPATH"):
-                value = line.split("=", 1)[1].strip().strip("'\"")
-                return value
-    except OSError:
-        pass
-    return ""
 
 
 def record_file(cfgs, predicate, local=None):
@@ -392,7 +257,7 @@ def suggest_machine_alias(host=None):
     ``_`` made ``-``; ``lux`` when nothing is left."""
     host = (host if host is not None else socket.gethostname()).split(".", 1)[0].lower()
     alias = re.sub(r"[^a-z0-9_-]+", "-", host).strip("-_")[:40]
-    return alias if alias and not machine_alias_problem(alias) else "lux"
+    return alias if alias and not SETTING["machine_alias"].problem(alias) else "lux"
 
 
 def ask(question, assume=None):
@@ -414,8 +279,8 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
     when already done, so a rerun only completes and verifies. With no
     `name`, a person at the keyboard is asked for one (default ``lux``,
     or the database already configured); a script gets ``lux``. With
-    `env_file` (a pipeline-configs installation) the database is named in
-    that .env (``LUX_PG_DBNAME``, ``LUX_PG_USER``), not in the cache
+    `env_file` (a pipeline-configs installation's `EnvFile`) the database is named in
+    it (``LUX_PG_DBNAME``, ``LUX_PG_USER``), not in the cache
     defaults record, and with `local` (its `LocalOverrides`) the idmap
     record's switch is a local override (`change_record`)."""
     pg = _services.postgres_settings(cfgs.defaults.get("cache") or {})
@@ -480,9 +345,9 @@ def setup_database(basepath, cfgs, name=None, assume=None, out=print, env_file=N
             values["LUX_PG_USER"] = pg["user"]
         if pg["password"]:
             values["LUX_PG_PASSWORD"] = pg["password"]
-        set_env_values(env_file, values, replace=True)
-        use_env_file(env_file)
-        out(f"  cache defaults: {Path(env_file).name} -> LUX_PG_DBNAME={name}")
+        env_file.set(values, replace=True)
+        env_file.use()
+        out(f"  cache defaults: {env_file.path.name} -> LUX_PG_DBNAME={name}")
     elif configured_db != name:
         cache_rec["dbname"] = name
         cache_rec["user"] = pg["user"]
@@ -708,20 +573,20 @@ class CommandHandler(BaseHandler):
         return self.clone(root, PIPELINE_CONFIGS_URL, out)
 
     def choose_env_file(self, root, args, out=print):
-        """Where the installation's settings go (module docstring): a
+        """The `EnvFile` the installation's settings go in (module docstring): a
         rerun's file, else ``~/.lux/default.env`` (``~/.lux/.env`` linked
         to it) on the first install, ``~/.lux/<name>.env`` after, or, when
         the user says no to ``~/.lux``, ``<root>/.env``. Sets
         ``self.env_name``, the ``--env`` name a later command needs (None
         when ``lux`` finds the file by itself)."""
         self.env_name = None
-        home = lux_home()
-        if (root / ".env").exists():
-            return root / ".env"
-        earlier = env_for_installation(root, home)
+        here, home = EnvFile(root / ".env"), EnvHome()
+        if here.exists():
+            return here
+        earlier = home.find(root)
         if earlier is not None:
-            if earlier.name not in (DEFAULT_ENV, HOME_ENV):
-                self.env_name = earlier.name[:-len(".env")]
+            if earlier.path.name not in (DEFAULT_ENV, HOME_ENV):
+                self.env_name = earlier.path.stem
             return earlier
         if getattr(args, "no_home_dotenv", False):
             assume = False
@@ -732,46 +597,40 @@ class CommandHandler(BaseHandler):
         if not ask_yes(f"Keep this installation's settings in {home}, so lux works from any "
                        f"directory?", assume):
             out(f"  .env: in {root}, not {home}: run lux from there")
-            return root / ".env"
-        if not home.exists():
-            home.mkdir(mode=0o700, parents=True)
-        link = home / HOME_ENV
-        default = home / DEFAULT_ENV
-        if not default.exists() and not default.is_symlink() \
-                and not link.exists() and not link.is_symlink():
-            os.symlink(DEFAULT_ENV, link)
+            return here
+        home.make()
+        env = home.add_default()
+        if env is not None:
             out(f"  ~/.lux/.env: a link to {DEFAULT_ENV} (lux reads it from anywhere; "
                 f"lux --env default names it too)")
-            return default
-        name = env_name(root, home)
-        self.env_name = name
-        out(f"  ~/.lux/.env: kept (another installation's); this one is ~/.lux/{name}.env: "
-            f"lux --env {name}")
-        return home / f"{name}.env"
+            return env
+        env = home.add(root)
+        self.env_name = env.path.stem
+        out(f"  ~/.lux/.env: kept (another installation's); this one is {env}: "
+            f"lux --env {self.env_name}")
+        return env
 
     def ensure_dotenv(self, env, basepath, out=print):
         """`env` (`choose_env_file`) points at `basepath`, and has the
         variables every installation gets to fill in (`BLANK_ENV_VALUES`).
         One pointing at another installation is left alone."""
-        label = shown(env)
-        wanted = f"LUX_BASEPATH={basepath}\n"
         if env.exists():
-            current = dotenv_basepath(env)
+            current = env.basepath
             if current == str(basepath):
-                out(f"  {label}: kept (LUX_BASEPATH={basepath})")
+                out(f"  {env}: kept (LUX_BASEPATH={basepath})")
             elif current and (Path(current) / "config_cache").is_dir():
-                out(f"  {label}: kept; it points at {current}, not {basepath} -- edit it to switch")
+                out(f"  {env}: kept; it points at {current}, not {basepath} -- edit it to switch")
                 return
             else:
-                out(f"  {label}: rewritten (was LUX_BASEPATH={current or '<unset>'}, which has no "
+                out(f"  {env}: rewritten (was LUX_BASEPATH={current or '<unset>'}, which has no "
                     f"config_cache)")
-                set_env_values(env, {"LUX_BASEPATH": basepath}, replace=True)
+                env.set({"LUX_BASEPATH": basepath}, replace=True)
         else:
-            out(f"  {label}: written (LUX_BASEPATH={basepath})")
-            write_private(env, wanted)
-        added = set_env_values(env, BLANK_ENV_VALUES)
+            out(f"  {env}: written (LUX_BASEPATH={basepath})")
+            env.write(f"LUX_BASEPATH={basepath}\n")
+        added = env.set(BLANK_ENV_VALUES)
         if added:
-            out(f"  {label}: {', '.join(added)} added with no value, to fill in (env.template)")
+            out(f"  {env}: {', '.join(added)} added with no value, to fill in (env.template)")
 
     def ensure_machine_alias(self, env, base, args, basepath=None, out=print):
         """This machine's alias in the .env at `env` (``LUX_MACHINE_ALIAS``):
@@ -781,39 +640,39 @@ class CommandHandler(BaseHandler):
         ``--machine-alias`` raises. A .env pointing at another
         installation than `basepath` is left alone. Returns the alias
         (None when nothing was settled)."""
-        current_bp = dotenv_basepath(env) if env.exists() else ""
+        current_bp = env.basepath
         if basepath is not None and current_bp and current_bp != str(basepath):
-            return (read_env_file(env).get("LUX_MACHINE_ALIAS") or "").strip() or None
+            return (env.values.get("LUX_MACHINE_ALIAS") or "").strip() or None
         given = getattr(args, "machine_alias", None)
         if given:
-            problem = machine_alias_problem(given)
+            problem = SETTING["machine_alias"].problem(given)
             if problem:
                 raise ValueError(f"--machine-alias: {problem}")
-            if set_env_values(env, {"LUX_MACHINE_ALIAS": given}, replace=True):
-                out(f"  {shown(env)}: LUX_MACHINE_ALIAS={given}")
+            if env.set({"LUX_MACHINE_ALIAS": given}, replace=True):
+                out(f"  {env}: LUX_MACHINE_ALIAS={given}")
             else:
                 out(f"  machine alias: {given} (kept)")
             return given
-        current = (read_env_file(env).get("LUX_MACHINE_ALIAS") or "").strip() \
+        current = (env.values.get("LUX_MACHINE_ALIAS") or "").strip() \
             or base.get("machine_alias") or ""
-        if current and not machine_alias_problem(current):
+        if current and not SETTING["machine_alias"].problem(current):
             out(f"  machine alias: {current} (kept)")
             return current
         if current:
-            out(f"  machine alias: {machine_alias_problem(current)}")
+            out(f"  machine alias: {SETTING["machine_alias"].problem(current)}")
         suggested = suggest_machine_alias()
         while True:
             alias = ask_name("A short name for this machine, where its uploads go "
                              "(backups under backup/<alias>/)", suggested)
-            problem = machine_alias_problem(alias)
+            problem = SETTING["machine_alias"].problem(alias)
             if not problem:
                 break
             out(f"  {problem}")
             if not sys.stdin.isatty():
                 raise ValueError(f"no alias for this machine: {problem}; rerun with "
                                  f"--machine-alias NAME")
-        set_env_values(env, {"LUX_MACHINE_ALIAS": alias}, replace=True)
-        out(f"  {shown(env)}: LUX_MACHINE_ALIAS={alias}"
+        env.set({"LUX_MACHINE_ALIAS": alias}, replace=True)
+        out(f"  {env}: LUX_MACHINE_ALIAS={alias}"
             + ("" if sys.stdin.isatty() else " (the host name: --machine-alias to choose one)"))
         return alias
 
@@ -821,17 +680,17 @@ class CommandHandler(BaseHandler):
         """A pipeline-configs installation's machine settings, in its .env:
         ``LUX_BASE_DIR`` (`root`) and the directories of `ENV_LAYOUT` the
         system record does not set. A variable the .env already sets is
-        kept. Then this process reads them (`use_env_file`). Returns the
+        kept. Then this process reads them (`EnvFile.use`). Returns the
         settings as `Config` will see them."""
         if getattr(self, "checkout", False):
             wanted = {"LUX_BASE_DIR": str(root)}
             wanted.update({var: rel for var, rel in ENV_LAYOUT.items()
-                           if not base.get(ENV_SETTINGS[var])})
-            added = set_env_values(env, wanted)
-            out(f"  {shown(env)}: " + (f"machine settings added: {', '.join(added)}" if added
+                           if not base.get(MACHINE_VARIABLES[var].key)})
+            added = env.set(wanted)
+            out(f"  {env}: " + (f"machine settings added: {', '.join(added)}" if added
                                        else "machine settings kept"))
-        use_env_file(env)
-        return machine_settings(base, env)
+        env.use()
+        return env.settings(base)
 
     def ensure_completion(self, root, env, out=print):
         """Bash completion (`completion`): ``~/.lux/lux.bash`` written when
@@ -841,7 +700,7 @@ class CommandHandler(BaseHandler):
         Returns where the script is or would go: ``~/.lux/lux.bash``, or
         ``<root>/lux.bash`` when the .env is not in ``~/.lux``."""
         from lux_pipeline.cli import completion
-        if Path(env).parent != lux_home():
+        if env.path.parent != EnvHome().path:
             return root / "lux.bash"
         try:
             path = completion.write_home_script()
@@ -892,7 +751,7 @@ class CommandHandler(BaseHandler):
                                   for p in created) + ")" if created else ""))
         local_dir = base.get("local_config_dir") if self.checkout else None
         if self.checkout and not local_dir:
-            raise ValueError(f"{shown(env)} sets no LUX_LOCAL_CONFIG: the checkout's records are "
+            raise ValueError(f"{env} sets no LUX_LOCAL_CONFIG: the checkout's records are "
                              f"never written, so this machine's changes need it")
         if local_dir:
             local_dir = Path(local_dir) if os.path.isabs(local_dir) else Path(base.get("base_dir") or root) / local_dir
@@ -926,7 +785,7 @@ class CommandHandler(BaseHandler):
         if problems:
             print(f"  start or configure {' and '.join(problems)} (the cache defaults and the map records in "
                   f"{basepath}/config_cache), then run lux initialize {root} again: it carries on from here")
-        lux = (f"cd {root} && lux" if env == root / ".env"
+        lux = (f"cd {root} && lux" if env.path == root / ".env"
                else f"lux --env {self.env_name}" if self.env_name else "lux")
         if getattr(cfgs, "artifacts", None):
             print(f"  {lux} artifact --stale   # the files a build reads (docs/artifacts.md)")

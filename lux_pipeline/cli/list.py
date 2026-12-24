@@ -16,8 +16,7 @@ from rich.table import Table
 from rich.text import Text
 
 from lux_pipeline.cli._handler import BaseHandler
-from lux_pipeline.config import INDEX_LABELS
-from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.config_schema import SOURCE_TYPES, Index
 
 # Classes that are interesting enough to display (in priority order)
 _CLASS_KEYS = [
@@ -115,11 +114,11 @@ def artifact_rows(cfgs):
     artifact (`ArtifactCache.status`); ``state`` is ``current``, or
     ``warning: why`` / ``error: why``; ``class`` its generator (a
     downloaded artifact's is `Download`)."""
-    from lux_pipeline.artifacts.cache import generator_path
+    from lux_pipeline.artifacts.record import ArtifactRecord
     rows = []
     for r in cfgs.artifacts_cache.status():
         rec = cfgs.artifacts.get(r["name"]) or {}
-        rows.append({"artifact": r["name"], "class": generator_path(rec) or "",
+        rows.append({"artifact": r["name"], "class": ArtifactRecord(rec).generator or "",
                      "files": ", ".join(r["files"]),
                      "state": "current" if r["level"] is None else f"{r['level']}: {r['stale']}"})
     return rows
@@ -140,7 +139,7 @@ def index_rows(cfgs, which):
             if names is not None and name not in names:
                 continue
             for idx_name in cfgs.source_index_names(name):
-                rows.append((group, name, INDEX_LABELS.get(idx_name, idx_name),
+                rows.append((group, name, Index.of(idx_name).label,
                              cfgs.index_path(name, idx_name)))
     return rows
 

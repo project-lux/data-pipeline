@@ -1,4 +1,4 @@
-"""QleverMapper (mapper2) must never write a line that isn't valid N-Triples.
+"""QleverMapper must never write a line that isn't valid N-Triples.
 
 The mapper builds every triple with an f-string and copies record values
 straight into it, so whatever is in the record ends up in the .nt file. Most
@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from lux_pipeline.sources.lux.qlever.mapper2 import QleverMapper
+from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
 
 GLOBALS = {"primaryName": "urn:PN", "sortName": "urn:SN", "gender": "urn:GEN",
            "nationality": "urn:NAT", "occupation": "urn:OCC"}
@@ -390,7 +390,7 @@ def test_qlever_index_parses_every_line(mapper, tmp_path):
 # --- what the mapper does with bad values: repair or drop -------------------
 
 from lux_pipeline.process.utils.ntriples import clean_datetime, clean_iri
-from lux_pipeline.sources.lux.qlever.mapper2 import format_decimal
+from lux_pipeline.sources.lux.qlever.mapper import format_decimal
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -456,7 +456,7 @@ def test_non_polygon_wkt_is_written(mapper):
 
 # --- partial dates are padded out to the start or end of their period -------
 
-from lux_pipeline.sources.lux.qlever.mapper2 import pad_datetime
+from lux_pipeline.sources.lux.qlever.mapper import pad_datetime
 
 
 @pytest.mark.parametrize("value,end,expected", [

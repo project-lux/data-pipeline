@@ -1,8 +1,9 @@
 
 import logging
-from lux_pipeline.process.base.loader import Loader
+from lux_pipeline.process.base.loader import Loader, Pointer
+from lux_pipeline.process.utils.io import Replacing
+from lux_pipeline.progress import null_progress
 import glob
-import gzip
 import os
 import re
 import tarfile
@@ -53,6 +54,8 @@ GZIP_LEVEL = 3
 
 
 class OrcidLoader(Loader):
+    # a shard of the archive, as `split` writes it
+    SHARD_TYPE = "lines.gz/tabjson"
 
     def should_load(self, data):
         # Only care if there are one or more fields beyond name and orcid
@@ -112,7 +115,7 @@ class OrcidLoader(Loader):
     def remove_shards(self):
         """Delete this dump's shards, finished or not: a new dump makes
         them stale, and a stale shard would be loaded in place of it."""
-        for fn in [*self.existing_shards().values(), *glob.glob(f"{self._shard_base()}_*.jsonl.gz.tmp")]:
+        for fn in [*self.existing_shards().values(), *glob.glob(f"{self._shard_base()}_*.jsonl.gz*.tmp")]:
             os.remove(fn)
             logger.info(f"Removed {fn}")
 
@@ -133,52 +136,45 @@ class OrcidLoader(Loader):
             )
         return [found[n] for n in range(max(found) + 1)]
 
-    def load(self, slicen=None, maxSlice=None):
-        # Committing inside every set() costs an fsync per record. Batch them
-        # instead: checkpoint() below marks the boundary a commit is allowed to
-        # land on -- one archive member, fully processed -- and the cache does
-        # the counting. Deferral expects parallel workers to write disjoint
-        # keys, which holds here: slices take disjoint members of the archive,
-        # and each member is one ORCID id.
-        self.out_cache.defer_commits(every=1000)
-        try:
-            shards = self.find_shards()
-            if shards:
-                self._load_shards(shards, slicen, maxSlice)
-            else:
-                self._load_dump(slicen, maxSlice)
-        finally:
-            # Deferral is process-wide -- every cache in the process shares one
-            # write connection -- so hand it back however we leave. This lands
-            # the last partial batch, so it replaces the old commit() and runs
-            # on the way out of an exception too.
-            self.out_cache.resume_commits()
+    def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
+                progress=null_progress, path=None, path_type=None):
+        """As the base class (the archive, ``tar.gz/other``, is the
+        source's ``dumpFileType``); then, when the archive has been split
+        (`split`), its shards are read in its place: each is one file of
+        ``<identifier><TAB><JSON>`` lines holding only the members with
+        data, and a worker takes every N-th shard whole, so none reads
+        another's. The number of shards and of workers need not match.
+        `path` (``lux load --file``) names another archive, whose own
+        shards are looked for."""
+        super().prepare(my_slice, max_slice, load_type, max_records,
+                        progress=progress, path=path, path_type=path_type)
+        if self.load_type != "records" or path_type:
+            return self
+        if path is not None:
+            self.in_path = path
+        if self.total <= 0:
+            # for the bar only
+            self.total = TOTAL_MEMBERS
+            self.increment_total = False
+        shards = self.find_shards() if self.in_path else []
+        if shards:
+            fmt = self.process_fmt(self.SHARD_TYPE)
+            self.my_files = [{"path": fn, "fmt": fmt, "slice": "files"} for fn in shards]
+            logger.info(f"{self.name}: loading the {len(shards)} shards of {self.in_path}")
+        return self
 
-    def _load_shards(self, shards, slicen, maxSlice):
-        # A shard holds the records one split slice kept, already filtered and
-        # parsed out of the archive. The number of shards and the number of
-        # loader workers don't have to match: a worker takes every shard whose
-        # index falls in its own slice.
-        if maxSlice is None:
-            mine = list(enumerate(shards))
-        else:
-            mine = [(n, fn) for n, fn in enumerate(shards) if n % maxSlice - slicen == 0]
-        if not mine:
-            logger.warning(f"No shards for slice {slicen} of {maxSlice}: only {len(shards)} shards exist")
-            return
-        logger.info(f"Loading {len(mine)} of {len(shards)} orcid shards: {[n for n, fn in mine]}")
+    def should_process_item(self, child):
+        """Of the archive's members, the XML ones."""
+        if isinstance(child, Pointer):
+            return child.get_name().endswith("xml")
+        return True
 
-        # the shards hold only the members with data, fewer than the archive
-        self.start_progress(total=self.total if self.total > 0 else TOTAL_MEMBERS, slices=maxSlice)
-        for n, fn in mine:
-            self.progress(description=f"orcid shard {n}")
-            with gzip.open(fn, "rt") as fh:
-                for line in fh:
-                    ident, jstr = line.strip().split("\t", 1)
-                    self.out_cache[ident] = json.loads(jstr)
-                    # Record is done: the cache may commit here, and only here
-                    self.out_cache.checkpoint()
-                    self.progress(advance=1)
+    def post_process_other(self, data):
+        """A member of the archive: kept as ``{"xml": ...}`` when it has
+        data (`should_load`), as `split` writes it to a shard."""
+        if not self.should_load(data.encode("utf-8")):
+            return None
+        return {"xml": data}
 
     def split(self, slicen=None, maxSlice=None):
         """Write the archive out as JSONL shards, ready to load.
@@ -203,11 +199,19 @@ class OrcidLoader(Loader):
         if slicen is None:
             self.remove_shards()
 
-        # Shards are written under a .tmp name and renamed once the walk
-        # finishes, so a split that dies partway leaves nothing that
-        # find_shards() will mistake for a complete shard.
+        # Shards are written under a .tmp name (`Replacing`) and renamed
+        # once the walk finishes, so a split that dies partway leaves
+        # nothing that find_shards() will mistake for a complete shard.
         paths = {n: self.shard_path(n) for n in mine}
-        handles = {n: gzip.open(f"{paths[n]}.tmp", "wt", GZIP_LEVEL) for n in mine}
+        writers = {}
+        try:
+            for n in mine:
+                writers[n] = Replacing(paths[n], gz=True, compresslevel=GZIP_LEVEL)
+        except BaseException:
+            for w in writers.values():
+                w.discard()
+            raise
+        handles = {n: w.fh for n, w in writers.items()}
         kept = {n: 0 for n in mine}
         logger.info(f"Writing {len(mine)} of {maxSlice} shards: {', '.join(paths[n] for n in mine)}")
 
@@ -225,9 +229,8 @@ class OrcidLoader(Loader):
                 if not nxt.name.endswith('xml'):
                     nxt = tf.next()
                     continue
-                # Which shard a record belongs to is decided the same way the
-                # loader used to pick its slice out of the archive, so shard n
-                # holds exactly what worker n would have loaded from the .tgz
+                # Which shard a record belongs to is decided by its place among
+                # the XML members: shard n holds every maxSlice-th from the n-th
                 self.progress(advance=1)
                 fh = handles.get(x % maxSlice)
                 if fh is None:
@@ -245,59 +248,17 @@ class OrcidLoader(Loader):
                     fh.write(f"{ident}\t{json.dumps({'xml': data.decode('utf-8')})}\n")
                 nxt = tf.next()
                 x += 1
+        except BaseException:
+            for w in writers.values():
+                w.discard()
+            raise
         finally:
-            for fh in handles.values():
-                fh.close()
             tf.close()
 
         for n, path in paths.items():
-            os.rename(f"{path}.tmp", path)
+            writers[n].commit()
             logger.info(f"Wrote {kept[n]} records to {path} "
                   f"({os.path.getsize(path)/1e9:.1f}GB)")
         pct = f" ({done_x / mine_x * 100:.1f}%)" if mine_x else ""
         logger.info(f"{done_x} records with data{pct} from {mine_x} members in "
                     f"{time.time() - start:.0f}s")
-
-    def _load_dump(self, slicen, maxSlice):
-        # This loads from annual summary dump file.
-        # It strips records with only a name
-        # dump file is a single tar.gz of files
-
-        tf = tarfile.open(self.in_path, "r:gz")
-        nxt = tf.next()
-        x = 0
-        mine_x = 0
-        done_x = 0
-        ttl = self.total if self.total > 0 else TOTAL_MEMBERS
-        self.start_progress(total=ttl, slices=maxSlice)
-        while nxt is not None:
-            if not nxt.name.endswith('xml'):
-                nxt = tf.next()
-                continue
-            # Slice by member: a tar.gz is a single gzip stream, so every
-            # worker has to walk the whole archive, but only its own slice is
-            # extracted, decoded, filtered and written -- which is where the
-            # time goes. Members come out in archive order, so the slices are
-            # the same in every worker and never overlap.
-            if maxSlice is not None and x % maxSlice - slicen != 0:
-                x += 1
-                nxt = tf.next()
-                continue
-            mine_x += 1
-            self.progress(advance=1)
-            ident = nxt.name.rsplit('/', 1)[-1].replace('.xml', '')
-            rech = tf.extractfile(nxt)
-            data = rech.read()
-            rech.close()
-            if self.should_load(data):
-                done_x += 1
-                self.out_cache[ident] = {"xml": data.decode('utf-8')}
-                # Record is done: the cache may commit here, and only here
-                self.out_cache.checkpoint()
-            nxt = tf.next()
-            x+=1
-        tf.close()
-        if mine_x:
-            # done_x is out of the members this worker owns, not the ones it
-            # walked past
-            logger.info(f"orcid: {done_x} with data / {mine_x} = {done_x/mine_x*100:.1f}%")

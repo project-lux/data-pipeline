@@ -62,7 +62,7 @@ class MergeStep(UpdateStep):
         cfgs = self.cfgs
         wanted = self.affected()
         claims = ClusterClaims(cfgs)
-        prefs = self.pref_order()
+        prefs = claims.pref_order
         members = self.members_of(wanted)
 
         internal = {}
@@ -150,17 +150,15 @@ class MergeStep(UpdateStep):
                 keys.extend(self.member_keys(source, ident, f"{cfg['namespace']}{ident}", typ))
         return keys
 
-    def pref_order(self):
-        """The external namespaces in ``merge_order`` (those with one), as
-        `merge_slice` orders them for the references pass's base record."""
-        order = sorted([(x["namespace"], x.get("merge_order", -1))
-                        for x in self.cfgs.external.values()], key=lambda x: x[1])
-        return [x[0] for x in order if x[1] >= 0]
-
     def external_base(self, members, prefs):
-        """The member the references pass would build `members` from: the
-        first, by `prefs` then sorted, whose record is in its recordcache;
-        None when none is."""
+        """The member the references pass would most likely build `members`
+        from: the first, by `prefs` (`ClusterClaims.pref_order`) then
+        sorted, whose record is in its recordcache; None when none is.
+
+        Advisory: what ``to_merge.txt`` and the ``no_base`` warning name. The
+        references pass also needs that record to fetch, to reidentify and to
+        stay in the cluster, and takes the next one when it does not, so the
+        record it builds from can be another."""
         for pref in prefs:
             for eq in sorted(members):
                 if pref not in eq:

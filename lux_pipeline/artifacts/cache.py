@@ -61,24 +61,21 @@ error, as one not configured.
 
 import datetime
 import fcntl
-import functools
-import hashlib
-import importlib.metadata
 import json
 import logging
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 
-from lux_pipeline.config import importObject
-from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.checkout import Checkout, code_version
+from lux_pipeline.process.utils.io import Replacing, md5_file, write_json
 from lux_pipeline.progress import null_progress
 
 from .base import ArtifactError, ShrinkError, file_rows, said
+from .record import ArtifactRecord
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -91,72 +88,7 @@ LEFT_OUT_KEPT = 100
 # other files and the manifest are in ``artifacts_dir``.
 LMDB_SUBDIR = "artifacts"
 DEFAULT_MAX_SHRINK = 0.5
-# the repository lux_pipeline was imported from (lux_pipeline/artifacts/cache.py)
-CODE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 ERROR, WARNING = "error", "warning"
-
-
-def generator_path(record):
-    """The generator an artifact record names: its ``generatorClass``, else
-    `Download` for a record with a download key, else None."""
-    from .download import GENERATOR, is_download
-    if record.get("generatorClass"):
-        return record["generatorClass"]
-    return GENERATOR if is_download(record) else None
-
-
-def _resolve(path):
-    """The class at `path`, or None when it cannot be imported."""
-    from lux_pipeline.config import resolve_object
-    if not path:
-        return None
-    obj, error, _ = resolve_object(path)
-    return None if error else obj
-
-
-def source_names(record):
-    """The sources an artifact record is made from: its ``sources`` (a name
-    or a list), else its generator class's `needs_sources`."""
-    names = record.get("sources")
-    if names is None:
-        names = getattr(_resolve(generator_path(record)), "needs_sources", ()) or ()
-    if isinstance(names, str):
-        names = [names]
-    return [n for n in names if isinstance(n, str) and n]
-
-
-def member_names(record):
-    """The member artifacts a store is compiled from: its ``artifacts`` (a
-    name or a list), in order."""
-    names = (record or {}).get("artifacts") or []
-    if isinstance(names, str):
-        names = [names]
-    return [n for n in names if isinstance(n, str) and n]
-
-
-def input_names(record):
-    """The artifacts an artifact record's generator reads (its
-    ``inputs``: a name or a list), in order."""
-    names = (record or {}).get("inputs") or []
-    if isinstance(names, str):
-        names = [names]
-    return [n for n in names if isinstance(n, str) and n]
-
-
-def needed_names(record):
-    """What an artifact is made from that must be made first: its members,
-    then its inputs."""
-    return list(dict.fromkeys(member_names(record) + input_names(record)))
-
-
-def source_group(cfgs, name):
-    """The group (``internal``, ``external``, ``results``) source `name` is
-    configured in, or None."""
-    for group in SOURCE_TYPES:
-        if name in (getattr(cfgs, group, None) or {}):
-            return group
-    return None
 
 
 def _latest_time(text):
@@ -191,67 +123,6 @@ def is_lmdb(rel):
     return isinstance(rel, str) and rel.endswith(LMDB_SUFFIX)
 
 
-def is_index(record):
-    """Whether an artifact record is a source's index, derived from the
-    source's ``indexes`` block (`Config.derive_index_artifacts`)."""
-    return bool((record or {}).get("derived_from"))
-
-
-def record_sha256(record):
-    """SHA-256 of a configuration record as read: what the manifest compares
-    to tell that the record changed since the artifact was made."""
-    data = {k: v for k, v in record.items() if k != "all_configs"}
-    text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _git(directory, *args):
-    """``git -C directory args`` output, stripped; None when git fails or
-    `directory` is not in a checkout."""
-    try:
-        out = subprocess.run(["git", "-C", directory, *args], capture_output=True, text=True,
-                             timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    return out.stdout.strip()
-
-
-@functools.lru_cache(maxsize=1)
-def code_version():
-    """``{"commit", "dirty", "version"}`` of the code making an artifact:
-    the commit of the checkout lux_pipeline was imported from (None when it
-    was not imported from the top of one: an installed copy), whether a
-    tracked file differs from it, and the installed package's version."""
-    commit = dirty = None
-    top = _git(CODE_ROOT, "rev-parse", "--show-toplevel")
-    if top and os.path.realpath(top) == os.path.realpath(CODE_ROOT):
-        commit = _git(CODE_ROOT, "rev-parse", "HEAD")
-        status = _git(CODE_ROOT, "status", "--porcelain", "--untracked-files=no")
-        dirty = None if status is None else bool(status)
-    try:
-        version = importlib.metadata.version("lux-pipeline")
-    except importlib.metadata.PackageNotFoundError:
-        version = None
-    return {"commit": commit, "dirty": dirty, "version": version}
-
-
-def config_version(path, record):
-    """``{"commit", "dirty", "path", "record_sha256"}`` for an artifact's
-    record read from `path`: the commit of the checkout the file is in and
-    whether that one file differs from it (None for both outside a
-    checkout: a configuration directory that is not a git repository)."""
-    commit = dirty = None
-    if path:
-        directory = os.path.dirname(path)
-        commit = _git(directory, "rev-parse", "HEAD")
-        if commit:
-            status = _git(directory, "status", "--porcelain", "--", os.path.basename(path))
-            dirty = None if status is None else bool(status)
-    return {"commit": commit, "dirty": dirty, "path": path, "record_sha256": record_sha256(record)}
-
-
 def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -270,9 +141,8 @@ def _move(src, dest):
     try:
         os.replace(src, dest)
     except OSError:
-        tmp = f"{dest}.tmp-{os.getpid()}"
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dest)
+        with Replacing(dest, mode=None) as out:
+            shutil.copyfile(src, out.tmp)
         os.remove(src)
 
 
@@ -310,6 +180,10 @@ class ArtifactCache:
             raise ArtifactError(f"no artifact record {name!r} in the configuration")
         return rec
 
+    def read(self, name):
+        """The `ArtifactRecord` of artifact `name`."""
+        return ArtifactRecord(self.record(name))
+
     def entries(self, strict=False):
         """The manifest: ``{name: entry}``; ``{}`` before anything was made.
         A manifest that is not JSON is an `ArtifactError` when `strict`,
@@ -335,8 +209,7 @@ class ArtifactCache:
 
     def files(self, name):
         """The record's files (relative paths)."""
-        files = self.record(name).get("files") or []
-        return [files] if isinstance(files, str) else list(files)
+        return self.read(name).files
 
     def home(self, rel):
         """The directory an artifact's file `rel` is in: ``lmdb_directory``
@@ -361,21 +234,18 @@ class ArtifactCache:
     # --- the sources an artifact is made from ----------------------------------------
 
     def sources(self, name):
-        """The sources artifact `name` is made from (`source_names`)."""
-        return source_names(self.record(name))
+        """The sources artifact `name` is made from (`ArtifactRecord.sources`)."""
+        return self.read(name).sources
 
     def datacache(self, source):
         """Source `source`'s datacache: the built one when the source is
         built, else just its datacache, built here (no other component, no
         idmap) and kept."""
-        group = source_group(self.configs, source)
-        cfg = getattr(self.configs, group)[source]
+        cfg = self.configs.source_config(source)
         if cfg.get("datacache") is not None:
             return cfg["datacache"]
         if source not in self._datacaches:
-            cls = importObject(cfg.get("datacacheClass", "storage.cache.postgres.DataCache"))
-            defaults = (getattr(self.configs, "defaults", {}) or {}).get("cache", {})
-            self._datacaches[source] = cls(self.configs.merge_configs(cfg, defaults))
+            self._datacaches[source] = self.configs.build_component(cfg, "datacache")
         return self._datacaches[source]
 
     def close(self):
@@ -397,7 +267,7 @@ class ArtifactCache:
         warning when the datacache cannot be read (the check is unknown).
         Read once per `ArtifactCache`."""
         if source not in self._source_states:
-            if source_group(self.configs, source) is None:
+            if self.configs.source_config(source) is None:
                 state = (None, ERROR, f"source {source} is not configured")
             else:
                 try:
@@ -419,7 +289,7 @@ class ArtifactCache:
         latest, level, why = self.source_state(source)
         if not why:
             return None
-        if source_group(self.configs, source) is None:
+        if self.configs.source_config(source) is None:
             edit = f" (lux config edit {name})" if name else ""
             return f"configure source {source}, or take it out of the artifact's sources{edit}"
         if level == ERROR:
@@ -435,13 +305,13 @@ class ArtifactCache:
 
     def members(self, name):
         """The member artifacts store `name` is compiled from
-        (`member_names`), less the disabled ones: a member switched off is
+        (`ArtifactRecord.members`), less the disabled ones: a member switched off is
         left out of its stores (`disabled_members`)."""
-        return [m for m in member_names(self.record(name)) if not self.disabled(m)]
+        return [m for m in self.read(name).members if not self.disabled(m)]
 
     def disabled_members(self, name):
         """The members store `name` lists that are disabled, so left out."""
-        return [m for m in member_names(self.record(name)) if self.disabled(m)]
+        return [m for m in self.read(name).members if self.disabled(m)]
 
     def unconfigured_step(self, kind, other, name):
         """``(why, do)`` for member or input `other` of artifact `name` that
@@ -462,8 +332,8 @@ class ArtifactCache:
         return self._needed_problems("member", self.members(name), name)
 
     def inputs(self, name):
-        """The artifacts artifact `name`'s generator reads (`input_names`)."""
-        return input_names(self.record(name))
+        """The artifacts artifact `name`'s generator reads (`ArtifactRecord.inputs`)."""
+        return self.read(name).inputs
 
     def input_problems(self, name):
         """``[why]`` for each input of artifact `name` it cannot be made
@@ -498,7 +368,7 @@ class ArtifactCache:
         while added:
             added = False
             for store in sorted(self.records):
-                if store not in wanted and set(needed_names(self.records[store])) & set(wanted):
+                if store not in wanted and set(self.read(store).needed) & set(wanted):
                     wanted.append(store)
                     added = True
         order, visiting = [], set()
@@ -507,7 +377,7 @@ class ArtifactCache:
             if n in order or n in visiting:
                 return
             visiting.add(n)
-            for m in needed_names(self.records.get(n)):
+            for m in ArtifactRecord(self.records.get(n)).needed:
                 if m in wanted:
                     visit(m)
             order.append(n)
@@ -637,11 +507,11 @@ class ArtifactCache:
         if max_age is not None and age > max_age:
             return (WARNING, f"made {age:.0f} days ago, more than its maxAgeDays of {max_age}",
                     remake)
-        generator = generator_path(rec)
+        generator = ArtifactRecord(rec).generator
         if generator != entry.get("generator"):
             return (WARNING, f"its generator is now {generator}, not {entry.get('generator')}",
                     remake)
-        if record_sha256(rec) != (entry.get("config") or {}).get("record_sha256"):
+        if ArtifactRecord(rec).sha256 != (entry.get("config") or {}).get("record_sha256"):
             return (WARNING, "its configuration record changed since it was made", remake)
         dropped = self.members_dropped(name, entry)
         if dropped:
@@ -670,7 +540,7 @@ class ArtifactCache:
         # a source's index is not stale for newer records: every harvest
         # would make every index again, hours each (Rob, 2026-12-11); `note`
         # says so instead
-        if check_sources and not is_index(rec):
+        if check_sources and not ArtifactRecord(rec).is_index:
             newer = self.newer_sources(name, made)
             if newer:
                 return (WARNING, f"{', '.join(newer)} loaded since it was made", remake)
@@ -687,7 +557,7 @@ class ArtifactCache:
         rec = self.record(name)
         entry = self.entry(name) if entry is None else entry
         made = _parse_time((entry or {}).get("generated_at"))
-        if not is_index(rec) or made is None:
+        if not ArtifactRecord(rec).is_index or made is None:
             return None
         notes = []
         for s in self.newer_sources(name, made):
@@ -794,9 +664,9 @@ class ArtifactCache:
                 "age_days": round((now - made).total_seconds() / 86400, 1) if made else None,
                 "max_age_days": (rec or {}).get("maxAgeDays"),
                 "error_age_days": (rec or {}).get("errorAgeDays"),
-                "sources": source_names(rec) if rec is not None else [],
+                "sources": ArtifactRecord(rec).sources,
                 "artifacts": self.members(name) if rec is not None else [],
-                "inputs": input_names(rec),
+                "inputs": ArtifactRecord(rec).inputs,
             }
             if rec is None:
                 state = (WARNING, "no configuration record",
@@ -813,10 +683,13 @@ class ArtifactCache:
                                   for why, do in self.cannot_make_steps(name)]
             row["derived_from"] = (rec or {}).get("derived_from")
             row["load_rows"] = None
-            if rec is not None and is_index(rec):
-                from .indexes import load_rows_status
+            if ArtifactRecord(rec).is_index:
+                from .indexes import latest_load_rows
                 try:
-                    row["load_rows"] = load_rows_status(self.configs, rec)
+                    loaded = latest_load_rows(self.configs, rec["derived_from"], rec.get("index"))
+                    if loaded is not None:
+                        row["load_rows"] = {"run": loaded.run, "bytes": loaded.size,
+                                            "slices": loaded.slices}
                 except Exception as e:
                     logger.debug(f"artifact {name}: its load rows not read: "
                                  f"{type(e).__name__}: {e}")
@@ -922,16 +795,13 @@ class ArtifactCache:
                 logger.info(f"artifact {name}: removed {old}, made before LMDB files went in "
                             f"{self.lmdb_directory}")
 
-        # a source's index: the source record's file
-        origins = getattr(self.configs, "record_origins", {}) or {}
-        origin = origins.get(name) or origins.get(rec.get("derived_from")) or {}
         entry = {
-            "generator": generator or generator_path(rec),
+            "generator": generator or ArtifactRecord(rec).generator,
             "generated_at": _now().isoformat(timespec="seconds"),
             "seconds": None if seconds is None else round(seconds, 1),
             "files": described,
             "code": code_version(),
-            "config": config_version(origin.get("path"), rec),
+            "config": self.record_version(name),
         }
         if members is not None:
             entry["artifacts"] = members
@@ -951,6 +821,19 @@ class ArtifactCache:
             for f in described))
         return entry
 
+    def record_version(self, name):
+        """``{"commit", "dirty", "path", "record_sha256"}`` of artifact
+        `name`'s record: the file it was read from (a source's index: the
+        source record's), and the commit of the checkout that is in and
+        whether that one file differs from it (None for both when the
+        configuration is not in one)."""
+        origins = getattr(self.configs, "record_origins", {}) or {}
+        rec = self.record(name)
+        path = (origins.get(name) or origins.get(rec.get("derived_from")) or {}).get("path")
+        version = Checkout(os.path.dirname(path)).version(os.path.basename(path)) if path \
+            else {"commit": None, "dirty": None}
+        return {**version, "path": path, "record_sha256": ArtifactRecord(rec).sha256}
+
     def _write_entry(self, name, entry):
         """Replace `name`'s manifest entry: under an exclusive lock, read the
         manifest, write it to a temporary file and rename that into place, so
@@ -961,17 +844,14 @@ class ArtifactCache:
             try:
                 manifest = self.entries(strict=True)
                 manifest[name] = entry
-                tmp = f"{self.manifest_path}.tmp-{os.getpid()}"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(manifest, fh, indent=2, sort_keys=True, ensure_ascii=False)
-                    fh.write("\n")
-                os.replace(tmp, self.manifest_path)
+                write_json(self.manifest_path, manifest, newline=True, indent=2,
+                           sort_keys=True, ensure_ascii=False)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
     def generator_class(self, name):
         """The class of artifact `name`'s generator, imported."""
-        path = generator_path(self.record(name))
+        path = self.read(name).generator
         if not path:
             raise ArtifactError(f"artifact {name} has no generatorClass and nothing to download "
                                 f"(input_files, remoteDumpFile or downloaderClass)")
@@ -1005,7 +885,7 @@ class ArtifactCache:
             raise ArtifactError(f"artifact {name} cannot be made: {'; '.join(problems)}; make "
                                 f"its inputs first: lux artifact --type "
                                 f"{','.join(self.inputs(name))}")
-        sources = {s: getattr(self.configs, source_group(self.configs, s))[s] for s in names}
+        sources = {s: self.configs.source_config(s) for s in names}
         members = {}
         for m in self.members(name):
             mcls = self.generator_class(m)
@@ -1022,7 +902,7 @@ class ArtifactCache:
         to the generator for this run (``lux artifact --read``). Returns the
         manifest entry. The temporary directory goes, whatever happens."""
         gen = self.generator(name, progress=progress, params=params)
-        members = self.member_versions(name) if member_names(self.record(name)) else None
+        members = self.member_versions(name) if self.read(name).members else None
         inputs = self.input_versions(name) if self.inputs(name) else None
         # beside where the files go, so moving them in is a rename: an
         # artifact all LMDB (a store) under indexes_dir
@@ -1035,7 +915,7 @@ class ArtifactCache:
             logger.info(f"making artifact {name} with {type(gen).__name__}")
             rows = gen.generate(tmp) or {}
             files = {rel: (os.path.join(tmp, rel), rows.get(rel)) for rel in self.files(name)}
-            return self.set(name, files, generator=generator_path(self.record(name)),
+            return self.set(name, files, generator=self.read(name).generator,
                             seconds=time.time() - start, force=force, members=members,
                             inputs=inputs, made_from=getattr(gen, "made_from", None),
                             left_out=getattr(gen, "left_out", None),
@@ -1051,7 +931,7 @@ class ArtifactCache:
         for a made artifact), its entry's ``from`` the files' paths, md5s
         and modification times. Not for a store: compile it from its
         members. Returns the entry; the files given are left as they were."""
-        if member_names(self.record(name)):
+        if self.read(name).members:
             raise ArtifactError(f"artifact {name} is a store, compiled from "
                                 f"{', '.join(self.members(name))}: make it, not from a file")
         want = self.files(name)
@@ -1079,7 +959,7 @@ class ArtifactCache:
             logger.warning(f"artifact {name}: published from "
                            f"{', '.join(f['path'] for f in made_from.values())}, not made by its "
                            f"generator; a warning until it is")
-            return self.set(name, files, generator=generator_path(self.record(name)), force=force,
+            return self.set(name, files, generator=self.read(name).generator, force=force,
                             made_from={"files": made_from}, stand_in=True)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1088,7 +968,7 @@ class ArtifactCache:
         """The rows of a stand-in's file: an index's entries (which checks it
         is a single-file LMDB: an LMDB directory's ``data.mdb`` is one), else
         `file_rows`."""
-        if not is_index(self.record(name)):
+        if not self.read(name).is_index:
             return file_rows(path)
         from lux_pipeline.storage.lmdb.index import index_entries
         try:

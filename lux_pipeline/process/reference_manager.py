@@ -5,6 +5,7 @@ import time
 import ujson as json
 
 from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.utils.io import write_json
 from lux_pipeline.process.utils.ntriples import clean_iri, literal
 from lux_pipeline.storage.qlever.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
 
@@ -63,7 +64,6 @@ class ReferenceManager(object):
         self.all_refs = configs.instantiate_map("all_refs")["store"]
         self.done_refs = configs.instantiate_map("done_refs")["store"]
         self.idmap = idmap
-        self.debug = configs.debug_reconciliation
 
         self.internal_uris = [configs.internal_uri]
         for c in configs.internal.values():
@@ -161,10 +161,7 @@ class ReferenceManager(object):
                             if not i in mt[k]:
                                 mt[k].append(i)
         if into_existing:
-            tmp = f"{target}.{os.getpid()}.tmp"
-            with open(tmp, "w") as fh:
-                fh.write(json.dumps(mt))
-            os.replace(tmp, target)
+            write_json(target, mt, dumps=json.dumps)
             logger.info(f"metatypes.json: {len(mt)} keys after folding in {len(files)} slice "
                         f"file(s) (kept)")
             return mt
@@ -388,9 +385,6 @@ class ReferenceManager(object):
         self._handed = {}
         self._done = {}
 
-    def pop_done_ref(self):
-        return self.done_refs.popitem()
-
     def did_ref(self, uri, distance):
         handed = getattr(self, "_handed", None)
         if handed and uri in handed:
@@ -432,7 +426,7 @@ class ReferenceManager(object):
         backend has no paired form), one merge, one delete -- instead of the
         7 to 11 per reference that the old per-reference path cost.
 
-        Returns the refs newly added to all_refs, as add_ref always did."""
+        Returns the refs newly added to all_refs."""
         refs = {}
         if not pending:
             return refs
@@ -500,14 +494,6 @@ class ReferenceManager(object):
             self.requeued_shorter = getattr(self, "requeued_shorter", 0) + len(to_undone)
         return refs
 
-    def add_ref(self, ref, refs, distance, ctype):
-        """Collect and resolve a single reference immediately. The record
-        walk uses collect_ref/resolve_refs so a whole record's references
-        cost at most four round trips rather than four per reference."""
-        if ref in refs:
-            return None
-        refs.update(self.resolve_refs({ref: [distance, ctype]}))
-
     def walk_for_refs(self, node, pending, distance, top=False):
         # Test if we need to record the node
 
@@ -570,206 +556,6 @@ class ReferenceManager(object):
                     self.collect_ref(k, pending, distance, ct)
 
         return self.resolve_refs(pending)
-
-    def manage_identifiers(self, rec):
-        """Superseded by the assertion log and identify (`IdentityResolver`);
-        not called by the pipeline, only by scripts under experiments/.
-        Reconcile must not write the idmap: identify's output is a pure
-        function of the assertions only because nothing else writes it."""
-        if not rec or not "data" in rec or not "id" in rec["data"]:
-            return
-        recid = rec["data"]["id"]
-        typ = rec["data"]["type"]
-        equivs = [x["id"] for x in rec["data"].get("equivalent", [])]
-        qequivs = [self.configs.make_qua(x, typ) for x in equivs]
-
-        # This should be called after ALL reconciliation processing has happened
-        # including id->id, name->id and id collection to minimize duplicate records
-        qrecid = self.configs.make_qua(recid, typ)
-        qequivs.append(qrecid)
-
-        equiv_map = {}
-        existing = []
-
-        uu = self.idmap[qrecid]
-        if uu is not None:
-            # We know about this entity/record already
-            if self.debug:
-                logger.debug(f"Found {uu} for {qrecid}")
-            equiv_map[qrecid] = uu
-            uuset = self.idmap[uu]
-            if uuset:
-                existing = list(uuset)
-                if self.debug:
-                    logger.debug(f"Found existing: {existing}")
-        else:
-            if self.debug:
-                logger.debug(f"Got None for {qrecid}, will mint or find")
-
-        updated_token = False
-        # if we have the current update token, then we've already been touched
-        # so rebuild from scratch is == has_update
-        if uu is not None:
-            has_update = self.idmap.has_update_token(uu)
-        else:
-            has_update = False
-        rebuild = not has_update
-
-        # Ensure that previous bad reconciliations are undone
-        # But only the first time we see this uuid
-        if uu and rebuild:
-            if self.debug:
-                logger.debug("No update token!")
-            self.idmap.add_update_token(uu)
-            updated_token = True
-            if existing:
-                # replace existing with equivs if no or old update token
-                to_delete = []
-                for x in existing.copy():
-                    if not x in qequivs:
-                        if self.debug:
-                            logger.debug(f"Removing {x} not in new equivs")
-                        existing.remove(x)
-                        if not x.startswith("__"):
-                            try:
-                                del self.idmap[x]
-                                if self.debug:
-                                    logger.debug(f"deleted {x}")
-                            except:
-                                logger.error(f"While processing {recid} found {equivs} in record")
-                                logger.error(f"Tried to delete {x} for {uu}")
-                    else:
-                        if self.debug:
-                            logger.debug(f"Found {x} in existing and new")
-
-        # Build map of equivalent ids given in current record
-        if equivs:
-            for eq in equivs.copy():
-                qeq = self.configs.make_qua(eq, typ)
-                if qeq not in existing:
-                    myqeq = self.idmap[qeq]
-                    if myqeq is not None:
-                        equiv_map[eq] = myqeq
-                    if self.debug:
-                        logger.debug(f"qeq: {qeq} / {myqeq}")
-
-        # Ensure existing from idmap are in equivalent map
-        # This will only make changes on second and subsequent times
-        # we encounter the YUID
-        if existing:
-            for xq in existing.copy():
-                if not xq.startswith("__"):
-                    equiv_map[xq] = uu
-
-        # It is possible that equiv_map contains multiple YUIDS
-        # And we will need to merge
-        if not equiv_map:
-            # Don't know anything at all, ask for a new yuid
-            slug = self.configs.ok_record_types.get(typ, None)
-            if not slug:
-                # This will never resolve so raise an error
-                raise ValueError(f"Unknown type: {typ} for generating slug")
-            uu = self.idmap.mint(qrecid, slug)
-            self.idmap.add_update_token(uu)
-            updated_token = True
-            if self.debug:
-                logger.debug(f"Minted {slug}/{uu} for {qrecid} ")
-
-            for eq in equivs:
-                qeq = self.configs.make_qua(eq, typ)
-                try:
-                    self.idmap[qeq] = uu
-                except:
-                    logger.error(f"ERROR: Failed to set {qeq} as yuid: {uu} for {qrecid} having just minted it?")
-
-        else:
-            # We have something from the data and/or previous build
-            uul = list(equiv_map.values())
-            uus = set(uul)
-            if len(uus) == 1:
-                uu = uus.pop()
-                if not updated_token:
-                    self.idmap.add_update_token(uu)
-                    updated_token = True
-                if not qrecid in equiv_map:
-                    # e.g. second occurence of Wiley painting
-                    try:
-                        if self.debug:
-                            logger.debug(f"Setting {qrecid} to {uu} as uus=1")
-                        self.idmap[qrecid] = uu
-                    except:
-                        logger.error(f"Failed to set {qrecid} to {uu} from {equiv_map} / {uus}")
-                        raise
-            else:
-                # Merge the yuids together
-                logger.info(f"--- Merging {uus}")
-
-                # Pick internal then external, and within pick the one with the most references
-                internals = []
-                externals = []
-                for u in uus:
-                    ids = self.idmap[u]
-                    if ids:
-                        for i in ids:
-                            try:
-                                src, recid = self.configs.split_uri(i)
-                            except:
-                                continue
-                            if src["type"] == "internal":
-                                internals.append([u, uul.count(u)])
-                            else:
-                                externals.append([u, uul.count(u)])
-                if internals:
-                    internals.sort(key=lambda x: x[1], reverse=True)
-                    uu = internals[0][0]
-                    uus.remove(uu)
-                elif externals:
-                    externals.sort(key=lambda x: x[1], reverse=True)
-                    uu = externals[0][0]
-                    uus.remove(uu)
-                else:
-                    # ? Just pick one at random
-                    uu = uus.pop()
-
-                if not updated_token:
-                    self.idmap.add_update_token(uu)
-                    updated_token = True
-                # Delete the others and set new uu
-                for ud in uus:
-                    existing_ud = self.idmap[ud]
-                    if existing_ud:
-                        for eqd in existing_ud:
-                            if not eqd.startswith("__"):
-                                try:
-                                    self.idmap.delete(eqd)
-                                except:
-                                    logger.error(f"Failed to delete {eqd} from idmap; ref_mgr")
-                                try:
-                                    self.idmap[eqd] = uu
-                                except:
-                                    logger.error(f"Failed to set {eqd} to {uu} in idmap; ref_mgr")
-
-        # Ensure we touch the token
-        if not updated_token and not has_update:
-            logger.error(f"Fell through to final touch! {uu} in {qrecid}")
-            self.idmap.add_update_token(uu)
-
-        # Ensure all equivs match to the yuid
-        for eq in equiv_map.keys():
-            if not eq.startswith("__") and not eq in existing:
-                if not self.configs.is_qua(eq):
-                    qeq = self.configs.make_qua(eq, typ)
-                else:
-                    qeq = eq
-                if self.debug:
-                    logger.debug(f"Setting {qeq} to {uu} in idmap")
-                try:
-                    self.idmap[qeq] = uu
-                except Exception as e:
-                    logger.error(f"Failed to set {qeq} to {uu}?: {e}")
-            else:
-                if self.debug:
-                    logger.debug(f"Saw {eq} in existing, not setting")
 
 
 # The merged records' namespace when the configuration names none

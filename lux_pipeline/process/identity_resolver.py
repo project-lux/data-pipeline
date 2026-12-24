@@ -1,8 +1,9 @@
 """Deterministic identity resolution for the reconcile phase.
 
-Replaces per-record, in-flight YUID minting/merging (ReferenceManager.
-manage_identifiers) with a four step flow whose output is a pure function
-of the input assertions, independent of worker count and scheduling:
+Replaces per-record, in-flight YUID minting/merging (the reference
+manager's old ``manage_identifiers``, since removed) with a four step
+flow whose output is a pure function of the input assertions,
+independent of worker count and scheduling:
 
 1. During reconciliation each worker slice logs sameAs *assertions*
    (subject, object, asserter) to an append-only file via AssertionWriter.
@@ -259,8 +260,8 @@ class IdentityResolver(object):
 
 
     def write_record(self, rec):
-        """Log the record's equivalence assertions (mirrors the qua handling
-        of manage_identifiers). A record with no equivalents logs a
+        """Log the record's equivalence assertions (with the qua handling
+        the old ``manage_identifiers`` had). A record with no equivalents logs a
         self-assertion so it still receives a YUID."""
         if not rec or "data" not in rec or "id" not in rec["data"]:
             return
