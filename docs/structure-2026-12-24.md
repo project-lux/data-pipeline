@@ -92,7 +92,7 @@ needs a pipeline-configs companion PR. Each task says how to confirm that.
 
 ## A. A run and its files
 
-### A1. `WorkFiles`: one class for a build's or update's scratch files (priority 1)
+### A1. `WorkFiles`: one class for a build's or update's scratch files (priority 1) **[PR #690]**
 
 **Now.** Reconcile, identify and merge hand three kinds of file to each
 other: `assertions-<n>.tsv`, `metatypes-<n>.json` and `reference_uris.txt`. A
@@ -148,7 +148,7 @@ itself up to `process/` and give a build one (one class, but a build then
 carries the update's file names); or a property on `Config`
 (`cfgs.work_files`), which cannot express the update's directory.
 
-### A2. The life of a run as methods of `Run`, `Runs`, `RunRecord` (priority 1)
+### A2. The life of a run as methods of `Run`, `Runs`, `RunRecord` (priority 1) **[A2a: PR #692]**
 
 This is the first bullet of duplication item 3.8, given a shape. It is listed
 here because it is the largest "functions that are methods" case in the
@@ -306,7 +306,7 @@ Not part of this: the resolver's in-memory path (dup list 2.6, waiting on
 Rob's delete-or-keep answer) and the 150 to 200-line `resolve_identity` and
 `apply_incremental`, which are identify logic and are left alone.
 
-### B2. `IdmapSnapshot` (priority 1)
+### B2. `IdmapSnapshot` (priority 1) **[PR #691]**
 
 **Now.** `storage/idmap/snapshot.py` has good classes for the file's content
 (`Codec`, `SnapshotFile`, `SnapshotIdMap`) and seven module functions for the
