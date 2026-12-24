@@ -250,6 +250,10 @@ class WikidataTransfer(Transfer):
     CREDENTIALS = "wikidata-bot.json"
     ACTIONS = ("add", "replace", "remove")
     BATCH = WikidataApi.BATCH
+    # what `upload` adds to a tally: each outcome of a row, by its name in
+    # lux upload's summary
+    TALLY = {"made": "edits made", "done": "edits done already", "skipped": "rows skipped",
+             "failed": "edits failed"}
 
     def __init__(self, credentials=None, url=API, user_agent=USER_AGENT):
         self.credentials_path = credentials or lux_home_file(self.CREDENTIALS)
@@ -367,10 +371,12 @@ class WikidataTransfer(Transfer):
         return self.api.edit(params)
 
     def upload(self, src, dest, progress, label, *, rows=(), prop=None, summaries=None,
-               kind=None, per_minute=WikidataApi.PER_MINUTE, log_path=None, **kw):
+               kind=None, per_minute=WikidataApi.PER_MINUTE, log_path=None, tally=None, **kw):
         """Make what `rows` still want (the class docstring); ``(edits
         made, 0)``. RuntimeError at the end when any edit failed, and at
-        once when the login or the account will not do (`STOP`)."""
+        once when the login or the account will not do (`STOP`). The
+        rows' outcomes are added to `tally` (`TALLY`), when one is given,
+        whether or not it raises."""
         unknown = sorted({r[1] for r in rows} - set(self.ACTIONS))
         if unknown:
             raise ValueError(f"{label}: rows with actions {', '.join(unknown)}")
@@ -392,6 +398,9 @@ class WikidataTransfer(Transfer):
         finally:
             if log:
                 log.close()
+            if tally is not None:
+                for what, name in self.TALLY.items():
+                    tally[name] = tally.get(name, 0) + counts[what]
         logger.info(f"{label}: {counts['made']:,} edit(s) made, {counts['done']:,} done already, "
                     f"{counts['skipped']:,} skipped, {counts['failed']:,} failed")
         if counts["failed"]:

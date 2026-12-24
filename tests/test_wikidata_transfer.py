@@ -223,6 +223,19 @@ def test_a_failed_edit_is_counted_and_the_rest_go_on(tmp_path):
     assert values(api, "Q2") == {B}
 
 
+def test_each_rows_outcome_is_tallied_even_when_an_edit_fails(tmp_path):
+    api = Api(Q3=[(A, "normal")])
+    api.deleted.add("Q4")
+    api.errors[2] = "modification-failed"
+    tally = {"edits made": 5}                            # an earlier upload's
+    with pytest.raises(RuntimeError, match="1 edit\\(s\\) failed"):
+        send(transfer(api, tmp_path), [("Q1", "add", "", A, "new"), ("Q2", "add", "", B, "new"),
+                                       ("Q3", "add", "", A, "new"), ("Q4", "add", "", B, "new")],
+             tmp_path, tally=tally)
+    assert tally == {"edits made": 6, "edits done already": 1, "rows skipped": 1,
+                     "edits failed": 1}
+
+
 @pytest.mark.parametrize("code", ["assertbotfailed", "badtoken", "blocked"])
 def test_a_login_that_will_not_do_stops_at_once(tmp_path, code):
     api = Api()

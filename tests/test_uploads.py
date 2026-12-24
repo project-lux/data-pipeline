@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lux_pipeline.cli.upload import summary_line
 from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as uploader_mod
 from lux_pipeline.process.base.uploader import BaseUploader, FileUploader, make_uploader
@@ -177,6 +178,38 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
     assert len(sent) == 2
     assert m.summary()["failed"] == 1 and m.summary()["uploaded"] == 2
     assert Finishing.finished == [("b", 1)]
+
+
+class Tallying(FileUploader):
+    """Counts something of its own for each upload, and fails one of them
+    after counting."""
+
+    def process(self, upload):
+        self.tally["things"] = self.tally.get("things", 0) + 2
+        if upload["src"].endswith("_2.jsonl.gz"):
+            raise IOError("refused")
+        return 1, 0
+
+
+def test_the_summary_adds_up_each_uploaders_tally(tmp_path, monkeypatch):
+    path = f"{__name__}.Tallying"
+    cfgs = cfgs_with(tmp_path, a={"dest": "s3://b/a/", "from": "exports_dir", "uploaderClass": path,
+                                  "include": ["export_*"]})
+    import lux_pipeline.process.utils.objects as config_mod
+    real = config_mod.resolve_object
+    monkeypatch.setattr(config_mod, "resolve_object",
+                        lambda p: (Tallying, None) if p == path else real(p))
+    monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer([]))
+    m = UploadManager(cfgs, max_workers=2)
+    m.prepare_single("a")
+    m.results = [m._distributed(n, cfgs, lambda **kw: None) for n in range(2)]
+    s = m.summary()
+    # the failed upload's count too: what it did before it failed was done
+    assert (s["uploaded"], s["failed"], s["tally"]) == (1, 1, {"things": 4})
+    assert UploadManager(cfgs, max_workers=1).summary()["tally"] == {}
+    assert summary_line({**s, "tally": {"edits made": 1234, "rows skipped": 2}}) == \
+        "uploaded 1 (1 file(s), 0 bytes), failed 1; 1,234 edits made; 2 rows skipped"
+    assert summary_line({**s, "tally": {}}) == "uploaded 1 (1 file(s), 0 bytes), failed 1"
 
 
 def test_manager_refuses_with_nothing_to_send(tmp_path):

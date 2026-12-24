@@ -116,6 +116,14 @@ def check_upload(cfgs, name):
     return problem, stale, dest, current
 
 
+def summary_line(s):
+    """`UploadManager.summary` as the line the run ends with: the uploads,
+    then what the uploaders counted of their own (the Wikidata edits)."""
+    tally = "".join(f"; {n:,} {what}" for what, n in s["tally"].items())
+    return (f"uploaded {s['uploaded']} ({s['files']:,} file(s), {s['bytes']:,} bytes), "
+            f"failed {s['failed']}{tally}")
+
+
 def check_lines(cfgs, names):
     """``(lines, failed)``: each named upload's destination written to, or
     why not, and whether what it sends is stale (a failure too) or
@@ -259,8 +267,7 @@ class CommandHandler(CH):
         if manager is None:
             return None
         s = manager.summary()
-        logger.info(f"uploaded {s['uploaded']} ({s['files']:,} file(s), {s['bytes']:,} bytes), "
-                    f"failed {s['failed']}")
+        logger.info(summary_line(s))
         if s["failed"]:
             raise RuntimeError(f"{s['failed']} upload(s) failed; see the worker logs")
         return manager

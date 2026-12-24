@@ -204,7 +204,9 @@ plan sent again carries on where it stopped; an item edited, merged or
 deleted since is `skipped`. A refused login or a blocked account stops the
 run at once. Each row is a line of `w<n>.edits` in the run's directory
 (`<log_dir>/upload-<time>/`): the row, then `made` and the revision,
-`done`, `skipped` or `failed` and why. Each edit's summary ends `#luxplan`,
+`done`, `skipped` or `failed` and why. The run's last line adds them up
+over the workers: `uploaded 2 (...), failed 0; 1,234 edits made; 56 edits
+done already; 3 rows skipped; 0 edits failed`. Each edit's summary ends `#luxplan`,
 which the edits artifact keeps, so a value a plan took off can be put back
 by a later plan, and one a person took off cannot.
 
