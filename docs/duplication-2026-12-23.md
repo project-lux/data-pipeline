@@ -439,7 +439,8 @@ Facts about a command are in parallel tables keyed by its name.
   record references" (`reference_manager.py:511-542, 817-828`,
   `phases/portal.py:77-96`; `SKIP_KEYS` equals `SKIP_PROPS`); `snapshot_held`
   (`portal.py:225-240`) repeats `MergeManager.prepare_snapshot`
-  (`merge_task.py:214-245`). Portal's hop walk is the reachability the
+  (`merge_task.py:214-245`) **[done #694]** (gone: `PortalTagger.run` asks
+  `IdmapSnapshot.usable_path`). Portal's hop walk is the reachability the
   reference graph already answers: an architect's question before any code.
 
 ### 3.12 Storage

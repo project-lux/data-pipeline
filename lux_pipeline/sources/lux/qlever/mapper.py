@@ -16,7 +16,7 @@ from shapely.wkt import loads
 
 from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.process.phases.portal import portal_tags
+from lux_pipeline.process.phases.portal import PortalTagger
 from lux_pipeline.process.utils.ntriples import clean_datetime, clean_iri
 
 logger = logging.getLogger("lux_pipeline")
@@ -139,7 +139,7 @@ class QleverMapper(Mapper):
         self.configs = config["all_configs"]
         # the tags `change` may carry: these units, plus every portal's tag
         self.change_sources = ["ipch", "pmc", "ils", "yuag", "ycba", "ypm"]
-        self.change_sources += sorted(portal_tags(self.configs) - set(self.change_sources))
+        self.change_sources += sorted(PortalTagger.tags(self.configs) - set(self.change_sources))
         self.idmap = self.configs.get_idmap()
         self.globals = self.configs.globals
 

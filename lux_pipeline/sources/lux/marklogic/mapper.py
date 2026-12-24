@@ -10,7 +10,7 @@ import ujson as json
 
 from lux_pipeline.log import about_record, event
 from lux_pipeline.process.base.mapper import Mapper
-from lux_pipeline.process.phases.portal import portal_tags
+from lux_pipeline.process.phases.portal import PortalTagger
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -52,7 +52,7 @@ class MlMapper(Mapper):
         self.configs = config["all_configs"]
         # the tags `change` may carry: these units, plus every portal's tag
         self.change_sources = ["ipch", "pmc", "ils", "yuag", "ycba", "ypm"]
-        self.change_sources += sorted(portal_tags(self.configs) - set(self.change_sources))
+        self.change_sources += sorted(PortalTagger.tags(self.configs) - set(self.change_sources))
         self.globals = self.configs.globals
         self.dot_re = re.compile("(.[0-9]{4,10})([^0-9]|$)")
         self.coord_180 = re.compile("180[.0]*")

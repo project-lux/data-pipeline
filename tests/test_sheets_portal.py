@@ -530,10 +530,9 @@ def chain(merged, start, length):
 def pool(monkeypatch):
     """The process pools as plain loops, the workers' merged cache a dict."""
     merged = Merged({})
-    monkeypatch.setattr(portal, "_merged", lambda: merged)
-    monkeypatch.setattr(portal, "_configs", lambda: merged.cfgs)
-    monkeypatch.setattr(portal, "_parallel",
-                        lambda fn, slices, workers, *extra: (fn(s, *extra) for s in slices if s))
+    monkeypatch.setattr(portal.runtime, "get_configs", lambda: merged.cfgs)
+    monkeypatch.setattr(portal.PortalTagger, "parallel",
+                        lambda self, fn, slices, *extra: (fn(s, *extra) for s in slices if s))
     return merged
 
 
@@ -542,16 +541,24 @@ def test_walk_skips_equivalents_and_blank_nodes():
            "member_of": [ref("set1"), {"id": "_:b1", "part": ref("inner")}],
            "access_point": [ref("ap")], "conforms_to": [ref("ct")]}
     distances, added = {}, {}
-    portal.walk_for_refs(rec, 1, distances, added, top=True)
+    portal.PortalTagger.walk(rec, 1, distances, added, top=True)
     assert distances == {"set1": 1, "inner": 1}
     assert added == distances
 
 
 def test_walk_keeps_the_shortest_distance():
     distances, added = {"near": 1}, {}
-    portal.walk_for_refs({"a": ref("near"), "b": ref("new")}, 3, distances, added, top=True)
+    portal.PortalTagger.walk({"a": ref("near"), "b": ref("new")}, 3, distances, added, top=True)
     assert distances == {"near": 1, "new": 3}
     assert added == {"new": 3}
+
+
+def test_tagger_workers_default_to_two_thirds_of_the_cpus(monkeypatch):
+    monkeypatch.setattr(portal.multiprocessing, "cpu_count", lambda: 12)
+    assert portal.PortalTagger(Namespace()).workers == 8
+    assert portal.PortalTagger(Namespace(), workers=3).workers == 3
+    monkeypatch.setattr(portal.multiprocessing, "cpu_count", lambda: 1)
+    assert portal.PortalTagger(Namespace(), workers=0).workers == 1
 
 
 def test_chunks_cover_everything():
@@ -576,7 +583,7 @@ def test_tag_portal(pool, caplog):
                        ycba=source(["z"]))
     cfgs.internal["ypm"]["recordcache"].rows.append({"identifier": "untyped", "data": {}})
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        reached, tagged = portal.tag_portal(cfgs, workers=2)
+        reached, tagged = portal.PortalTagger(cfgs, workers=2).run()
     # its records are found through the idmap, as merge finds them
     assert "ypm: 2 record(s) with no YUID are not portal records" in caplog.text
     # p is 0, p1 is 1 ...; references are followed from records up to
@@ -593,9 +600,9 @@ def test_portal_sources_from_configuration(caplog):
         external={"wikidata": {"portal": True}},
         results={"merged": {}})
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert portal.portal_sources(cfgs) == {"peabody": "ypm", "ycba": "ycba", "pmc": "pmc"}
+        assert portal.PortalTagger.sources(cfgs) == {"peabody": "ypm", "ycba": "ycba", "pmc": "pmc"}
     assert "wikidata" in caplog.text and "pmc" in caplog.text
-    assert portal.portal_tags(cfgs) == {"ypm", "ycba", "pmc"}
+    assert portal.PortalTagger.tags(cfgs) == {"ypm", "ycba", "pmc"}
 
 
 def test_roots_read_only_identifiers_and_types(pool):
@@ -616,15 +623,15 @@ def test_roots_read_only_identifiers_and_types(pool):
 
     rc = KeysOnly()
     cfgs = portal_cfgs(pool, ypm={"namespace": "https://src/", "recordcache": rc})
-    assert portal.roots_of(cfgs, "ypm", 1, 3) == ({"p", "z"}, 1)
-    assert portal.roots_of(cfgs, "ypm") == ({"p", "z"}, 1)
+    assert portal.PortalTagger(cfgs).roots("ypm", 1, 3) == ({"p", "z"}, 1)
+    assert portal.PortalTagger(cfgs).roots("ypm") == ({"p", "z"}, 1)
     assert rc.asked == [(1, 3), (-1, -1)]
 
 
 def test_tag_portal_renamed_source_keeps_its_tag(pool):
     chain(pool, "p", 1)
     cfgs = portal_cfgs(pool, peabody=source(["p"], portal="ypm"))
-    assert portal.tag_portal(cfgs, workers=1) == (2, 2)
+    assert portal.PortalTagger(cfgs, workers=1).run() == (2, 2)
     assert pool.meta == {"p": ("change", "ypm"), "p1": ("change", "ypm")}
 
 
@@ -634,7 +641,7 @@ def test_tag_portal_joins_the_tags_of_several_portals(pool):
     pool["a"]["data"]["shared"] = ref("b1")
     cfgs = portal_cfgs(pool, ypm=source(["a"], portal=True),
                        ycba=source(["b"], portal=True))
-    assert portal.tag_portal(cfgs, workers=2) == (4, 4)
+    assert portal.PortalTagger(cfgs, workers=2).run() == (4, 4)
     assert pool.meta == {"a": ("change", "ypm"), "a1": ("change", "ypm"),
                          "b": ("change", "ycba"), "b1": ("change", "ycba|ypm")}
 
@@ -642,14 +649,23 @@ def test_tag_portal_joins_the_tags_of_several_portals(pool):
 def test_tag_portal_with_no_portal_source(pool, caplog):
     cfgs = portal_cfgs(pool, ypm=source(["p"]))
     with caplog.at_level("WARNING", logger="lux_pipeline"):
-        assert portal.tag_portal(cfgs, workers=2) == (0, 0)
+        assert portal.PortalTagger(cfgs, workers=2).run() == (0, 0)
     assert "nothing to tag" in caplog.text and pool.meta == {}
 
 
 def test_portal_command(monkeypatch, capsys):
     calls = []
-    monkeypatch.setattr(portal_cli, "tag_portal",
-                        lambda cfgs, workers, sources: calls.append((workers, sources)) or (5, 4))
+
+    class Tagger(portal.PortalTagger):
+        def __init__(self, cfgs, workers=None):
+            super().__init__(cfgs, workers)
+            self.asked = workers
+
+        def run(self, sources=None):
+            calls.append((self.asked, sources))
+            return 5, 4
+
+    monkeypatch.setattr(portal_cli, "PortalTagger", Tagger)
     monkeypatch.setattr(Runs, "refuse_while_building", lambda *a: calls.append("guard"))
     cfgs = Namespace(internal={"peabody": {"portal": "ypm"}}, external={}, results={})
     hdlr = portal_cli.CommandHandler(cfgs)
@@ -660,7 +676,7 @@ def test_portal_command(monkeypatch, capsys):
 
 
 def test_portal_command_with_no_portal_source(monkeypatch, capsys):
-    monkeypatch.setattr(portal_cli, "tag_portal", lambda *a: pytest.fail("ran"))
+    monkeypatch.setattr(portal.PortalTagger, "run", lambda *a: pytest.fail("ran"))
     monkeypatch.setattr(Runs, "refuse_while_building", lambda *a: None)
     hdlr = portal_cli.CommandHandler(Namespace(internal={"ypm": {}}, external={}, results={}))
     assert hdlr.process(Namespace(command="portal", max_workers=0), []) == (0, 0)
