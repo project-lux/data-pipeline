@@ -58,8 +58,6 @@ class CommandHandler(CH):
         ap.add_argument("--endpoint", type=feed_url,
                         help="Harvest this ActivityStreams collection (or OAI-PMH endpoint, for "
                              "a PMH source) instead of the configured feed; one --source only")
-        self.extra_args = {"two_phase": "two_phase", "phase": "phase", "pages": "pages",
-                           "until": "until", "overwrite": "overwrite", "endpoint": "endpoint"}
 
     def make_manager(self, wks, args):
         return HarvestManager(self.configs, wks, args)

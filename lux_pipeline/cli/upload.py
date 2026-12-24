@@ -202,7 +202,6 @@ class CommandHandler(CH):
                         help="With --type wikidata_ids_plan: also remove the ids whose record LUX "
                              "still has but no longer links to any Wikidata item (otherwise "
                              "left alone, and counted)")
-        self.extra_args = {}
 
     def resolve_sources(self, args):
         return upload_names(self.configs, args)

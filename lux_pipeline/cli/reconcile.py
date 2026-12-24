@@ -54,10 +54,6 @@ class CommandHandler(CH):
                              "there instead of temp_dir; empties the reference queues first, "
                              "ignores --source, never runs the finishing steps")
         add_profile_arg(ap)
-        self.extra_args = {"recid": "recid", "no_refs": "no_refs", "new_token": "new_token",
-                           "baseline": "baseline", "no_finish": "no_finish",
-                           "skip_missing_indexes": "skip_missing_indexes", "fresh": "fresh",
-                           "work_dir": "work_dir"}
 
     def resolve_sources(self, args):
         """``all`` is every internal source; the rest as for every

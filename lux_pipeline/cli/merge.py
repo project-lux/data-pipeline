@@ -42,9 +42,6 @@ class CommandHandler(CH):
                              "them, the references pass reading DIR/reference_uris.txt "
                              "instead of temp_dir's; always the live idmap; ignores --source")
         add_profile_arg(ap)
-        self.extra_args = {"recid": "recid", "no_refs": "no_refs", "only_refs": "only_refs",
-                           "resume": "resume", "live_idmap": "live_idmap",
-                           "work_dir": "work_dir"}
 
     def resolve_sources(self, args):
         """``all`` is every internal source; the rest as for every

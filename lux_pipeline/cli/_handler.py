@@ -388,12 +388,6 @@ class CommandHandler(BaseHandler):
     # start_record writes the run's record itself: it knows the manager
     own_record = True
 
-    def __init__(self, cfgs):
-        super().__init__(cfgs)
-        # {manager keyword: args attribute}; managers read their own options
-        # from `args` in __init__, this is only for the record
-        self.extra_args = {}
-
     def make_manager(self, workers, args):
         """Build the manager that runs this command's phase over `workers`
         workers. Every worker command overrides this."""

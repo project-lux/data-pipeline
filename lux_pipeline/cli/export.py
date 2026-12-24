@@ -95,10 +95,6 @@ class CommandHandler(CH):
         ap.add_argument("--out-dir", dest="out_dir", default=None,
                         help="Write every file here instead of exports_dir / nt_dir")
         add_profile_arg(ap)
-        self.extra_args = {"export_type": "export_type", "cache": "cache", "format": "format",
-                           "used": "used", "lmdb_keys": "lmdb_keys", "merge_only": "merge_only",
-                           "no_gz": "no_gz", "gzip_level": "gzip_level", "chunk": "chunk",
-                           "out_dir": "out_dir"}
 
     def make_manager(self, wks, args):
         enable_profiling(args)
