@@ -2,7 +2,7 @@
 change logs done (docs/incremental-update-spec.md, "Step 6"; docs/update.md,
 "The export files").
 
-`export_update` reads what the earlier steps left in the work directory
+`ExportStep` reads what the earlier steps left in the work directory
 ``P/work``: the YUIDs merge built (``to_merge.txt``), the YUIDs whose
 merged records are gone (``cascade.json`` ``deleted``) and the change logs
 the update took (``changes.json`` ``taken``). *Built* is every YUID merge
@@ -42,7 +42,7 @@ thousands of records, not millions. It writes six files into
                                  `replace` send (`storage/qlever/base.
                                  QleverStorage.remove_updates` /
                                  `replace_updates`), the
-                                 lines `cascade.built_lines` gives: to
+                                 lines `UpdateStep.graph_lines` gives: to
                                  replay on a graph rebuilt from the last
                                  full export
     update_<label>.json          the manifest, written last: the label, the
@@ -82,10 +82,7 @@ from datetime import datetime, timezone
 from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.phases.export import GZIP_LEVEL, dumps
-from lux_pipeline.process.update.cascade import CASCADE_FILE, built_lines, uuid_of
-from lux_pipeline.process.update.changes import CHANGES_FILE, read_json, run_label, write_json
-from lux_pipeline.process.update.merge import read_merge_list
-from lux_pipeline.process.utils.batches import in_batches
+from lux_pipeline.process.update.base import UpdateStep, uuid_of
 from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.ntriples import clean_iri
 from lux_pipeline.sources.lux.qlever.mapper import QleverMapper
@@ -94,240 +91,286 @@ from lux_pipeline.storage.qlever.refgraph import PREFIX
 
 logger = logging.getLogger("lux_pipeline")
 
-EXPORT_FILE = "export.json"
-# under exports_dir, beside the build's exports
-UPDATES_DIR = "updates"
-# records (subjects) in one DELETE / INSERT DATA pair of a .ru file
-BATCH_SIZE = 1000
-# what `lux update`'s default prefix starts with: <log_dir>/update-<label>
-RUN_PREFIX = "update-"
+
+class PatchFile(Replacing):
+    """One file of an update's export, written whole or not at all
+    (`Replacing`: a ``.tmp`` name beside it, renamed into place by `commit`,
+    removed by `discard`), gzipped when `path` ends ``.gz``."""
+
+    def __init__(self, path):
+        super().__init__(path, gz=path.endswith(".gz"), compresslevel=GZIP_LEVEL)
+
+    def line(self, text):
+        self.fh.write(text)
+        self.fh.write("\n")
+
+    def sparql(self, operations, prefix=""):
+        """The file as a SPARQL Update: the `operations` (requests) joined
+        by `` ;\\n``, each with `prefix` before it."""
+        n = 0
+        for text in operations:
+            if n:
+                self.fh.write(" ;\n")
+            self.fh.write(prefix + text)
+            n += 1
+        if n:
+            self.fh.write("\n")
 
 
-def update_label(work_dir):
-    """The update's label: ``<label>`` of its prefix ``.../update-<label>``
-    (the work directory's parent); the time now, as the prefix would have
-    it, when the prefix is named otherwise."""
-    name = os.path.basename(os.path.dirname(os.path.abspath(work_dir)))
-    if name.startswith(RUN_PREFIX) and len(name) > len(RUN_PREFIX):
-        return name[len(RUN_PREFIX):]
-    return run_label()
+class PatchFiles:
+    """The files of one update's export in `out_dir`, named for its
+    `label`: the five patch files, open to write (``files["deletes"]``),
+    and the manifest that describes them, written by `commit`."""
+
+    # what each is, and what follows update_<label> in its name
+    SUFFIXES = {"marklogic": ".jsonl.gz", "records": "_records.jsonl.gz",
+                "deletes": "_deletes.txt", "discovery": ".ru.gz", "refs": "_refs.ru.gz"}
+    MANIFEST = "manifest"
+
+    def __init__(self, out_dir, label):
+        os.makedirs(out_dir, exist_ok=True)
+        self.label = label
+        stem = os.path.join(out_dir, f"update_{label}")
+        self.files = {what: PatchFile(stem + suffix) for what, suffix in self.SUFFIXES.items()}
+        # {what: path}, the manifest last
+        self.paths = {what: f.path for what, f in self.files.items()}
+        self.paths[self.MANIFEST] = f"{stem}.json"
+
+    def __getitem__(self, what):
+        return self.files[what]
+
+    def discard(self):
+        for f in self.files.values():
+            f.discard()
+
+    def commit(self, counts):
+        """Put the files in place, then the manifest with `counts`, last."""
+        manifest = self.paths[self.MANIFEST]
+        # one from an earlier attempt goes before the files it described
+        if os.path.exists(manifest):
+            os.remove(manifest)
+        for f in self.files.values():
+            f.commit()
+        out = PatchFile(manifest)
+        try:
+            # from the files as they are in place
+            out.line(json.dumps(self.manifest(counts), indent=2))
+        except BaseException:
+            out.discard()
+            raise
+        out.commit()
+
+    def manifest(self, counts):
+        """``{"label", "created" (UTC, ISO 8601), "files": {what: name},
+        "sizes": {what: bytes}}`` and `counts`."""
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"label": self.label, "created": created,
+                "files": {what: os.path.basename(f.path) for what, f in self.files.items()},
+                "sizes": {what: os.path.getsize(f.path) for what, f in self.files.items()},
+                **counts}
 
 
-def export_paths(out_dir, label):
-    """``{what: path}`` of the six files for `label` in `out_dir`; the
-    manifest (``manifest``) last."""
-    stem = os.path.join(out_dir, f"update_{label}")
-    return {"marklogic": f"{stem}.jsonl.gz", "records": f"{stem}_records.jsonl.gz",
-            "deletes": f"{stem}_deletes.txt", "discovery": f"{stem}.ru.gz",
-            "refs": f"{stem}_refs.ru.gz", "manifest": f"{stem}.json"}
+class ExportStep(UpdateStep):
+    """Write the patch files, move the change logs to done, and write
+    ``export.json``. The files go to `out_dir`, ``<exports_dir>/updates/``
+    unless given."""
 
+    name = "export"
+    # under exports_dir, beside the build's exports
+    UPDATES_DIR = "updates"
+    # records (subjects) in one DELETE / INSERT DATA pair of a .ru file
+    BATCH_SIZE = 1000
+    # what the records of the run say of the result
+    COUNTS = ("exported", "export_failures", "discovery_failures", "deleted", "missing")
 
-def manifest(label, paths, counts):
-    """The manifest of the files in `paths` (``{what: path}``, the manifest
-    itself not among them): ``{"label", "created" (UTC, ISO 8601), "files":
-    {what: name}, "sizes": {what: bytes}}`` and `counts`."""
-    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"label": label, "created": created,
-            "files": {what: os.path.basename(p) for what, p in paths.items()},
-            "sizes": {what: os.path.getsize(p) for what, p in paths.items()},
-            **counts}
+    def __init__(self, cfgs, work, batch_size=BATCH_SIZE, out_dir=None, **kw):
+        super().__init__(cfgs, work, **kw)
+        self.batch_size = batch_size
+        self.out_dir = out_dir
+        self.exported = self.export_failures = self.discovery_failures = 0
 
+    def run(self):
+        """Returns what ``export.json`` holds: ``{"files": {"marklogic",
+        "records", "deletes", "discovery", "refs", "manifest": path},
+        "records": n, "exported": n, "export_failures": n,
+        "discovery_failures": n, "deleted": n, "missing": n,
+        "change_logs_done": [paths]}``."""
+        work = self.work
+        deleted = sorted(dict.fromkeys(work.read(work.CASCADE).get("deleted") or ()))
+        taken = work.read(work.CHANGES).get("taken") or ()
 
-class _Patch:
-    """A SPARQL Update file: operations (requests) joined by `` ;\\n``,
-    each with `prefix` before it."""
+        # the mappers only read the idmap, as the build's export does (a map
+        # with no memory cache, the filesystem or memory one, reads it as is)
+        enable = getattr(self.idmap, "enable_memory_cache", None)
+        if enable is not None:
+            enable()
 
-    def __init__(self, out, prefix=""):
-        self.out = out
-        self.prefix = prefix
-        self.ops = 0
+        records, missing = self.built_records(set(deleted))
+        out_dir = self.out_dir or os.path.join(self.cfgs.exports_dir, self.UPDATES_DIR)
+        files = PatchFiles(out_dir, work.label)
+        try:
+            self.write_deletes(files, deleted)
+            self.write_discovery(files, deleted, self.write_records(files, records))
+            self.write_refs(files, deleted, [y for y, _row in records])
+        except BaseException:
+            files.discard()
+            raise
+        counts = {"records": len(records), "exported": self.exported,
+                  "export_failures": self.export_failures,
+                  "discovery_failures": self.discovery_failures, "deleted": len(deleted),
+                  "missing": len(missing)}
+        files.commit(counts)
+        paths = files.paths
+        logger.info(f"update export: {self.exported} record(s) -> {paths['marklogic']} and "
+                    f"{paths['records']}; {len(deleted)} deleted -> {paths['deletes']}; "
+                    f"discovery patch {paths['discovery']}; reference graph patch "
+                    f"{paths['refs']}; manifest {paths['manifest']}")
+        if self.export_failures or self.discovery_failures:
+            logger.warning(f"update export: {self.export_failures} record(s) the MarkLogic "
+                           f"mapper and {self.discovery_failures} the QLever mapper could not "
+                           f"transform (exports events)")
 
-    def add(self, text):
-        if self.ops:
-            self.out.write(" ;\n")
-        self.out.write(self.prefix + text)
-        self.ops += 1
+        # every file in place: the change logs are done
+        result = {"files": paths, **counts, "change_logs_done": self.logs_done(taken)}
+        work.write(work.EXPORT, result)
+        return result
 
-    def finish(self):
-        if self.ops:
-            self.out.write("\n")
-
-
-def built_records(merged_cache, yuids):
-    """``(records, missing)``: ``[(yuid, row)]`` of the YUIDs with a merged
-    recordcache row whose data is a record, in `yuids`' order, and the
-    YUIDs without one."""
-    records, missing = [], []
-    for chunk in in_batches(yuids, 500):
-        got = merged_cache.get_multi([uuid_of(y) for y in chunk])
-        for y in chunk:
-            row = got.get(uuid_of(y))
-            if isinstance(row, dict) and isinstance(row.get("data"), dict):
-                records.append((y, row))
-            else:
+    def built_records(self, gone):
+        """``(records, missing)``: ``[(yuid, row)]`` of the YUIDs merge
+        built, less the `gone`, whose merged recordcache row is a record,
+        and the YUIDs without one."""
+        records, missing = [], []
+        for y, row in self.merged_rows([y for y in self.work.built() if y not in gone]):
+            if row is None:
                 missing.append(y)
-    return records, missing
+            else:
+                records.append((y, row))
+        if missing:
+            logger.warning(f"update export: {len(missing)} built YUID(s) have no merged record, "
+                           f"not exported: {', '.join(missing[:10])}"
+                           + (" ..." if len(missing) > 10 else ""))
+        return records, missing
 
+    # --- the files -----------------------------------------------------------
 
-def marklogic_line(mapper, row):
-    """The JSONL line `export_slice` writes for `row`, or None (an
-    ``exports`` event) when the mapper cannot transform it."""
-    yuid = str(row.get("yuid") or uuid_of(row["data"].get("id", "")))
-    try:
-        rec2 = mapper.transform(row, row["data"]["type"])
-    except Exception as e:
-        event("exports", f"{yuid} errored in marklogic mapper: {e}",
-              failure="record", mapper="marklogic", yuid=yuid,
-              error=f"{type(e).__name__}: {e}")
-        return None
-    return dumps(rec2)
-
-
-def discovery_lines(mapper, row, yuid):
-    """``(subject, lines)`` for the discovery graph: the record's IRI as
-    the QLever mapper writes it and its triples; lines None (an ``exports``
-    event) when the mapper cannot express the record."""
-    subject = clean_iri(row["data"].get("id")) or clean_iri(yuid)
-    try:
-        return subject, mapper.transform(row)
-    except Exception as e:
-        event("exports", f"*** {yuid} failed in the qlever mapper: {e}",
-              failure="record", mapper="qlever", key=uuid_of(yuid),
-              error=f"{type(e).__name__}: {e}")
-        return subject, None
-
-
-def export_update(cfgs, work_dir, batch_size=BATCH_SIZE, out_dir=None):
-    """The module's docstring: the six files, then the change logs done
-    and ``export.json``. Returns what ``export.json`` holds: ``{"files":
-    {"marklogic", "records", "deletes", "discovery", "refs", "manifest":
-    path}, "exported": n,
-    "export_failures": n, "discovery_failures": n, "deleted": n,
-    "missing": n, "change_logs_done": [paths]}``."""
-    casc = read_json(os.path.join(work_dir, CASCADE_FILE))
-    changes = read_json(os.path.join(work_dir, CHANGES_FILE))
-    deleted = sorted(dict.fromkeys(casc.get("deleted") or ()))
-    gone = set(deleted)
-    to_build = [y for y in dict.fromkeys(y for y, _base in read_merge_list(work_dir))
-                if y not in gone]
-
-    idmap = cfgs.get_idmap()
-    # the mappers only read the idmap, as the build's export does (a map
-    # with no memory cache, the filesystem or memory one, reads it as is)
-    enable = getattr(idmap, "enable_memory_cache", None)
-    if enable is not None:
-        enable()
-    merged = cfgs.results["merged"]["recordcache"]
-    ml_mapper = cfgs.results["marklogic"]["mapper"]
-    qlever = QleverMapper(cfgs.results["marklogic"])
-
-    records, missing = built_records(merged, to_build)
-    if missing:
-        logger.warning(f"update export: {len(missing)} built YUID(s) have no merged record, "
-                       f"not exported: {', '.join(missing[:10])}"
-                       + (" ..." if len(missing) > 10 else ""))
-    built = [y for y, _row in records]
-
-    out_dir = out_dir or os.path.join(cfgs.exports_dir, UPDATES_DIR)
-    os.makedirs(out_dir, exist_ok=True)
-    label = update_label(work_dir)
-    paths = export_paths(out_dir, label)
-
-    files = {what: Replacing(paths[what], gz=what != "deletes", compresslevel=GZIP_LEVEL)
-             for what in ("marklogic", "records", "deletes", "discovery", "refs")}
-    exported = ml_failures = q_failures = 0
-    try:
-        # MarkLogic and the record store: the built records, then the
-        # URIs to remove
+    def write_records(self, files, records):
+        """The built records, for the record store and for MarkLogic.
+        Returns ``[(subject, lines)]`` for the discovery graph."""
+        ml_mapper = self.cfgs.results["marklogic"]["mapper"]
+        qlever = QleverMapper(self.cfgs.results["marklogic"])
         discovery = []
         for y, row in records:
             # the record as it is, before either mapper has a copy
-            files["records"].write(dumps(row["data"]))
-            files["records"].write("\n")
+            files["records"].line(dumps(row["data"]))
             # each mapper its own copy: the MarkLogic mapper changes the
             # data it is given, and the build's two exports read the row
             # afresh each
-            line = marklogic_line(ml_mapper, copy.deepcopy(row))
+            line = self.marklogic_line(ml_mapper, copy.deepcopy(row))
             if line is None:
-                ml_failures += 1
+                self.export_failures += 1
             else:
-                files["marklogic"].write(line)
-                files["marklogic"].write("\n")
-                exported += 1
-            subject, lines = discovery_lines(qlever, copy.deepcopy(row), y)
+                files["marklogic"].line(line)
+                self.exported += 1
+            subject, lines = self.discovery_lines(qlever, copy.deepcopy(row), y)
             if lines is None:
-                q_failures += 1
+                self.discovery_failures += 1
                 lines = []
             if subject:
                 discovery.append((subject, lines))
             else:
                 logger.warning(f"update export: {y} has no usable IRI: left out of the "
                                f"discovery patch")
+        return discovery
+
+    @staticmethod
+    def write_deletes(files, deleted):
+        """The URIs to remove from MarkLogic and the record store."""
         for y in deleted:
-            files["deletes"].write(f"{y}\n")
+            files["deletes"].line(y)
 
-        # the discovery QLever: what is gone, then the built records
-        patch = _Patch(files["discovery"])
-        gone_iris = [i for i in (clean_iri(y) for y in deleted) if i]
-        for _batch, text in QleverStorage.remove_updates(gone_iris, batch_size):
-            patch.add(text)
-        for _batch, text in QleverStorage.replace_updates(discovery, batch_size):
-            patch.add(text)
-        patch.finish()
+    def write_discovery(self, files, deleted, built):
+        """The discovery QLever: what is gone, then the `built` records."""
+        gone = [i for i in (clean_iri(y) for y in deleted) if i]
+        files["discovery"].sparql(self.operations(gone, built))
 
-        # the reference graph: the requests the cascade sent, as it sends
-        # them (each with its PREFIX)
-        patch = _Patch(files["refs"], PREFIX)
-        lines = built_lines(cfgs, merged, built)
-        for _batch, text in QleverStorage.remove_updates(deleted, batch_size):
-            patch.add(text)
-        for _batch, text in QleverStorage.replace_updates([(y, lines[y]) for y in built if y in lines],
-                                            batch_size):
-            patch.add(text)
-        patch.finish()
+    def write_refs(self, files, deleted, built):
+        """The reference graph: the requests the cascade sent, as it sends
+        them (each with its PREFIX)."""
+        lines = self.graph_lines(built)
+        files["refs"].sparql(self.operations(deleted, list(lines.items())), PREFIX)
 
-        for f in files.values():
-            f.close()
-    except BaseException:
-        for f in files.values():
-            f.discard()
-        raise
-    # a manifest from an earlier attempt goes before the files it described
-    if os.path.exists(paths["manifest"]):
-        os.remove(paths["manifest"])
-    for f in files.values():
-        f.commit()
-    counts = {"records": len(records), "exported": exported, "export_failures": ml_failures,
-              "discovery_failures": q_failures, "deleted": len(deleted),
-              "missing": len(missing)}
-    # last, from the files as they are in place
-    with Replacing(paths["manifest"]) as out:
-        out.write(json.dumps(manifest(label, {w: f.path for w, f in files.items()}, counts),
-                             indent=2) + "\n")
-    logger.info(f"update export: {exported} record(s) -> {paths['marklogic']} and "
-                f"{paths['records']}; {len(deleted)} deleted -> {paths['deletes']}; "
-                f"discovery patch {paths['discovery']}; reference graph patch "
-                f"{paths['refs']}; manifest {paths['manifest']}")
-    if ml_failures or q_failures:
-        logger.warning(f"update export: {ml_failures} record(s) the MarkLogic mapper and "
-                       f"{q_failures} the QLever mapper could not transform (exports events)")
+    def operations(self, gone, records):
+        """The requests that remove the subjects `gone` and replace the
+        `records`, ``[(subject, lines)]``."""
+        for _batch, text in QleverStorage.remove_updates(gone, self.batch_size):
+            yield text
+        for _batch, text in QleverStorage.replace_updates(records, self.batch_size):
+            yield text
 
-    # every file in place: the change logs are done
-    log = ChangeLog(cfgs)
-    done = []
-    for path in changes.get("taken") or ():
-        if os.path.exists(path):
-            done.append(log.done(path))
-            continue
-        moved = os.path.join(log.done_directory, os.path.basename(path))
-        if os.path.exists(moved):
-            done.append(moved)
-        else:
-            logger.warning(f"update export: the taken change log {path} is gone, and not in "
-                           f"{log.done_directory}")
-    if done:
-        logger.info(f"update export: {len(done)} change log file(s) moved to done")
+    @staticmethod
+    def marklogic_line(mapper, row):
+        """The JSONL line `export_slice` writes for `row`, or None (an
+        ``exports`` event) when the mapper cannot transform it."""
+        yuid = str(row.get("yuid") or uuid_of(row["data"].get("id", "")))
+        try:
+            rec2 = mapper.transform(row, row["data"]["type"])
+        except Exception as e:
+            event("exports", f"{yuid} errored in marklogic mapper: {e}",
+                  failure="record", mapper="marklogic", yuid=yuid,
+                  error=f"{type(e).__name__}: {e}")
+            return None
+        return dumps(rec2)
 
-    result = {"files": paths, **counts, "change_logs_done": done}
-    write_json(os.path.join(work_dir, EXPORT_FILE), result)
-    return result
+    @staticmethod
+    def discovery_lines(mapper, row, yuid):
+        """``(subject, lines)`` for the discovery graph: the record's IRI
+        as the QLever mapper writes it and its triples; lines None (an
+        ``exports`` event) when the mapper cannot express the record."""
+        subject = clean_iri(row["data"].get("id")) or clean_iri(yuid)
+        try:
+            return subject, mapper.transform(row)
+        except Exception as e:
+            event("exports", f"*** {yuid} failed in the qlever mapper: {e}",
+                  failure="record", mapper="qlever", key=uuid_of(yuid),
+                  error=f"{type(e).__name__}: {e}")
+            return subject, None
+
+    # --- the change logs -------------------------------------------------------
+
+    def logs_done(self, taken):
+        """Move the change logs `taken` to done, and return where each is:
+        one an earlier attempt moved is there already."""
+        log = ChangeLog(self.cfgs)
+        done = []
+        for path in taken:
+            if os.path.exists(path):
+                done.append(log.done(path))
+                continue
+            moved = os.path.join(log.done_directory, os.path.basename(path))
+            if os.path.exists(moved):
+                done.append(moved)
+            else:
+                logger.warning(f"update export: the taken change log {path} is gone, and not in "
+                               f"{log.done_directory}")
+        if done:
+            logger.info(f"update export: {len(done)} change log file(s) moved to done")
+        return done
+
+    # --- the records -----------------------------------------------------------
+
+    def own_record(self, result):
+        return {"exports": result["files"], "counts": {k: result[k] for k in self.COUNTS},
+                "change_logs_done": result["change_logs_done"]}
+
+    @classmethod
+    def update_record(cls, work):
+        exp = work.read(work.EXPORT)
+        files = exp.get("files") or {}
+        return {"counts": {"exported": exp.get("exported", 0),
+                           "export_failures": exp.get("export_failures", 0),
+                           "discovery_failures": exp.get("discovery_failures", 0),
+                           "export_missing": exp.get("missing", 0),
+                           "files": len(files)},
+                "exports": files,
+                "change_logs": {"done": exp.get("change_logs_done") or [],
+                                "note": "moved to done/ by the export step"}}

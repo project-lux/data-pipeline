@@ -23,10 +23,9 @@ from lux_pipeline.artifacts.wikidata import PLAN_MARK, BotEdits
 from lux_pipeline.process.base.uploader import BaseUploader, NothingDue
 from lux_pipeline.process.network.base import transfer_for
 from lux_pipeline.process.network.wikidata import WIKIDATA
-from lux_pipeline.process.update.cascade import uuid_of
-from lux_pipeline.process.update.changes import read_json, write_json
+from lux_pipeline.process.update.base import uuid_of
 from lux_pipeline.process.utils.batches import in_batches
-from lux_pipeline.process.utils.io import md5_file
+from lux_pipeline.process.utils.io import md5_file, read_json, write_json
 from lux_pipeline.progress import Run
 from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap import snapshot
@@ -521,7 +520,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         self.write_tsv(plan, self.PLAN_COLS, changes)
         self.write_tsv(os.path.join(out, "review.tsv"), self.REVIEW_COLS, self.review_rows(items))
         s = {**self.summary(items), "files": {self.PLAN: self.plan_file_entry(plan, len(changes))}}
-        write_json(os.path.join(out, self.SUMMARY), s)
+        write_json(os.path.join(out, self.SUMMARY), s, indent=1, newline=True)
         logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
                     f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
                     f"{s['unlinked']:,} unlinked ids "
@@ -718,7 +717,7 @@ class LuxIdUploader(LuxIdPlans):
         write_json(os.path.join(self.fetched, self.SENT), {
             "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "remove": bool(self.params.get("remove")),
-            "rows": sum(len(u["rows"]) for u in uploads)})
+            "rows": sum(len(u["rows"]) for u in uploads)}, indent=1, newline=True)
         logger.info(f"upload {self.name}: {plan} sent; the next run waits for a newer plan")
 
     def check_plan(self, summary):

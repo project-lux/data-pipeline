@@ -2,7 +2,8 @@
 sniffer both read (a name either places it the same way), which names a
 set of include and exclude globs wants (`wanted`), files opened through
 their compression (`open_compressed`, `open_maybe_compressed`), files
-written whole or not at all (`Replacing`, `write_json`) or for their owner
+written whole or not at all (`Replacing`, `write_json`, `write_lines`;
+`read_json` reads one back) or for their owner
 alone (`write_private`), and counts and checksums of files that are
 there."""
 
@@ -247,6 +248,20 @@ def write_json(path, data, dumps=json.dumps, newline=False, **dumps_args):
     text = dumps(data, **dumps_args)
     with Replacing(path) as fh:
         fh.write(text + "\n" if newline else text)
+
+
+def write_lines(path, lines):
+    """`lines` at `path`, a newline after each, its directory made, whole or
+    not at all (`Replacing`)."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with Replacing(path) as fh:
+        for line in lines:
+            fh.write(line + "\n")
+
+
+def read_json(path):
+    with open(path) as fh:
+        return json.load(fh)
 
 
 def lux_home_file(name):

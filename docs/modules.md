@@ -852,8 +852,18 @@ the idmap
 
 ## `cli/update.py`, `process/update/`
 
-docs/update.md, docs/incremental-update-spec.md: `lux update`, an incremental update, a
-`StepsHandler` like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
+docs/update.md, docs/incremental-update-spec.md. `process/update/work.py` `WorkDir(path)` is
+`P/work`: every file's name (`CHANGES`, `DELETED`, `IDENTITY`, `MERGE_LIST`, `CASCADE*`, `EXPORT`)
+and the reading and writing of them (`read(name, missing=)`: no `missing`, no file, an error;
+`write`, `merge_list`, `built`, `clusters_left`), `of(prefix)`, `label`. `base.py` `UpdateStep(cfgs,
+work, idmap=, graph=)` is one step: `run`, what the records say of it (`own_record(result)` for the
+step's own run, `update_record(work)` for the update's, read from the files, since the step ran in
+another process; `nothing_more`), and the reads of the dataset the steps share, every one of the map
+strict (`yuids_of`, `members_of`, `member_keys`, `merged_rows`, `graph_lines`). A subclass a module,
+listed by name in `steps.py` `STEPS`; reconcile has none. A new step is a subclass there, a name in
+`cli/update.STEPS` and, when it runs as `lux update --step`, in `OWN_STEPS`.
+
+`lux update`, an incremental update, is a `StepsHandler` like `lux build` (`needs_configs = False`; every step a `lux` child in `P/<step>`,
 `run.json` with `steps`, `current`, `changes` per source, `counts`, `change_logs`;
 `--from`/`--to`/`--dry-run`). Steps `STEPS`: `changes`, `identify` and `cascade` are `lux update
 --step S --work-dir P/work` (`process_step`, a record with `step`), `reconcile` is `lux reconcile
@@ -865,14 +875,14 @@ a time, `fresh`, no tail, `clear_reference_queues` (release claims, empty `all_r
 `<data_dir>/metatypes.json`, the build's entries kept, written by rename, slices kept; a build's
 call without it unchanged: replaces the file, removes the slices), `merge` is `lux merge --work-dir
 P/work --live-idmap` (a worker step; `MergeManager.work_dir`: the driver's `plan` runs
-`process/update/merge.py` `plan_merge`, then each worker calls the unchanged `merge_slice` once a
+`process/update/merge.py` `MergeStep`, then each worker calls the unchanged `merge_slice` once a
 source with its share (`[n::max_workers]`) of that source's internal record list (the `--recid`
 path), the last call with `do_references` over `P/work/reference_uris.txt`
 (`merge_slice(work_dir=)`, `ReferenceManager(work_dir=)` only when given); refuses
 `--recid`/`--only-refs`/`--no-refs`/`--resume`/`--my-worker`); `export` is `lux update --step
-export` (`process/update/export.py` `export_update`, one process): the built YUIDs (`to_merge.txt`
+export` (`process/update/export.py` `ExportStep`, one process): the built YUIDs (`to_merge.txt`
 less `cascade.json`'s `deleted`, a merged row each, else `missing`) and the deleted to six files in
-`<exports_dir>/updates/` named for the run's label (`update_label`, `export_paths`):
+`<exports_dir>/updates/` named for the run's label (`WorkDir.label`, `PatchFiles`):
 `update_<label>.jsonl.gz` (the MarkLogic mapper's documents, as `export_slice` writes them),
 `_records.jsonl.gz` (the merged rows' `data` as they are, `dumps`, written before either mapper's
 copy: the text an LMDB distribution store holds, to upsert into the QLever middle tier's store under
@@ -898,14 +908,14 @@ the files `P/work/export.json` names, the update found through `LUX_PARENT_RUN`,
 Everything an update writes is under `P/work`: `reconcile_slice`, `IdentityResolver`,
 `ReferenceManager`, `write_refs`, `assertions_pattern`, `metatypes_path` / `metatypes_pattern` /
 `references_path` take `work_dir=None` (None: `temp_dir`, a build's, unchanged).
-`process/update/changes.py` `collect_changes`: `ChangeLog.take` per internal source (label the run's
+`process/update/changes.py` `ChangesStep`: `ChangeLog.take` per internal source (label the run's
 time, `_2`... on a clash) plus `taken`, external logs to done unread, `fold` (newest `time` wins,
 read order breaks ties), `resolve_deleted` (`member_keys`: `make_qua`, or the namespace plus
 identifier with every `ok_record_types` class; `live_cluster`; every update lookup is
 `storage/idmap/strict.py` `strict_get_multi`, `get_multi(strict=True)` on Postgres and subsidiary
 maps, so a failed query raises instead of reading as no YUID; unknown: `identity` event
 `delete_unknown`), `changes.json` / `deleted.json`; an empty set moves the taken files to done and
-clears nothing. `process/update/identify.py` `apply_assertions` ->
+clears nothing. `process/update/identify.py` `IdentifyStep` ->
 `IdentityResolver.apply_incremental(deleted, files=)`: deletes first, `_sort`/`_aggregate_edges`,
 expansion with every touched live cluster (unioned before `_constrained_union`, so never split),
 `load_diff_pairs` over the whole set, refused links as `diffs` events `via: update`
@@ -915,24 +925,23 @@ mints only where no member held a YUID and never one another cluster holds; writ
 (`before_write`) and `applied` after: `changed_clusters` only the clusters whose members' YUIDs
 changed or that lost a deleted member, `touched` the count of the rest too (`clusters` listed up to
 `TOUCHED_LISTED`); a rerun keeps the earlier `changed_clusters`, `absorbed`, `deleted_members`,
-`new_yuids` (`with_previous`). `process/update/merge.py` `plan_merge` (`affected`:
+`new_yuids` (`with_previous`). `process/update/merge.py` `MergeStep` (`affected`:
 `changed_clusters`, each changed record's cluster (`changed_record_keys`: its recordcache row's
 class, else every class), each `deleted.json` cluster with members left unless absorbed,
 `graph.inbound` of each absorbed YUID; a rerun adds the earlier list; memberless and absorbed YUIDs
 never built; strict reads, `members_of`): base = `ClusterClaims`'s internal member, else
 `external_base` (`ClusterClaims.pref_order`, the order the references pass tries, first in its
 recordcache; advisory: the pass also needs it to reidentify into the cluster), `to_merge.txt`
-(`<yuid>\t<base>`, `read_merge_list`) and `P/work/reference_uris.txt` (`0|<yuid>|<base>`) for the
-externally based. `process/update/cascade.py` `cascade(cfgs, graph, idmap, identity, to_merge,
-deleted, merged_cache, work_dir=)` / `run_cascade`: D0 = absorbed + emptied (strict); candidates =
-old graph targets a built record (read back from the merged recordcache, `built_lines` /
+(`<yuid>\t<base>`, `WorkDir.merge_list`) and `P/work/reference_uris.txt` (`0|<yuid>|<base>`) for the
+externally based. `process/update/cascade.py` `CascadeStep`: D0 = absorbed + emptied (strict); candidates =
+old graph targets a built record (read back from the merged recordcache, `graph_lines` /
 `RecordGraph`) no longer references, D0's targets, built records with no internal member;
 `cascade-plan.json` written before `graph.remove(D0)` / `graph.replace(built)`; never deleted:
 `Config.global_keys` (also used by `cache_globals`) and the `marklogic` record's mapper class's
 `NON_GLOBAL_EXTERNALS` (`MlMapper` class attribute, read via `importObject`, never built), looked up
 strictly; worklist by `reachable` (its first query also asks whether the record is internal itself,
-so no separate `is_internal`); `cascade.jsonl` a decision a line (deletions with their `targets`, so
-a rerun takes up a half-applied graph: `read_previous`); merged recordcache rows of D0 and the
+so no separate `is_internal`); `cascade.jsonl` a decision a line (`DecisionLog`; deletions with their `targets`, so
+a rerun takes up a half-applied graph: `EarlierAttempt`); merged recordcache rows of D0 and the
 deleted removed, the idmap never touched; `cascade.json`. The taken change logs are moved to
 `changes/done/` by the export step once its six files are in place (one already there is fine), so
 an update that stops before then leaves them for the next
@@ -1104,7 +1113,8 @@ nothing (the caller writes `tmp`: a copy, a profile's `dump_stats`); `tmp=` name
 download's `.part`). `write_json(path, data, dumps=json.dumps, newline=False, **dumps_args)` makes
 the text before it opens the file, so data that cannot be written leaves the file as it was; each
 caller keeps its own `dumps` and arguments (ujson with `escape_forward_slashes` for an update's work
-files, `process/update/changes.write_json`). `write_private` writes a file its owner's alone (0600,
+files, `WorkDir.write`). `write_lines(path, lines)` writes each line and a newline (its directory
+made), and `read_json(path)` reads a JSON file back. `write_private` writes a file its owner's alone (0600,
 an existing file made so before anything is written) in place, not renamed: the machine's `.env`
 may be a link to `~/.lux/default.env`. Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
 

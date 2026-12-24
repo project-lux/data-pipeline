@@ -1,5 +1,5 @@
 """`lux update`'s merge (docs/incremental-update-spec.md, "Step 4"):
-`plan_merge` (the clusters to build again and their base records,
+`MergeStep` (the clusters to build again and their base records,
 ``to_merge.txt`` and the work directory's ``reference_uris.txt``), and
 `lux merge --work-dir` building them with the real `merge_slice` on the
 W00 installation (a memory idmap in place of the filesystem one, which
@@ -21,8 +21,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.cli.merge import CommandHandler
 from lux_pipeline.process.tasks import _task_manager, merge_task
 from lux_pipeline.process.tasks.merge_task import MergeManager
-from lux_pipeline.process.update import merge as update_merge
-from lux_pipeline.process.update.merge import MERGE_FILE, plan_merge, read_merge_list
+from lux_pipeline.process.update import base
+from lux_pipeline.process.update.merge import MergeStep
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import null_progress
 from lux_pipeline.storage.idmap.memory import IdMap
 from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
@@ -181,14 +182,14 @@ def world(tmp_path, monkeypatch):
 def test_the_list_from_its_four_sources_each_cluster_once(world):
     w = world
     graph = Inbound({w.y3: [w.y5]})
-    plan = plan_merge(w.cfgs, w.idmap, str(w.work), graph=graph)
+    plan = MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=graph).run()
     assert graph.asked == [w.y3]
     # Y1: changed cluster and changed record (once); Y2: a deleted member's
     # cluster with members left; Y4: the absorption's winner; Y5: the
     # absorbed YUID's referrer. Not Y3 (absorbed) nor Y6 (emptied)
     assert plan["yuids"] == sorted([w.y1, w.y2, w.y4, w.y5])
     assert plan["skipped"] == [w.y6]
-    assert read_merge_list(str(w.work)) == sorted([
+    assert WorkDir(w.work).merge_list() == sorted([
         (w.y1, w.key(1)), (w.y2, w.key(2)), (w.y4, w.akey("300000010")),
         (w.y5, w.key(4))])
     # internal bases as the --recid lists of their source; the external one
@@ -204,7 +205,7 @@ def test_a_changed_record_alone_is_looked_up_in_the_live_map(world):
     w.identity = {"changed_clusters": {}, "absorbed": {}, "deleted_members": {}}
     w.deleted = []
     w.write()
-    plan = plan_merge(w.cfgs, w.idmap, str(w.work))
+    plan = MergeStep(w.cfgs, w.work, idmap=w.idmap).run()
     assert plan["yuids"] == [w.y1]
 
 
@@ -216,8 +217,8 @@ def test_the_lookups_are_strict(world, monkeypatch):
         seen.append(list(keys))
         return idmap.get_multi(keys)
 
-    monkeypatch.setattr(update_merge, "strict_get_multi", strict)
-    plan_merge(w.cfgs, w.idmap, str(w.work), graph=Inbound({}))
+    monkeypatch.setattr(base, "strict_get_multi", strict)
+    MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=Inbound({})).run()
     asked = [k for batch in seen for k in batch]
     assert w.key(1) in asked                     # the changed record's key
     assert w.y2 in asked and w.y5 not in asked   # members of what is built
@@ -225,10 +226,10 @@ def test_the_lookups_are_strict(world, monkeypatch):
 
 def test_a_rerun_keeps_the_earlier_list(world):
     w = world
-    plan_merge(w.cfgs, w.idmap, str(w.work), graph=Inbound({w.y3: [w.y5]}))
+    MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=Inbound({w.y3: [w.y5]})).run()
     # the cascade has since replaced the referrer's edges: the graph no
     # longer names it, the earlier list still does
-    plan = plan_merge(w.cfgs, w.idmap, str(w.work), graph=Inbound({}))
+    plan = MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=Inbound({})).run()
     assert w.y5 in plan["yuids"]
 
 
@@ -236,9 +237,9 @@ def test_an_external_cluster_with_no_record_still_reaches_the_references_pass(wo
     w = world
     del w.cfgs.external["aat"]["recordcache"]["300000010##quaType"]
     del w.cfgs.external["aat"]["recordcache"]["300000011##quaType"]
-    plan = plan_merge(w.cfgs, w.idmap, str(w.work), graph=Inbound({}))
+    plan = MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=Inbound({})).run()
     assert plan["no_base"] == [w.y4]
-    assert (w.y4, "") in read_merge_list(str(w.work))
+    assert (w.y4, "") in WorkDir(w.work).merge_list()
     assert f"0|{w.y4}|" in (w.work / "reference_uris.txt").read_text()
 
 
@@ -262,9 +263,7 @@ def run_merge(w, workers=1):
 
 def test_merge_builds_the_affected_clusters(world, monkeypatch):
     w = world
-    monkeypatch.setattr(update_merge, "plan_merge",
-                        lambda cfgs, idmap, work_dir: plan_merge(
-                            cfgs, idmap, work_dir, graph=Inbound({w.y3: [w.y5]})))
+    monkeypatch.setattr(MergeStep, "graph", Inbound({w.y3: [w.y5]}))
     m = run_merge(w)
     assert m.live_idmap and m.max_workers == 1 and m.names == ["ycba"]
     # the deleted member's cluster, without it

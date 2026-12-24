@@ -52,7 +52,6 @@ queues (`clear_reference_queues`), so a rerun after a failed attempt
 reconciles the references again rather than finding them done.
 """
 
-import json
 import logging
 import os
 
@@ -65,6 +64,7 @@ from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.process.phases.reconcile import (new_update_token, reconcile_slice, select_sources,
                                                    write_refs)
 from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import Run
 from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager, remove_stale
@@ -106,17 +106,11 @@ BASELINE_NEXT = ("--baseline wrote the global terms' assertions but they have no
                  "(which removes assertion files left by an earlier run)")
 
 
-# what an update's changes step writes in its work directory: the changed
-# records reconcile reads (process/update/changes.py)
-CHANGES_FILE = "changes.json"
-
-
 def changed_records(work_dir):
     """``{source: [identifier, ...]}``: the changed records an update's
     ``<work_dir>/changes.json`` lists (``changed``), sources with none
     left out."""
-    with open(os.path.join(work_dir, CHANGES_FILE)) as fh:
-        data = json.load(fh)
+    data = WorkDir(work_dir).read(WorkDir.CHANGES)
     return {src: list(ids) for src, ids in (data.get("changed") or {}).items() if ids}
 
 

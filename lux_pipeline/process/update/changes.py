@@ -1,7 +1,7 @@
 """An update's change set: `lux update`'s first step (docs/incremental.md,
 docs/incremental-update-spec.md "Step 1").
 
-`collect_changes` takes every internal source's change log
+`ChangesStep` takes every internal source's change log
 (`process/change_log.py`, `ChangeLog.take`, with the files an earlier
 update took and did not finish, `ChangeLog.taken`), folds the entries per
 record (the last change wins), resolves each deleted record's member key
@@ -28,56 +28,12 @@ do moves them to done at once.
 """
 
 import logging
-import os
-from datetime import datetime
-
-import ujson as json
 
 from lux_pipeline.log import event
 from lux_pipeline.process.change_log import ChangeLog
-from lux_pipeline.process.identity_resolver import live_cluster
-from lux_pipeline.process.utils import io
-from lux_pipeline.storage.idmap.strict import strict_get_multi
+from lux_pipeline.process.update.base import UpdateStep
 
 logger = logging.getLogger("lux_pipeline")
-
-CHANGES_FILE = "changes.json"
-DELETED_FILE = "deleted.json"
-
-
-def write_json(path, data):
-    """`data` as an update's work file at `path` (its directory made),
-    written whole then renamed into place (`io.write_json`)."""
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    io.write_json(path, data, dumps=json.dumps, newline=True, indent=1,
-                  escape_forward_slashes=False)
-
-
-def read_json(path):
-    with open(path) as fh:
-        return json.load(fh)
-
-
-def run_label(now=None):
-    """The label a run's taken files get: its time, ``YYYY-MM-DD-HHMMSS``."""
-    return (now or datetime.now()).strftime("%Y-%m-%d-%H%M%S")
-
-
-def take_logs(log, source, label):
-    """Take `source`'s change log under `label` (``_2``, ``_3``... added
-    when an earlier attempt took one under it: they sort after it, as
-    `ChangeLog.taken` lists them) and
-    return every file of the source taken and not done, oldest first: this
-    run's and any an earlier update left."""
-    n, name = 1, label
-    while True:
-        try:
-            log.take(source, name)
-            break
-        except FileExistsError:
-            n += 1
-            name = f"{label}_{n}"
-    return log.taken(source)
 
 
 def fold(entries):
@@ -116,118 +72,144 @@ def fold(entries):
     return changed, deleted
 
 
-def member_keys(cfgs, source, entry):
-    """The ``##qua`` keys a deleted record may hold in the map: its
-    ``uri`` and ``type`` (`make_qua`); with no ``uri`` (a delete of a record
-    never harvested), or a ``type`` that is not a record type, the source's
-    namespace plus the identifier with every class in ``ok_record_types``."""
-    uri, typ = entry.get("uri"), entry.get("type")
-    if uri and typ:
-        try:
-            return [cfgs.make_qua(uri, typ)]
-        except ValueError:
-            pass
-    if not uri:
-        uri = cfgs.internal[source]["namespace"] + entry["identifier"]
-    out = []
-    for cls in cfgs.ok_record_types:
-        k = cfgs.make_qua(uri, cls)
-        if k not in out:
-            out.append(k)
-    return out
+class ChangesStep(UpdateStep):
+    """Take the change logs, fold them, resolve the deletes and write
+    ``changes.json`` and ``deleted.json``. `label` names the files taken:
+    the time now unless given."""
 
+    name = "changes"
+    # what the update's record says of the logs until its export is done
+    TAKEN_NOTE = ("the taken change-log files stay in <data_dir>/changes/ until the "
+                  "update's export step, its last, has written its files and moves them "
+                  "to done/; an update that stops before then leaves them for the next "
+                  "to take up again")
 
-def resolve_deleted(cfgs, idmap, deleted):
-    """``[{qua, yuid, members_left}]`` for the deleted records the live map
-    holds (`deleted` is ``{source: [{identifier, uri, type}]}``), their
-    YUIDs and their clusters' other members read now. One the map does
-    not hold is an ``identity`` event, ``failure: delete_unknown``, and is
-    left out."""
-    out = []
-    for source, entries in deleted.items():
-        for entry in entries:
-            keys = member_keys(cfgs, source, entry)
-            if len(keys) == 1:
-                found = keys if live_cluster(idmap, keys[0])[0] else []
-            else:
-                got = strict_get_multi(idmap, keys)
-                found = [k for k in keys if isinstance(got.get(k), str) and got.get(k)]
-            if not found:
-                event("identity", f"deleted record {source}:{entry['identifier']} is not in "
-                           f"the idmap: nothing to take out of a cluster",
-                      failure="delete_unknown", source=source,
-                      identifier=entry["identifier"], uri=entry.get("uri"),
-                      type=entry.get("type"))
-                continue
-            for qua in found:
-                yuid, members = live_cluster(idmap, qua)
-                if yuid is None:
-                    continue
-                out.append({"qua": qua, "yuid": yuid,
-                            "members_left": sorted(m for m in members if m != qua)})
-    return out
+    def __init__(self, cfgs, work, label=None, **kw):
+        super().__init__(cfgs, work, **kw)
+        self.label = label or self.work.time_label()
+        self.log = ChangeLog(cfgs)
 
+    def run(self):
+        """Returns the ``changes.json`` data plus ``"deleted_members"``
+        (how many keys ``deleted.json`` lists) and ``"nothing_to_do"``."""
+        external = self.external_done()
+        changed, deleted, taken, counts = self.internal_changes()
+        resolved = self.resolve_deleted(deleted)
+        data = {"changed": changed, "deleted": deleted, "taken": taken, "external": external,
+                "counts": counts, "label": self.label}
+        self.work.write(self.work.CHANGES, data)
+        self.work.write(self.work.DELETED, resolved)
 
-def collect_changes(cfgs, idmap, work_dir, label=None, clear_queues=None):
-    """Step 1 of an update: take the change logs, fold them, resolve the
-    deletes and write ``changes.json`` and ``deleted.json`` in `work_dir`.
-    `clear_queues`, when given, is called (no arguments) only when there
-    is something to do: the step passes `ReconcileManager.
-    clear_reference_queues`, emptying the reference queues for the
-    reconcile.
-    Returns the ``changes.json`` data plus ``"deleted_members"`` (how
-    many keys ``deleted.json`` lists) and ``"nothing_to_do"``."""
-    label = label or run_label()
-    log = ChangeLog(cfgs)
+        nothing = not changed and not resolved
+        if nothing:
+            for path in taken:
+                self.log.done(path)
+            logger.info("nothing to do: no changed internal record and no deleted record the "
+                        "idmap holds" + (f"; {len(taken)} change log file(s) moved to done"
+                                         if taken else ""))
+        else:
+            self.clear_queues()
+        return {**data, "deleted_members": len(resolved), "nothing_to_do": nothing}
 
-    external = {}
-    for source in sorted(cfgs.external):
-        n = 0
-        for path in take_logs(log, source, label):
-            n += sum(1 for _ in log.entries(path))
-            log.done(path)
-        if n:
-            external[source] = n
-            logger.info(f"{source}: {n} change(s) of an external source not acted on "
-                        f"(version 1 updates internal records only); moved to done")
-
-    changed, deleted, taken, counts = {}, {}, [], {}
-    for source in sorted(cfgs.internal):
-        paths = take_logs(log, source, label)
-        if not paths:
-            continue
-        taken.extend(paths)
-        entries, n = [], 0
-        for path in paths:
-            for entry in log.entries(path):
-                entries.append((n, entry))
+    def take(self, source):
+        """Take `source`'s change log under the label (``_2``, ``_3``...
+        added when an earlier attempt took one under it: they sort after
+        it, as `ChangeLog.taken` lists them) and return every file of the
+        source taken and not done, oldest first: this run's and any an
+        earlier update left."""
+        n, name = 1, self.label
+        while True:
+            try:
+                self.log.take(source, name)
+                break
+            except FileExistsError:
                 n += 1
-        ch, de = fold(entries)
-        if ch:
-            changed[source] = ch
-        if de:
-            deleted[source] = list(de.values())
-        counts[source] = {"entries": n, "changed": len(ch), "deleted": len(de)}
-        logger.info(f"{source}: {n} change log entries from {len(paths)} file(s): "
-                    f"{len(ch)} changed record(s), {len(de)} deleted")
+                name = f"{self.label}_{n}"
+        return self.log.taken(source)
 
-    resolved = resolve_deleted(cfgs, idmap, deleted) if deleted else []
-    data = {"changed": changed, "deleted": deleted, "taken": taken, "external": external,
-            "counts": counts, "label": label}
-    os.makedirs(work_dir, exist_ok=True)
-    write_json(os.path.join(work_dir, CHANGES_FILE), data)
-    write_json(os.path.join(work_dir, DELETED_FILE), resolved)
+    def external_done(self):
+        """Take the external sources' logs and move them to done, counting
+        their entries: ``{source: entries}``."""
+        external = {}
+        for source in sorted(self.cfgs.external):
+            n = 0
+            for path in self.take(source):
+                n += sum(1 for _ in self.log.entries(path))
+                self.log.done(path)
+            if n:
+                external[source] = n
+                logger.info(f"{source}: {n} change(s) of an external source not acted on "
+                            f"(version 1 updates internal records only); moved to done")
+        return external
 
-    nothing = not changed and not resolved
-    if nothing:
-        for path in taken:
-            log.done(path)
-        logger.info("nothing to do: no changed internal record and no deleted record the "
-                    "idmap holds" + (f"; {len(taken)} change log file(s) moved to done"
-                                     if taken else ""))
-    elif clear_queues is not None:
-        clear_queues()
-    out = dict(data)
-    out["deleted_members"] = len(resolved)
-    out["nothing_to_do"] = nothing
-    return out
+    def internal_changes(self):
+        """Take the internal sources' logs and fold each: ``(changed,
+        deleted, taken, counts)`` as ``changes.json`` has them."""
+        changed, deleted, taken, counts = {}, {}, [], {}
+        for source in sorted(self.cfgs.internal):
+            paths = self.take(source)
+            if not paths:
+                continue
+            taken.extend(paths)
+            entries = list(enumerate(e for path in paths for e in self.log.entries(path)))
+            ch, de = fold(entries)
+            if ch:
+                changed[source] = ch
+            if de:
+                deleted[source] = list(de.values())
+            counts[source] = {"entries": len(entries), "changed": len(ch), "deleted": len(de)}
+            logger.info(f"{source}: {len(entries)} change log entries from {len(paths)} "
+                        f"file(s): {len(ch)} changed record(s), {len(de)} deleted")
+        return changed, deleted, taken, counts
+
+    def resolve_deleted(self, deleted):
+        """``[{qua, yuid, members_left}]`` for the deleted records the live
+        map holds (`deleted` is ``{source: [{identifier, uri, type}]}``),
+        their YUIDs and their clusters' other members read now. One the
+        map does not hold is an ``identity`` event, ``failure:
+        delete_unknown``, and is left out."""
+        out = []
+        for source, entries in deleted.items():
+            for entry in entries:
+                ident, uri, typ = entry["identifier"], entry.get("uri"), entry.get("type")
+                found = [k for k, _y in self.yuids_of(self.member_keys(source, ident, uri, typ))]
+                if not found:
+                    event("identity", f"deleted record {source}:{ident} is not in "
+                               f"the idmap: nothing to take out of a cluster",
+                          failure="delete_unknown", source=source,
+                          identifier=ident, uri=uri, type=typ)
+                    continue
+                for qua in found:
+                    yuid, members = self.cluster_of(qua)
+                    if yuid is None:
+                        continue
+                    out.append({"qua": qua, "yuid": yuid,
+                                "members_left": sorted(m for m in members if m != qua)})
+        return out
+
+    def clear_queues(self):
+        """Empty the reference queues for the update's reconcile."""
+        from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
+        ReconcileManager(self.cfgs, 1).clear_reference_queues()
+
+    # --- the records ---------------------------------------------------------
+
+    def own_record(self, result):
+        return {"counts": result["counts"], "external": result["external"],
+                "nothing_to_do": result["nothing_to_do"]}
+
+    @classmethod
+    def update_record(cls, work):
+        data, deleted = work.read(work.CHANGES), work.read(work.DELETED)
+        sizes = {src: {"changed": len(data["changed"].get(src) or ()),
+                       "deleted": len(data["deleted"].get(src) or ())}
+                 for src in sorted(set(data["changed"]) | set(data["deleted"]))}
+        return {"changes": sizes, "external_changes": data.get("external") or {},
+                "counts": {"changed": sum(s["changed"] for s in sizes.values()),
+                           "deleted": sum(s["deleted"] for s in sizes.values()),
+                           "deleted_members": len(deleted)},
+                "change_logs": {"taken": data.get("taken") or [], "note": cls.TAKEN_NOTE}}
+
+    @classmethod
+    def nothing_more(cls, work):
+        return not work.read(work.CHANGES)["changed"] and not work.read(work.DELETED)

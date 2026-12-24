@@ -322,7 +322,7 @@ def test_the_cached_answer_matches_the_uncached_one():
 
 
 def test_external_members_are_tried_in_merge_order():
-    """The references pass (merge_slice) and an update's plan (plan_merge)
+    """The references pass (merge_slice) and an update's plan (MergeStep)
     read this one list: the external sources with a merge_order, by it, a
     tie in the configuration's order."""
     cfgs = Cfgs({})

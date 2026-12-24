@@ -42,12 +42,12 @@ class ClusterClaims(object):
     in its recordcache.
 
     One per `merge_slice` call, so the answers it keeps are that call's own;
-    an update's `plan_merge` asks it which record to build each cluster from.
+    an update's `MergeStep` asks it which record to build each cluster from.
 
     A cluster with no internal member is the references pass's, built from
     an external member: `pref_order` is the order their namespaces are tried
     in (the external sources with a ``merge_order``, by it), the one list
-    `merge_slice` and `plan_merge` both read.
+    `merge_slice` and `MergeStep` both read.
     """
 
     # Candidates per existence query. Small because the walk almost always

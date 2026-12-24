@@ -14,8 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.change_log import ChangeLog
-from lux_pipeline.process.update import changes
-from lux_pipeline.process.update.changes import collect_changes, fold
+from lux_pipeline.process.update.changes import ChangesStep, fold
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.storage.idmap.memory import IdMap
 
 YCBA = "https://lux.britishart.yale.edu/data/"
@@ -68,8 +68,9 @@ def env(tmp_path):
                 idmap.set(cfgs.make_qua(u, typ), yuid)
 
         def collect(self, label="2026-12-21-090000"):
-            return collect_changes(cfgs, idmap, str(work), label=label,
-                                   clear_queues=lambda: self.cleared.append(True))
+            step = ChangesStep(cfgs, str(work), label=label, idmap=idmap)
+            step.clear_queues = lambda: self.cleared.append(True)
+            return step.run()
 
         def written(self, name):
             return json.loads((work / name).read_text())
@@ -216,4 +217,4 @@ def test_only_unknown_deletes_is_nothing_to_do_and_the_files_are_done(env):
 
 def test_the_label_is_the_runs_time():
     from datetime import datetime
-    assert changes.run_label(datetime(2026, 12, 21, 9, 5, 7)) == "2026-12-21-090507"
+    assert WorkDir.time_label(datetime(2026, 12, 21, 9, 5, 7)) == "2026-12-21-090507"

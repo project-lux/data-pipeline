@@ -417,18 +417,19 @@ class UpdatePatchUploader(BaseUploader):
     def export_record(self, path):
         """``(export.json's data, its path)`` for `path`: an update's
         prefix, its work directory, or the file itself."""
-        from lux_pipeline.process.update.export import EXPORT_FILE
-        from lux_pipeline.process.update.changes import read_json
+        from lux_pipeline.process.update.work import WorkDir
+        from lux_pipeline.process.utils.io import read_json
+        name = WorkDir.EXPORT
         path = os.path.abspath(os.path.expanduser(path)).rstrip("/")
         candidates = [path] if os.path.isfile(path) else [
-            os.path.join(path, "work", EXPORT_FILE), os.path.join(path, EXPORT_FILE)]
+            WorkDir.of(path).file(name), WorkDir(path).file(name)]
         for c in candidates:
             if os.path.isfile(c):
                 data = read_json(c)
                 if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
-                    raise ValueError(f"upload {self.name}: {c} is not an update's {EXPORT_FILE}")
+                    raise ValueError(f"upload {self.name}: {c} is not an update's {name}")
                 return data, c
-        raise FileNotFoundError(f"upload {self.name}: no {EXPORT_FILE} at {path} (an update's "
+        raise FileNotFoundError(f"upload {self.name}: no {name} at {path} (an update's "
                                 f"prefix, its work directory or the file)")
 
     def uploads_from(self, path):

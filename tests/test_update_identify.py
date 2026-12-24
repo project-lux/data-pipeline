@@ -1,5 +1,5 @@
 """`lux update`'s identify step (docs/incremental-update-spec.md, "Step 3"):
-`IdentityResolver.apply_incremental` through `apply_assertions`, every
+`IdentityResolver.apply_incremental` through `IdentifyStep.apply`, every
 invariant against the memory `IdMap` and against the Postgres-shaped fake
 of tests/test_identity_streaming.py. The idmap is written through
 `assign_bulk` and `delete` only: a proxy that refuses every other method
@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.process.identity_resolver import IdentityResolver
-from lux_pipeline.process.update.identify import IDENTITY_FILE, apply_assertions
+from lux_pipeline.process.update.identify import IdentifyStep
+from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
 
 from test_identity_streaming import FakeIdMap  # noqa: E402
@@ -196,7 +197,9 @@ def env(request, tmp_path, monkeypatch):
 
         def apply(self, deleted=()):
             before = inner.registry()
-            out = apply_assertions(cfgs, self.strict, str(work), list(deleted))
+            step = IdentifyStep(cfgs, str(work), idmap=self.strict)
+            step.work.write(WorkDir.DELETED, list(deleted))
+            out = step.apply()
             # the registry never loses a YUID
             assert before <= inner.registry()
             return out
@@ -268,7 +271,7 @@ def test_a_failed_lookup_raises_before_anything_is_written(env):
         env.apply()
     assert "assign_bulk" not in env.strict.calls
     assert env.map.forward() == before
-    assert not (env.work / IDENTITY_FILE).exists()
+    assert not (env.work / WorkDir.IDENTITY).exists()
 
 
 def test_a_failed_lookup_of_a_deleted_record_raises(env):
@@ -394,7 +397,7 @@ def test_running_it_twice_changes_nothing_the_second_time(env):
     assert second["stats"]["unchanged"] == second["stats"]["set"]
     assert second["changed_clusters"] == first["changed_clusters"]
     # what the map no longer shows is kept from the first attempt's file
-    saved = json.loads((env.work / IDENTITY_FILE).read_text())
+    saved = json.loads((env.work / WorkDir.IDENTITY).read_text())
     assert saved["absorbed"] == {y(2): y(1)}
     assert saved["deleted_members"] == {env.qua(D): y(3)}
 
@@ -415,7 +418,7 @@ def test_an_attempt_failing_in_its_writes_leaves_its_changes_listed(env, monkeyp
     monkeypatch.setattr(env.map, "assign_bulk", fail_after_first)
     with pytest.raises(RuntimeError):
         env.apply()
-    saved = json.loads((env.work / IDENTITY_FILE).read_text())
+    saved = json.loads((env.work / WorkDir.IDENTITY).read_text())
     assert saved["state"] == "applying"
     planned = saved["changed_clusters"]
     assert set(planned) == {y(1), env.holds(N) or IdentityResolver(env.cfgs, env.map)
@@ -522,7 +525,6 @@ def test_a_builds_merge_still_replaces_the_file_from_the_slices(tmp_path):
 
 def test_the_identify_step_folds_the_metatypes(tmp_path, monkeypatch):
     from lux_pipeline.cli import update
-    from lux_pipeline.process import reference_manager
     from lux_pipeline.process.update import identify
     calls = []
 
@@ -533,8 +535,8 @@ def test_the_identify_step_folds_the_metatypes(tmp_path, monkeypatch):
         def merge_metatypes(self, into_existing=False):
             calls.append(("merge", into_existing))
 
-    monkeypatch.setattr(reference_manager, "ReferenceManager", Mgr)
-    monkeypatch.setattr(identify, "apply_assertions", lambda *a: (
+    monkeypatch.setattr(identify, "ReferenceManager", Mgr)
+    monkeypatch.setattr(identify.IdentifyStep, "apply", lambda self: (
         calls.append(("apply",)) or {"changed_clusters": {}, "new_yuids": [], "absorbed": {},
                                      "deleted_members": {}, "refused": 0}))
 
