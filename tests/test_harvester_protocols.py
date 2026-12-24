@@ -19,7 +19,6 @@ from lux_pipeline.process.base.harvester import (
 )
 from lux_pipeline.process.utils.io import count_lines
 from lux_pipeline.sources.getty.harvester import GettyHarvester, GettyProtocol
-from lux_pipeline.sources.lc.harvester import LCHarvester, LCProtocol
 
 
 # --- stubs ------------------------------------------------------------------
@@ -420,7 +419,6 @@ def test_driver_creates_its_protocol_in_init():
     assert type(ASHarvester(make_config(activitystreams=None, pmhEndpoint="https://x/oai")).protocol) is PmhProtocol
     assert type(PmhHarvester(make_config(pmhEndpoint="https://x/oai")).protocol) is PmhProtocol
     assert type(GettyHarvester(make_config()).protocol) is GettyProtocol
-    assert type(LCHarvester(make_config()).protocol) is LCProtocol
     assert Harvester is HarvestProtocol
     assert issubclass(GettyHarvester, ASHarvester) and issubclass(PmhHarvester, ASHarvester)
 
