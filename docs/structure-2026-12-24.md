@@ -557,7 +557,7 @@ each shape. Two tests name private functions (`sniff._listing`,
 
 ## E. Artifacts
 
-### E1. Member mixins for artifact generators (priority 2)
+### E1. Member mixins for artifact generators (priority 2) **[done #696]**
 
 **Now.** A generator can be a member of a compiled store in one of three
 ways: it gives tables, judgments or pairs. Generators with different bases

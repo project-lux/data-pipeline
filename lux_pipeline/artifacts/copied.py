@@ -10,7 +10,9 @@ file's source path and md5 and the record's ``note``; a source changed or
 gone since the copy makes the artifact stale (a warning, `CopiedFile.changed`)
 until ``lux artifact --type <name>`` makes it again. Its subclasses say what
 the file is to a store: `artifacts.pairs.PairFile` (pairs), and
-`UriJudgments` (entity judgments) and `TableFile` (rule tables) here.
+`UriJudgments` (entity judgments) and `TableFile` (rule tables) here. What a
+member gives its store is a mixin's, shared with generators of other bases:
+`GivesJudgments` and `GivesTables` here, `artifacts.pairs.GivesPairs`.
 
 `UriJudgments`: a list of URIs, one a line (a CSV's first cell; a first line
 that is no URI is a header), each given the record's ``judgment``::
@@ -25,7 +27,7 @@ that is no URI is a header), each given the record's ``judgment``::
 records as they are mapped (`artifacts/stores/entity_judgments.py`).
 ``unidentified_people_ulan`` is now asked of Getty instead
 (`artifacts.getty.SparqlUriJudgments`), which writes the same kind of file
-and shares `uri_judgments`.
+and is a `GivesJudgments` too.
 
 `TableFile`: tables for the record rules, a member of the ``rule_tables``
 store (`table_rows`). ``tables`` names the table each file gives::
@@ -202,7 +204,45 @@ def uri_lines(path):
             yield n, cell
 
 
-class UriJudgments(CopiedFile):
+class GivesJudgments:
+    """A member of the entity judgments store that gives each URI of its
+    lists of URIs (`uri_lines`) the record's ``judgment``: `UriJudgments`,
+    and Getty's `artifacts.getty.SparqlUriJudgments`. Its class's
+    `record_problems` adds `judgment_problems`."""
+
+    @classmethod
+    def judgment_problems(cls, record):
+        """What is wrong with a record's ``judgment`` (given to each of its
+        URIs): ``[]`` or problems."""
+        from .stores.entity_judgments import judgment_problem
+        judgment = record.get("judgment")
+        if judgment is None:
+            return []
+        if isinstance(judgment, dict) and "origin" in judgment:
+            return ["judgment: origin is each URI's file and line, not the record's"]
+        problem = judgment_problem(judgment)
+        return [f"judgment: {problem}"] if problem else []
+
+    def judgments(self, files):
+        """``(uri, judgment)`` for every URI of the lists of URIs `files`
+        (``{rel: path}``, `uri_lines`), its origin its line (and its file, when
+        there are several). A line that is no URI is left out with a warning."""
+        judgment = self.config["judgment"]
+        several = len(files) > 1
+        for rel, path in files.items():
+            bad = []
+            for n, uri in uri_lines(path):
+                if not is_uri(uri):
+                    bad.append(n)
+                    continue
+                origin = {"file": rel, "line": n} if several else {"line": n}
+                yield uri, {**judgment, "origin": origin}
+            if bad:
+                logger.warning(f"{self.name}: {rel}: {len(bad)} lines that are not URIs left out "
+                               f"(lines {', '.join(map(str, bad[:10]))})")
+
+
+class UriJudgments(GivesJudgments, CopiedFile):
     """A list of URIs copied in, each given the record's ``judgment``: a
     member of the entity judgments store (module docstring)."""
 
@@ -212,7 +252,7 @@ class UriJudgments(CopiedFile):
 
     @classmethod
     def record_problems(cls, record):
-        return super().record_problems(record) + judgment_record_problems(record)
+        return super().record_problems(record) + cls.judgment_problems(record)
 
     def check(self):
         if "judgment" not in self.config:
@@ -221,96 +261,67 @@ class UriJudgments(CopiedFile):
     def rows(self, path):
         return sum(1 for _ in uri_lines(path))
 
-    def judgments(self, files):
-        """``(uri, judgment)`` for every URI (`uri_judgments`)."""
-        return uri_judgments(self.name, self.config["judgment"], files)
-
-
-def judgment_record_problems(record):
-    """What is wrong with a record's ``judgment`` (given to each of its
-    URIs): ``[]`` or problems."""
-    from .stores.entity_judgments import judgment_problem
-    judgment = record.get("judgment")
-    if judgment is None:
-        return []
-    if isinstance(judgment, dict) and "origin" in judgment:
-        return ["judgment: origin is each URI's file and line, not the record's"]
-    problem = judgment_problem(judgment)
-    return [f"judgment: {problem}"] if problem else []
-
-
-def uri_judgments(name, judgment, files):
-    """``(uri, judgment)`` for every URI of the lists of URIs `files`
-    (``{rel: path}``, `uri_lines`), its origin its line (and its file, when
-    there are several). A line that is no URI is left out with a warning."""
-    several = len(files) > 1
-    for rel, path in files.items():
-        bad = []
-        for n, uri in uri_lines(path):
-            if not is_uri(uri):
-                bad.append(n)
-                continue
-            origin = {"file": rel, "line": n} if several else {"line": n}
-            yield uri, {**judgment, "origin": origin}
-        if bad:
-            logger.warning(f"{name}: {rel}: {len(bad)} lines that are not URIs left out "
-                           f"(lines {', '.join(map(str, bad[:10]))})")
-
 
 TABLE_SUFFIXES = (".json", ".csv")
 
 
-def table_record_problems(record):
-    """A tables record's own problems: ``tables`` {file: table name}, a
-    table for each of its ``files`` and none for another, each file a
-    ``.json`` or ``.csv``."""
-    problems = []
-    files = [f for f in record.get("files") or [] if isinstance(f, str)]
-    bad = [f for f in files if not f.endswith(TABLE_SUFFIXES)]
-    if bad:
-        problems.append(f"files: {', '.join(bad)} is not a {' or '.join(TABLE_SUFFIXES)}; "
-                        f"a table is a JSON object, or a CSV of key and values")
-    tables = record.get("tables")
-    if tables is None:
+class GivesTables:
+    """A member of the ``rule_tables`` store: each of its ``files`` (a
+    table file, `table_file_rows`) is the table its ``tables`` names.
+    `TableFile` and `TableDownload`. Its class's `record_problems` adds
+    `table_problems`, and its making calls `check_tables` first."""
+
+    required_keys = ("tables",)
+
+    @classmethod
+    def table_problems(cls, record):
+        """A tables record's own problems: ``tables`` {file: table name}, a
+        table for each of its ``files`` and none for another, each file a
+        ``.json`` or ``.csv``."""
+        problems = []
+        files = [f for f in record.get("files") or [] if isinstance(f, str)]
+        bad = [f for f in files if not f.endswith(TABLE_SUFFIXES)]
+        if bad:
+            problems.append(f"files: {', '.join(bad)} is not a {' or '.join(TABLE_SUFFIXES)}; "
+                            f"a table is a JSON object, or a CSV of key and values")
+        tables = record.get("tables")
+        if tables is None:
+            return problems
+        if not isinstance(tables, dict) or not all(isinstance(v, str) and v.strip()
+                                                   for v in tables.values()):
+            return problems + ["tables should be {file: table name}"]
+        missing = [f for f in files if f not in tables]
+        extra = sorted(set(tables) - set(files))
+        if missing:
+            problems.append(f"tables names no table for {', '.join(missing)}")
+        if extra:
+            problems.append(f"tables names {', '.join(extra)}, not one of its files")
         return problems
-    if not isinstance(tables, dict) or not all(isinstance(v, str) and v.strip()
-                                               for v in tables.values()):
-        return problems + ["tables should be {file: table name}"]
-    missing = [f for f in files if f not in tables]
-    extra = sorted(set(tables) - set(files))
-    if missing:
-        problems.append(f"tables names no table for {', '.join(missing)}")
-    if extra:
-        problems.append(f"tables names {', '.join(extra)}, not one of its files")
-    return problems
+
+    def check_tables(self):
+        if not isinstance(self.config.get("tables"), dict):
+            raise ArtifactError(f"{self.name}: no tables to say which table each file is")
+
+    def table_rows(self, files):
+        """``(table, key, value, origin)`` for every row of every file, its
+        origin its line (a CSV) or entry (JSON), and its file when there are
+        several."""
+        several = len(files) > 1
+        for rel, path in files.items():
+            table = self.config["tables"][rel]
+            for where, key, value in table_file_rows(path):
+                yield table, key, value, ({"file": rel, **where} if several else where)
+
+    @staticmethod
+    def count_rows(path):
+        return sum(1 for _ in table_file_rows(path))
 
 
-def check_tables(generator):
-    if not isinstance(generator.config.get("tables"), dict):
-        raise ArtifactError(f"{generator.name}: no tables to say which table each file is")
-
-
-def tables_rows(generator, files):
-    """``(table, key, value, origin)`` for every row of every file, its
-    origin its line (a CSV) or entry (JSON), and its file when there are
-    several."""
-    several = len(files) > 1
-    for rel, path in files.items():
-        table = generator.config["tables"][rel]
-        for where, key, value in table_file_rows(path):
-            yield table, key, value, ({"file": rel, **where} if several else where)
-
-
-def count_table_rows(path):
-    return sum(1 for _ in table_file_rows(path))
-
-
-class TableFile(CopiedFile):
+class TableFile(GivesTables, CopiedFile):
     """Tables for the record rules copied in: each of ``files`` the table
     ``tables`` names, a member of the ``rule_tables`` store (module
     docstring)."""
 
-    required_keys = ("tables",)
     suffixes = TABLE_SUFFIXES
     kind = "tables (a JSON object, or a CSV of key and values)"
 
@@ -318,50 +329,43 @@ class TableFile(CopiedFile):
     def record_problems(cls, record):
         # the suffixes are CopiedFile's check
         problems = super().record_problems(record)
-        return problems + [p for p in table_record_problems(record)
+        return problems + [p for p in cls.table_problems(record)
                            if not p.startswith("files:")]
 
     def check(self):
-        check_tables(self)
+        self.check_tables()
 
     def rows(self, path):
-        return count_table_rows(path)
-
-    def table_rows(self, files):
-        return tables_rows(self, files)
+        return self.count_rows(path)
 
 
-class TableDownload(Download):
+class TableDownload(GivesTables, Download):
     """Tables for the record rules, downloaded: `TableFile`'s ``tables``
     over `Download`'s files (module docstring). The manifest counts each
     file's table rows, as `TableFile`'s does."""
 
-    required_keys = ("tables",)
     optional_keys = {**Download.optional_keys, "note": None}
 
     @classmethod
     def record_problems(cls, record):
-        return table_record_problems(record)
+        return cls.table_problems(record)
 
     def generate(self, out_dir):
         problems = self.record_problems(self.config)
         if problems:
             raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
-        check_tables(self)
+        self.check_tables()
         downloaded = super().generate(out_dir)
         rows = {}
         for rel in downloaded:
             path = os.path.join(out_dir, rel)
             try:
-                rows[rel] = count_table_rows(path)
+                rows[rel] = self.count_rows(path)
             except (ValueError, UnicodeDecodeError) as e:
                 raise ArtifactError(f"{self.name}: {rel} is not a table: {e}")
         if self.option("note"):
             self.made_from = {"note": self.option("note")}
         return rows
-
-    def table_rows(self, files):
-        return tables_rows(self, files)
 
 
 def table_file_rows(path):

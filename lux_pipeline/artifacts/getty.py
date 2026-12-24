@@ -38,7 +38,7 @@ import json
 import logging
 
 from .base import PAIR_HEADER, ArtifactError, ArtifactGenerator, sparql_json
-from .copied import CopiedFile, judgment_record_problems, uri_judgments
+from .copied import CopiedFile, GivesJudgments
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -128,11 +128,11 @@ class ReplacementFile(CopiedFile):
         return replacement_judgments(files)
 
 
-class SparqlUriJudgments(ArtifactGenerator):
+class SparqlUriJudgments(GivesJudgments, ArtifactGenerator):
     """``{"files": [one .csv], "query": "SELECT ?uri WHERE {...}",
     "judgment": {...}}``: every URI the query selects at `endpoint`
     (`ENDPOINT`), written sorted under a ``uri`` header, each given
-    `judgment` in the entity judgments store (`copied.uri_judgments`, its
+    `judgment` in the entity judgments store (`copied.GivesJudgments`, its
     origin its line). A row that is not a URI, or no row at all, is an
     error: a typo in the query would otherwise judge nothing."""
 
@@ -141,7 +141,7 @@ class SparqlUriJudgments(ArtifactGenerator):
 
     @classmethod
     def record_problems(cls, record):
-        problems = judgment_record_problems(record)
+        problems = cls.judgment_problems(record)
         query = record.get("query")
         if query is not None and not (isinstance(query, str) and "?uri" in query):
             problems.append("query should be a SPARQL query selecting ?uri")
@@ -174,9 +174,6 @@ class SparqlUriJudgments(ArtifactGenerator):
             self.made_from["note"] = self.option("note")
         logger.info(f"{self.name}: {len(uris):,} URIs from {endpoint}")
         return {rel: len(uris)}
-
-    def judgments(self, files):
-        return uri_judgments(self.name, self.config["judgment"], files)
 
 
 class DistinguishedFrom(ArtifactGenerator):
