@@ -20,7 +20,8 @@ import logging
 import os
 
 from lux_pipeline.process.phases.reconcile import write_refs
-from lux_pipeline.process.reference_manager import ReferenceManager, references_path
+from lux_pipeline.process.reference_manager import ReferenceManager
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.storage.idmap import snapshot
 
 from ._handler import BaseHandler, refuse_while_building
@@ -50,7 +51,7 @@ class CommandHandler(BaseHandler):
         # only reads the map: its snapshot when identify made one
         idmap = snapshot.reader(cfgs, cfgs.get_idmap(), "write-refs", quiet=True)
         ref_mgr = ReferenceManager(cfgs, idmap)
-        out = references_path(cfgs)
+        out = WorkFiles.for_run(cfgs).references()
         if os.path.exists(out) and _is_empty(ref_mgr.done_refs) and not args.force:
             raise RuntimeError(f"the done-refs queue is empty, and writing it would empty "
                                f"{out}, which merge reads. Already written? Pass --force "

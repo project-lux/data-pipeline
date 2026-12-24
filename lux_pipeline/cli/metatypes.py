@@ -17,7 +17,8 @@ too.
 import glob
 import os
 
-from lux_pipeline.process.reference_manager import ReferenceManager, metatypes_pattern
+from lux_pipeline.process.reference_manager import ReferenceManager
+from lux_pipeline.process.work_files import WorkFiles
 
 from ._handler import BaseHandler, refuse_while_building
 
@@ -33,7 +34,7 @@ class CommandHandler(BaseHandler):
         cfgs = self.configs
         refuse_while_building(cfgs, "metatypes", args.force)
         target = os.path.join(cfgs.data_dir, "metatypes.json")
-        pattern = metatypes_pattern(cfgs)
+        pattern = WorkFiles.for_run(cfgs).metatypes_pattern()
         if not glob.glob(pattern) and os.path.exists(target) and not args.force:
             raise RuntimeError(f"no {pattern} to merge, and merging none would empty "
                                f"{target}. Has reconcile run? Pass --force to write it anyway")

@@ -7,6 +7,7 @@ import ujson as json
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import write_json
 from lux_pipeline.process.utils.ntriples import clean_iri, literal
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.storage.qlever.refgraph import P_INTERNAL, P_MEMBER, P_REFS, P_TYPE
 
 logger = logging.getLogger("lux_pipeline")
@@ -15,47 +16,16 @@ logger = logging.getLogger("lux_pipeline")
 # rather than a list literal rebuilt on every key of every node
 SKIP_PROPS = frozenset(["equivalent", "access_point", "conforms_to"])
 
-# The files the phases hand to each other -- the reconcile slices' metatypes
-# and the referenced URIs merge reads -- live under the configuration's
-# temp_dir, so every phase finds them whatever directory it was started
-# from. (They were written in the working directory until 2026-11.)
-METATYPES_SLICE = "metatypes-{}.json"
-REFERENCES_FILE = "reference_uris.txt"
-
-
-def _temp_dir(configs, work_dir=None):
-    """``configs.temp_dir``, created if missing. `Config` always sets it
-    (``<base_dir>/tmp`` by default). `work_dir`, when given, instead: an
-    update's ``P/work`` (`lux update`), so its files never meet a build's."""
-    d = work_dir or configs.temp_dir
-    os.makedirs(d, exist_ok=True)
-    return d
-
-
-def metatypes_path(configs, my_slice=-1, work_dir=None):
-    """Where reconcile slice `my_slice` (``-1``: an unsliced run) writes
-    its metatypes: ``<temp_dir>/metatypes-<n>.json`` or ``-single``
-    (`work_dir` in place of ``temp_dir`` when given)."""
-    tag = my_slice if my_slice > -1 else "single"
-    return os.path.join(_temp_dir(configs, work_dir), METATYPES_SLICE.format(tag))
-
-
-def metatypes_pattern(configs, work_dir=None):
-    """The glob matching every slice's metatypes file."""
-    return os.path.join(glob.escape(_temp_dir(configs, work_dir)), METATYPES_SLICE.format("*"))
-
-
-def references_path(configs, work_dir=None):
-    """``<temp_dir>/reference_uris.txt``: written by `write_done_refs`
-    after reconcile, read by `iter_done_refs` in merge (`work_dir` in place
-    of ``temp_dir`` when given)."""
-    return os.path.join(_temp_dir(configs, work_dir), REFERENCES_FILE)
-
-
 class ReferenceManager(object):
     # where the metatypes slices and reference_uris.txt go instead of
     # temp_dir (an update's ``P/work``); None: temp_dir, as a build has them
     work_dir = None
+
+    @property
+    def work_files(self):
+        """The `WorkFiles` the metatypes slices and ``reference_uris.txt``
+        are in: `work_dir`'s, else ``temp_dir``'s."""
+        return WorkFiles.for_run(self.configs, self.work_dir)
 
     def __init__(self, configs, idmap, workers=1, work_dir=None):
         self.configs = configs
@@ -115,7 +85,7 @@ class ReferenceManager(object):
 
     def write_metatypes(self, my_slice):
         # write out our slice of metatypes, under temp_dir (or work_dir)
-        fn = metatypes_path(self.configs, my_slice, self.work_dir)
+        fn = self.work_files.metatypes(my_slice)
         # values are sets (membership testing them was a list scan per
         # classification per node); sorted on the way out so the file is
         # also stable between runs
@@ -140,7 +110,7 @@ class ReferenceManager(object):
         file is written whole and renamed into place, and the slice files
         (the update's, in its work directory) are kept, so a rerun folds
         them again to the same result."""
-        files = sorted(glob.glob(metatypes_pattern(self.configs, self.work_dir)))
+        files = sorted(glob.glob(self.work_files.metatypes_pattern()))
         mt = {}
         target = os.path.join(self.configs.data_dir, "metatypes.json")
         if into_existing and os.path.exists(target):
@@ -215,7 +185,7 @@ class ReferenceManager(object):
         maxd = self.configs.max_distance
         seen = set()
         x = kept = deduped = unresolved = reported = 0
-        path = references_path(self.configs, self.work_dir)
+        path = self.work_files.references()
         with open(path, "w") as fh:
             for chunk in in_batches(self.done_refs.iter_items(), 10000):
                 wanted = []
@@ -272,7 +242,7 @@ class ReferenceManager(object):
         return parts
 
     def iter_done_refs(self, my_slice, max_slice):
-        with open(references_path(self.configs, self.work_dir), "r") as fh:
+        with open(self.work_files.references(), "r") as fh:
             if my_slice < 0 or max_slice < 0:
                 # just read the whole file
                 # (previously an empty/blank first line yielded a bogus [""]

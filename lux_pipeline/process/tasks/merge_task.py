@@ -55,7 +55,7 @@ import logging
 import os
 
 from lux_pipeline.process.phases.merge import merge_slice, read_update_token, select_sources
-from lux_pipeline.process.reference_manager import references_path
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.storage.idmap import snapshot
 from lux_pipeline.storage.lmdb.pinned import pinned
 from ._task_manager import TaskManager
@@ -168,7 +168,7 @@ class MergeManager(TaskManager):
             read_update_token(cfgs)
         except OSError as e:
             raise ValueError(f"No update token ({e}); 'lux new-token' writes one") from e
-        refs = references_path(cfgs)
+        refs = WorkFiles.for_run(cfgs).references()
         if self.do_references and not os.path.exists(refs):
             raise ValueError(f"No {refs} for the references pass: run 'lux write-refs' first "
                              f"(or 'lux reconcile' without --no-finish), or pass --no-refs")
@@ -193,7 +193,7 @@ class MergeManager(TaskManager):
             read_update_token(cfgs)
         except OSError as e:
             raise ValueError(f"No update token ({e}); 'lux new-token' writes one") from e
-        refs = references_path(cfgs, self.work_dir)
+        refs = WorkFiles.for_run(cfgs, self.work_dir).references()
         if self.plan_result is not None and not os.path.exists(refs):
             raise ValueError(f"No {refs} for the references pass")
 

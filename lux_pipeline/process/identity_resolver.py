@@ -51,7 +51,6 @@ import subprocess
 import tempfile
 import time
 import uuid
-import glob
 from collections import defaultdict
 from contextlib import contextmanager
 
@@ -60,18 +59,11 @@ from lux_pipeline.log import event
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.config import CONTROL_CHARS
 from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
-
-def assertions_pattern(configs, work_dir=None):
-    """The glob matching every reconcile slice's assertion log,
-    ``<temp_dir>/assertions-<n>.tsv``: what identify reads, and deletes
-    once it has succeeded. `work_dir` in place of ``temp_dir`` when given:
-    an update's ``P/work`` (`lux update`), which a build never reads."""
-    return os.path.join(glob.escape(work_dir or configs.temp_dir), "assertions-*.tsv")
-
 
 def live_cluster(idmap, key):
     """``(yuid, members)`` of `key` (a full ``##qua`` URI) in the live map,
@@ -155,9 +147,15 @@ class IdentityResolver(object):
     refused_example = None
     # where the assertion log is written instead of temp_dir (an update's
     # ``P/work``), and the assertion files `apply_incremental` reads (None:
-    # `assertions_pattern`); `resolve_identity` reads neither
+    # `work_files.assertion_files`); `resolve_identity` reads neither
     work_dir = None
     files = None
+
+    @property
+    def work_files(self):
+        """The `WorkFiles` the assertion log is written to: `work_dir`'s,
+        else ``temp_dir``'s."""
+        return WorkFiles.for_run(self.configs, self.work_dir)
 
     def __init__(self, configs, idmap, my_slice=-1, max_slice=-1, work_dir=None, files=None):
         self.configs = configs
@@ -208,12 +206,7 @@ class IdentityResolver(object):
         self.prefix_in = idmap.prefix_map_in
         self.prefix_out = idmap.prefix_map_out
 
-        if my_slice > -1:
-            fn = f"assertions-{my_slice}.tsv"
-        else:
-            fn = "assertions-single.tsv"
-        fn = os.path.join(work_dir or configs.temp_dir, fn)
-        self.filename = fn
+        self.filename = self.work_files.assertions(my_slice)
         # opened on the first write, not here -- see _writer()
         self.fh = None
         
@@ -1208,7 +1201,8 @@ class IdentityResolver(object):
         # that timing.stage() reads out from under reconcile's own timer.
         self._timer = PhaseTimer("identify", out_dir=timing_out_dir(self.configs))
 
-        files = sorted(glob.glob(assertions_pattern(self.configs)))
+        # temp_dir's, always: a build's identify, whatever work_dir is
+        files = WorkFiles.for_run(self.configs).assertion_files()
         if not files:
             raise ValueError("No assertions-*.tsv files found; did reconcile run?")
         total = sum(os.path.getsize(f) for f in files)
@@ -1360,7 +1354,7 @@ class IdentityResolver(object):
     def _incremental_files(self):
         if self.files is not None:
             return list(self.files)
-        return sorted(glob.glob(assertions_pattern(self.configs, self.work_dir)))
+        return self.work_files.assertion_files()
 
     def _cluster_of(self, key):
         return live_cluster(self.idmap, key)

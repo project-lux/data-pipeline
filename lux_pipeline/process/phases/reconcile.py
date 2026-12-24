@@ -22,7 +22,8 @@ from lux_pipeline.process.identity_resolver import IdentityResolver
 from lux_pipeline.process.phases.merge import read_update_token
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.process.reconciler import Reconciler
-from lux_pipeline.process.reference_manager import ReferenceManager, references_path
+from lux_pipeline.process.reference_manager import ReferenceManager
+from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.progress import ensure_run_dir, null_progress
 from lux_pipeline.storage.cache.postgres import PoolManager
@@ -149,7 +150,7 @@ def write_refs(cfgs, idmap, ref_mgr=None, work_dir=None):
     URI's YUID.
 
     The file goes under the configuration's ``temp_dir``
-    (`reference_manager.references_path`), where merge (`iter_done_refs`)
+    (`WorkFiles.references`), where merge (`iter_done_refs`)
     reads it, so the phases need not share a working directory. `ref_mgr`
     is a `ReferenceManager` to use instead of building one. `work_dir` (an
     update's ``P/work``) is where the file goes instead of ``temp_dir``.
@@ -160,7 +161,7 @@ def write_refs(cfgs, idmap, ref_mgr=None, work_dir=None):
                    else ReferenceManager(cfgs, idmap))
     ref_mgr.write_done_refs()
     ref_mgr.done_refs.clear()
-    return references_path(cfgs, work_dir or getattr(ref_mgr, "work_dir", None))
+    return WorkFiles.for_run(cfgs, work_dir or getattr(ref_mgr, "work_dir", None)).references()
 
 
 class DistanceLog:
