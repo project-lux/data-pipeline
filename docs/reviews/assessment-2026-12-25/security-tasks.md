@@ -732,6 +732,8 @@ side effects).
 
 ## SEC18. Fetch redirects stay on the host; a record has a size limit
 
+> Approved by Rob, 2026-12-25, amended (see `security.md` SEC18): same registrable domain via SEC6's `site_of`, not same host; `MAX_RECORD_BYTES` 1 MiB; records only, never downloads. Confirm first also: the largest stored record per fetching source on databox_dev. State: approved; waits on DUP-3.2.
+
 **After.** Inside DUP-3.2's PR: the `request()` and
 `read_response()` hooks do not exist before it. Whoever implements DUP-3.2
 copies these steps into that PR.

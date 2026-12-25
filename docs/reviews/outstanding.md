@@ -3317,8 +3317,9 @@ record of the failing shape under a run prefix and read the JSONL line.
      had as a difference to keep: the assessment's SEC14 reverses that (it
      sends `USER_AGENT`).
   7. Assessment requirements on this client, each specified in
-     `docs/reviews/assessment-2026-12-25/`: SEC18 (same-host redirects, a
-     record size limit, in `request()` / `read_response()`), SEC19 (every
+     `docs/reviews/assessment-2026-12-25/`: SEC18 (redirects within the same
+     registrable domain via SEC6's `site_of`; a 1 MiB limit on a fetched
+     record in `read_response()`, never on downloads), SEC19 (every
      call has a timeout), SEC20 (User-Agent and retries on the base
      `Fetcher`; a non-JSON body is an error), SEC38 (the fetchers' bare
      `except:`), P19 (`Fetcher.session` lazy: **BASE CLASS**), BUG38 (the
