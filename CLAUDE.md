@@ -21,6 +21,7 @@ Module detail goes there, not here: this file is read in every session.
 | `docs/artifacts.md` | artifacts, the stores compiled from them, rules, pairs |
 | `docs/update.md` | incremental updates (`lux update`); `refgraph.md` the graph they read |
 | `docs/web.md` | the web UI (`lux serve`) |
+| `docs/reviews/` | code reviews, and `outstanding.md`: the open work, by id |
 
 `old/` is not part of the pipeline: code kept for other users of it (Redis,
 the MarkLogic client). Nothing imports or tests it. Docstrings that name an

@@ -67,9 +67,9 @@ P3. SEC19's VIAF site is also BUG38's timeout.
 | SEC15 | Secrets are not written to records or shown | CF-1 | L | 2 | L | no | no |
 | SEC16 | `*Class` paths resolve inside `lux_pipeline` only | CF-2 | L | 2 | M | no | no |
 | SEC17 | A configuration check does not import outside the package | SW-3 | L | 2 | L | no | optional |
-| SEC18 | Fetch redirects stay on the host; a record has a size limit | SC-3 | L | 2 | L | in 3.2 | optional |
-| SEC19 | Every HTTP call has a timeout | SC-4 | L | 2 | L | in 3.2 | no |
-| SEC20 | The base `Fetcher` names itself and retries | F3 | L | 2 | L | in 3.2 | no |
+| SEC18 | Fetch redirects stay on the host; a record has a size limit | SC-3 | L | 2 | L | in DUP-3.2 | optional |
+| SEC19 | Every HTTP call has a timeout | SC-4 | L | 2 | L | in DUP-3.2 | no |
+| SEC20 | The base `Fetcher` names itself and retries | F3 | L | 2 | L | in DUP-3.2 | no |
 | SEC21 | A `--file` Wikidata send is checked against the latest plan | WD-3 | L | 3 | L | no | no |
 | SEC22 | `Retry-After` has a ceiling | WD-2 | L | 3 | L | no | no |
 | SEC23 | `BotEdits` reads only Wikidata's API | WD-4 | L | 3 | L | no | no |
@@ -77,7 +77,7 @@ P3. SEC19's VIAF site is also BUG38's timeout.
 | SEC25 | `FileUploader.directory()` checks its path | UP-1 | L | 3 | L | uses SEC2's | no |
 | SEC26 | The web token is not handed to runs | SW-8 | L | 3 | L | no | no |
 | SEC27 | A local override's key is checked | SW-4 | L | 3 | L | no | no |
-| SEC28 | The health stream has a limit and notices a closed client | SW-6 | L | 3 | L | in 3.8 | no |
+| SEC28 | The health stream has a limit and notices a closed client | SW-6 | L | 3 | L | in DUP-3.8 | no |
 | SEC29 | Cancel checks the pid is the run | SW-7 | L | 3 | L | no | no |
 | SEC30 | The build page follows a step through `full_prefix` | SW-10 | L | 3 | L | no | no |
 | SEC31 | `ArtifactCache` closed on two web paths | SW-11 | L | 3 | L | no | no |
@@ -87,7 +87,7 @@ P3. SEC19's VIAF site is also BUG38's timeout.
 | SEC35 | `pg-tune`'s printed psql lines quote the database | SQL-4 | L | 3 | L | no | no |
 | SEC36 | Google credential files must be private | SH-2 | L | 3 | M | no | no |
 | SEC37 | A readable `.env` holding a secret is reported | EN-1 | L | 3 | L | no | no |
-| SEC38 | No bare `except:` around network and record handling | SC-5 | L | 3 | L | part in 3.2 | no |
+| SEC38 | No bare `except:` around network and record handling | SC-5 | L | 3 | L | part in DUP-3.2 | no |
 | SEC39 | A download has a byte limit | SC-6 | L | 3 | L | no | **yes** (new key) |
 | SEC40 | rsync: `--` before the source; `options` retired | SC-7 + open | L | 3 | L | no | **yes** (key retired) |
 | SEC41 | `git clone --` | open since 2026-11 | L | 3 | L | no | no |
@@ -113,8 +113,9 @@ P3. SEC19's VIAF site is also BUG38's timeout.
   values in pipeline-configs `subs/` and `system/`: 34 written
   `lux_pipeline.…` and 110 in the short form (`sources.…`, `process.…`,
   `storage.…`). All are package paths, so SEC16's conclusion stands.
-- Duplication 3.2 lists `WmFetcher`'s browser User-Agent as a "deliberate
-  difference to keep". SEC14 asks Rob to reverse that.
+- The duplication list's 3.2 listed `WmFetcher`'s browser User-Agent as a
+  "deliberate difference to keep". SEC14 asks Rob to reverse that, and
+  DUP-3.2 (step 6) is already written that way.
 - The brief asked about LLM calls. This repository makes none:
   `artifacts/ai.py` reads rows chai-engine wrote to its own Postgres
   (`LUX_CHAI_DSN`). No API key, model or prompt is here; the prompt-injection
@@ -409,10 +410,10 @@ gives up on a dead host.
 would stop at the first page: the task checks every live feed's `last` and
 `prev` hosts on databox_dev before merge.
 
-**Decision.** (1) Do this now, ahead of duplication 3.2, or inside it?
+**Decision.** (1) Do this now, ahead of DUP-3.2, or inside it?
 `sec-core.md` suggests together. Recommend now: it is the one M among the
-HTTP findings, it is about 40 lines in one file, and 3.2 is a large item
-with no date; 3.2 then moves the two checks into its `request()` hook.
+HTTP findings, it is about 40 lines in one file, and DUP-3.2 is a large item
+with no date; DUP-3.2 then moves the two checks into its `request()` hook.
 (2) An optional `harvest_hosts` list on a source, for a feed that
 legitimately pages across hosts: recommend not adding it until one exists.
 (3) Operational: require IMDSv2 (hop limit 1) on the build servers'
@@ -480,7 +481,7 @@ local users.
 the installed `qlever-server` on databox_dev; if it is refused, keep the
 parameter and redact only.
 
-**Decision.** Approve. Duplication 3.3 (`SparqlClient` moved onto the HTTP
+**Decision.** Approve. DUP-3.3 (`SparqlClient` moved onto the HTTP
 client) must keep the header: its task gains that line.
 
 ### SEC9. The reference graph's port: loopback check (priority 2)
@@ -545,7 +546,7 @@ until `--force`. With it unset, no change. What a row does is unchanged.
 
 **Decision.** (1) Approve `maxGrowth` (a new optional key, companion PR).
 (2) Its value for the Sheet: recommend 0.25 to start, checked against the
-last three months' row counts (to be measured). (3) Duplication 3.10's
+last three months' row counts (to be measured). (3) DUP-3.10's
 "sheets question" still waits for Rob; this item touches
 `SheetArtifact.generate` and `publish` only and does not prejudge it.
 
@@ -665,9 +666,9 @@ would fall on Yale's addresses, which the Wikidata bot also uses.
 the API answered differently to a browser agent, refetched records could
 differ: ten are compared on databox_dev.
 
-**Decision.** Approve, which reverses duplication 3.2's "deliberate
-difference to keep" for this fetcher; 3.2's text is corrected in the same
-PR.
+**Decision.** Approve, which reverses the duplication list's "deliberate
+difference to keep" for this fetcher; DUP-3.2's step 6 already says so, and
+its note goes in the same PR.
 
 ### SEC15. Secrets are not written to records or shown (priority 2)
 
@@ -752,7 +753,7 @@ test), or `extension_roots`.
 
 ### SEC18. Fetch redirects stay on the host; a record has a size limit (priority 2)
 
-Finding SC-3 (L). A **fix**, inside duplication 3.2.
+Finding SC-3 (L). A **fix**, inside DUP-3.2.
 
 **Now.** `Fetcher.__init__` sets `self.allow_redirects = True`
 (`process/base/fetcher.py:13`) and `fetch` calls
@@ -765,7 +766,7 @@ timeout=self.timeout)` (`:61`), storing what the final host returns.
 **Problem.** The configured host can send the fetcher, and the record it
 stores, anywhere it can reach; nothing limits the size of what is stored.
 
-**Proposed.** In 3.2's `request()` hook: follow a redirect only to the same
+**Proposed.** In DUP-3.2's `request()` hook: follow a redirect only to the same
 host, or to a host in an optional `allowed_hosts` list on the source; read
 at most `MAX_RECORD_BYTES` (a class constant, 32 MiB) before giving up.
 `BnfFetcher`'s second URL obeys the same rule.
@@ -776,13 +777,13 @@ at most `MAX_RECORD_BYTES` (a class constant, 32 MiB) before giving up.
 `vocab.getty.edu` redirect within their own host (to be confirmed for each
 live fetch host on databox_dev before merge).
 
-**Decision.** (1) Approve as a requirement of 3.2, not a PR of its own
-(the hook does not exist until 3.2). (2) `allowed_hosts`: add the key only
+**Decision.** (1) Approve as a requirement of DUP-3.2, not a PR of its own
+(the hook does not exist until DUP-3.2). (2) `allowed_hosts`: add the key only
 if the databox_dev check finds a live source that needs it.
 
 ### SEC19. Every HTTP call has a timeout (priority 2)
 
-Finding SC-4 (L). A **fix**, inside duplication 3.2 (already listed there
+Finding SC-4 (L). A **fix**, inside DUP-3.2 (already listed there
 as a quality item; the security reason is new).
 
 **Now.** No timeout at `sources/bnf/fetcher.py:73` (`resp =
@@ -797,7 +798,7 @@ has none either; its one caller is the unconfigured fast mapper.
 task has no watchdog. It is the only way a remote host can stop a harvest
 without an error.
 
-**Proposed.** 3.2's client gives every request a (connect, read) timeout
+**Proposed.** DUP-3.2's client gives every request a (connect, read) timeout
 with no way to pass none. `get_wikidata_qid` is left for the decision on
 fast (it is not dead code).
 
@@ -806,16 +807,16 @@ fast (it is not dead code).
 **Risk: L.** None to build output. A slow but live host could now time out:
 the read timeout is generous (60 s or more).
 
-**Decision.** Approve as a requirement of 3.2. If 3.2 is far off, the four
+**Decision.** Approve as a requirement of DUP-3.2. If DUP-3.2 is far off, the four
 fetcher sites can take `timeout=` in a five-line PR now; recommend that
-only if Rob does not expect 3.2 within a month. **Overlap:** the VIAF site
+only if Rob does not expect DUP-3.2 within a month. **Overlap:** the VIAF site
 (`oclc/fetcher.py:17`) is also half of BUG38 in the bugs fragment (its
 other half is the redirect recursion); whichever is done first passes the
 timeout there and the other drops it. `get_wikidata_qid` is BUG45 / M27.
 
 ### SEC20. The base `Fetcher` names itself and retries (priority 2)
 
-Finding F3 (L). A **fix**, inside duplication 3.2.
+Finding F3 (L). A **fix**, inside DUP-3.2.
 
 **Now.** `Fetcher.__init__` (`process/base/fetcher.py:12-20`):
 `self.headers = config.get('fetch_headers', {'Accept-Encoding':
@@ -828,7 +829,7 @@ throttle them; 5 s is short for LC and Getty under load, so a slow answer
 is recorded as a failure; there is no retry; an HTML error page is stored
 as the record. Every per-record fetcher inherits this.
 
-**Proposed.** In 3.2's client: `USER_AGENT` on the session by default
+**Proposed.** In DUP-3.2's client: `USER_AGENT` on the session by default
 (`fetch_headers` still overrides); the timeout as a (connect, read) pair;
 `ask()` with a small number of retries and a ceiling on any server-given
 wait (SEC22's `MAX_WAIT`); a non-JSON, non-RDF body is an error, not a
@@ -840,7 +841,7 @@ record.
 datacache row for such identifiers: the PR lists how many rows today have
 the `{"value", "ct"}` shape per source.
 
-**Decision.** Approve as a requirement of 3.2. Say whether the non-JSON
+**Decision.** Approve as a requirement of DUP-3.2. Say whether the non-JSON
 rule is wanted (recommend yes, after the count).
 
 ---
@@ -1002,7 +1003,7 @@ no `change_local`), so it is a correctness bug with a path in it.
 
 ### SEC28. The health stream has a limit and notices a closed client (priority 3)
 
-Finding SW-6 (L). A **fix**, inside duplication 3.8's web streaming helper.
+Finding SW-6 (L). A **fix**, inside DUP-3.8's web streaming helper.
 
 **Now.** `health_events` (`web/api/health.py:74-84`): `while True: ... if
 not h["running"]: ... return; await asyncio.sleep(tick)`, with no cap and
@@ -1012,12 +1013,12 @@ no `request.is_disconnected()`. The runs stream has both
 **Problem.** A check run that hangs (a Postgres connect, the spawn check)
 keeps every abandoned stream looping at 5 Hz.
 
-**Proposed.** 3.8's `AppState.stream(name, iterator)` carries one limit and
+**Proposed.** DUP-3.8's `AppState.stream(name, iterator)` carries one limit and
 one disconnect check for the runs, health, counts and bloat streams.
 
 **Benefit.** No stream outlives its client. **Risk: L.** None.
 
-**Decision.** Approve as a requirement of 3.8. If 3.8's streaming helper is
+**Decision.** Approve as a requirement of DUP-3.8. If DUP-3.8's streaming helper is
 not expected soon, the two checks can be added to `health_events` alone in
 ten lines; recommend waiting.
 
@@ -1065,8 +1066,8 @@ write access to `log_dir`: a consistency bug, not an exposure.
 
 **Benefit.** One rule for "is this path a run of ours".
 
-**Risk: L.** None. **Decision.** Approve. Structure F2 (`RunView`) rewrites
-this area: do this before F2 starts or after it merges.
+**Risk: L.** None. **Decision.** Approve. STRUCT-F2 (`RunView`) rewrites
+this area: do this before STRUCT-F2 starts or after it merges.
 
 ### SEC31. `ArtifactCache` closed on two web paths (priority 3)
 
@@ -1086,7 +1087,7 @@ a context manager and use `with` at every site.
 
 **Risk: L.** None. **Benefit.** No leak under repeated requests.
 **Decision.** Approve; recommend the two `finally` blocks (a context
-manager is duplication 3.10's to add if wanted).
+manager is DUP-3.10's to add if wanted).
 
 ### SEC32. `CREATE DATABASE` composed with `sql.Identifier` (priority 3)
 
@@ -1145,7 +1146,7 @@ write connection.
 
 **Risk: L.** No output change. A tuple membership test on each cache read.
 
-**Decision.** Approve. Duplication 3.12 touches the same file: do one, then
+**Decision.** Approve. DUP-3.12 touches the same file: do one, then
 the other.
 
 ### SEC35. `pg-tune`'s printed psql lines quote the database (priority 3)
@@ -1227,7 +1228,7 @@ during a fetch is recorded as a network failure (`self.networkmap[url] =
 0`) and the loop goes on. It is what makes a hung harvest hard to stop.
 
 **Proposed.** `except requests.RequestException` at the network sites,
-`except Exception` elsewhere. The fetcher sites are rewritten by 3.2 and
+`except Exception` elsewhere. The fetcher sites are rewritten by DUP-3.2 and
 change there; the collector and harvester sites are a one-word change each,
 now.
 
@@ -1235,7 +1236,7 @@ now.
 **Benefit.** An interrupt interrupts.
 
 **Decision.** Approve the collector and harvester sites now, the fetcher
-sites as a requirement of 3.2. (SEC43a also edits `collector.py`: one PR if
+sites as a requirement of DUP-3.2. (SEC43a also edits `collector.py`: one PR if
 both are approved.) The same construct in the mappers, the merger and the
 reidentifier (58 sites) is the structure fragment's M39, recommended
 "don't" as a sweep.
@@ -1488,7 +1489,7 @@ on databox_dev.
 | 6 | SEC3 | `lux upload --type idmap` requires `LUX_CANONICAL_IDMAP` | no |
 | 7 | SEC4 | The runner check; `allow_abbrev=False` on every parser | yes; yes |
 | 8 | SEC5 | Completion fix; a key outside `KEY_RE` refused at read | yes; later, `config check` first |
-| 9 | SEC6 | Host check and timeout now, ahead of 3.2; `harvest_hosts` key | now; no key |
+| 9 | SEC6 | Host check and timeout now, ahead of DUP-3.2; `harvest_hosts` key | now; no key |
 | 10 | SEC7 | Always a token (minted), or a Unix socket | minted token |
 | 11 | SEC8 | Redact; bearer header | yes |
 | 12 | SEC9 | Check the servers' bind; warn or refuse off loopback | check; warn |
@@ -1496,13 +1497,13 @@ on databox_dev.
 | 14 | SEC11 | `minConfidence` value; `maxGrowth` for `ai_links`; `left_out` | Rob and William; 0.5; yes |
 | 15 | SEC12 | `?token=` at `/login` only; `--token-file` replaces `--token`; no TLS | yes; yes; yes |
 | 16 | SEC13 | Skip control characters; skip ids outside the namespace | yes; yes after a check |
-| 17 | SEC14 | Reverse 3.2's "keep the browser User-Agent" | yes |
+| 17 | SEC14 | Reverse DUP-3.2's "keep the browser User-Agent" | yes |
 | 18 | SEC15 | Redact `password`; `initialize` writes only the `.env` | yes |
 | 19 | SEC16 | Classes outside `lux_pipeline`: none, or allowed roots | none |
 | 20 | SEC17 | Follows 19: the test only, or `extension_roots` | the test only |
-| 21 | SEC18 | Same-host redirects and `MAX_RECORD_BYTES` in 3.2 | yes |
-| 22 | SEC19 | Timeouts in 3.2, or four sites now | in 3.2 |
-| 23 | SEC20 | User-Agent, retries in 3.2; non-JSON body is an error | yes; yes after a count |
+| 21 | SEC18 | Same-host redirects and `MAX_RECORD_BYTES` in DUP-3.2 | yes |
+| 22 | SEC19 | Timeouts in DUP-3.2, or four sites now | in DUP-3.2 |
+| 23 | SEC20 | User-Agent, retries in DUP-3.2; non-JSON body is an error | yes; yes after a count |
 | 24 | SEC21 | `--file` plan's machine must match the latest plan's | yes |
 | 25 | SEC22 | `MAX_WAIT` of an hour | yes |
 | 26 | SEC23 | Check `api`, or drop the key | check |
@@ -1510,7 +1511,7 @@ on databox_dev.
 | 28 | SEC25 | `directory()` uses `path_problem` | yes |
 | 29 | SEC26 | Pop the token from child environments | yes |
 | 30 | SEC27 | Check local override keys | yes |
-| 31 | SEC28 | Stream limit in 3.8, or health alone now | in 3.8 |
+| 31 | SEC28 | Stream limit in DUP-3.8, or health alone now | in DUP-3.8 |
 | 32 | SEC29 | `pid_is_this_run` | yes |
 | 33 | SEC30 | `run_events` through `full_prefix` | yes |
 | 34 | SEC31 | Two `finally` blocks | yes |
@@ -1556,7 +1557,7 @@ None of these exists today. Each is in the task that makes it pass.
 | `tests/test_cli_config.py`, `tests/test_web_config.py` | `password` is shown as `***`; saving the shown record keeps the stored value | SEC15 |
 | a test of `resolve_object` | `json.JSONDecoder` does not resolve; `sys.modules` unchanged | SEC16 |
 | `tests/test_web_config.py` | validate with `mapperClass: "antigravity.X"` leaves `sys.modules` unchanged | SEC17 |
-| the 3.2 client's tests | a cross-host redirect is not followed; a body over the limit is refused; every request has a timeout and `USER_AGENT` | SEC18-20 |
+| the DUP-3.2 client's tests | a cross-host redirect is not followed; a body over the limit is refused; every request has a timeout and `USER_AGENT` | SEC18-20 |
 | `tests/test_wikidata_ids.py` | `--file` with another machine's plan is refused | SEC21 |
 | `tests/test_wikidata_transfer.py` | `Retry-After: 99999999` waits at most `MAX_WAIT` | SEC22 |
 | `tests/test_wikidata_edits.py` | `api: http://evil.example` is a record problem | SEC23 |

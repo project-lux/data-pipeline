@@ -144,7 +144,7 @@ def test_a_missing_row_falls_through_to_the_fetcher():
     assert a.fetcher.fetched == ["ils:9"]
 
 
-# --- cached=False: reconcile's main loop after a clear (performance-backlog §4.4)
+# --- cached=False: reconcile's main loop after a clear (`lux reconcile --fresh`)
 
 
 def test_the_recordcache_is_looked_in_first():

@@ -5,6 +5,9 @@ leaves out the source dumps themselves, which `lux download` / `lux load`
 manage, and the configuration. Paths are relative to the configured
 directories: `data_dir` (`<base>/files` in the live config), `indexes_dir`
 (`<base>/indexes`) and `temp_dir`. Code references are to `lux_pipeline/`.
+The problems the audit found that are still open, and the rows below that
+have gone stale, are in [reviews/outstanding.md](reviews/outstanding.md)
+(`DF-5`, `DF-6`, `ARTDOC-6`, `ARTDOC-7`).
 
 Each file has one of three origins:
 
@@ -70,33 +73,3 @@ the names below) with what to do before deleting each.
 | `data_dir/google_sheet_id.txt`, `token.json`, `credentials.json` | `process/sheets.py` (`GoogleSheetImport`) | **Pre-built outside**: the Google API credentials. The sheet's id is `LUX_GOOGLE_SHEET_ID` in the `.env` since 2026-12-02; the file is read only without it, with a warning. With `LUX_GOOGLE_SERVICE_ACCOUNT` (a service account's key file, the sheet shared with it) neither `token.json` nor `credentials.json` is read. The OAuth files belong in `~/.lux` (`google-token.json`, `google-credentials.json`, since 2026-12-03): the ones in `data_dir` are read only when `~/.lux` has none, with a warning to move them, and a new token is always written to `~/.lux` |
 | `lcsh/external_links.nt` (`externalLinksPath`, under `data_dir` else `dumps_dir`; the `.nt` or `.nt.zip`) | `sources/lc/loader.py` `read_external_links` (load time, lcsh and lcnaf) | **Downloaded** (2026-12-03): lcsh's `input_files` fetch `https://id.loc.gov/download/externallinks.nt.zip` to `<dumps_dir>/lcsh/external_links.nt.zip`, read in place. Missing: the records load without the links, with a warning (it used to stop the load). Each load worker reads only its own slice's links (the dump is sliced by identifier). |
 | `temp_dir`: `assertions-<n>.tsv`, `metatypes-<n>.json`, `reference_uris.txt`, `<source>_<kind>_<n>.tsv` | identify, metatypes, merge | **Generated**: files the phases hand to each other |
-
-## Problems found
-
-1. ~~**`YulIndexLoader.update` only stores one heading.**~~ Gone
-   (2026-12-07) with the headings LMDB and its loader.
-2. **`yuid_personname.lmdb` is keyed by YUID but built from a one-off LLM
-   run.** If YUIDs change (an idmap rebuild, expiry), the parsed names
-   silently stop matching. Its builder is connected to nothing, and it
-   writes `bad-js-lines.jsonl` into the current directory.
-3. **`getty_<prefix>_uris.json` is written but never read.** The Getty
-   harvester writes it (`sources/getty/harvester.py:62`), and nothing reads it.
-4. ~~**viaf's `reconcileDumpPath` is configured but unused.**~~ The key is
-   retired (2026-12-11, with the index artifacts).
-5. **The disaster-recovery gap.** About 17 files are pre-built outside the
-   pipeline, mostly mapper data. None can be rebuilt, and a fresh install
-   runs without them, with no warning.
-
-Fixed since the audit: the Getty replaced-ids file was in two copies
-(`replacements.json`, `getty_replacements.json`); it is now one file,
-`getty_replacement_uris.json`, read by both. It is now the first artifact
-(docs/artifacts.md): `lux artifact --type getty_replacement_uris` makes it,
-with a manifest entry saying when and from what, and `lux testinstall`
-reports it when stale. Since 2026-12 it is a member of the entity judgments
-store, which the mappers apply.
-
-Two cheap improvements would close most of that gap:
-
-* warn when an expected data file is missing, as a missing entity judgments
-  store does;
-* have `lux testinstall` list which of these files are present.

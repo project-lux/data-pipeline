@@ -2,7 +2,7 @@
 atomic idmap operations, reference bookkeeping, cache hardening, and the
 repaired storage modules. (The Redis stores' are in old/redis/tests.)
 
-See docs/determinism-audit.md.
+See docs/codebase.md, "Determinism", and docs/reviews/outstanding.md (DET-1).
 """
 
 import sys

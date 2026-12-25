@@ -1361,7 +1361,7 @@ class IdentityResolver(_AssertionFiles):
     # `resolve_identity` rebuilds the whole map from a complete assertion set
     # and then diffs presence. An update has only the assertions of the
     # records it reconciled, so it applies them to the live map instead,
-    # under rules that protect it (docs/incremental-update-spec.md): never
+    # under rules that protect it (docs/update.md, "The identify step"): never
     # mint for a cluster that has a YUID, never remove a YUID from the
     # registry, never move a member except by absorbing a whole cluster into
     # another, never split a cluster; write only through `assign_bulk` and

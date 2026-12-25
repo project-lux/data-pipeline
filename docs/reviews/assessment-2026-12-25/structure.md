@@ -23,7 +23,8 @@ says which of the two goes first. Two items are **rule fixes** with
 identical output (M1, M2: work done in a constructor). One item is a fix
 (M24) and two change the log but no record (M28, M35).
 
-**Why now.** `docs/structure-2026-12-24.md` ("Looked at and not proposed")
+**Why now.** The structure review of 2026-12-24 ("Looked at and not proposed",
+now STRUCT-NOTES in `docs/reviews/outstanding.md`)
 left the long merge and mapper methods alone, because splitting them risks
 output for no change in behaviour. Rob has asked again for anything that
 reduces spaghetti. So they are proposed here, each with its verification, and
@@ -93,7 +94,7 @@ every record of a phase, proved by a databox_dev comparison that exists;
 | P16 | `ValidationTally` | 3 | L | none | no | none |
 | P17 | `Acquirer.acquire` as four stage methods | 3 | M | reconcile, merge | **yes** | decision (recommended no) |
 | P18 | `UpdateReconcileManager`, `UpdateMergeManager` | 2 | L | none | no | architecture C |
-| P19 | The two lifecycles written down; `Fetcher.session` lazy | 3 | L | none | **yes** (session) | dup 3.2 for the session |
+| P19 | The two lifecycles written down; `Fetcher.session` lazy | 3 | L | none | **yes** (session) | DUP-3.2 for the session |
 | M1 | `Cleaner` opens its files on first use | 1 | L | merge | no | none |
 | M2 | `QleverMapper` reads its idmap terms on first use | 2 | L | export | no | none |
 | M3 | Unit mappers: one walk (a), `UnitMapper.transform` template (b), bodies as methods (c) | 2 | M | reconcile | **yes** (b) | a, b, c in order |
@@ -585,7 +586,7 @@ instead of writing `edges.tsv` in the working directory.
 **Risk: M.** Identify and the update's identify. File names and contents
 identical. Checked by the identify tests and `day8.sh`.
 
-**Decision.** Rob left identify "alone beyond B1" on 2026-12-24; this is a
+**Decision.** Rob left identify "alone beyond B1" (#699) on 2026-12-24; this is a
 rename of attributes, not logic. Approve or leave.
 
 ### P9. `apply_incremental` as its five steps (priority 2)
@@ -946,7 +947,7 @@ not made for fetchers that never fetch.
 **Risk: L.** No record changes. A session made lazily sends the same
 requests.
 
-**Decision.** The paragraph: recommended yes. The lazy session: dup 3.2
+**Decision.** The paragraph: recommended yes. The lazy session: DUP-3.2
 (`HttpClient`, open) replaces the fetchers' sessions altogether;
 recommended: **do it there**, not as a separate change, and only the
 paragraph now.
@@ -966,7 +967,7 @@ instantiates the configuration. CLAUDE.md: "A component's `__init__` opens
 no files: `instantiate_all` runs them all." `metatypes` is read in
 `check_for_metatypes` (`:683, 688`), `llm_person_names` in `process_names`
 (`:258`). `self.llm_label_person_names` (`:270`) is never set
-(code-problems-2026-12-09 §0, still open): a bare `except` hides the
+(CP-1 in `docs/reviews/outstanding.md`, still open; BUG37): a bare `except` hides the
 `AttributeError`.
 
 **Problem.** A rule broken in the build path: `lux counts`, a reconcile
@@ -1226,7 +1227,7 @@ sources).
 
 **Decision.** (1) That M6 waits on BUG9 (recommended), or goes first with the
 leak reproduced by a parameter. (2) Rob dropped a cross-source SKOS label
-helper on 2026-12-23 (dup 4.3, "not the same code"); `_label_text` here is
+helper on 2026-12-23 (DUP-4.3, "not the same code"); `_label_text` here is
 inside one method of one mapper, only where the code is the same. Approve or
 leave the labels alone.
 
@@ -1431,7 +1432,7 @@ now): both merge first, since
 ### M12. `BnfXmlMapper`: `_about` and `_first` (priority 3)
 
 **Now.** `sources/bnf/mapper.py:16-254` (the live mapper; `BnfMapper`
-below it is dup 2.4). The XPath for the record's own description,
+below it is DUP-2.4). The XPath for the record's own description,
 `rdf:Description[@rdf:about='https://data.bnf.fr/ark:/12148/{ident}#about']`,
 is written four times: `guess_type` `:40` (with `//`), `handle_person`
 `:84`, `handle_place` `:121`, `handle_group` `:141` (each with `./`).
@@ -1587,7 +1588,7 @@ places (`:66-74`); links (`:76-87`); external ids (`:89-96`);
 relationships (`:98-101`).
 
 **Problem.** `Mapper.dated_event(top, prop, cls, text)` exists for exactly
-`:52-60` (dup 4.3 moved five other sources to it and did not reach ROR).
+`:52-60` (DUP-4.3 moved five other sources to it and did not reach ROR).
 
 **Proposed.** `:52-60` becomes `self.dated_event(top, "formed_by",
 model.Formation, str(b))`; `add_names`, `add_places`, `add_links` on
@@ -1878,14 +1879,14 @@ the missing timeout.)
 
 **Proposed.** Move the function to `sources/fast/mapper.py` as a method of
 that mapper, unchanged. It then goes when the unconfigured sources go (dup
-2.2).
+DUP-2.2).
 
 **Benefit.** `mapper_utils` has no network code.
 
 **Risk: L.** No configured source changes.
 
-**Decision.** Move it, or delete it with `fast` under dup 2.2.
-Recommended: move now; it is five minutes and does not wait on 2.2. BUG45
+**Decision.** Move it, or delete it with `fast` under DUP-2.2.
+Recommended: move now; it is five minutes and does not wait on DUP-2.2. BUG45
 in the bugs section is this same function and recommends "leave until fast
 is decided"; BUG45 is marked the duplicate, and Rob's one answer here
 settles both. SEC19 (security) leaves the function for the same decision.
@@ -1931,7 +1932,7 @@ unconfigured `fast`.
 comparison (`:212-224`); `Mapper.drop_impossible_lifespan` reads the two
 values from the crom object (the `else` branch) and calls it; the Cleaner
 reads them from the dict and calls it. `test_birth_death` stays as a
-two-line function for `fast` until dup 2.2 removes that source, or goes at
+two-line function for `fast` until DUP-2.2 removes that source, or goes at
 once if `fast` is changed in the same PR.
 
 **Benefit.** Each caller reads its own shape; the rule is one small
@@ -2283,7 +2284,7 @@ M29).
 | P2 | Remove `networkmap` from `reconcile_slice`'s signature and one set-up line, or stop at `Reconciler` | remove the whole chain |
 | P4 | Extract with every guard variant kept; collapsing is a later, separate fix | yes |
 | P6 | Before or after BUG20 | after; closed by it |
-| P8, P9 | Touch `IdentityResolver` beyond B1 (attribute rename; `apply_incremental` as steps) | yes, with `day8.sh` and the update test |
+| P8, P9 | Touch `IdentityResolver` beyond B1, #699 (attribute rename; `apply_incremental` as steps) | yes, with `day8.sh` and the update test |
 | P10 | **BASE CLASS**: `base.Reconciler.debug_graph` a `DebugGraph` | yes |
 | P11 | Rename the orchestrator `RecordReconciler` (changes an import and a set-up line in `phases/reconcile.py`) | yes |
 | P12 | **BASE CLASS**: `HarvestProtocol.fetched_since` | yes |
@@ -2293,7 +2294,7 @@ M29).
 | P17 | **BASE CLASS**: `Acquirer.acquire` as four stage methods, moving `timing.stage` blocks whole | leave |
 | P18 | Build and update managers as subclasses | decided at AR7 (its duplicate) |
 | P20 | Cut the two slice functions | don't |
-| P19 | The lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy | paragraph yes; session with dup 3.2 |
+| P19 | The lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy | paragraph yes; session with DUP-3.2 |
 | M1 | Lazy open of `yuid_personname.lmdb` as well as `metatypes.json` | both |
 | M3b | **BASE CLASS**: `UnitMapper.transform` template; the library's validation after its edits | yes |
 | M4a | **BASE CLASS**: `Mapper.wrap(identifier, data)` | yes (small gain) |

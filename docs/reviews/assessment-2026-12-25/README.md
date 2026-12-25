@@ -17,11 +17,12 @@ No code is changed by this directory. No GitHub comment has been posted:
   Wikidata, QLever, Google Sheets, the chai database); the items left open by
   the scan of 2026-11-25; the installed packages against OSV.
 - **Bugs**: every "this is wrong" finding of the other reviews, the open
-  rows of `docs/code-problems-2026-12-09.md`, and the bugs behind six open
+  rows of the code-problems list of 2026-12-09 (now CP-1 to CP-3 and CP-9 of
+  `docs/reviews/outstanding.md`), and the bugs behind six open
   issues.
 - **Structure**: `process/` and the source mappers, which
-  `docs/structure-2026-12-24.md` left alone ("the insides of the mappers";
-  the long merge methods): long methods, copies, dead state, constructors
+  the structure review of 2026-12-24 left alone ("the insides of the mappers";
+  the long merge methods; `docs/reviews/outstanding.md`, STRUCT-NOTES): long methods, copies, dead state, constructors
   that do work.
 - **Architecture and infrastructure**: the abstractions (sources, phases,
   storage, configuration, tests) and the structure of `cli/`, `web/`,
@@ -107,8 +108,8 @@ recommend "don't", "leave", "defer", "not now" or "not yet", and 2 more
 keep an issue open with no work (IS17, IS18); 17 close an issue (three are
 closed already; IS7, IS9 and IS10 close after a PR or a check, and IS9 and
 IS10 are also among the duplicates); 7 architecture entries land inside a
-plan that already exists (`docs/duplication-2026-12-23.md`,
-`docs/structure-2026-12-24.md`: AR19, IN33, IN34, IN38, IN47, IN51, IN54).
+plan that already exists (the DUP and STRUCT entries of
+`docs/reviews/outstanding.md`: AR19, IN33, IN34, IN38, IN47, IN51, IN54).
 
 ## Approved on 2026-12-25
 
@@ -157,12 +158,12 @@ at assembly by comparing the files and lines every item cites.
 | BUG20 and BUG21 | IS8 | #168, multipolygons | As above; two PRs (merge, then the WoF mapper), each approved on its own |
 | BUG27 | IS9b | #162's remainder, collector refusals | As above. IS9 keeps "close #162, open the new issue" |
 | BUG7 | IS10a, IS10b | #187, BNE records without `@graph` | BUG7 is wider (every dump-loaded record, not only subjects) and its step 1 is IS10a's check |
-| AR7 | P18 | Update-mode managers as subclasses (arch proposal C) | AR7 corrected the branch counts and fixes the order against dup 3.11; P18 says itself that AR7 is followed |
+| AR7 | P18 | Update-mode managers as subclasses (arch proposal C) | AR7 corrected the branch counts and fixes the order against DUP-3.11; P18 says itself that AR7 is followed |
 | BUG24 | M23 | The VIAF load reads the Wikidata datacache | BUG24 holds the choice between (a) and (b); M23 is option (b) written as a move |
 | M27 | BUG45 | `get_wikidata_qid` | M27 has the task; BUG45 has none. Recommendations differ (table above) |
 | M28 | BUG48 | `validate_timespans` warns per record | *new.* BUG48 was written out at assembly from the bugs "not proposed" list; M28 already specified it |
 | IN1 | M26 | `Mapper.extract_index_data` | *new.* IN1 (priority 1) deletes the method and the dead TSV files; M26 only rewords its docstring. M26 is done only if IN1 is refused |
-| SEC4 and SEC26 | IN38 | `Runner`: the `FORBIDDEN` loops and the child environment | SEC4 is priority 1 and a fix (`Runner.check_tail` replaces both loops); SEC26 edits the environment in the same three places. *new:* the SEC26 half. If neither is approved, IN38 lands in A2b as it said |
+| SEC4 and SEC26 | IN38 | `Runner`: the `FORBIDDEN` loops and the child environment | SEC4 is priority 1 and a fix (`Runner.check_tail` replaces both loops); SEC26 edits the environment in the same three places. *new:* the SEC26 half. If neither is approved, IN38 lands in STRUCT-A2b as it said |
 | BUG20 with BUG26 | P6 | `merge_place`: the parse and the choice | Conditional. If BUG20 is approved it rewrites both halves into the two methods P6 names, and P6 is closed by it. If BUG20 is refused, P6 stands as a move and BUG26 is a change to `_parse_shapes` |
 
 **Shared work, not duplicates.** Both items stay; the shared part is done
@@ -172,13 +173,13 @@ once.
 |---|---|---|
 | SEC43b, IS13, BUG53 | One measurement of the collector's crawl on databox_dev | SEC43b's task; it records size, depth (IS13) and repeat acquires (BUG53) |
 | SEC43a, P3 | `done` in `Collector.collect` becomes a set (*new*) | SEC43a first: one line, and it adds `tests/test_collector.py`. P3 then changes `base` only |
-| SEC19, BUG38 | `timeout=` at `oclc/fetcher.py:17` (*new*) | Whichever is done first; both say dup 3.2 (`HttpClient`) is the real home. BUG38's redirect recursion is its own |
+| SEC19, BUG38 | `timeout=` at `oclc/fetcher.py:17` (*new*) | Whichever is done first; both say DUP-3.2 (`HttpClient`) is the real home. BUG38's redirect recursion is its own |
 | SEC38, M39 | Bare `except:` (*new*) | SEC38: the fetcher, collector and harvester sites. M39 (the 58 sites in mappers, merger, reidentifier): "don't" as a sweep |
 | M1, M37 | `Cleaner.__init__` | One PR if both are approved: M1 the two files, M37 the unguarded `external["wikimedia"]`. AR2 and AR3 (the chain test's fixture) found M37 |
 | BUG39, BUG50 | The same fault (`extend` on the row's own list) in two mappers | Both kept: `wikidata/mapper.py` and `getty/mapper.py`, one PR each, in each file's number order |
 | P0a, AR12, AR3 | Tests that drive the `Cleaner` | All three stay. P0a: whole clusters through merge, `Reidentifier` and `Cleaner`. AR12: the `Cleaner` method by method. AR3: the build chain on 20 records. They can share fixture records |
 | BUG52, M20 | A failure policy for XML that does not parse | BUG52 is the BnF site alone (recommended yes); M20 is the base-class version for ORCID and GeoNames (recommended no) |
-| P19, SEC18, SEC19, SEC20, BUG38 | The base `Fetcher` and its session | All land in dup 3.2's `HttpClient`; each says what it adds to that plan |
+| P19, SEC18, SEC19, SEC20, BUG38 | The base `Fetcher` and its session | All land in DUP-3.2's `HttpClient`; each says what it adds to that plan |
 | P10, IN35, IS5 | `process/reconciler.py` | Different methods of one file (`call_reconcilers`; `enable_debug`; the trust-existing key): one at a time, P10 first |
 
 **Pairs checked and found not to be duplicates:** BUG30 and IS24 (the same
@@ -238,7 +239,7 @@ Elsewhere:
 
 | Item | From | Recommendation |
 |---|---|---|
-| BUG46 `lux validate --strict` counts no-schema records as invalid | bugs "not proposed"; `code-problems-2026-12-09` | yes (a message) |
+| BUG46 `lux validate --strict` counts no-schema records as invalid | bugs "not proposed"; `outstanding.md` CP-9 | yes (a message) |
 | BUG47 GeoNames and VIAF totals set in code | bugs "not proposed" | don't alone |
 | BUG48 `validate_timespans` warns per record | bugs "not proposed" | duplicate of M28 |
 | BUG49 Getty: a statement's language is the last short code, a name's the first | the structure writer (M10) | yes, after a count |
@@ -258,8 +259,9 @@ Elsewhere:
 already M1; only the `wikimedia` read was missing, and is M37. Neither
 touches `yuid_personname`'s content or its loader.
 
-**Checked and not written as items, because they no longer hold** (both are
-rows of `docs/code-problems-2026-12-09.md` that can be ticked):
+**Checked and not written as items, because they no longer hold** (both were
+rows of the code-problems list of 2026-12-09, and were dropped as done when
+that list was sorted into `docs/reviews/outstanding.md`):
 
 - the division by zero in `sources/oclc/index_loader.py`: the file was
   removed by 147be96d, and its successor guards the division
@@ -301,7 +303,7 @@ files that must not be open in two PRs at once.
    `bugs-tasks.md`), each before the structure move of the same lines.
    **DS1** (ISNI): the source is on main and needs its record.
 8. **Security, priority 2**: SEC8 to SEC17 now; SEC18 to SEC20 as
-   requirements of dup 3.2.
+   requirements of DUP-3.2.
 9. **One trip to databox_dev for the counts** that several decisions wait
    on: the crawl measurement (SEC43b, IS13, BUG53); the `maps` event counts
    the mapper fixes name; IS14's and IS15's queries; BUG42's and BUG49's
@@ -466,7 +468,7 @@ a loop in `process/phases/` or a `with timer.stage(...)` block.
 | P16 | `ValidationTally` | 3 | move | `structure.md` |
 | P17 | `Acquirer.acquire`: six mode switches | 3 | decision (leave) | `structure.md` |
 | P18 | Build mode and update mode in `ReconcileManager` and `MergeManager` | 2 | move (duplicate of AR7) | `structure.md` |
-| P19 | The lifecycle of `process/base/` classes | 3 | fix (docs); session with dup 3.2 | `structure.md` |
+| P19 | The lifecycle of `process/base/` classes | 3 | fix (docs); session with DUP-3.2 | `structure.md` |
 | M1 | `Cleaner` opens its files on first use | 1 | fix (rule; output identical) | `structure.md` |
 | M2 | `QleverMapper` reads its idmap terms on first use | 2 | fix (rule; output identical) | `structure.md` |
 | M3 | The unit mappers: one walk, one skeleton | 2 | move | `structure.md` |
@@ -533,7 +535,7 @@ a loop in `process/phases/` or a `with timer.stage(...)` block.
 | AR16 | `AbstractReferenceQueue` | 3 | decision (not now) | `architecture.md` |
 | AR17 | Build a source's components on first use | 3 | decision (don't) | `architecture.md` |
 | AR18 | `all_configs` as an attribute only | 3 | decision (not now) | `architecture.md` |
-| AR19 | The update's export through the build's code | 3 | move (in dup 4.4 / C2) | `architecture.md` |
+| AR19 | The update's export through the build's code | 3 | move (in DUP-4.4 / STRUCT-C2) | `architecture.md` |
 | IN1 | Remove the dead TSV "index data" files | 1 | fix | `architecture.md` |
 | IN2 | `strict` on `get_multi`; `strict.py` goes | 2 | fix | `architecture.md` |
 | IN3 | `portable.py` calls what `AbstractCache` defines | 3 | move | `architecture.md` |
@@ -667,7 +669,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | SEC3 | `lux upload --type idmap` requires `LUX_CANONICAL_IDMAP` | no |
 | SEC4 | The runner check; `allow_abbrev=False` on every parser | yes; yes |
 | SEC5 | Completion fix; a key outside `KEY_RE` refused at read | yes; later, `config check` first |
-| SEC6 | Host check and timeout now, ahead of 3.2; `harvest_hosts` key | now; no key |
+| SEC6 | Host check and timeout now, ahead of DUP-3.2; `harvest_hosts` key | now; no key |
 | SEC7 | Always a token (minted), or a Unix socket | minted token |
 | SEC8 | Redact; bearer header | yes |
 | SEC9 | Check the servers' bind; warn or refuse off loopback | check; warn |
@@ -675,13 +677,13 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | SEC11 | `minConfidence` value; `maxGrowth` for `ai_links`; `left_out` | Rob and William; 0.5; yes |
 | SEC12 | `?token=` at `/login` only; `--token-file` replaces `--token`; no TLS | yes; yes; yes |
 | SEC13 | Skip control characters; skip ids outside the namespace | yes; yes after a check |
-| SEC14 | Reverse 3.2's "keep the browser User-Agent" | yes |
+| SEC14 | Reverse DUP-3.2's "keep the browser User-Agent" | yes |
 | SEC15 | Redact `password`; `initialize` writes only the `.env` | yes |
 | SEC16 | Classes outside `lux_pipeline`: none, or allowed roots | none |
 | SEC17 | Follows 19: the test only, or `extension_roots` | the test only |
-| SEC18 | Same-host redirects and `MAX_RECORD_BYTES` in 3.2 | yes |
-| SEC19 | Timeouts in 3.2, or four sites now | in 3.2 |
-| SEC20 | User-Agent, retries in 3.2; non-JSON body is an error | yes; yes after a count |
+| SEC18 | Same-host redirects and `MAX_RECORD_BYTES` in DUP-3.2 | yes |
+| SEC19 | Timeouts in DUP-3.2, or four sites now | in DUP-3.2 |
+| SEC20 | User-Agent, retries in DUP-3.2; non-JSON body is an error | yes; yes after a count |
 | SEC21 | `--file` plan's machine must match the latest plan's | yes |
 | SEC22 | `MAX_WAIT` of an hour | yes |
 | SEC23 | Check `api`, or drop the key | check |
@@ -689,7 +691,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | SEC25 | `directory()` uses `path_problem` | yes |
 | SEC26 | Pop the token from child environments | yes |
 | SEC27 | Check local override keys | yes |
-| SEC28 | Stream limit in 3.8, or health alone now | in 3.8 |
+| SEC28 | Stream limit in DUP-3.8, or health alone now | in DUP-3.8 |
 | SEC29 | `pid_is_this_run` | yes |
 | SEC30 | `run_events` through `full_prefix` | yes |
 | SEC31 | Two `finally` blocks | yes |
@@ -746,7 +748,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | BUG35 | configure `GBIFFetcher` or delete it | delete |
 | BUG36 | yes/no | yes |
 | BUG37 | delete, wire or leave | leave |
-| BUG38 | yes/no; here or in 3.2 | yes, with VIAF |
+| BUG38 | yes/no; here or in DUP-3.2 | yes, with VIAF |
 | BUG39 | yes/no | yes |
 | BUG40 | yes/no | yes |
 | BUG41 | accept lower-case ids or refuse them everywhere | accept |
@@ -755,7 +757,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | BUG44 | yes/no | yes, or closed by BUG21 |
 | BUG45 | move now or leave with fast (decided at M27, its duplicate) | leave |
 | BUG46 | yes/no | yes |
-| BUG47 | fix alone, or with D1 / M22 | don't alone |
+| BUG47 | fix alone, or with STRUCT-D1 / M22 | don't alone |
 | BUG48 | decided at M28 | (M28: an event) |
 | BUG49 | yes/no; which of the two picks is right | yes, after the count |
 | BUG50 | yes/no | yes |
@@ -767,7 +769,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | P2 | Remove `networkmap` from `reconcile_slice`'s signature and one set-up line, or stop at `Reconciler` | remove the whole chain |
 | P4 | Extract with every guard variant kept; collapsing is a later, separate fix | yes |
 | P6 | Before or after BUG20 | after; closed by it |
-| P8, P9 | Touch `IdentityResolver` beyond B1 (attribute rename; `apply_incremental` as steps) | yes, with `day8.sh` and the update test |
+| P8, P9 | Touch `IdentityResolver` beyond B1, #699 (attribute rename; `apply_incremental` as steps) | yes, with `day8.sh` and the update test |
 | P10 | **BASE CLASS**: `base.Reconciler.debug_graph` a `DebugGraph` | yes |
 | P11 | Rename the orchestrator `RecordReconciler` (changes an import and a set-up line in `phases/reconcile.py`) | yes |
 | P12 | **BASE CLASS**: `HarvestProtocol.fetched_since` | yes |
@@ -777,7 +779,7 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | P17 | **BASE CLASS**: `Acquirer.acquire` as four stage methods, moving `timing.stage` blocks whole | leave |
 | P18 | Build and update managers as subclasses | decided at AR7 (its duplicate) |
 | P20 | Cut the two slice functions | don't |
-| P19 | The lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy | paragraph yes; session with dup 3.2 |
+| P19 | The lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy | paragraph yes; session with DUP-3.2 |
 | M1 | Lazy open of `yuid_personname.lmdb` as well as `metatypes.json` | both |
 | M3b | **BASE CLASS**: `UnitMapper.transform` template; the library's validation after its edits | yes |
 | M4a | **BASE CLASS**: `Mapper.wrap(identifier, data)` | yes (small gain) |
@@ -806,31 +808,31 @@ rest" of `architecture.md` (D8 is decided: ART-1).
 | D9 | Readiness in `--dry-run`, or a new `--check` | `lux build --check` |
 | AR1 | `delete_empty_yuids` declared on `AbstractIdmap` | yes |
 | AR5b | Tests set the merged reconciler on `cfgs`, not on a mapper | yes |
-| AR7 | Before or after dup 3.11's `RecordPhaseManager` | before |
+| AR7 | Before or after DUP-3.11's `RecordPhaseManager` | before |
 | AR13 | Does `lux initialize --samples` stay | ask; parts 1 to 3 do not wait |
 | AR14 | A build checks only the artifacts its phases read | don't; one docs sentence |
 | AR15 | A `Phase` registry | don't |
 | AR16 | `AbstractReferenceQueue` | not now |
 | AR17 | Lazy source building | don't |
 | AR18 | `all_configs` as an attribute only | not now |
-| AR19 | Update export through the build's code | with dup 4.4 / C2 |
+| AR19 | Update export through the build's code | with DUP-4.4 / STRUCT-C2 |
 | IN1 | `Mapper.extract_index_data` removed | yes |
 | IN3 | `portable_registry` class attribute | yes |
 | IN10 | `Config.artifact_path` kept as a property | no |
 | IN17 | The generator owns the sheet's parsers; credentials in `process/network/` | yes |
 | IN21 | Attributes set from the schema table, or an explicit block | from the table |
 | IN26 | `FsCache.get` raises for a non-JSON file | yes, after the check |
-| IN29 | With dup 3.6, or interim functions now | with 3.6 |
+| IN29 | With DUP-3.6, or interim functions now | with DUP-3.6 |
 | IN30 | The name `Uploads` | yes |
-| IN33, IN34 | With dup 3.7 / 3.6 | yes |
+| IN33, IN34 | With DUP-3.7 / DUP-3.6 | yes |
 | IN36 | Which rule text, where `lux show` and the web differ | `lux show`'s |
 | IN37 | The web page shows derived index keys and local problems | yes |
-| IN38 | In SEC4 / SEC26 (its duplicates), or A2b | SEC4 and SEC26 |
+| IN38 | In SEC4 / SEC26 (its duplicates), or STRUCT-A2b | SEC4 and SEC26 |
 | IN39 | Server state on `AppState` | yes, when `web/app.py` is next edited |
 | IN40 | Record a web dry run as an action | no; a docs sentence |
 | IN41 | `missing_summary` / `missing_member_summary` | move with the class |
 | IN46 | Retire `set`'s non-overwrite branch | not yet |
-| IN47 | In G1 | yes |
+| IN47 | In STRUCT-G1 | yes |
 | IN49 | `load_export`: delete, or a DSL entry | delete |
 | IN51, IN54 | With the ashmol / mds decision | yes |
 | IN52 | One hook signature `(data, identifier=None)` | yes |
@@ -900,7 +902,7 @@ Each fragment ends with its own "Not verified" list. Across them:
   pass cannot accept a record the first refused was read, not run.
 - **Did not hold at `2dba8fb9`, so not items:** the `oclc/index_loader.py`
   division by zero and the Redis default (above). Two more rows of
-  `docs/code-problems-2026-12-09.md` were found fixed by the bugs writer
+  the code-problems list of 2026-12-09 were found fixed by the bugs writer
   (LC `post_process_json`; the cropped-image case mismatch).
 - **The brief for assembly named two ids that do not exist as written**:
   "SEC20b" for the collector limit (it is SEC43b) and a "SEC

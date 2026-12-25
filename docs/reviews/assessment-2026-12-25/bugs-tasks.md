@@ -38,8 +38,8 @@ until that decision is recorded there. One finding is one task and one PR.
   where a `Config` is needed; never `docs/sample_config` or pipeline-configs.
   No Postgres: stub it.
 - Docs: correct each `docs/modules.md` section the change makes wrong. Most
-  source mappers have no section; then the task says "none". Tick the row in
-  `docs/code-problems-2026-12-09.md` where the task says "carried from".
+  source mappers have no section; then the task says "none". Remove the
+  entry from `docs/reviews/outstanding.md` where the task says "carried from".
 - The PR body says: what changed; **which records change and the count
   expected**; the test counts; what was not verified locally; the
   pipeline-configs note ("no change" unless the task says otherwise).
@@ -101,7 +101,7 @@ until that decision is recorded there. One finding is one task and one PR.
 | BUG35 | BUG34 merged | (a) or (b) |
 | BUG36 | none | yes/no |
 | BUG37 | no task | leave |
-| BUG38 | VIAF decision | here or in 3.2 |
+| BUG38 | VIAF decision | here or in DUP-3.2 |
 | BUG39 | BUG10 merged | yes/no |
 | BUG40 | BUG39 merged | yes/no |
 | BUG41 | BUG40 merged | accept or refuse |
@@ -110,7 +110,7 @@ until that decision is recorded there. One finding is one task and one PR.
 | BUG44 | BUG13 merged; not if BUG21 is approved | yes/no |
 | BUG45 | no task: a duplicate of M27 (structure), which has the task | at M27 |
 | BUG46 | none | yes/no |
-| BUG47 | not started (recommended "don't" alone) | with D1 / M22 |
+| BUG47 | not started (recommended "don't" alone) | with STRUCT-D1 / M22 |
 | BUG48 | no task: a duplicate of M28 (structure) | at M28 |
 | BUG49 | BUG32 merged (same file); the count | yes/no |
 | BUG50 | BUG49 merged or refused | yes/no |
@@ -1113,7 +1113,8 @@ twenty mapped records with descriptions for Rob to read.
 
 ## BUG36. Pleiades `guess_type`
 
-**After.** None. Carried from code-problems-2026-12-09.
+**After.** None. Carried from code-problems-2026-12-09 (CP-2 and CP-3 in
+`docs/reviews/outstanding.md`).
 
 **Files and symbols.** `sources/pleiades/mapper.py`: `guess_type`
 (`:10-15`), `transform` (`:204-213`).
@@ -1134,8 +1135,8 @@ and expect; keep its return type for them.
 **Must stay identical.** Mapping comparison for pleiades with the sample's
 rectype, zero diff.
 
-**Docs.** Tick the two Pleiades rows in `docs/code-problems-2026-12-09.md`
-(the first as "no longer raises; types still unmapped").
+**Docs.** Remove CP-2, CP-3 and CA-0.18 from `docs/reviews/outstanding.md`
+(the place types themselves stay unmapped: say so in the PR).
 
 **Not verifiable locally.** Pleiades `maps` events in the last build;
 datacache against recordcache size.
@@ -1147,13 +1148,12 @@ datacache against recordcache size.
 No task: recommended "leave". If Rob chooses "delete": remove the fallback
 loop in `Cleaner.process_names` (`final/mapper.py:262-273`), test
 `self.llm_person_names is not None` before the lookup, a test that a Person
-maps identically with the LMDB absent, merge comparison zero diff, tick the
-first row of `docs/code-problems-2026-12-09.md`.
+maps identically with the LMDB absent, merge comparison zero diff, remove
+CP-1 and CA-0.14 from `docs/reviews/outstanding.md`.
 
 ## BUG38. VIAF fetcher: timeout and redirect loop
 
-**After.** Rob's VIAF decision. **Waits on.** Here, or inside duplication
-item 3.2.
+**After.** Rob's VIAF decision. **Waits on.** Here, or inside DUP-3.2.
 
 **Files and symbols.** `sources/oclc/fetcher.py`: `fetch` (`:10-65`).
 `process/base/fetcher.py`: how the base passes `timeout=self.timeout`.
@@ -1366,8 +1366,8 @@ one raise, one test. The sum at `:65` adds `c["invalid"]` and
 
 **Must stay identical.** The exit status in every case; the summary table.
 
-**Docs.** `docs/cli.md`: `lux validate`, if it quotes the message. Tick
-the row in `docs/code-problems-2026-12-09.md`.
+**Docs.** `docs/cli.md`: `lux validate`, if it quotes the message. Remove
+CP-9 from `docs/reviews/outstanding.md`.
 
 **Not verifiable locally.** Nothing.
 
@@ -1376,7 +1376,7 @@ the row in `docs/code-problems-2026-12-09.md`.
 ## BUG47. GeoNames and VIAF totals: not to be done alone
 
 **After.** Not started: the recommendation is "don't" as its own PR. Folded
-into D1 (`docs/structure-2026-12-24.md`) or M22 when either edits these
+into STRUCT-D1 (`docs/reviews/outstanding.md`) or M22 when either edits these
 constructors; VIAF's half waits on the VIAF decision.
 
 **Files and symbols.** `sources/geonames/loader.py`: `GnLoader.__init__`

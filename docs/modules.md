@@ -450,8 +450,8 @@ stand-in; `--skip-missing-indexes` runs without them, `skip_unusable_indexes` se
 None in each worker, and `lux build --skip-missing-indexes` does not refuse to start on them); the
 driver tail (identify, `ReferenceManager.merge_metatypes`, write-refs) is skipped for `--no-finish`,
 `--my-worker`, `--recid`, `--baseline`; `--fresh` (`lux build --clear` passes it) maps each
-main-loop record without looking in the recordcache first (`Acquirer.acquire(cached=False)`;
-performance-backlog §4.4), the references pass still looks; `clear_stale` removes the
+main-loop record without looking in the recordcache first (`Acquirer.acquire(cached=False)`),
+the references pass still looks; `clear_stale` removes the
 `WorkFiles` metatypes and assertion patterns, `--work-dir`'s for an update
 
 ## `artifacts/indexes.py`, `process/tasks/index_task.py`, `process/base/index_loader.py`, `storage/lmdb/index.py`
@@ -619,14 +619,14 @@ docs/artifacts.md: files a build reads that a generator makes or a download fetc
 "artifact"` record (`cfgs.artifacts`; pipeline-configs `subs/artifacts_cache/`) names
 `generatorClass` or a source's download keys (`input_files`, `remoteDumpFile`/`dumpFilePath`,
 `downloaderClass`, `download_verify_ssl`; then `artifacts/download.py` `Download` runs the source
-downloader into the temporary directory; `rsync` and `s3` refused for now), `files` (relative to the
+downloader into the temporary directory; `rsync` and `s3` refused for now: outstanding `ARTDOC-2`), `files` (relative to the
 optional `artifacts_dir`, default `<data_dir>/artifacts`; an `.lmdb` file is under
 `<indexes_dir>/artifacts` instead, `ArtifactCache.home` / `file_path`, a faster disk; making it
 again removes a copy left in `artifacts_dir`), `sources` (each configured and its datacache not
 empty, `latest()`, before it is made; handed to the generator as `self.sources`; the class's
 `needs_sources` is the default), `maxAgeDays` (a warning), `errorAgeDays` (an error), `maxShrink`
 (default 0.5) and the generator's own keys, all written out in the record. One record both generated
-and downloaded (publishing) is deferred. `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
+and downloaded (publishing) is deferred (outstanding `ARTDOC-1`). `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
 `optional_keys` {key: default}, `needs_sources`; `generate(out_dir)` returns `{file: rows}`; reads
 public services or files, never a datacache unless the record names `sources`), `ArtifactError`.
 `artifacts/record.py` `ArtifactRecord` reads one record: its `generator` and `generator_class`,
@@ -950,7 +950,7 @@ the idmap
 
 ## `cli/update.py`, `process/update/`
 
-docs/update.md, docs/incremental-update-spec.md. `process/update/work.py` `WorkDir(path)` is
+docs/update.md. `process/update/work.py` `WorkDir(path)` is
 `P/work`, a `WorkFiles` (the assertion logs, metatypes and `reference_uris.txt` named as a build's,
 `assertion_files()`): every other file's name (`CHANGES`, `DELETED`, `IDENTITY`, `MERGE_LIST`, `CASCADE*`, `EXPORT`)
 and the reading and writing of them (`read(name, missing=)`: no `missing`, no file, an error;
@@ -1378,7 +1378,7 @@ the change log: `lux harvest` only harvests, and `HarvestChanges.apply` (`proces
 harvester's `changes`; phase 2's fetches too) appends each record stored or deleted to `<data_dir>/changes/<source>.jsonl`
 (`ChangeLog.record`: `{change: create|update|delete, identifier, uri, type, time}`; create when not
 in the datacache before; a delete's uri / type read before the row goes, null for one never
-harvested; one locked `write` a line, so workers append to one file) for `lux update` (to come):
+harvested; one locked `write` a line, so workers append to one file) for `lux update`:
 `take(source, label)` renames it to `<source>.<label>.jsonl` under the same lock (appends after go
 to a new file), `entries`, `done` (to `changes/done/`), `taken`, `pending`. A harvest never opens
 the idmap (`HarvestManager`, `ASHarvester.prepare` take none); its summary counts the entries

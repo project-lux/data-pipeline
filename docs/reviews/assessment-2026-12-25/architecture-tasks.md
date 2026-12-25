@@ -74,7 +74,7 @@ it already did is struck from the task, and the PR body says so.
 | AR6a | AR3 | base class |
 | AR6b | none | none |
 | AR6c | AR6a, AR6b, AR7, IN9 | D9 |
-| AR7 | AR6a, INF-1 | order against 3.11 |
+| AR7 | AR6a, INF-1 | order against DUP-3.11 |
 | AR8 | INF-1, IN2 | D3 |
 | AR9 | none | D7 |
 | AR10 | none | none |
@@ -84,7 +84,7 @@ it already did is struck from the task, and the PR body says so.
 | AR14 | ART-1 | AR14 |
 | AR15, AR17 | not started | "don't" |
 | AR16, AR18 | not started | "not now" |
-| AR19 | no task | lands in dup 4.4 / C2 |
+| AR19 | no task | lands in DUP-4.4 / STRUCT-C2 |
 | IN1 | none | IN1 |
 | IN2 | INF-1, STO-2 | D3 |
 | IN3, IN4, IN5, IN6, IN7 | INF-1 | none |
@@ -107,25 +107,25 @@ it already did is struck from the task, and the PR body says so.
 | IN26 | none | IN26's check |
 | IN27 | none | none |
 | IN28 | CLI-1 | none |
-| IN29 | IN28; dup 3.6 | IN29's |
+| IN29 | IN28; DUP-3.6 | IN29's |
 | IN30 | none | name |
 | IN31 | none | none |
 | IN32 | INF-1, IN41 | none |
-| IN33 | no task | lands in dup 3.7 |
-| IN34 | no task | lands in dup 3.6 / 3.8 |
+| IN33 | no task | lands in DUP-3.7 |
+| IN34 | no task | lands in DUP-3.6 / DUP-3.8 |
 | IN35 | INF-1, AR5a | base class |
 | IN36 | IN35 | rule text |
 | IN37 | IN23 | the two fixes |
-| IN38 | no task | lands in A2b (or the security fragment) |
+| IN38 | no task | lands in STRUCT-A2b (or the security fragment) |
 | IN39 | none | optional |
 | IN40 | none | IN40's |
 | IN41 | STO-2, INF-1 | none |
 | IN42 | STO-2, IN2, IN41 | none |
 | IN43 | IN42 | none |
-| IN44 | dup 3.12's iterators, IN42 | base class |
+| IN44 | DUP-3.12's iterators, IN42 | base class |
 | IN45 | IN44 | none |
 | IN46 | not started | "not yet" |
-| IN47 | no task | lands in G1 |
+| IN47 | no task | lands in STRUCT-G1 |
 | IN48 | IN44 | none |
 | IN49 | IN1 | IN49's |
 | IN50 | IN49 | none |
@@ -276,7 +276,8 @@ full: `tests/test_update_patterns.py` (`Instance`, `Instance.lux`,
 **Must stay identical.** Tests only. The module runs in under 10 s: report
 `--durations=10`.
 
-**Docs.** `docs/to-do.txt` item 8 (done, with what it does not cover).
+**Docs.** Remove TODO-8 from `docs/reviews/outstanding.md`, saying in the PR what the
+test does not cover.
 
 **Not verifiable locally.** Nothing; this is the local check.
 
@@ -528,7 +529,8 @@ from parsed args to `manager.process(...)`; `ready` repeats it up to
 `test_a_dry_run_writes_no_record`). A build without `--check`.
 
 **Docs.** `docs/cli.md` (`lux build`), `docs/rebuild.md`, `docs/modules.md`
-`_handler`, `build`, testinstall sections; `docs/to-do.txt` B6.
+`_handler`, `build`, testinstall sections; remove TODO-6 from
+`docs/reviews/outstanding.md`.
 
 **Not verifiable locally.** `lux build --check` on databox_dev.
 
@@ -582,7 +584,7 @@ changes.
 
 **Docs.** `docs/modules.md` `reconcile_task`, `merge_task`, `cli/update.py`
 sections; `docs/update.md` where it names the managers;
-`docs/duplication-2026-12-23.md` 3.11 (a note: update mode is now a
+`docs/reviews/outstanding.md` DUP-3.11 (a note: update mode is now a
 subclass).
 
 **Not verifiable locally.** `lux update` end to end on databox_dev (the
@@ -746,7 +748,8 @@ returns today. Where a bug item will change it, a comment names the item.
 ## AR13. Tests: README, markers, the two skips (tests)
 
 **After.** AR4 merged. Part 4 (`sample_config`) waits on Rob's answer and
-is not started.
+is not started; it is the same decision as SAMPLE-1 in
+`docs/reviews/outstanding.md`, which lists what each reader needs.
 
 **Files and symbols.** New `tests/README.md`. `pyproject.toml`.
 `tests/test_identity_streaming.py::test_stream_partition_matches_reference`.
@@ -861,8 +864,7 @@ ask Rob); `build()` stops setting the key. Must stay identical:
 
 ## AR19. The update's export through the build's code: no task here
 
-Lands in `docs/duplication-2026-12-23.md` 4.4 and
-`docs/structure-2026-12-24.md` C2. When that task is written, add the
+Lands in DUP-4.4 and STRUCT-C2 (`docs/reviews/outstanding.md`). When that task is written, add the
 drift this review confirmed as a test: the event key for a row with no
 `yuid` (`process/update/export.py:314` against `process/phases/export.py:185`).
 
@@ -1177,7 +1179,7 @@ databox_dev (the reconcilers open their indexes through this).
 
 ## IN11. One artifact row; no second walk in the web (move)
 
-**After.** ART-1 merged. Closes dup 3.8's artifact-rows bullet.
+**After.** ART-1 merged. Closes DUP-3.8's artifact-rows bullet.
 
 **Files and symbols.** `cli/_artifact_listing.py`: `Row`. `cli/list.py`:
 `artifact_rows`. `web/api/artifacts.py`: `stores_of`, `readers_of`,
@@ -1196,8 +1198,8 @@ reads the row's `blocked`.
 **Must stay identical.** The JSON of the web's artifact endpoints; `lux
 artifact` and `lux list` text.
 
-**Docs.** `docs/modules.md` artifacts and web sections; tick dup 3.8's
-bullet.
+**Docs.** `docs/modules.md` artifacts and web sections; remove bullet 4 of
+DUP-3.8 from `docs/reviews/outstanding.md`.
 
 **Not verifiable locally.** Nothing.
 
@@ -1342,7 +1344,7 @@ byte for byte after. Then: readers stay in `process/sheets.py` (renamed
 `SheetReader` handed to a `SheetArtifact`.
 
 **Must stay identical.** The five files; the `left_out` rows. Which
-checker wins (dup 3.10) is not changed.
+checker wins (DUP-3.10) is not changed.
 
 **Docs.** `docs/modules.md` "`process/sheets.py`, `artifacts/sheets.py`",
 `process/network/`; `docs/artifacts.md` item 4.
@@ -1449,8 +1451,8 @@ databox_dev: `mapcmp2.py` on all sources (identical files); `lux reconcile
 
 **Docs.** `docs/modules.md` `config.py` (the URI paragraph moves to a new
 `uris.py` section); `docs/codebase.md` code layout;
-`docs/structure-2026-12-24.md` "Looked at and not proposed" (`Config`:
-superseded).
+`docs/reviews/outstanding.md`, STRUCT-NOTES, "Looked at and not proposed"
+(`Config`: superseded).
 
 **Not verifiable locally.** The two databox_dev comparisons.
 
@@ -1660,27 +1662,28 @@ builds one from `args`; `check_pg_tune` and `tune_data` share one function.
 
 ## IN29. No fake `Namespace` in the web (move)
 
-**After.** IN28 merged; dup 3.6 for the counts and maintenance half.
+**After.** IN28 merged; DUP-3.6 for the counts and maintenance half.
 
 **Files and symbols.** `web/api/health.py` (`run_health`),
 `web/api/counts.py`, `web/api/maintenance.py`. `cli/counts.py`,
 `cli/pg_maintain.py` (the resolvers).
 
 **Confirm first.** `grep -n "Namespace" lux_pipeline/web/api/*.py`: three.
-Whether dup 3.6 (`TargetsHandler`) has merged.
+Whether DUP-3.6 (`TargetsHandler`) has merged.
 
 **Steps.** Tests first: the health stream's rows equal today's; the counts
 and maintenance endpoints' JSON saved and compared;
 `grep -rn "argparse" lux_pipeline/web/api` is empty afterwards (a test).
 `run_health` builds `InstallationChecks` with keywords. Counts and
-maintenance call `TargetsHandler.resolve_targets(values)` if 3.6 merged;
+maintenance call `TargetsHandler.resolve_targets(values)` if DUP-3.6 merged;
 otherwise the interim functions `counts.sources_for`, `counts.index_targets`,
 `pg_maintain.cache_tables`, which the handlers also call.
 
 **Must stay identical.** The three areas' responses;
 `tests/test_web_security.py`'s 400-before-stream rule.
 
-**Docs.** `docs/web.md`; tick dup 3.8's fake-`Namespace` bullet.
+**Docs.** `docs/web.md`; remove bullet 2 of DUP-3.8 (the fake `Namespace`)
+from `docs/reviews/outstanding.md`, or the half of it this closes.
 
 **Not verifiable locally.** Nothing.
 
@@ -1768,9 +1771,9 @@ databox_dev: breakdown equal to main's.
 
 **Size.** About 60 lines. Two hours.
 
-## IN33. The web server does not import Rich: lands in dup 3.7
+## IN33. The web server does not import Rich: lands in DUP-3.7
 
-No separate task. When dup 3.7's Rich-tables item is written, add:
+No separate task. When DUP-3.7's Rich-tables item is written, add:
 `cli/list.py`'s four `*_rows` functions are data and leave the module;
 `web/api/config.py` imports `source_rows` from its new home; a test that
 importing `lux_pipeline.web.app` does not import `rich`
@@ -1781,9 +1784,9 @@ importing `lux_pipeline.web.app` does not import `rich`
 `grep -rn "from lux_pipeline.cli.list" lux_pipeline/web`. Must stay
 identical: `lux list` text and the web config index. Size: two hours.
 
-## IN34. The web's counts do not import `cli/counts.py`: lands in dup 3.6 / 3.8
+## IN34. The web's counts do not import `cli/counts.py`: lands in DUP-3.6 / DUP-3.8
 
-No separate task. When dup 3.6's `Target` is written, add: the eight
+No separate task. When DUP-3.6's `Target` is written, add: the eight
 functions `web/api/counts.py:48-61` imports from `cli/counts.py` (one
 private, `_fmt`) are the list of what `Target` must offer; both modules
 then read `Target`.
@@ -1811,7 +1814,7 @@ data for the fixture saved and compared. Then `Ref.resolve` (classmethod),
 `Ref.record_keys`, `Ref.types`; `AbstractCache.sample(n, typ=None,
 since=None)`; the replay into `records.identity_graph`;
 `Reconciler.enable_debug(store=False)`; `group_of` replaced by
-`Config.source_group` if dup 3.4 left it.
+`Config.source_group` if DUP-3.4 left it.
 
 **Must stay identical.** `lux show`, `lux viz` and the web record page's
 output. `Reconciler.reconcile` is not edited (only a method added).
@@ -1826,7 +1829,7 @@ Postgres caches.
 
 ## IN36. The record lookup written once (move, one fix)
 
-**After.** IN35 merged. Closes dup 3.8's "replay and journey text" bullet.
+**After.** IN35 merged. Closes DUP-3.8's "replay and journey text" bullet.
 
 **Files and symbols.** `records.py`: `Journey`. `cli/show.py`: `prepare`,
 `subsidiary_text`, `change_text`, `summary_lines`, `SAMPLE_CACHES`, the
@@ -1881,11 +1884,11 @@ problem shows it. Then `rows()` carries `data`; `parse_json(text) ->
 
 **Size.** About 50 lines. Two to three hours.
 
-## IN38. `Runner`: one child environment, one refusal: lands in A2b
+## IN38. `Runner`: one child environment, one refusal: lands in STRUCT-A2b
 
 No separate task: a duplicate of SEC4 and SEC26 (see `README.md`, the
 duplicates register). In SEC4's `Runner.check_tail` PR and SEC26's PR, or,
-if neither is approved, in structure review A2b's `DetachedRun` PR:
+if neither is approved, in STRUCT-A2b's `DetachedRun` PR:
 `Runner.dry_run` calls `self.env(None)` in place of rebuilding the
 environment; one `refuse_forbidden(tail)` serves both sites. Test: the
 child environment of a dry run equals that of a run, and holds no
@@ -1984,7 +1987,7 @@ before changing anything.
 **Steps.** One helper per commit, the suite green after each: (a)
 `_prepare` formats `self.PREPARED`; the subsidiary extends the table. (b)
 `_register(ivalues, token=None)`. (c) `_any(sql, keys, chunk)`. (e)
-`clear` / `optimize` through dup 3.12's `_tables()` if it exists, else
+`clear` / `optimize` through DUP-3.12's `_tables()` if it exists, else
 leave. (f) the subsidiary's `_before_write`. After each, the saved SQL is
 equal.
 
@@ -2024,7 +2027,7 @@ them. Read-side hits are not touched.
 
 ## IN44. The catalogue on `PostgresStorage` (move) **BASE CLASS**
 
-**After.** Dup 3.12's iterator item and IN42 merged.
+**After.** DUP-3.12's iterator item and IN42 merged.
 
 **Files and symbols.** `storage/postgres/base.py`: `PostgresStorage`,
 `_table_columns`. `storage/cache/postgres.py`, `storage/idmap/postgres.py`,
@@ -2089,9 +2092,9 @@ and the key's catalogue row go. Must stay identical: every write of a
 cache with the default. Size: one hour. pipeline-configs: none unless a
 record names the key.
 
-## IN47. `storage/lmdb`: the header, `merge_index`, `build_store`: lands in G1
+## IN47. `storage/lmdb`: the header, `merge_index`, `build_store`: lands in STRUCT-G1
 
-No separate task. In structure review G1's PR (`KeyFormat`, same files):
+No separate task. In STRUCT-G1's PR (`KeyFormat`, same files):
 `storage/lmdb/base.py`'s header becomes a docstring of what the module
 holds; `merge_index` becomes `IndexRuns.merge_into`, `build_store`
 `StoreRuns.build` (four call sites). The write half of `Lmdb` stays. Must
@@ -2148,7 +2151,7 @@ entry.
 
 ## IN50. `Loader.child_name` (move)
 
-**After.** IN49 merged. Not beside structure review D1.
+**After.** IN49 merged. Not beside STRUCT-D1.
 
 **Files and symbols.** `process/base/loader.py`: the four copies of the
 Pointer / path / file-object switch.
@@ -2171,7 +2174,7 @@ on one zipped source (geonames).
 
 ## IN51. `_ensure_dsl` and its guards (move)
 
-**After.** The ashmol / mds decision (`docs/code-problems-2026-12-09.md`).
+**After.** The ashmol / mds decision (`docs/reviews/outstanding.md`, CP-11).
 
 **Files and symbols.** `process/base/loader.py`: `_ensure_dsl`, the
 `hasattr(self, ...)` guards, `getattr(self, "config", None)`,
@@ -2190,7 +2193,7 @@ guards go.
 **Must stay identical.** Every configured loader's set-up
 (`tests/test_loader_dsl*.py`; the per-source loader tests).
 
-**Docs.** `docs/code-problems-2026-12-09.md` (tick).
+**Docs.** Remove CP-11 from `docs/reviews/outstanding.md`.
 
 **Not verifiable locally.** Nothing.
 

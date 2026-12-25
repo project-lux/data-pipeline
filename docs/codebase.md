@@ -165,6 +165,23 @@ kind that does not set them itself. An instance without them keeps using the sin
 The bodies of the build phases, moved out of the old `run-*.py` scripts unchanged: `reconcile.reconcile_slice`, `identify.resolve_identity`, `merge.merge_slice`, `export.export_slice` (and `export_triples_slice`, `export_cache_slice`, `export_used`). Each takes the configuration, the slice (`my_slice`, `max_slice`) and a `progress=` callable; reconcile and merge also take the sources chosen by their `select_sources`. The loops inside them are timed by `process/utils/timing.PhaseTimer`.
 
 
+### Determinism
+
+A build's output does not depend on the number of workers, the order records are processed in, or the order of a set or a dict. New code keeps to that. The rules that hold it:
+
+* **Identity is assigned in one place.** Each reconcile slice only logs its sameAs assertions, in canonical order (`AssertionLog`); `lux identify` sorts them all and assigns the YUIDs (`process/identity_resolver.py`: a cluster keeps the YUID most of its members had before, a tie going to the smallest). Nothing else writes the idmap: merge and export read a read-only snapshot whose writes refuse (`storage/idmap/snapshot.py`), and a URI the map does not hold is an `identity` event (`IDMAP-GAP`, `process/reidentifier.py`), not a new YUID.
+* **A tie has a fixed winner.**
+  * A reconciler with several matches returns the one with the most supporting matches, then the smallest URI (`LmdbReconciler`, `process/base/reconciler.py`).
+  * Two equivalents known to be different: the smaller URI stays (`process/reconciler.py`).
+  * An index key two records claim goes to the smallest record id, compared by its number (`storage/lmdb/index.recid_rank`).
+  * Merge takes a cluster's records in order of `merge_order`, then source name, then record identifier (`process/merger.py`), so the first value to win a field is always the same one.
+  * The base record of a cluster is chosen from its members sorted (`process/phases/merge.py`), and a record's `equivalent` list is written sorted (`Reidentifier._cap_equivs`).
+  * When several internal records share a YUID, the smallest member that is still in its recordcache builds the merged record, whichever slice meets it (`ClusterClaims`, `process/merger.py`).
+* **References.** A reference's distance is the smallest found (`ReferenceMap.merge_refs`); one already done that is found again nearer is queued again; and it is marked done only after it was acquired, so a failed fetch does not drop it and everything reached through it (`process/phases/reconcile.py`, `process/reference_manager.py`).
+
+`tests/test_determinism_fixes.py`, `tests/test_store_hardening.py` and `tests/test_identity.py` hold these, a test per defect. What is not yet shown, that the set of references within `max_distance` is the same for every order, and a test of the whole chain across worker counts, is in `docs/reviews/outstanding.md` (BCR-1, DET-1, DET-3).
+
+
 ### The loader's input_files grammar
 
 [loader-dsl.md](loader-dsl.md) is the full reference, for setting up a source; this is a summary.

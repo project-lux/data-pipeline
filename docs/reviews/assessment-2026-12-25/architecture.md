@@ -99,7 +99,8 @@ implementing agent says so in its PR.
   250, 272, 292, 337`); `MergeManager` five times (`merge_task.py:101, 139,
   154, 239, 283`) and has three methods only an update uses
   (`check_work_dir` `:182`, `plan` `:200`, `_update_worker` `:249`).
-- **CFG-1's comparison with B1 and B2 does not hold.** Those edited one
+- **CFG-1's comparison with B1 and B2 does not hold.** (The structure
+  review's B1 and B2, merged as #699 and #691.) Those edited one
   set-up line each, outside the loops. The four URI calls
   (`phases/reconcile.py:397, 399, 403`, `phases/merge.py:363`) are inside the
   loops (not inside a `with timer.stage` block). IN20 is specified so that
@@ -119,8 +120,8 @@ implementing agent says so in its PR.
   assembly). Cross-reference only: no item here.
 
 **Not repeated.** Already planned elsewhere, with only what is new added
-here: structure review A2b, C2, C3, D1, E3, F2, G1; duplication 3.2, 3.3,
-3.6, 3.8, 3.10, 3.11, 3.12, 4.4. The merge comparison is P0 in
+here: STRUCT-A2b, STRUCT-C2, STRUCT-C3, STRUCT-D1, STRUCT-E3, STRUCT-F2, STRUCT-G1; DUP-3.2, DUP-3.3,
+DUP-3.6, DUP-3.8, DUP-3.10, DUP-3.11, DUP-3.12, DUP-4.4. The merge comparison is P0 in
 `structure.md` (an earlier draft of the bugs fragment had it as "BUG-M";
 that item was dropped in P0's favour); AR3 does not replace it (a fixture
 of 20 records is not a sample of the data).
@@ -160,7 +161,7 @@ Kinds: **move** (output byte-identical, verified as the task says); **fix**
 | AR16 | `AbstractReferenceQueue` | arch D | 3 | L | **not now** | **yes** |
 | AR17 | Build a source's components on first use | arch A | 3 | M | **don't** | no |
 | AR18 | `all_configs` as an attribute only | arch A | 3 | M | **not now** | no |
-| AR19 | The update's export through the build's code | arch Q2 | 3 | M | lands in dup 4.4, C2 | no |
+| AR19 | The update's export through the build's code | arch Q2 | 3 | M | lands in DUP-4.4, STRUCT-C2 | no |
 | IN1 | Remove the dead TSV "index data" files | LDR-1 | 1 | L | fix | **yes** |
 | IN2 | `strict` on `get_multi`; `strict.py` goes | STO-6 | 2 | M | fix | **yes** |
 | IN3 | `portable.py` calls what `AbstractCache` defines | STO-7 | 3 | L | move | no |
@@ -281,7 +282,8 @@ CLASS**:
 
 ### D4. `Uris` out of `Config`, and the four loop lines (IN20)
 
-The structure review looked at this and wrote "Not worth it now": about 75
+The structure review looked at this and wrote "Not worth it now"
+(`docs/reviews/outstanding.md`, STRUCT-NOTES): about 75
 call sites, five in the protected files, and a delegating method would be a
 shim. The new evidence is on the test side: 29 test files carry hand-written
 copies of `make_qua` / `split_qua` / `split_uri` / `is_qua`, most without
@@ -342,8 +344,8 @@ one-line pipeline-configs PR). Unblocks: AR9, IN21.
 ### D8. `Artifact`
 
 **Decided 2026-12-25** (ART-1): `Artifact` in `artifacts/artifact.py`. The
-structure review's "no state is handed around today" is superseded; ART-1's
-PR corrects that list.
+structure review's "no state is handed around today" is superseded; the list
+(`docs/reviews/outstanding.md`, STRUCT-NOTES) says so.
 
 ### D9. "Ready to build": `--dry-run`, or a new `--check` (AR6c)
 
@@ -387,15 +389,15 @@ Items that touch the same files and must not be open together:
 | `storage/idmap/strict.py`, `process/update/base.py` | IN2 |
 | `storage/idmap/postgres.py` | STO-2, INF-1, IN2, IN41, IN42, IN43, IN44, IN48, IN8 |
 | `storage/idmap/subsidiary.py` | STO-2, INF-1, IN4, IN2, IN42 |
-| `storage/cache/postgres.py` | INF-1, dup 3.12's iterators, IN44, IN45, IN46, IN8 |
+| `storage/cache/postgres.py` | INF-1, DUP-3.12's iterators, IN44, IN45, IN46, IN8 |
 | `storage/portable.py` | INF-1, IN3 |
 | `config.py` | ART-1, IN10, AR5a, AR5b, IN20, IN21, IN23, IN22 (last: it re-cuts `__init__`) |
 | `config_schema.py`, `config_checks.py` | AR9, IN21, IN23, IN24, IN25, IN14 |
 | `config_store.py` | IN26, IN37 |
-| `process/tasks/_task_manager.py` | AR6a, AR5a (one debug line), then dup 3.11's helpers |
-| `process/tasks/reconcile_task.py`, `merge_task.py` | INF-1, AR6a, AR7, then dup 3.11's `RecordPhaseManager` |
+| `process/tasks/_task_manager.py` | AR6a, AR5a (one debug line), then DUP-3.11's helpers |
+| `process/tasks/reconcile_task.py`, `merge_task.py` | INF-1, AR6a, AR7, then DUP-3.11's `RecordPhaseManager` |
 | `process/base/mapper.py`, `process/reconciler.py`, `process/collector.py` | IN1 (`mapper.py`), AR5b, IN35 (`reconciler.py`: `enable_debug`) |
-| `process/base/loader.py` | IN1, IN5, IN49, IN50, IN52, IN53, IN51, IN54; all before or after structure review D1, never beside it |
+| `process/base/loader.py` | IN1, IN5, IN49, IN50, IN52, IN53, IN51, IN54; all before or after STRUCT-D1, never beside it |
 | `artifacts/cache.py`, `artifacts/artifact.py` | ART-1, IN9, IN10, IN11 |
 | `artifacts/base.py` (`ArtifactGenerator`) | IN13, IN25 |
 | `artifacts/ai.py` | IN15, IN18 |
@@ -405,11 +407,11 @@ Items that touch the same files and must not be open together:
 | `cli/initialize.py` | CLI-1, IN23 |
 | `cli/pg_maintain.py` | INF-1, IN41, IN32 |
 | `cli/artifact.py`, `_artifact_listing.py`, `list.py` | ART-1, IN11, IN12, IN33 |
-| `cli/counts.py`, `web/api/counts.py` | INF-1, IN7, IN29, IN34 (IN29 and IN34 best inside dup 3.6) |
+| `cli/counts.py`, `web/api/counts.py` | INF-1, IN7, IN29, IN34 (IN29 and IN34 best inside DUP-3.6) |
 | `records.py` | INF-1, AR5a, IN35, IN36 |
 | `cli/show.py`, `web/api/records.py` | IN36 |
 | `progress.py` | AR6b, AR10, IN9 (`Runs.previous_build`) |
-| `web/runner.py` | A2b, the security fragment's `check_tail`, IN38 |
+| `web/runner.py` | STRUCT-A2b, the security fragment's `check_tail`, IN38 |
 | `web/app.py`, `web/state.py` | AR5a (`state.py`), IN39 |
 | `web/api/config.py`, `routers/config.py` | IN33, IN37 |
 | `web/api/artifacts.py` | IN11 |
@@ -515,7 +517,7 @@ on this installation loads nothing.
 
 ### AR3. The build chain test (priority 1)
 
-**Now.** `docs/to-do.txt:39-40` asks for it. The nearest thing is
+**Now.** TODO-8 in `docs/reviews/outstanding.md` asks for it. The nearest thing is
 `tests/test_update_patterns.py`: two in-process builds and an update over a
 handful of records in about a second, with `Reconciler` replaced by a
 pass-through (`:102-109`), every `transform` by a deep copy (`:127-131`),
@@ -777,10 +779,10 @@ first. A change to the build path has to be read around the update's.
 `why_not_finish`, `clear_stale`, `prepare_snapshot` ("live"). The parents
 lose every `work_dir` test. Method bodies move verbatim.
 
-Dup 3.11's `RecordPhaseManager` (the two build managers' shared parent) is
-**already planned as 3.11**; new here: do AR7 first, so 3.11 is written
+DUP-3.11's `RecordPhaseManager` (the two build managers' shared parent) is
+**already planned as DUP-3.11**; new here: do AR7 first, so DUP-3.11 is written
 over managers with one mode each. What the two update subclasses share
-(`recids_by_source[name][n::self.max_workers]`) goes to 3.11's base as a
+(`recids_by_source[name][n::self.max_workers]`) goes to DUP-3.11's base as a
 method both call.
 
 **Benefit.** `MergeManager` and `ReconcileManager` read as a build.
@@ -789,7 +791,7 @@ method both call.
 `tests/test_update_patterns.py` runs both modes with an oracle rebuild;
 about 20 test sites construct the managers. No loop edited.
 
-**Decision.** Order against dup 3.11: AR7 first (recommended).
+**Decision.** Order against DUP-3.11: AR7 first (recommended).
 
 ### AR8. `SnapshotIdMap` is an `AbstractIdmap`; what arch D adds beyond INF-1 (priority 3)
 
@@ -797,7 +799,7 @@ about 20 test sites construct the managers. No loop edited.
 class; it lacks `iter_keys`, `__len__`, `is_token`, `update`, and is not in
 the conformance test's `MAPS` (`tests/test_idmap_abstract.py:20`). "Is this
 the idmap" is otherwise decided by exact type (`snapshot.py:406`, B2's
-recorded decision) and by `isinstance(master, postgres.IdMap)`
+recorded decision, #691) and by `isinstance(master, postgres.IdMap)`
 (`subsidiary.py:259, 628`). `memory.IdMap.mint(key, slug="")`
 (`memory.py:191`) lacks the abstract's `typ` (`abstract.py:119`). The
 comment at `process/reference_manager.py:409` still names a Redis backend.
@@ -812,7 +814,7 @@ half. `memory.IdMap.mint` takes `typ=""`. The Redis comment goes. INF-1
 already declares `enable_memory_cache` / `disable_memory_cache`,
 `iter_items`, `is_empty`, `master_name`; `delete_empty_yuids` is AR1;
 `strict` is IN2; reading the distribution store through its class is
-**already planned as dup 3.12** (new there: `LmdbFile.items_with_prefix`,
+**already planned as DUP-3.12** (new there: `LmdbFile.items_with_prefix`,
 about 10 lines, since `items_from` scans whole databases).
 
 **Benefit.** `isinstance(x, AbstractIdmap)` is true of everything the
@@ -821,7 +823,7 @@ phases are handed as an idmap.
 **Risk: L.** No read path changes; merge reads the same values.
 
 **Decision.** D3's second sub-decision. **BASE CLASS** (a class gains a
-base). The exact-type test in `IdmapSnapshot.supported` stays (B2).
+base). The exact-type test in `IdmapSnapshot.supported` stays (B2, #691).
 
 ### AR9. Config keys: catalogue, warn, census (priority 2)
 
@@ -947,7 +949,8 @@ engine tests, `LiveServer` tests and AR4 marked. (3)
 `test_stream_partition_matches_reference`: revive in an hour or delete.
 `test_a_builds_stream_passes_to_the_next_step`: rewritten to wait for the
 first `status` event before writing the child run. (4) The five
-`sample_config` readers: decision below.
+`sample_config` readers: decision below (the same decision as SAMPLE-1 in
+`docs/reviews/outstanding.md`, which lists what each reader needs).
 
 **Benefit.** The suite's structure is written down and selectable.
 
@@ -1095,15 +1098,15 @@ mapper (`:268, :274`).
 
 **Problem.** An update can write a record differently from a build.
 
-**Proposed.** **Already planned as dup 4.4 and structure review C2**
+**Proposed.** **Already planned as DUP-4.4 and STRUCT-C2**
 (`ExportFile`): `ExportStep.write_records` calls the build's `ExportFile`.
-Nothing new but the drift above, which is evidence for 4.4.
+Nothing new but the drift above, which is evidence for DUP-4.4.
 
 **Benefit.** One transform for both.
 
-**Risk: M.** Output must be byte-identical (4.4's own check).
+**Risk: M.** Output must be byte-identical (DUP-4.4's own check).
 
-**Decision.** Lands in dup 4.4 / C2, when the MarkLogic export goes (the
+**Decision.** Lands in DUP-4.4 / STRUCT-C2, when the MarkLogic export goes (the
 MarkLogic half goes with it). No separate task.
 
 ---
@@ -1254,7 +1257,7 @@ CLI-8.
 (`len_estimate`), `testinstall.py:195, 277`, `clear.py:111` (`clear`),
 `restore.py:40`, `upload.py:55`, `artifact.py:248`, `_handler.py:226, 280`,
 `pg_maintain.py:243`, and ten `getattr(hdlr, "needs_configs", ...)`-style
-reads of `BaseHandler` attributes in `cli/_entry.py:173-243` that dup 3.7
+reads of `BaseHandler` attributes in `cli/_entry.py:173-243` that DUP-3.7
 made certain.
 
 **Problem.** Each reads as if the attribute might be missing; none can be.
@@ -1285,7 +1288,7 @@ probing, and `:161-166` decides "subsidiary" by `hasattr(store,
 **Proposed.** `store.is_empty()` and `idmap.master_name` (INF-1, approved:
 on the bases). `cli/restore.py`, `write_refs.py` and `counts.py:161-166`
 call them. No `count()` on the bases (Rob's decision in INF-1):
-`counts.py:21-31` keeps its own rule until dup 3.6's `Target` takes it.
+`counts.py:21-31` keeps its own rule until DUP-3.6's `Target` takes it.
 
 **Benefit.** `lux restore`'s "refuse a non-empty target" rule reads the
 same for every store.
@@ -1381,7 +1384,7 @@ shim).
 
 ### IN11. One artifact row; no second walk in the web (priority 2)
 
-WEB-2. After ART-1. Closes dup 3.8's artifact-rows bullet.
+WEB-2. After ART-1. Closes DUP-3.8's artifact-rows bullet.
 
 **Now.** Three shapes of one status row: `cli/_artifact_listing.Row`
 (`:46-111`), `cli/list.artifact_rows` (`:113-125`),
@@ -1396,7 +1399,7 @@ class for the artifact and every member and input. `stores_of` /
 O(n²) `ArtifactRecord`s.
 
 **Proposed.** `Row` to `artifacts/listing.py` (**already planned as dup
-3.8**) with `state` and `cannot_make` read from `blocked`;
+DUP-3.8**) with `state` and `cannot_make` read from `blocked`;
 `ArtifactCache.compiled_into(name)` and `readers(name)` from one memoised
 pass (with ART-1, properties of `Artifact`); `artifact_data` reads the
 members' rows from one `status()` call.
@@ -1534,11 +1537,11 @@ mean and how Google authenticates.
 one definition (`artifacts/stores/record_fixes.py:33`). (3)
 `GoogleCredentials(cfgs)` in `process/network/google.py`.
 
-**Benefit.** Three subjects in three places; dup 3.10's constant note
+**Benefit.** Three subjects in three places; DUP-3.10's constant note
 closed.
 
 **Risk: L.** The five files are byte-identical if the parsers move
-unchanged. "Which checker wins" (**already planned as dup 3.10**'s sheets
+unchanged. "Which checker wins" (**already planned as DUP-3.10**'s sheets
 bullet) is not decided here.
 
 **Decision.** The generator owns the parsers (recommended: yes); the
@@ -1825,7 +1828,7 @@ uses CLI-1's `PostgresServer` for the Postgres probe.
 
 ### IN29. No fake `Namespace` in the web (priority 2)
 
-WEB-3. **Already planned as dup 3.6 and 3.8** for the counts and
+WEB-3. **Already planned as DUP-3.6 and DUP-3.8** for the counts and
 maintenance resolvers; new here: the current lines and what to call.
 
 **Now.** `web/api/health.py:41` builds `Namespace(skip_workers,
@@ -1838,8 +1841,8 @@ index)` for `counts.CommandHandler`'s four resolvers;
 which nothing checks.
 
 **Proposed.** `api/health.run_health` builds IN28's `InstallationChecks`
-with keywords. Counts and maintenance: dup 3.6's
-`TargetsHandler.resolve_targets(values)` on a dict. If 3.6 is not done
+with keywords. Counts and maintenance: DUP-3.6's
+`TargetsHandler.resolve_targets(values)` on a dict. If DUP-3.6 is not done
 first: module functions `counts.sources_for(cfgs, source, map, index)`,
 `counts.index_targets(cfgs, which)`, `pg_maintain.cache_tables(cfgs,
 source, cache, defaults=None)` that the handlers and the web both call.
@@ -1849,7 +1852,7 @@ source, cache, defaults=None)` that the handlers and the web both call.
 **Risk: L.** `tests/test_web_security.py`'s 400-before-stream rule must
 hold.
 
-**Decision.** With 3.6 (recommended), or the interim functions now.
+**Decision.** With DUP-3.6 (recommended), or the interim functions now.
 
 ### IN30. `Uploads` (priority 2)
 
@@ -1940,7 +1943,7 @@ CLI-10.
 **Problem.** The web server imports a console library; CLAUDE.md keeps
 `rich` out of everything but `cli/`'s views.
 
-**Proposed.** **Lands in dup 3.7's Rich-tables item**: the four `*_rows`
+**Proposed.** **Lands in DUP-3.7's Rich-tables item**: the four `*_rows`
 functions are data and move out of `cli/list.py` (`Row` to
 `artifacts/listing.py` with IN11; source rows to `ConfigRecords` or
 `Config`, SUSPECTED which). The web imports the data function.
@@ -1949,7 +1952,7 @@ functions are data and move out of `cli/list.py` (`Row` to
 
 **Risk: L.**
 
-**Decision.** With dup 3.7 (recommended); no separate PR unless 3.7 is not
+**Decision.** With DUP-3.7 (recommended); no separate PR unless DUP-3.7 is not
 scheduled.
 
 ### IN34. The web's counts do not import `cli/counts.py` (priority 3)
@@ -1961,7 +1964,7 @@ CLI-11.
 
 **Problem.** Library logic in a command module, reached by the web.
 
-**Proposed.** **Lands in dup 3.6 / 3.8** ("counts on 3.6's `Target`"): the
+**Proposed.** **Lands in DUP-3.6 / DUP-3.8** ("counts on DUP-3.6's `Target`"): the
 counting moves onto `Target`; `cli/counts.py` and `web/api/counts.py` both
 read it. Nothing new but the list of eight.
 
@@ -1969,7 +1972,7 @@ read it. Nothing new but the list of eight.
 
 **Risk: L.**
 
-**Decision.** With dup 3.6 (recommended); no separate PR.
+**Decision.** With DUP-3.6 (recommended); no separate PR.
 
 ### IN35. `records.py`: `Ref` methods, `sample`, `identity_graph` (priority 2)
 
@@ -1980,7 +1983,7 @@ REC-1.
 a Postgres cache's `iterating_conn` to roll it back (`:687`), with nine
 lines of docstring about that cache's internals. `records.identity_graph`
 (`:711`) imports `cli.viz.graph_data`: library importing a command.
-`group_of` (`:73`) is `Config.source_group` (dup 3.4).
+`group_of` (`:73`) is `Config.source_group` (DUP-3.4).
 
 **Problem.** Functions that are methods of a dataclass that exists; a
 library module that knows one cache's connection handling and imports
@@ -2003,7 +2006,7 @@ AR5a.
 
 ### IN36. The record lookup written once (priority 2)
 
-WEB-1. **Already planned as dup 3.8** ("replay and journey text on
+WEB-1. **Already planned as DUP-3.8** ("replay and journey text on
 `records.Journey`"); new here: the list.
 
 **Now.** `cli/show.py:168-180` `prepare` and `web/api/records.py:43-57`
@@ -2065,7 +2068,7 @@ WEB-5. **Duplicate of SEC4 and SEC26 (security fragment); not implemented
 separately.** SEC4's `Runner.check_tail` replaces both `FORBIDDEN` loops
 with one check; SEC26 edits `Runner.env`, `dry_run` and `child_env`
 together. What is left of this item after those two (that `dry_run` calls
-`self.env(None)`) is one line, made in SEC26's PR or in A2b.
+`self.env(None)`) is one line, made in SEC26's PR or in STRUCT-A2b.
 
 **Now.** `web/runner.py:89-105, 161-169`: inside `Runner`, the child
 environment is built twice (`dry_run` rebuilds what `env` makes) and the
@@ -2083,7 +2086,7 @@ which variables the child must not inherit) with two copies.
 
 **Decision.** None of its own. Recommended: SEC4 and SEC26 do it (SEC4 is
 priority 1 and a fix; this is a tidy of the same lines). If neither is
-approved, it lands in structure review A2b (`DetachedRun`), about 15
+approved, it lands in STRUCT-A2b (`DetachedRun`), about 15
 minutes there.
 
 ### IN39. Server state on `AppState` (priority 3)
@@ -2183,7 +2186,7 @@ writes.
 `self._statement_names()`; the subsidiary extends the table and loses its
 `_prepare` and `shutdown`. (b) `IdMap._register(ivalues, token=None)` for
 the six INSERTs. (c) `IdMap._any(sql, keys, chunk)` for the `WHERE col =
-ANY(%s)` batch loop. (e) `clear` / `optimize` through dup 3.12's
+ANY(%s)` batch loop. (e) `clear` / `optimize` through DUP-3.12's
 `_tables()`. (f) the subsidiary's `_before_write(key, typ) -> (ckey, ikey,
 old)` for the seven prologues. (The report's (d) is IN57.)
 
@@ -2217,7 +2220,7 @@ holding the guard; the twelve sites call them. Read-side hits stay inline
 
 ### IN44. The catalogue on `PostgresStorage` (priority 2)
 
-STO-4. Beyond dup 3.12.
+STO-4. Beyond DUP-3.12.
 
 **Now.** A table's columns are read from `pg_attribute`
 (`storage/postgres/base.py:420, 565`) and from `information_schema`
@@ -2262,7 +2265,7 @@ default nobody uses.
 
 **Risk: L.** Each call maps to exactly one of the two.
 
-**Decision.** None. After dup 3.12's iterators and IN44.
+**Decision.** None. After DUP-3.12's iterators and IN44.
 
 ### IN46. `PooledCache.set`'s non-overwrite branch (priority 3)
 
@@ -2303,7 +2306,7 @@ and `StoreRuns.build` (four call sites). The write half of `Lmdb` stays
 
 **Risk: L.** The files written are equal.
 
-**Decision.** **Lands in structure review G1** (`KeyFormat`, same files);
+**Decision.** **Lands in STRUCT-G1** (`KeyFormat`, same files);
 no separate PR.
 
 ### IN48. `IdMap.index_names` for `pg_tune` (priority 3)
@@ -2369,7 +2372,7 @@ four sites call it.
 
 **Risk: L.** Identifiers derived from a child's name must be equal.
 
-**Decision.** None. Not beside structure review D1 (same class).
+**Decision.** None. Not beside STRUCT-D1 (same class).
 
 ### IN51. `_ensure_dsl` and its guards (priority 3)
 
@@ -2385,14 +2388,15 @@ unconfigured ashmol and mds loaders, which do not call `Loader.__init__`.
 configures.
 
 **Proposed.** When ashmol and mds are deleted or fixed
-(`docs/code-problems-2026-12-09.md`), remove `_ensure_dsl` and the guards.
+(`docs/reviews/outstanding.md`, CP-11), remove `_ensure_dsl` and the
+guards.
 
 **Benefit.** The loader's set-up reads straight.
 
 **Risk: L.** None once the two loaders are gone or call `__init__`.
 
-**Decision.** **Lands with the ashmol / mds decision** in
-`docs/code-problems-2026-12-09.md` (delete, or fix). Until then: don't.
+**Decision.** **Lands with the ashmol / mds decision**,
+CP-11 in `docs/reviews/outstanding.md` (delete, or fix). Until then: don't.
 
 ### IN52. One hook signature for `post_process_*` (priority 3)
 
@@ -2465,7 +2469,7 @@ LDR-15.
 serves only tests; `:621-636`: an `except` block written twice; `:81`:
 `Sniffed.evidence` is a dict of four fixed keys.
 
-**Problem.** Left-overs of D2's move.
+**Problem.** Left-overs of D2's move (the structure review's D2, #695).
 
 **Proposed.** `DirectorySniffer.kind(path)` classmethod replaces
 `sniff_container`'s directory half; the file half goes (tests assert
@@ -2606,31 +2610,31 @@ step.
 | D9 | Readiness in `--dry-run`, or a new `--check` | `lux build --check` |
 | AR1 | `delete_empty_yuids` declared on `AbstractIdmap` | yes |
 | AR5b | Tests set the merged reconciler on `cfgs`, not on a mapper | yes |
-| AR7 | Before or after dup 3.11's `RecordPhaseManager` | before |
+| AR7 | Before or after DUP-3.11's `RecordPhaseManager` | before |
 | AR13 | Does `lux initialize --samples` stay | ask; parts 1 to 3 do not wait |
 | AR14 | A build checks only the artifacts its phases read | don't; one docs sentence |
 | AR15 | A `Phase` registry | don't |
 | AR16 | `AbstractReferenceQueue` | not now |
 | AR17 | Lazy source building | don't |
 | AR18 | `all_configs` as an attribute only | not now |
-| AR19 | Update export through the build's code | with dup 4.4 / C2 |
+| AR19 | Update export through the build's code | with DUP-4.4 / STRUCT-C2 |
 | IN1 | `Mapper.extract_index_data` removed | yes |
 | IN3 | `portable_registry` class attribute | yes |
 | IN10 | `Config.artifact_path` kept as a property | no |
 | IN17 | The generator owns the sheet's parsers; credentials in `process/network/` | yes |
 | IN21 | Attributes set from the schema table, or an explicit block | from the table |
 | IN26 | `FsCache.get` raises for a non-JSON file | yes, after the check |
-| IN29 | With dup 3.6, or interim functions now | with 3.6 |
+| IN29 | With DUP-3.6, or interim functions now | with DUP-3.6 |
 | IN30 | The name `Uploads` | yes |
-| IN33, IN34 | With dup 3.7 / 3.6 | yes |
+| IN33, IN34 | With DUP-3.7 / DUP-3.6 | yes |
 | IN36 | Which rule text, where `lux show` and the web differ | `lux show`'s |
 | IN37 | The web page shows derived index keys and local problems | yes |
-| IN38 | In SEC4 / SEC26 (its duplicates), or A2b | SEC4 and SEC26 |
+| IN38 | In SEC4 / SEC26 (its duplicates), or STRUCT-A2b | SEC4 and SEC26 |
 | IN39 | Server state on `AppState` | yes, when `web/app.py` is next edited |
 | IN40 | Record a web dry run as an action | no; a docs sentence |
 | IN41 | `missing_summary` / `missing_member_summary` | move with the class |
 | IN46 | Retire `set`'s non-overwrite branch | not yet |
-| IN47 | In G1 | yes |
+| IN47 | In STRUCT-G1 | yes |
 | IN49 | `load_export`: delete, or a DSL entry | delete |
 | IN51, IN54 | With the ashmol / mds decision | yes |
 | IN52 | One hook signature `(data, identifier=None)` | yes |
@@ -2654,9 +2658,9 @@ step.
 - **Packaging beyond AR11.** `requires-python`, `python -P`, `rich` as a
   hard dependency, `requirements.txt` pinned equal by a test: consistent.
 - **Confirmed as fine by the infrastructure review:** `log.py`,
-  `progress.py` after A2a, `cli/_timing_view.py` (CLI-12),
+  `progress.py` after A2a (#692), `cli/_timing_view.py` (CLI-12),
   `config_schema.py` as data, `config_checks.py`'s `RecordCheck` framework,
-  `pg_tune.py`'s classes, `environment.py` after A3, the web areas as data
+  `pg_tune.py`'s classes, `environment.py` after A3 (#693), the web areas as data
   functions.
 
 ## Not verified

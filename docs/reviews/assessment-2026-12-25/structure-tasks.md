@@ -947,7 +947,7 @@ lux_pipeline tests`: every constructor site.
 
 **Files and symbols.** `docs/codebase.md` ("Where new code goes" or the
 section on `process/base/`). For the session, if approved separately from
-dup 3.2: `process/base/fetcher.py`: `Fetcher.__init__`, every
+DUP-3.2: `process/base/fetcher.py`: `Fetcher.__init__`, every
 `self.session` use in `process/base/fetcher.py` and `sources/*/fetcher.py`.
 
 **Confirm first.** `grep -n "class .*Sliced\|def prepare\|def process"
@@ -959,7 +959,7 @@ sources`: every use.
 1. The paragraph: the two lifecycles, one sentence each on what
    `__init__` may do, where the work goes (`prepare`, or first use), and
    the three exceptions with the items that remove them (P2, P15, dup
-   3.2).
+   DUP-3.2).
 2. Only with Rob's yes to doing it now: **BASE CLASS** `Fetcher.session`
    as a property creating the session and setting `self.headers` on first
    use; a test that building a fetcher creates no session and that the

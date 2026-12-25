@@ -1,5 +1,5 @@
 """An update's export: the patch files for the published dataset, and the
-change logs done (docs/incremental-update-spec.md, "Step 6"; docs/update.md,
+change logs done (docs/update.md, "The export step" and
 "The export files").
 
 `ExportStep` reads what the earlier steps left in the work directory

@@ -861,7 +861,7 @@ comparison on databox_dev.
 **Files and symbols.** `process/base/mapper.py`: `Mapper.post_mapping`;
 `config_schema.py`; pipeline-configs `ulan.json`, `aat.json`, `tgn.json`.
 
-**Confirm first.** The order of steps in `post_mapping` (structure E2
+**Confirm first.** The order of steps in `post_mapping` (the structure review's E2, #697,
 changed bodies there).
 
 **Steps.** Tests first: a ULAN record mapped as Place loses its reference
@@ -923,14 +923,14 @@ shows those rows removed and nothing else.
 
 ## WP2a. One paced Wikimedia client (only if Rob approves the licence question)
 
-**After.** WP1 answered yes. Coordinate with duplication item 3.2
-(`HttpClient`): if 3.2 is being done, this is a requirement on it (per-host
+**After.** WP1 answered yes. Coordinate with DUP-3.2
+(`HttpClient`): if DUP-3.2 is being done, this is a requirement on it (per-host
 pace, `Retry-After`), not a separate PR.
 
 **Files and symbols.** `process/network/wikidata.py`: `WikidataApi`
 (`PER_MINUTE`, `PARALLEL`, `ATTEMPTS`, its pace and ask methods).
 
-**Confirm first.** What 3.2 has merged; `grep -rn WikidataApi lux_pipeline`.
+**Confirm first.** What DUP-3.2 has merged; `grep -rn WikidataApi lux_pipeline`.
 
 **Steps.** Tests first for pace and retry on a stub session. The base in
 `process/network/`; `WikidataApi` extends it with its own constants.

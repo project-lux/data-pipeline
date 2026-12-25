@@ -33,7 +33,8 @@ document; what could only be settled on data says SUSPECTED.
 (`struct-sources.md` §3.2 and its group reports A, B, C), the process review
 (S1's label, S2, S3), the infrastructure review (STO-2), the issue triage
 (#246, #394, #168, #170/#247, #162, #187), the Wikipedia review's F2, and the
-open rows of `docs/code-problems-2026-12-09.md`.
+open rows of the code-problems list of 2026-12-09 (now CP-1 to CP-3 and CP-9 of
+`docs/reviews/outstanding.md`).
 
 **What they are.** Five kinds:
 
@@ -69,7 +70,8 @@ open rows of `docs/code-problems-2026-12-09.md`.
 - `merge_place` has a second fault beside the multipolygon: a `defined_by`
   that is JSON but not a FeatureCollection appends nothing to `shapes`, and
   the next line indexes `shapes[1]` (BUG26).
-- `code-problems-2026-12-09`: two rows no longer hold. LC
+- The code-problems list of 2026-12-09: two rows no longer hold (dropped
+  when it was sorted). LC
   `post_process_json` (`lc/loader.py:196-200` now merges each property of
   `extAuths` with the record's own values, exact and close apart). The
   "prefer a cropped image" case mismatch (`final/mapper.py:93-95, 148-153`:
@@ -1142,7 +1144,7 @@ descriptions and alternate ids on its next fetch.
 **Decision.** (a) or (b). Recommend **(b)**: the mapper's own comment says
 the frontend does not render the descriptions' attribution.
 
-### BUG36. Pleiades: `guess_type` returns classes, `transform` compares strings (priority 3; carried from code-problems-2026-12-09)
+### BUG36. Pleiades: `guess_type` returns classes, `transform` compares strings (priority 3; carried from code-problems-2026-12-09, outstanding CP-2 and CP-3)
 
 **Now.** `sources/pleiades/mapper.py:10-15` returns `model.Type` or
 `model.Place`; `:204-213`:
@@ -1172,7 +1174,7 @@ recordcache size.
 
 **Decision.** Yes or no; the types stay deferred.
 
-### BUG37. The person-name label fallback reads an attribute that is never set (priority 3; carried from code-problems-2026-12-09)
+### BUG37. The person-name label fallback reads an attribute that is never set (priority 3; carried from code-problems-2026-12-09, outstanding CP-1)
 
 **Now.** `sources/lux/final/mapper.py:268-272`:
 
@@ -1219,8 +1221,8 @@ set carried through the recursion, None on a repeat.
 
 **Risk: L.** Fetch path, failures only.
 
-**Decision.** Yes or no. Waits with VIAF. The duplication list's 3.2
-(`HttpClient`) will replace this code; if 3.2 is near, fold it in there.
+**Decision.** Yes or no. Waits with VIAF. DUP-3.2
+(`HttpClient`) will replace this code; if DUP-3.2 is near, fold it in there.
 
 ### BUG39. Wikidata: `P131` is appended to the row's own `P361` list (priority 3)
 
@@ -1373,8 +1375,8 @@ a lookup through the wikidata datacache's sitelinks.
 
 **Risk: L.** No configured source changes.
 
-**Decision.** Move it now, or leave it until fast is decided (duplication
-list 2.2 covers the unconfigured sources). Recommend leave: one decision
+**Decision.** Move it now, or leave it until fast is decided (DUP-2.2
+covers the unconfigured sources). Recommend leave: one decision
 for fast covers it. The structure fragment's M27 is the same move and
 recommends "move now"; the two recommendations differ and Rob chooses once,
 at M27 (this item is the duplicate).
@@ -1389,10 +1391,10 @@ they change no record), reported by the structure writer after this
 fragment was written (BUG49 to BUG53), or left by the structure fragment
 "for the bugs section" (BUG54). Each was read in the code at `origin/main`
 `2dba8fb9` (after #701 and #702), and the lines cited are from there. Two
-rows of `docs/code-problems-2026-12-09.md` that were on the same list no
+rows of the code-problems list of 2026-12-09 that were on the same list no
 longer hold and are not items: see "Looked at and not proposed".
 
-### BUG46. `lux validate --strict` counts records with no schema as "invalid" (priority 3; carried from code-problems-2026-12-09)
+### BUG46. `lux validate --strict` counts records with no schema as "invalid" (priority 3; carried from code-problems-2026-12-09, outstanding CP-9)
 
 **Now.** `cli/validate.py:65-67`:
 
@@ -1456,7 +1458,7 @@ attribute `DEFAULT_TOTAL`.
 **Risk: L.** The progress bar only.
 
 **Decision.** Recommend **don't** as its own PR: it is cosmetic. Fold the
-three lines into D1 (`InputEntry`, open in `docs/structure-2026-12-24.md`)
+three lines into STRUCT-D1 (`InputEntry`, open in `docs/reviews/outstanding.md`)
 or M22 when either next edits these constructors. VIAF's half waits on the
 VIAF decision in any case.
 
@@ -1748,7 +1750,7 @@ variant, close this with a comment in `_merge_by_id`'s docstring.
 | BUG35 | configure `GBIFFetcher` or delete it | delete |
 | BUG36 | yes/no | yes |
 | BUG37 | delete, wire or leave | leave |
-| BUG38 | yes/no; here or in 3.2 | yes, with VIAF |
+| BUG38 | yes/no; here or in DUP-3.2 | yes, with VIAF |
 | BUG39 | yes/no | yes |
 | BUG40 | yes/no | yes |
 | BUG41 | accept lower-case ids or refuse them everywhere | accept |
@@ -1757,7 +1759,7 @@ variant, close this with a comment in `_merge_by_id`'s docstring.
 | BUG44 | yes/no | yes, or closed by BUG21 |
 | BUG45 | move now or leave with fast (decided at M27, its duplicate) | leave |
 | BUG46 | yes/no | yes |
-| BUG47 | fix alone, or with D1 / M22 | don't alone |
+| BUG47 | fix alone, or with STRUCT-D1 / M22 | don't alone |
 | BUG48 | decided at M28 | (M28: an event) |
 | BUG49 | yes/no; which of the two picks is right | yes, after the count |
 | BUG50 | yes/no | yes |
@@ -1782,13 +1784,13 @@ BUG5 and BUG35(a) have a pipeline-configs companion PR.
   longer holds. The file was removed by 147be96d ("Wikidata and VIAF index
   rows come from the load, not temp CSVs"); its successor guards the
   division (`process/base/index_loader.py:126`, `rate = n / durn if durn
-  else 0`). The row in `docs/code-problems-2026-12-09.md` and its "flaky
-  test" row can be ticked. Not an item.
+  else 0`). The row of the code-problems list and its "flaky
+  test" row were dropped as done when the list was sorted. Not an item.
 - **`config.py`'s Redis default for a map with no `storeClass`** (same
   list, `config.py:1117`): no longer holds. The default is
   `storage.idmap.postgres.IdMap` (`config.py:795`), and `grep -n -i redis
   lux_pipeline/config.py lux_pipeline/config_schema.py` finds nothing. The
-  row can be ticked. Not an item.
+  row was dropped as done. Not an item.
 - **`lux validate --strict`'s count**: now BUG46.
 - **GeoNames and VIAF record totals set in code**: now BUG47.
 - **`validate_timespans` warning per record**: now BUG48 (a duplicate of

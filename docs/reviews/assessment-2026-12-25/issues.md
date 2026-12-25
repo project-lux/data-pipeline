@@ -1617,7 +1617,7 @@ Wikimedia allows an identified client 200 requests a minute.
 
 - **WP2a (client).** The pacing, retry and `Retry-After` handling of
   `WikidataApi` moved into a base in `process/network/` that it and a new
-  Wikipedia client share. This overlaps duplication item 3.2 (`HttpClient`):
+  Wikipedia client share. This overlaps DUP-3.2 (`HttpClient`):
   already planned there; WP2a adds only the requirement that the shared
   client carries per-host pace. Rob's call on changing "the one client of
   Wikidata's API".
@@ -1653,7 +1653,7 @@ month (a guess). About 15 minutes of worker time in merge for 0.8M fixes
 (report, from `docs/artifacts.md`). Wikimedia's limits "are subject to
 experimentation and change".
 
-**Decision.** Only after WP1. Then: (1) WP2a as part of 3.2 or its own
+**Decision.** Only after WP1. Then: (1) WP2a as part of DUP-3.2 or its own
 change; (2) `record_fixes` or `record_additions`; (3) the answers to
 questions 2, 3, 4 and 6 fix the harvester's scope.
 
@@ -1687,7 +1687,7 @@ quality risk is the renderer. The same merged-output change as WP2.
 
 **Now.** The AI artifacts plan names this use: "descriptive text | one per
 kind and language | each | a `record_additions` store (statements attributed
-to AI), when built" (`docs/ai-artifacts.md:262`, read). No
+to AI), when built" (`docs/ai-artifacts.md:263`, read). No
 `record_additions` store exists.
 
 **Problem.** A summary of a CC BY-SA paragraph is an adaptation under

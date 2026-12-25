@@ -53,9 +53,9 @@ approved or refused on its own.
 | SEC3 | SEC1, SEC2 merged (same files) | none | 4, 5 (**BASE CLASS**), 6 |
 | SEC4 | none | SEC26 | 7 |
 | SEC5 | none | none | 8 |
-| SEC6 | none; before duplication 3.2 | SEC13 | 9 |
+| SEC6 | none; before DUP-3.2 | SEC13 | 9 |
 | SEC7 | SEC4 merged | none | 10 |
-| SEC8 | none; before duplication 3.3 | SEC9 | 11 |
+| SEC8 | none; before DUP-3.3 | SEC9 | 11 |
 | SEC9 | the servers' bind address checked | SEC8 | 12 |
 | SEC10 | none | none | 13 |
 | SEC11 | SEC10 merged (for `maxGrowth`) | none | 14 |
@@ -65,9 +65,9 @@ approved or refused on its own.
 | SEC15 | none | none | 18 |
 | SEC16 | none | SEC17 | 19 |
 | SEC17 | SEC16 decided | SEC16 | 20 |
-| SEC18 | inside duplication 3.2 | SEC19, SEC20 (all in 3.2) | 21 |
-| SEC19 | inside duplication 3.2 | as SEC18 | 22 |
-| SEC20 | inside duplication 3.2 | as SEC18 | 23 |
+| SEC18 | inside DUP-3.2 | SEC19, SEC20 (all in DUP-3.2) | 21 |
+| SEC19 | inside DUP-3.2 | as SEC18 | 22 |
+| SEC20 | inside DUP-3.2 | as SEC18 | 23 |
 | SEC21 | SEC1, SEC3 merged | SEC1 | 24 |
 | SEC22 | none | SEC23 is a different file; none | 25 |
 | SEC23 | none | none | 26 |
@@ -75,13 +75,13 @@ approved or refused on its own.
 | SEC25 | SEC2 merged | SEC2 | 28 |
 | SEC26 | none | SEC4 | 29 |
 | SEC27 | none | none | 30 |
-| SEC28 | inside duplication 3.8's streaming helper | none | 31 |
+| SEC28 | inside DUP-3.8's streaming helper | none | 31 |
 | SEC29 | SEC4 merged (same file) | none | 32 |
-| SEC30 | not while structure F2 is open | none | 33 |
+| SEC30 | not while STRUCT-F2 is open | none | 33 |
 | SEC31 | none | none | 34 |
 | SEC32 | none | none | 35 |
 | SEC33 | none | SEC35 | 36 |
-| SEC34 | not while duplication 3.12 is open on the file | none | 37 |
+| SEC34 | not while DUP-3.12 is open on the file | none | 37 |
 | SEC35 | none | SEC33 | 38 |
 | SEC36 | the servers' files checked | none | 39 |
 | SEC37 | none | none | 40 |
@@ -311,7 +311,7 @@ databox_dev as well as on macOS's bash 3.2.
 
 ## SEC6. The feed walk stays on the feed's host, with a timeout
 
-**After.** None; before duplication 3.2 starts. May share a PR with SEC13.
+**After.** None; before DUP-3.2 starts. May share a PR with SEC13.
 
 **Files and symbols.** `process/base/harvester.py`: `HarvestProtocol`
 (`fetch_json`, where the session is made), `ASProtocol.fetch_collection`,
@@ -387,7 +387,7 @@ pipeline-configs: no change.
 
 ## SEC8. The QLever token is not logged or put in a URL
 
-**After.** None; before duplication 3.3. May share a PR with SEC9.
+**After.** None; before DUP-3.3. May share a PR with SEC9.
 
 **Files and symbols.** `storage/qlever/base.py`: `SparqlClient.update`,
 `SparqlClient._post`; the store class's `_run`, `token`.
@@ -585,8 +585,8 @@ files. Any non-zero count: report, do not add the rule.
 **After.** None.
 
 **Files and symbols.** `sources/wikimedia/fetcher.py`: `WmFetcher.__init__`.
-`process/base/downloader.USER_AGENT`. `docs/duplication-2026-12-23.md` 3.2
-("Deliberate differences to keep").
+`process/base/downloader.USER_AGENT`. `docs/reviews/outstanding.md` DUP-3.2
+(step 6, "Deliberate differences to keep").
 
 **Confirm first.** `grep -rn "Mozilla" lux_pipeline`: one hit.
 
@@ -594,11 +594,12 @@ files. Any non-zero count: report, do not add the rule.
 1. Tests: `WmFetcher(config).session.headers["User-Agent"] == USER_AGENT`;
    in `tests/test_untrusted_input.py`, no line under `lux_pipeline/` sets a
    User-Agent beginning `Mozilla`.
-2. The one line. Correct 3.2's bullet in the duplication document.
+2. The one line. Remove the note about `WmFetcher` from DUP-3.2's step 6
+   (it already says this fetcher is not a difference to keep).
 
 **Must stay identical.** Nothing a build reads (the fetcher is disabled).
 
-**Docs.** The duplication document, as above.
+**Docs.** `docs/reviews/outstanding.md` DUP-3.2, as above.
 
 **Not verifiable locally.** On databox_dev: `lux refetch --source
 wikimedia` for ten identifiers answers 200 and stores the same records as
@@ -705,11 +706,11 @@ side effects).
 
 ## SEC18. Fetch redirects stay on the host; a record has a size limit
 
-**After.** Inside duplication 3.2's PR: the `request()` and
-`read_response()` hooks do not exist before it. Whoever implements 3.2
+**After.** Inside DUP-3.2's PR: the `request()` and
+`read_response()` hooks do not exist before it. Whoever implements DUP-3.2
 copies these steps into that PR.
 
-**Files and symbols.** 3.2's `HttpClient`. `process/base/fetcher.py`:
+**Files and symbols.** DUP-3.2's `HttpClient`. `process/base/fetcher.py`:
 `Fetcher.fetch`, `allow_redirects`. `sources/bnf/fetcher.py`: the
 `resp.history[-1].url` block.
 
@@ -734,11 +735,11 @@ its host (compare ten refetched records per source on databox_dev).
 
 **Not verifiable locally.** The redirect chains; the refetch comparison.
 
-**Size.** ~30 lines within 3.2.
+**Size.** ~30 lines within DUP-3.2.
 
 ## SEC19. Every HTTP call has a timeout
 
-**After.** Inside duplication 3.2's PR (or, by decision 22, the four sites
+**After.** Inside DUP-3.2's PR (or, by decision 22, the four sites
 now).
 
 **Files and symbols.** `sources/bnf/fetcher.py` (`requests.get(url)`),
@@ -753,22 +754,22 @@ Not `process/utils/mapper_utils.get_wikidata_qid`: it has a caller
 **Steps.**
 1. Test (`tests/test_untrusted_input.py`): a source scan that fails when a
    `requests.get/post` or `session.get/post` call under `lux_pipeline/`
-   (outside `sources/fast`, `old/`) has no `timeout=`; and, for 3.2's
+   (outside `sources/fast`, `old/`) has no `timeout=`; and, for DUP-3.2's
    client, that no call can pass `timeout=None`.
-2. In 3.2: the client's default (connect, read) pair. Or now: `timeout=`
+2. In DUP-3.2: the client's default (connect, read) pair. Or now: `timeout=`
    at the four sites, with `Fetcher.timeout`.
 
 **Must stay identical.** What a successful fetch stores.
 
-**Docs.** None beyond 3.2's.
+**Docs.** None beyond DUP-3.2's.
 
 **Not verifiable locally.** Nothing.
 
-**Size.** In 3.2; or 5 lines, 4 files, 30 min.
+**Size.** In DUP-3.2; or 5 lines, 4 files, 30 min.
 
 ## SEC20. The base `Fetcher` names itself and retries
 
-**After.** Inside duplication 3.2's PR.
+**After.** Inside DUP-3.2's PR.
 
 **Files and symbols.** `process/base/fetcher.py`: `Fetcher.__init__`
 (`headers`, `timeout`, `session`), `fetch` (the non-JSON branch).
@@ -791,7 +792,7 @@ Not `process/utils/mapper_utils.get_wikidata_qid`: it has a caller
 
 **Not verifiable locally.** The counts; a refetch of ten records per source.
 
-**Size.** ~25 lines within 3.2.
+**Size.** ~25 lines within DUP-3.2.
 
 ## SEC21. A `--file` Wikidata send is checked against the latest plan
 
@@ -978,7 +979,7 @@ path outside the override directory.
 
 ## SEC28. The health stream has a limit and notices a closed client
 
-**After.** Inside duplication 3.8's web streaming helper
+**After.** Inside DUP-3.8's web streaming helper
 (`AppState.stream(name, iterator)`). By decision 31 it may be done for
 `health_events` alone, now.
 
@@ -994,7 +995,7 @@ path outside the override directory.
    patched to 1, a second health stream is refused (429 or the runs
    stream's answer); a stream whose request reports disconnected ends at
    the next tick while `running` is still true.
-2. In 3.8: the helper owns the counter and the check, and the four routes
+2. In DUP-3.8: the helper owns the counter and the check, and the four routes
    use it. Alone: pass `request` into `health_events`, share `_streams`.
 
 **Must stay identical.** The events a connected client receives.
@@ -1003,7 +1004,7 @@ path outside the override directory.
 
 **Not verifiable locally.** Nothing.
 
-**Size.** ~10 lines alone; ~30 lines, 5 files within 3.8.
+**Size.** ~10 lines alone; ~30 lines, 5 files within DUP-3.8.
 
 ## SEC29. Cancel checks the pid is the run
 
@@ -1038,7 +1039,7 @@ from the web, restart `lux serve`, cancel the adopted run.
 
 ## SEC30. The build page follows a step through `full_prefix`
 
-**After.** Not while structure F2 (`RunView`) has a PR open on
+**After.** Not while STRUCT-F2 (`RunView`) has a PR open on
 `web/api/runs.py`.
 
 **Files and symbols.** `web/api/runs.py`: `run_events`, `full_prefix`,
@@ -1145,7 +1146,7 @@ instance's).
 
 ## SEC34. The caches' key column is allow-listed
 
-**After.** Not while duplication 3.12 has a PR open on
+**After.** Not while DUP-3.12 has a PR open on
 `storage/cache/postgres.py`.
 
 **Files and symbols.** `storage/cache/postgres.py`: `PooledCache` and every
@@ -1258,10 +1259,10 @@ warning can be shown once).
 ## SEC38. No bare `except:` around network and record handling
 
 **After.** None. May share a PR with SEC43a (`collector.py`). The fetcher
-sites change inside duplication 3.2, not here.
+sites change inside DUP-3.2, not here.
 
 **Files and symbols.** `process/collector.py` (six sites),
-`process/base/harvester.py` (one, near `:146`). In 3.2:
+`process/base/harvester.py` (one, near `:146`). In DUP-3.2:
 `process/base/fetcher.py`, `sources/bnf/fetcher.py`,
 `sources/dnb/fetcher.py`, `sources/oclc/fetcher.py`.
 
@@ -1270,7 +1271,7 @@ sites change inside duplication 3.2, not here.
 **Steps.**
 1. Test (`tests/test_untrusted_input.py`): no line matching `^\s*except:\s*$`
    in `process/collector.py` and `process/base/harvester.py` (extended to
-   the fetcher files by 3.2's PR).
+   the fetcher files by DUP-3.2's PR).
 2. `except:` to `except Exception:` at the seven sites. Nothing else on
    those lines or in their bodies.
 
