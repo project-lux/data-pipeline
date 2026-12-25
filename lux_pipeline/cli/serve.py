@@ -33,6 +33,9 @@ INSTALL_HINT = "lux serve needs the web extra: pip install -e '.[web]'"
 
 
 class CommandHandler(BaseHandler):
+    position = 11
+    runnable = False
+
     # the server reads the configuration when a page asks, not before
     needs_configs = False
     # not a run: nothing to log or record under a prefix

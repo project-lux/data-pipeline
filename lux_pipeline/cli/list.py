@@ -251,6 +251,8 @@ def _indexes_table(rows: list[tuple[str, str, str, str]]) -> Table:
 
 
 class CommandHandler(BaseHandler):
+    position = 1
+
     def add_args(self, ap):
         ap.add_argument("--maps", action="store_true", help="List the map stores")
         ap.add_argument("--indexes", action="store_true",

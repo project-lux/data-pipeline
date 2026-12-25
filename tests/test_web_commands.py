@@ -26,8 +26,8 @@ from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import write_fake_run  # noqa: E402
 
 from lux_pipeline.cli.help import list_commands  # noqa: E402
-from lux_pipeline.cli._introspect import (HIDDEN, all_command_specs, argv_from_values,  # noqa: E402
-                                         command_spec)
+from lux_pipeline.cli._introspect import (all_command_specs, argv_from_values,  # noqa: E402
+                                         command_spec, hidden)
 from lux_pipeline.progress import Run  # noqa: E402
 from lux_pipeline.web.api.commands import build_values, form_values, run_again_url  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
@@ -139,7 +139,7 @@ def test_a_form_reads_back_as_the_values_the_command_line_has(tmp_path):
         if not spec["runnable"] or spec["name"] == "build":
             continue
         for o in spec["options"]:
-            if o["dest"] in HIDDEN:
+            if o["dest"] in hidden(spec["name"]):
                 continue
             required = {r["dest"]: sample(r, tmp_path) for r in spec["options"]
                         if r["required"] and r["dest"] != o["dest"]}

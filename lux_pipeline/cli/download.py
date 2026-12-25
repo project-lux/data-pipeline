@@ -22,6 +22,10 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 1
+    confirms = "replaces dump files under dumps_dir"
+
     def add_args(self, ap):
         ap.add_argument("--type", type=str, default="all",
                         help="Which files: 'all', or a key of input_files such as "

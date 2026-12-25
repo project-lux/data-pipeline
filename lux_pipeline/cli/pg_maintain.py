@@ -101,6 +101,15 @@ ACTIONS = ("bloat", "drop_time_indexes", "identifier_text", "idmap_indexes", "re
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 5
+    confirms = "rewrites, re-indexes or vacuums Postgres tables, locking them while it runs"
+
+    @classmethod
+    def confirm_unless(cls, values):
+        changes = ("vacuum", "rewrite", "drop_time_indexes", "idmap_indexes")
+        return not any(cls.truthy(values.get(k)) for k in changes)
+
     # Its actions run for hours on the live tables (an expiry of tens of
     # millions of member rows, a VACUUM FREEZE of the idmap), so it is
     # always a run: what it did and how long each step took are in

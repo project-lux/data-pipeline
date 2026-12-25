@@ -69,7 +69,6 @@ import json
 import logging
 import os
 
-from lux_pipeline import runtime
 from lux_pipeline.artifacts.base import ArtifactError, ShrinkError
 from lux_pipeline.log import send_driver_log_to
 from lux_pipeline.progress import Runs
@@ -81,6 +80,9 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(BaseHandler):
+    group = "steps"
+    position = 7
+
     # --stale: the stale artifacts left as they are, errors making again
     # cannot mend (`mendable`)
     unmendable = ()
@@ -128,7 +130,7 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         cache = cfgs.artifacts_cache
         making = bool(args.type or args.stale or args.all or args.source or args.from_file
                       or args.read)

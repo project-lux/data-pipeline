@@ -22,7 +22,6 @@ import os
 from lux_pipeline.process.phases.reconcile import write_refs
 from lux_pipeline.process.reference_manager import ReferenceManager
 from lux_pipeline.process.work_files import WorkFiles
-from lux_pipeline.progress import Runs
 from lux_pipeline.storage.idmap.snapshot import IdmapSnapshot
 
 from ._handler import BaseHandler
@@ -40,6 +39,11 @@ def _is_empty(store):
 
 
 class CommandHandler(BaseHandler):
+    group = "steps"
+    position = 4
+    confirms = "replaces reference_uris.txt and empties the done-refs queue"
+    guarded = True
+
     def add_args(self, ap):
         ap.add_argument("--force", action="store_true",
                         help="Run even though a build looks to be running, or with an "
@@ -48,7 +52,6 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs
-        Runs.of(cfgs).refuse_while_building("write-refs", args.force)
         # only reads the map: its snapshot when identify made one
         idmap = IdmapSnapshot(cfgs, cfgs.get_idmap()).reader("write-refs", quiet=True)
         ref_mgr = ReferenceManager(cfgs, idmap)

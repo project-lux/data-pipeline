@@ -32,14 +32,17 @@ import logging
 
 from lux_pipeline.process.phases.identify import (make_snapshot, report_lines, resolve_identity,
                                                   vacuum_idmap)
-from lux_pipeline.progress import Runs
-
 from ._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(BaseHandler):
+    group = "steps"
+    position = 1
+    confirms = "rewrites the identity map from the assertions reconcile logged"
+    guarded = True
+
     always_a_run = True
 
     def add_args(self, ap):
@@ -48,13 +51,10 @@ class CommandHandler(BaseHandler):
         ap.add_argument("--no-snapshot", dest="no_snapshot", action="store_true",
                         help="Do not make the idmap's read-only snapshot afterwards "
                              "(merge makes it when it finds none)")
-        ap.add_argument("--force", action="store_true",
-                        help="Run even though a build looks to be running")
 
     def process(self, args, rest):
         super().process(args, rest)
         cfgs = self.configs
-        Runs.of(cfgs).refuse_while_building("identify", args.force)
         idmap = cfgs.get_idmap()
         stats = resolve_identity(cfgs, idmap)
         # logged, not printed: the step's log is what `lux watch` and the

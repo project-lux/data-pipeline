@@ -27,7 +27,6 @@ refused, saying what it is.
 
 import sys
 
-from lux_pipeline import runtime
 
 from . import _targets as targets
 from ._handler import BaseHandler
@@ -76,6 +75,9 @@ def subsidiary_store(cfgs, name):
 
 
 class CommandHandler(BaseHandler):
+    group = "stores"
+    position = 6
+
     # only the one map is built
     needs_configs = False
 
@@ -105,7 +107,7 @@ class CommandHandler(BaseHandler):
             raise ValueError("--since and --op apply to --changes")
         if args.out and not (args.diff or args.changes):
             raise ValueError("--out writes --diff or --changes")
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         name = args.map_name or cfgs.idmap_name
         store = subsidiary_store(cfgs, name)
         if not (args.diff or args.changes):

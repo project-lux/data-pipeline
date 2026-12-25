@@ -396,7 +396,12 @@ def fetch_schemas(data_dir):
 
 
 class CommandHandler(BaseHandler):
+    position = 10
+    runnable = False
+
     needs_configs = False
+    # makes the installation: runs before one exists
+    needs_installation = False
 
     def add_args(self, ap):
         ap.add_argument("--no-schemas", action="store_true",

@@ -34,6 +34,9 @@ logger = logging.getLogger("lux_pipeline")
 
 
 class CommandHandler(CH):
+    group = "steps"
+    position = 6
+
     def __init__(self, cfgs):
         super().__init__(cfgs)
         self.default_source = "internal"

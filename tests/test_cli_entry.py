@@ -1,6 +1,7 @@
 """The `lux` entry point: global options, command lookup, config handling,
 exit codes; the handler base; and that packaging metadata agrees."""
 
+import importlib
 import logging
 import re
 import sys
@@ -250,11 +251,18 @@ def test_config_failure_stops_a_normal_command(monkeypatch, fake_command, capsys
     assert Recorder.calls == []
 
 
+class SetupRecorder(Recorder):
+    needs_installation = False
+
+
 @pytest.mark.parametrize("cmd", ["initialize", "testinstall"])
 def test_config_failure_lets_setup_commands_continue(monkeypatch, cmd):
+    """A command that needs no installation (`needs_installation`, as
+    initialize and testinstall say) runs without a configuration."""
+    assert importlib.import_module(f"lux_pipeline.cli.{cmd}").CommandHandler.needs_installation is False
     Recorder.calls = []
     mod = types.ModuleType(f"lux_pipeline.cli.{cmd}")
-    mod.CommandHandler = Recorder
+    mod.CommandHandler = SetupRecorder
     monkeypatch.setitem(sys.modules, f"lux_pipeline.cli.{cmd}", mod)
     assert run([cmd], monkeypatch) == 0
     assert Recorder.calls[0][0] is None
@@ -373,6 +381,98 @@ def test_default_prefix_is_under_the_log_dir():
     p = Runs.of(StubConfigs()).default_prefix("merge")
     assert p.startswith("/var/log/lux/merge-")
     assert re.search(r"merge-\d{4}-\d{2}-\d{2}-\d{6}$", p)
+
+
+# --- what a handler says of its command --------------------------------------
+
+
+GUARDED = {"identify", "metatypes", "write-refs", "new-token", "portal", "backup"}
+
+
+def test_the_global_options_are_read_from_the_parser():
+    from lux_pipeline.cli.help import global_options
+    text = global_options()
+    for a in entry.build_parser()._actions:
+        if a.dest in ("help", "command"):
+            continue
+        assert [f for f in a.option_strings if f.startswith("--")][0] in text
+        assert a.help.split(" ")[0] in text
+    assert "--max-workers N " in text and "--engine {mp,ray,null} " in text
+    assert "-b, --background" in text and "--sources" not in text
+
+
+def test_the_guarded_commands_take_force_once():
+    from lux_pipeline.cli._introspect import command_module, command_spec
+    from lux_pipeline.cli.help import list_commands
+    names = [n for n, _ in list_commands()]
+    assert {n for n in names if command_module(n).CommandHandler.guarded} == GUARDED
+    for n in GUARDED:
+        assert [o["dest"] for o in command_spec(n)["options"]].count("force") == 1, n
+
+
+class Guarded(BaseHandler):
+    guarded = True
+
+
+class GuardedWithItsOwnForce(BaseHandler):
+    guarded = True
+
+    def add_args(self, ap):
+        ap.add_argument("--force", action="store_true", help="Its own words")
+
+
+def test_a_guarded_command_gets_force_unless_it_has_its_own():
+    from argparse import ArgumentParser
+    ap = ArgumentParser()
+    Guarded(None).add_all_args(ap)
+    assert ap._option_string_actions["--force"].help == "Run even though a build looks to be running"
+    ap = ArgumentParser()
+    GuardedWithItsOwnForce(None).add_all_args(ap)
+    assert ap._option_string_actions["--force"].help == "Its own words"
+    ap = ArgumentParser()
+    BaseHandler(None).add_all_args(ap)
+    assert "--force" not in ap._option_string_actions
+
+
+@pytest.mark.parametrize("argv,force", [([], False), (["--force"], True)])
+def test_a_guarded_command_refuses_once_its_options_parse(monkeypatch, argv, force):
+    from lux_pipeline.progress import Runs
+    calls = []
+    monkeypatch.setattr(Runs, "refuse_while_building",
+                        lambda runs, command, force: calls.append((runs.log_dir, command, force)))
+    cfgs = Namespace(log_dir="/l")
+    Guarded(cfgs).process(Namespace(command="other"), argv)
+    # named as its module names it, whatever the args say
+    assert calls == [("/l", "test-cli-entry", force)]
+    calls.clear()
+    BaseHandler(cfgs).process(Namespace(command="x"), [])
+    assert calls == []
+
+
+def test_read_configs_reads_once_and_keeps_it(monkeypatch):
+    got = []
+    monkeypatch.setattr(runtime, "get_configs", lambda **kw: got.append(kw) or Namespace(n=len(got)))
+    h = BaseHandler(None)
+    assert h.read_configs().n == 1 and h.read_configs().n == 1 and h.configs.n == 1
+    assert got == [{"instantiate": False}]
+    given = Namespace()
+    assert BaseHandler(given).read_configs() is given and len(got) == 1
+
+
+class Confirms(BaseHandler):
+    confirms = "deletes things"
+
+    @classmethod
+    def confirm_unless(cls, values):
+        return cls.truthy(values.get("dry_run"))
+
+
+@pytest.mark.parametrize("values,reason", [({}, "deletes things"), ({"dry_run": "on"}, None),
+                                           ({"dry_run": "off"}, "deletes things"),
+                                           ({"dry_run": True}, None)])
+def test_a_confirmation_reason_unless_the_handler_says_not(values, reason):
+    assert Confirms.confirm_reason(values) == reason
+    assert BaseHandler.confirm_reason(values) is None
 
 
 # --- packaging ---------------------------------------------------------------

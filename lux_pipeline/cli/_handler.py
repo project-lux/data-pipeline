@@ -17,11 +17,16 @@ import subprocess
 import sys
 from argparse import ArgumentParser
 
+from lux_pipeline import runtime
 from lux_pipeline.config_schema import SOURCE_TYPES
 from lux_pipeline.log import send_driver_log_to
 from lux_pipeline.progress import RunRecord, Runs, ensure_run_dir
 
 logger = logging.getLogger("lux_pipeline")
+
+# a form's words for true and false (a ticked box is "on"; `_introspect.coerce`)
+TRUE_WORDS = {"1", "true", "yes", "on", "y", "t"}
+FALSE_WORDS = {"0", "false", "no", "off", "n", "f", ""}
 
 
 def lux_argv(python=None):
@@ -65,6 +70,10 @@ class BaseHandler:
     # False for a command that does not need the pipeline configuration at
     # all (entry then passes cfgs=None without trying to load one)
     needs_configs = True
+    # False for a command that may run without a working installation
+    # (initialize, testinstall, help): `lux --background` starts it even
+    # when the configuration cannot be read
+    needs_installation = True
     # Given --prefix, a command logs to <prefix>/driver.log and (unless it writes
     # its own record: the worker commands, lux build) entry writes
     # <prefix>/run.json for it, so a one-shot step of a build -- sheets,
@@ -78,6 +87,31 @@ class BaseHandler:
     # there, never to the working directory (`lux identify`)
     always_a_run = False
 
+    # What `lux help --json`, the web UI and completion say of the command
+    # (`_introspect.command_spec`):
+    # its group in the listing (phases, steps, stores or info), and its
+    # place in that group (the web UI's catalogue lists each group in this
+    # order)
+    group = "info"
+    position = 100
+    # False: described, never started from a form (interactive, long-lived,
+    # or about the terminal)
+    runnable = True
+    # Why a run needs a typed confirmation, for a command that deletes,
+    # replaces or rewrites something a build depends on, or starts a whole
+    # build from scratch; None when no run does. `confirm_unless` says
+    # which runs of it do not
+    confirms = None
+    # option destinations a form never shows: ones the command sets for
+    # itself (`_introspect.HIDDEN` adds the global ones the runner sets)
+    hidden = ()
+    # True: the command refuses while a build is running
+    # (`Runs.refuse_while_building`) as soon as its options are parsed, and
+    # takes `--force` to run anyway (added unless it has its own). A command
+    # that refuses only on some paths, or after other checks, calls the
+    # guard itself
+    guarded = False
+
     def __init__(self, cfgs):
         self.configs = cfgs
         self.default_source = "all"
@@ -90,6 +124,50 @@ class BaseHandler:
     def add_args(self, ap):
         """Add this command's own options to `ap` (an ArgumentParser)."""
         return None
+
+    def add_all_args(self, ap):
+        """Every option of the command on `ap`: its own (`add_args`), and
+        ``--force`` for a `guarded` command that has none of its own. What
+        every parser of a command is built with (its run, ``--help``,
+        `_introspect`)."""
+        self.add_args(ap)
+        if self.guarded and "--force" not in ap._option_string_actions:
+            ap.add_argument("--force", action="store_true",
+                            help="Run even though a build looks to be running")
+
+    @classmethod
+    def command_name(cls):
+        """The command's name, as ``lux`` takes it: its module's, ``_`` as
+        ``-``."""
+        return cls.__module__.rsplit(".", 1)[-1].replace("_", "-")
+
+    @staticmethod
+    def truthy(value):
+        """`value` as a form gives it (``"on"``, ``"1"``, ``True``) read as
+        true or false."""
+        if isinstance(value, str):
+            return value.strip().lower() in TRUE_WORDS
+        return bool(value)
+
+    @classmethod
+    def confirm_unless(cls, values):
+        """True when this run (`values`: ``{dest: value}`` from a form) of a
+        command that `confirms` does not need confirming."""
+        return False
+
+    @classmethod
+    def confirm_reason(cls, values):
+        """Why this run (`values`) needs a typed confirmation, or None."""
+        if cls.confirms is None or cls.confirm_unless(values):
+            return None
+        return cls.confirms
+
+    def read_configs(self):
+        """The configuration: the one the command was given, else (a command
+        with `needs_configs = False`) read, not instantiated, and kept."""
+        if not self.configs:
+            self.configs = runtime.get_configs(instantiate=False)
+        return self.configs
 
     def resolve_sources(self, args):
         """The source names this run covers, from ``--source``.
@@ -116,13 +194,15 @@ class BaseHandler:
         """Parse the command's own options in `rest` into `args`; a mistake
         exits 2 (argparse)."""
         ap = ArgumentParser(prog=f"lux {getattr(args, 'command', '')}".strip())
-        self.add_args(ap)
+        self.add_all_args(ap)
         ap.parse_args(rest, namespace=args)
 
     def process(self, args, rest):
         # Always parse: a command may have options with defaults even when
         # nothing was passed on the command line
         self.parse_args(args, rest)
+        if self.guarded:
+            Runs.of(self.read_configs()).refuse_while_building(self.command_name(), args.force)
 
 
 class CommandHandler(BaseHandler):

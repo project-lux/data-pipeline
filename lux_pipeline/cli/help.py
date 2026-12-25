@@ -9,26 +9,38 @@
 import ast
 import logging
 import os
+import textwrap
 
 from lux_pipeline.cli._handler import BaseHandler
 
 logger = logging.getLogger("lux_pipeline")
 
-GLOBAL_OPTIONS = """\
-Global options (before or after the command):
-  --log LEVEL          DEBUG, INFO, WARNING or ERROR (default INFO)
-  --env NAME|FILE|DIR  use ~/.lux/NAME.env, FILE, or DIR/.env instead of ./.env and ~/.lux/.env
-  --debug              log at DEBUG and re-raise errors instead of exiting
-  --source S           all, internal, external, results, or names separated by commas
-  --max-records N      stop each worker after N records
-  --max-workers N      number of workers (default: LUX_MAX_WORKERS or the system record's
-                       max_workers, else cpus - 3)
-  --my-worker N        run as worker N of --max-workers in this process (engine null)
-  --engine E           mp (default), ray, or null
-  --no-ui              plain output instead of the console view
-  --prefix P           this run's directory: record, logs, status files (default <log_dir>/<command>-<timestamp>)
-  -b, --background     start the run in its own process and return (output in <prefix>/stdout.log;
-                       lux watch <prefix> follows it)"""
+def global_options():
+    """The global options as `lux help` and every command's ``--help`` list
+    them, read from `_entry.build_parser`: each option's short flag and first
+    long one, its metavar, and its help."""
+    from lux_pipeline.cli._entry import build_parser
+    rows = []
+    for a in build_parser()._actions:
+        if a.dest in ("help", "command"):
+            continue
+        flags = [f for f in a.option_strings if not f.startswith("--")]
+        flags += [f for f in a.option_strings if f.startswith("--")][:1]
+        left = ", ".join(flags)
+        if a.nargs != 0:
+            if a.metavar:
+                left += f" {a.metavar}"
+            elif a.choices:
+                left += " {" + ",".join(a.choices) + "}"
+            else:
+                left += f" {a.dest.upper()}"
+        rows.append((left, a.help or ""))
+    width = max(len(left) for left, _ in rows) + 4
+    lines = ["Global options (before or after the command):"]
+    for left, text in rows:
+        lines += textwrap.wrap(text, 100, initial_indent=f"  {left:<{width - 2}}",
+                               subsequent_indent=" " * width) or [f"  {left}"]
+    return "\n".join(lines)
 
 
 def list_commands():
@@ -57,8 +69,13 @@ def list_commands():
 
 
 class CommandHandler(BaseHandler):
-    # lists modules and builds parsers: never needs the configuration
+    position = 7
+    runnable = False
+
+    # lists modules and builds parsers: never needs the configuration, nor
+    # an installation
     needs_configs = False
+    needs_installation = False
     # not a run: nothing to log or record under a prefix
     uses_prefix = False
 
@@ -93,5 +110,5 @@ class CommandHandler(BaseHandler):
             also = sorted(a for a, target in ALIASES.items() if target == name)
             print(f"  {name:<18} {doc}" + (f" (also: lux {', lux '.join(also)})" if also else ""))
         print()
-        print(GLOBAL_OPTIONS)
+        print(global_options())
         print("\nA command's own options are listed by: lux <command> --help (or lux help <command>)")

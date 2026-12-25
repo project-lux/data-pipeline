@@ -42,6 +42,10 @@ def iso8601(value):
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 2
+    confirms = "writes harvested records over the datacache's copies"
+
     def add_args(self, ap):
         ap.add_argument("--two-phase", "--two_phase", dest="two_phase", action="store_true",
                         help="List the records from the feed first (one worker per source), "

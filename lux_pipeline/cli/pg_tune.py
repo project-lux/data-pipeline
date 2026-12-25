@@ -29,7 +29,6 @@ machine alone is sized.
 
 import sys
 
-from lux_pipeline import runtime
 from lux_pipeline.storage.postgres.pg_tune import Tuning
 
 from ._handler import BaseHandler
@@ -53,6 +52,8 @@ def pipeline_settings(cfgs):
 
 
 class CommandHandler(BaseHandler):
+    position = 3
+
     # never opens the idmap or builds a source; works without a configuration
     needs_configs = False
 
@@ -79,7 +80,7 @@ class CommandHandler(BaseHandler):
         super().process(args, rest)
         db, workers, table, unreadable = None, DEFAULT_WORKERS, "idmap", None
         try:
-            cfgs = self.configs or runtime.get_configs(instantiate=False)
+            cfgs = self.read_configs()
             db, workers, table = pipeline_settings(cfgs)
         except Exception as e:
             # a machine-only run is still useful

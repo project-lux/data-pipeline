@@ -12,11 +12,12 @@ without a configuration.
     >>> argv_from_values(spec, {"source": "ycba", "recid": "obj/1", "no_refs": True})
     ['reconcile', '--source', 'ycba', '--recid', 'obj/1', '--no-refs']
 
-Each command also says which group it belongs to (`GROUPS`), whether it
-can be run from a form (`NOT_RUNNABLE`), and whether a run of it needs a
-typed confirmation (`confirm_reason`): the commands that delete, replace
-or rewrite something a build depends on, or start a whole build from
-scratch. The phases that produce a build's data (reconcile, merge,
+Each command's handler also says which group it belongs to (`group`, and
+its `position` in it: `groups`), whether it can be run from a form
+(`runnable`), and whether a run of it needs a typed confirmation
+(`confirms`, `confirm_unless`; `confirm_reason`): the commands that delete,
+replace or rewrite something a build depends on, or start a whole build
+from scratch. The phases that produce a build's data (reconcile, merge,
 export, portal) do not ask; the steps that rewrite what they
 leave behind do.
 
@@ -27,81 +28,15 @@ across every Python the package supports.
 import argparse
 import functools
 import json
-import logging
 
 from lux_pipeline.cli import _handler, _entry as entry
 from lux_pipeline.cli.help import list_commands
 
-logger = logging.getLogger("lux_pipeline")
-
-GROUPS = {
-    "phases": ("download", "harvest", "load", "reconcile", "merge", "export",
-               "portal", "upload", "build", "update"),
-    "steps": ("identify", "metatypes", "new-token", "write-refs", "refetch",
-              "validate", "artifact"),
-    "stores": ("counts", "clear", "backup", "restore", "pg-maintain", "idmap-report",
-               "refgraph"),
-    "info": ("list", "timing-report", "pg-tune", "testinstall", "guess-dump-type", "viz", "help",
-             "watch", "interactive", "initialize", "serve", "config", "show", "completion"),
-}
-
-# Interactive, long-lived, or about the terminal: described, never started
-# from a form
-# (config: the web UI has its own configuration pages, and edit opens an editor;
-# completion: a script for the shell)
-NOT_RUNNABLE = frozenset({"help", "watch", "interactive", "initialize", "serve", "config",
-                          "completion"})
-
-# Why a run needs a typed confirmation. A command named here always asks,
-# except as `_unless` says.
-CONFIRM = {
-    "clear": "deletes the selected caches, maps, indexes or reference queues",
-    "restore": "replaces stores with the contents of a backup",
-    "new-token": "starts a new build generation in the identity map; a new token in the "
-                 "middle of a build splits it in two",
-    "identify": "rewrites the identity map from the assertions reconcile logged",
-    "metatypes": "replaces <data_dir>/metatypes.json with the reconcile slices' metatypes",
-    "write-refs": "replaces reference_uris.txt and empties the done-refs queue",
-    "pg-maintain": "rewrites, re-indexes or vacuums Postgres tables, locking them while it runs",
-    "build": "first clears the computed caches of its sources (every source unless --source "
-             "names some) and the reference queues, and mints a new update token",
-    "refetch": "fetches records again over the network and replaces the cached copies",
-    "load": "writes records from the dump files over the datacache's copies",
-    "harvest": "writes harvested records over the datacache's copies",
-    "download": "replaces dump files under dumps_dir",
-    "upload": "copies files off this machine to each upload record's destination",
-    "refgraph": "rebuilds the reference graph from the refs files, dropping every update "
-                "made to it since it was last built",
-    "update": "applies the change logs to the live identity map and empties the reference "
-              "queues",
-}
-
-
-def _unless(name, values):
-    """True when this run of a `CONFIRM` command does not need confirming."""
-    if name == "build":
-        return not _truthy(values.get("clear"))
-    if name == "refgraph":
-        return values.get("action") != "build"
-    if name == "update":
-        return _truthy(values.get("dry_run"))
-    if name == "upload":
-        return _truthy(values.get("list")) or _truthy(values.get("check"))
-    if name == "pg-maintain":
-        changes = ("vacuum", "rewrite", "drop_time_indexes", "idmap_indexes")
-        return not any(_truthy(values.get(k)) for k in changes)
-    return False
+# the groups commands are listed in (each handler's `group`), in order
+GROUP_NAMES = ("phases", "steps", "stores", "info")
 
 
 # --- reading the parsers ------------------------------------------------------------
-
-
-def _group(name):
-    for group, names in GROUPS.items():
-        if name in names:
-            return group
-    logger.debug(f"command {name} is in no group; listed under info")
-    return "info"
 
 
 def _jsonable(value):
@@ -167,15 +102,21 @@ def _actions(ap):
         yield a
 
 
+def command_module(name):
+    """The module of command `name`; ``ValueError`` for an unknown command."""
+    mod, err = entry.resolve_command(name)
+    if mod is None:
+        raise ValueError(err)
+    return mod
+
+
 def command_parser(name):
     """``(module, ArgumentParser)`` with command `name`'s own options, built
     as ``lux <name> --help`` builds them; ``ValueError`` for an unknown
     command."""
-    mod, err = entry.resolve_command(name)
-    if mod is None:
-        raise ValueError(err)
+    mod = command_module(name)
     ap = argparse.ArgumentParser(prog=f"lux {name}", add_help=False)
-    mod.CommandHandler(None).add_args(ap)
+    mod.CommandHandler(None).add_all_args(ap)
     return mod, ap
 
 
@@ -206,11 +147,11 @@ def command_spec(name):
         "module": mod.__name__,
         "doc": doc,
         "summary": doc.split("\n", 1)[0],
-        "group": _group(name),
+        "group": handler.group,
         "runs_workers": issubclass(handler, _handler.CommandHandler),
         "needs_configs": bool(getattr(handler, "needs_configs", True)),
-        "runnable": name not in NOT_RUNNABLE,
-        "confirms": CONFIRM.get(name),
+        "runnable": handler.runnable,
+        "confirms": handler.confirms,
         "options": glob + own,
     }
 
@@ -238,17 +179,25 @@ def all_command_specs():
     return [command_spec(name) for name, _ in list_commands()]
 
 
+@functools.cache
+def groups():
+    """``{group: (command, ...)}`` for every group in `GROUP_NAMES`: the
+    commands `lux help` lists whose handler's `group` it is, in their
+    `position` order (the web UI's catalogue)."""
+    handlers = {name: command_module(name).CommandHandler for name, _ in list_commands()}
+    return {g: tuple(sorted((n for n, h in handlers.items() if h.group == g),
+                            key=lambda n: handlers[n].position))
+            for g in GROUP_NAMES}
+
+
+def hidden(name):
+    """The option destinations a form for command `name` never shows: the
+    global ones the runner sets (`HIDDEN`) and the command's own
+    (its handler's `hidden`)."""
+    return HIDDEN | frozenset(command_module(name).CommandHandler.hidden)
+
+
 # --- values to a command line ----------------------------------------------------------
-
-_TRUE = {"1", "true", "yes", "on", "y", "t"}
-_FALSE = {"0", "false", "no", "off", "n", "f", ""}
-
-
-def _truthy(value):
-    if isinstance(value, str):
-        return value.strip().lower() in _TRUE
-    return bool(value)
-
 
 def _coerce_one(option, value):
     kind = option["kind"]
@@ -270,9 +219,9 @@ def coerce(option, value):
     if option["kind"] == "flag":
         if isinstance(value, str):
             low = value.strip().lower()
-            if low not in _TRUE | _FALSE:
+            if low not in _handler.TRUE_WORDS | _handler.FALSE_WORDS:
                 raise ValueError(f"{option_name(option)}: {value!r} is not true or false")
-            return low in _TRUE
+            return low in _handler.TRUE_WORDS
         return bool(value)
     if option["nargs"] == "?" and option["const"] is not None and value is True:
         return True       # the bare flag: argparse stores the const
@@ -364,8 +313,9 @@ def values_from_argv(spec, argv):
     _, ap = command_parser(spec["name"])
     ns, _unknown = ap.parse_known_args(rest, namespace=args)
     out = {}
+    hide = hidden(spec["name"])
     for o in spec["options"]:
-        if o["dest"] in HIDDEN or not hasattr(ns, o["dest"]):
+        if o["dest"] in hide or not hasattr(ns, o["dest"]):
             continue
         value = getattr(ns, o["dest"])
         # a flag not given is its default (store_true: False; store_false: True)
@@ -375,20 +325,15 @@ def values_from_argv(spec, argv):
     return out
 
 
-# what a form never shows: the runner sets them, or they make no sense from a page
-HIDDEN = frozenset({"no_ui", "prefix", "my_worker", "debug", "help", "env", "background",
-                    # the steps `lux update` runs itself (`--step`, `--work-dir`)
-                    "step", "work_dir"})
+# the global options a form never shows: the runner sets them, or they make
+# no sense from a page (a command's own are its handler's `hidden`)
+HIDDEN = frozenset({"no_ui", "prefix", "my_worker", "debug", "help", "env", "background"})
 
 
 def confirm_reason(spec, values):
-    """Why this run of the command needs a typed confirmation, or None."""
-    reason = spec.get("confirms")
-    if reason is None or _unless(spec["name"], values):
-        return None
-    if spec["name"] == "load" and _truthy(values.get("clear")):
-        return "empties the datacache, then " + reason.replace("writes records", "loads records")
-    return reason
+    """Why this run of the command needs a typed confirmation, or None
+    (its handler's `confirm_reason`)."""
+    return command_module(spec["name"]).CommandHandler.confirm_reason(values)
 
 
 def confirm_needed(spec, values):

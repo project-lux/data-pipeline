@@ -94,7 +94,6 @@ import logging
 import os
 from datetime import datetime
 
-from lux_pipeline import runtime
 from lux_pipeline.process.utils.io import Replacing
 from lux_pipeline.process.utils.timing_report import TimingReport
 from lux_pipeline.progress import Runs
@@ -277,6 +276,15 @@ def check_mapped_versions(cfgs, args, versions, exclude=None):
 
 
 class CommandHandler(StepsHandler):
+    group = "phases"
+    position = 9
+    confirms = ("first clears the computed caches of its sources (every source unless --source "
+                "names some) and the reference queues, and mints a new update token")
+
+    @classmethod
+    def confirm_unless(cls, values):
+        return not cls.truthy(values.get("clear"))
+
     command = "build"
     # where success and failure are appended, once it runs
     status_file = None
@@ -342,7 +350,7 @@ class CommandHandler(StepsHandler):
         """Whether the configuration has the sheet's artifact record
         (``google_sheets``): none, no sheet, so the artifacts phase makes
         only what is stale."""
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         return SHEET_ARTIFACT in (getattr(cfgs, "artifacts", None) or {})
 
     def upload_phases(self, args):
@@ -440,16 +448,13 @@ class CommandHandler(StepsHandler):
 
     # --- as the steps run --------------------------------------------------
 
-    def cfgs(self):
-        return self.configs or runtime.get_configs(instantiate=False)
-
     def before_step(self, args, step):
         """Before reconcile, the stores' versions again when the artifacts
         phase may have made them again."""
         if step != "reconcile" or ALL_ARTIFACTS not in self.phases(args):
             return
         try:
-            check_mapped_versions(self.cfgs(), args, self.run_record.data.get("artifacts") or {},
+            check_mapped_versions(self.read_configs(), args, self.run_record.data.get("artifacts") or {},
                                   exclude=self.own_prefix)
         except ValueError:
             self.status("[Error] Stores changed since the last build mapped the records")
@@ -458,13 +463,13 @@ class CommandHandler(StepsHandler):
     def step_ended(self, step):
         # the versions the artifacts phase made are the ones the build reads
         if step == ALL_ARTIFACTS and self.run_record is not None:
-            self.run_record.data["artifacts"] = artifact_versions(self.cfgs())
+            self.run_record.data["artifacts"] = artifact_versions(self.read_configs())
 
     def carry_on(self, args, step, argv):
-        return step == ALL_ARTIFACTS and self.artifacts_usable(self.cfgs(), args.force, argv)
+        return step == ALL_ARTIFACTS and self.artifacts_usable(self.read_configs(), args.force, argv)
 
     def finished(self):
-        log_dir = getattr(self.cfgs(), "log_dir", None)
+        log_dir = getattr(self.read_configs(), "log_dir", None)
         if log_dir:
             self.write_timing_report(log_dir)
 
@@ -486,7 +491,7 @@ class CommandHandler(StepsHandler):
         super().process(args, rest)
         if args.my_worker > -1:
             raise ValueError("lux build runs every slice itself; --my-worker does not apply")
-        cfgs = self.configs or runtime.get_configs(instantiate=False)
+        cfgs = self.read_configs()
         if args.source and args.source not in ("all", "internal"):
             # the phases check the names; catch a typo before clearing anything
             known = set(cfgs.internal) | set(cfgs.external)

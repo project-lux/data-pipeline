@@ -366,6 +366,6 @@ def test_refused(rest, match):
 
 def test_listed_with_the_stores_commands():
     from lux_pipeline.cli.help import list_commands
-    from lux_pipeline.cli._introspect import GROUPS
-    assert "idmap-report" in GROUPS["stores"]
+    from lux_pipeline.cli._introspect import groups
+    assert "idmap-report" in groups()["stores"]
     assert dict(list_commands())["idmap-report"].startswith("Report on a subsidiary identity map")

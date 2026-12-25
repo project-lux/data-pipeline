@@ -35,16 +35,15 @@ from dataclasses import dataclass, field
 
 from lux_pipeline import runtime
 from lux_pipeline.cli._handler import lux_argv, start_detached
-from lux_pipeline.cli._introspect import GROUPS, listed_command_spec
+from lux_pipeline.cli._introspect import groups, listed_command_spec
 from lux_pipeline.process.utils.io import last_line
 from lux_pipeline.progress import (NOT_BUILDS, PARENT_RUN_ENV, RUN_EXTRA_ENV, Run, RunRecord, Runs,
                                    pid_alive)
 
 logger = logging.getLogger("lux_pipeline")
 
-# the phases that are refused while a build runs, and of which the web
-# starts one at a time: a download (`NOT_BUILDS`) is neither
-PHASES = frozenset(GROUPS["phases"]) - frozenset(NOT_BUILDS)
+# the flags a form may not give: the runner sets them itself, or they make
+# no sense for a run started here
 FORBIDDEN = ("--my-worker", "--my_worker", "--debug", "--prefix", "--env", "--background", "-b")
 CANCEL_ERROR = "cancelled from the web"
 DRY_RUN_TIMEOUT = 20
@@ -63,6 +62,13 @@ class RunHandle:
 
 
 class Runner:
+    @staticmethod
+    def is_phase(command):
+        """Whether `command` is a phase (its handler's `group`): refused while
+        a build runs, and started from here one at a time. A download
+        (`NOT_BUILDS`) is neither."""
+        return command in groups()["phases"] and command not in NOT_BUILDS
+
     def __init__(self, state, python=None):
         self.state = state
         self.python = python or sys.executable
@@ -116,13 +122,13 @@ class Runner:
             raise ValueError(f"lux {command} is not run from the web UI")
         if guarded is None:
             guarded = spec["confirms"] is not None
-        if command not in NOT_BUILDS and (command in PHASES or guarded):
+        if command not in NOT_BUILDS and (self.is_phase(command) or guarded):
             has_force = any(o["dest"] == "force" for o in spec["options"])
             Runs.of(self.state.configs()).refuse_while_building(command, force and has_force)
-        if command in PHASES:
+        if self.is_phase(command):
             with self.lock:
                 for h in self.handles.values():
-                    if h.command in PHASES and (h.proc is None or h.proc.poll() is None):
+                    if self.is_phase(h.command) and (h.proc is None or h.proc.poll() is None):
                         raise RuntimeError(f"lux {h.command} started from here is still running "
                                            f"({h.prefix}); wait for it, or cancel it")
 

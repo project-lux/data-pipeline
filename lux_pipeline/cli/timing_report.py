@@ -42,13 +42,14 @@ whether they are better or worse. ``--no-ui`` prints plain text, for logs
 and diffs.
 """
 
-from lux_pipeline import runtime
 from lux_pipeline.process.utils.timing_report import DEFAULT_TOP, Comparison, TimingReport
 
 from ._handler import BaseHandler
 
 
 class CommandHandler(BaseHandler):
+    position = 2
+
     # only log_dir is needed, and only without --dir: never open the idmap
     needs_configs = False
 
@@ -77,7 +78,7 @@ class CommandHandler(BaseHandler):
 
         directory = args.dir
         if directory is None:
-            cfgs = self.configs or runtime.get_configs(instantiate=False)
+            cfgs = self.read_configs()
             directory = cfgs.log_dir
         report = TimingReport(directory, args.phase, args.profile)
         if plain:

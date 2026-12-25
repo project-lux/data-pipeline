@@ -5,8 +5,9 @@ form makes, and starting it (`web/runner.py`).
 A submitted form is read the same way for the live preview and for the
 real start (`form_values`), and turned into a command line by
 `_introspect.argv_from_values`, which checks it as the command's parser
-would. Options a form never shows (`_introspect.HIDDEN`: the prefix, the
-console view, one worker of many, ...) are the runner's.
+would. Options a form never shows (`_introspect.hidden`: the prefix, the
+console view, one worker of many, ... and a command's own `hidden`) are the
+runner's, or the command's.
 """
 
 import shlex
@@ -15,8 +16,8 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli.build import PHASES as BUILD_PHASES
-from lux_pipeline.cli._introspect import (GROUPS, HIDDEN, all_command_specs, argv_from_values,
-                                         confirm_reason, listed_command_spec, option_name,
+from lux_pipeline.cli._introspect import (all_command_specs, argv_from_values, confirm_reason,
+                                         groups, hidden, listed_command_spec, option_name,
                                          values_from_argv)
 
 router = APIRouter(prefix="/api/commands", tags=["commands"])
@@ -27,13 +28,14 @@ GROUP_LABELS = {"phases": "Build phases", "steps": "Steps between and after the 
 def shown(spec):
     """The options a form shows, global ones first, each with the
     ``name`` a command line spells it with."""
-    return [{**o, "name": option_name(o)} for o in spec["options"] if o["dest"] not in HIDDEN]
+    hide = hidden(spec["name"])
+    return [{**o, "name": option_name(o)} for o in spec["options"] if o["dest"] not in hide]
 
 
 def catalogue():
     specs = {s["name"]: s for s in all_command_specs()}
     out = []
-    for gid, names in GROUPS.items():
+    for gid, names in groups().items():
         cmds = [{"name": n, "summary": specs[n]["summary"], "runnable": specs[n]["runnable"],
                  "confirms": specs[n]["confirms"], "runs_workers": specs[n]["runs_workers"]}
                 for n in names if n in specs]

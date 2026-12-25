@@ -26,6 +26,11 @@ from ._handler import add_profile_arg, enable_profiling
 
 
 class CommandHandler(CH):
+    group = "phases"
+    position = 4
+    # set by `lux update`, which runs reconcile as one of its steps
+    hidden = ("work_dir",)
+
     def add_args(self, ap):
         ap.add_argument("--recid", help="Comma-separated identifiers to reconcile, from one "
                                         "source; runs one worker and skips the finishing steps")
