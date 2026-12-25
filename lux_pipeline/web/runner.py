@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 
 from lux_pipeline import runtime
 from lux_pipeline.cli._handler import lux_argv, start_detached
-from lux_pipeline.cli._introspect import groups, listed_command_spec
+from lux_pipeline.cli._introspect import CommandSpec, groups
 from lux_pipeline.process.utils.io import last_line
 from lux_pipeline.progress import (NOT_BUILDS, PARENT_RUN_ENV, RUN_EXTRA_ENV, Run, RunRecord, Runs,
                                    pid_alive)
@@ -84,7 +84,7 @@ class Runner:
 
     def argv_for(self, command, tail, prefix):
         """The process's command line. `tail` is what a form produced
-        (`_introspect.argv_from_values` without the command); the runner adds
+        (`_introspect.CommandSpec.argv` without the command); the runner adds
         ``--no-ui`` and the prefix, and refuses what it must set itself."""
         for a in tail:
             if a.split("=", 1)[0] in FORBIDDEN:
@@ -118,12 +118,12 @@ class Runner:
         or a run that rewrites what a build depends on (`guarded`; default:
         any run of a command that can), while a build runs. A download
         (`NOT_BUILDS`) is never refused: what it replaces no build reads."""
-        if not spec["runnable"]:
+        if not spec.runnable:
             raise ValueError(f"lux {command} is not run from the web UI")
         if guarded is None:
-            guarded = spec["confirms"] is not None
+            guarded = spec.confirms is not None
         if command not in NOT_BUILDS and (self.is_phase(command) or guarded):
-            has_force = any(o["dest"] == "force" for o in spec["options"])
+            has_force = any(o.dest == "force" for o in spec.options)
             Runs.of(self.state.configs()).refuse_while_building(command, force and has_force)
         if self.is_phase(command):
             with self.lock:
@@ -135,7 +135,7 @@ class Runner:
     def start(self, command, tail, *, force=False, guarded=None):
         """Start ``lux <command> <tail>``; returns its `RunHandle` at once.
         `guarded`: this run rewrites what a build depends on (`check`)."""
-        spec = listed_command_spec(command)
+        spec = CommandSpec.listed(command)
         self.check(command, spec, force, guarded)
         cfgs = self.state.configs()
         with self.lock:

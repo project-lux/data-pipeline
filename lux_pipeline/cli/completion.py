@@ -6,7 +6,7 @@
                                        #   source ~/.lux/lux.bash
     lux completion --names sources     # what the script asks for a source name
 
-The script is generated from the real parsers (`_introspect.command_spec`,
+The script is generated from the real parsers (`_introspect.CommandSpec`,
 as `lux help --json` and the web UI read them), so it knows every command,
 its options and their choices without a copy to drift. Make it again after
 a lux upgrade that adds commands or options.
@@ -117,15 +117,15 @@ VALUES = {
 
 
 def value_of(command, option):
-    """How `option` (a `command_spec` option) of `command` takes its value:
+    """How `option` (an `_introspect.Option`) of `command` takes its value:
     ``{"how", "words", "comma"}``, ``how`` one of words, names:<kind>,
     files, dirs, envs, commands, none."""
-    if option["choices"]:
-        return W(*(str(c) for c in option["choices"]))
-    for key in ((command, option["dest"]), ("*", option["dest"])):
+    if option.choices:
+        return W(*(str(c) for c in option.choices))
+    for key in ((command, option.dest), ("*", option.dest)):
         if key in VALUES:
             return VALUES[key]
-    if option["kind"] == "path":
+    if option.kind == "path":
         return FILES
     return NONE
 
@@ -133,9 +133,9 @@ def value_of(command, option):
 def value_count(option):
     """How many words follow the option: 0, a number, or ``?`` (one when
     the next word is not an option, as argparse reads it)."""
-    if option["kind"] in ("flag", "count"):
+    if option.kind in ("flag", "count"):
         return "0"
-    nargs = option["nargs"]
+    nargs = option.nargs
     if nargs is None:
         return "1"
     if nargs == "?":
@@ -154,8 +154,8 @@ def offered(option):
     """The spellings of `option` the script offers: its short flags and its
     first long one (``--max-records``, not ``--max_records``; ``--source``,
     not ``--sources``). The others still parse and still take values."""
-    shorts = [f for f in option["flags"] if not f.startswith("--")]
-    longs = [f for f in option["flags"] if f.startswith("--")]
+    shorts = [f for f in option.flags if not f.startswith("--")]
+    longs = [f for f in option.flags if f.startswith("--")]
     return shorts + longs[:1]
 
 
@@ -165,24 +165,24 @@ def _case_line(pattern, text):
 
 def script(specs=None):
     """The bash completion script for the commands `specs` describe
-    (default every command, `_introspect.all_command_specs`)."""
+    (default every command, `CommandSpec.all`)."""
     if specs is None:
         return _installed_script()
-    names = [s["name"] for s in specs]
+    names = [s.name for s in specs]
     glob_opts, glob_seen = [], set()
     own_lines, takes_lines, glob_takes = [], [], []
     for spec in specs:
         own, positional = [], 0
-        for o in spec["options"]:
-            if o["positional"]:
-                value = value_of(spec["name"], o)
+        for o in spec.options:
+            if o.positional:
+                value = value_of(spec.name, o)
                 if value["how"] != "none":
-                    takes_lines.append(_case_line(shlex.quote(f"{spec['name']} @{positional}"),
+                    takes_lines.append(_case_line(shlex.quote(f"{spec.name} @{positional}"),
                                                   _takes("1", value)))
                 positional += 1
                 continue
-            if o["global"]:
-                for flag in o["flags"]:
+            if o.is_global:
+                for flag in o.flags:
                     if flag not in glob_seen:
                         glob_seen.add(flag)
                         if flag in offered(o):
@@ -195,11 +195,11 @@ def script(specs=None):
             own.extend(offered(o))
             count = value_count(o)
             if count != "0":
-                text = _takes(count, value_of(spec["name"], o))
-                for flag in o["flags"]:
-                    takes_lines.append(_case_line(shlex.quote(f"{spec['name']} {flag}"), text))
+                text = _takes(count, value_of(spec.name, o))
+                for flag in o.flags:
+                    takes_lines.append(_case_line(shlex.quote(f"{spec.name} {flag}"), text))
         if own:
-            own_lines.append(_case_line(shlex.quote(spec["name"]), " ".join(own)))
+            own_lines.append(_case_line(shlex.quote(spec.name), " ".join(own)))
     return TEMPLATE.format(
         commands=" ".join(names),
         global_options=" ".join(glob_opts),
@@ -213,8 +213,8 @@ def script(specs=None):
 def _installed_script():
     """`script` for this lux's commands, made once a process (reading
     every parser takes about a second)."""
-    from lux_pipeline.cli._introspect import all_command_specs
-    return script(all_command_specs())
+    from lux_pipeline.cli._introspect import CommandSpec
+    return script(CommandSpec.all())
 
 
 # --- where the script is kept ----------------------------------------------------------

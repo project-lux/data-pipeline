@@ -308,8 +308,8 @@ into the driver's record, `lux build` drops it for its phases; a reaper thread f
 process left unfinished (`Run.finish_unfinished`; cancel: exit -15, read as interrupted); `cancel` signals the process group,
 web runs only; `adopt` after a restart; the build guard per `Runs.refuse_while_building` (never for a
 download, `progress.NOT_BUILDS`, which is not one of the phases run one at a time either); forms from
-`_introspect.command_spec` minus `_introspect.hidden(name)`, read by `api/commands.form_values` for
-preview, start and prefill; "run again" via `_introspect.values_from_argv`; `/commands/build` with
+`_introspect.CommandSpec.shown_options()`, read by `api/commands.form_values` for
+preview, start and prefill; "run again" via `CommandSpec.values(argv)`; `/commands/build` with
 phase boxes and `lux build --dry-run` steps), artifacts (`web/api/artifacts.py` `artifacts_data` /
 `artifact_data` from `ArtifactCache.status` / `stale`, each request its own `ArtifactCache`, closed;
 `cannot_make` per row; `check_files` one at a time; *Make it again* / *Make every stale* start `lux
@@ -323,7 +323,7 @@ dependencies; middlewares refuse, with no token, any `Host` but loopback (`secur
 DNS rebinding) and, always, anything another site's page loads or posts
 (`security.embedded_elsewhere`, from `Sec-Fetch-Site`); a GET that starts work calls
 `security.from_this_server`, which refuses even a link from another site (a page with a link to run
-it from here); command names from the web go through `_introspect.listed_command_spec` (no dotted
+it from here); command names from the web go through `_introspect.CommandSpec.listed` (no dotted
 extensions); no `/api/docs` (`web/security.py`; W13: `/login` sets the token cookie, `OPEN_PATHS` /
 `OPEN_PREFIXES` need none, `SECURITY_HEADERS` on every response (CSP `default-src 'self'`), `under`
 for paths from URLs). Every change or start is a line in `<log_dir>/web_actions.log`
@@ -334,13 +334,17 @@ for paths from URLs). Every change or start is a line in `<log_dir>/web_actions.
 
 ## `cli/_introspect.py`
 
-web UI item W02: every command and its options as data from the real parsers (`command_spec`,
-`all_command_specs`; `lux help [cmd] --json`), `argv_from_values` (form values to a command line:
-coerced, positionals first, choices / required checked, `my_worker` refused), `groups()` (each
-group's commands by their handlers' `group` and `position`, in `GROUP_NAMES` order: the web UI's
-catalogue), `hidden(name)` (`HIDDEN`, the global options the runner sets, and the handler's own),
-`confirm_reason` / `confirm_needed` (the handler's `confirm_reason`: the commands that delete or
-rewrite what a build depends on). Everything it says of a command is read from the handler's
+web UI item W02: every command and its options as data from the real parsers. `CommandSpec`: `of(name)`,
+`listed(name)` (a name from outside: only what `lux help` lists), `all()`; `argv(values)` (form values
+to a command line: coerced, positionals first, choices / required checked, `my_worker` refused),
+`values(argv)` (the way back), `shown_options()` (minus `hidden(name)`: `HIDDEN`, the global options the
+runner sets, and the handler's own), `confirm_reason(values)` (the handler's: the commands that delete
+or rewrite what a build depends on). Its `options` are `Option`s: `name` (the spelling a command line
+uses), `coerce(value)`, `is_unset(value)`; a new fact about an option is a field here. Their `as_dict()`
+is the JSON of `lux help [cmd] --json` and `/api/commands/<name>`, whose key for `is_global` is
+`global`. `completion.py` keeps what only it knows of an option (`value_of`, `value_count`,
+`offered`). `groups()`: each group's commands by their handlers' `group` and `position`, in
+`GROUP_NAMES` order (the web UI's catalogue). Everything it says of a command is read from the handler's
 attributes (`_handler.py`). Not a command (`_`-prefixed, like `_entry.py`)
 
 ## `process/tasks/_task_manager.py`

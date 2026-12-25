@@ -685,7 +685,7 @@ addition; leave it a function if Rob prefers.
 
 ## F. CLI and web
 
-### F1. `CommandSpec` and `Option` (priority 2)
+### F1. `CommandSpec` and `Option` (priority 2) **[done #700]**
 
 **Now.** `cli/_introspect.py` (20 module functions) turns a command's parser
 into a dict, `command_spec(name)`, whose `options` are dicts with thirteen

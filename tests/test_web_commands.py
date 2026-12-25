@@ -26,8 +26,7 @@ from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import write_fake_run  # noqa: E402
 
 from lux_pipeline.cli.help import list_commands  # noqa: E402
-from lux_pipeline.cli._introspect import (all_command_specs, argv_from_values,  # noqa: E402
-                                         command_spec, hidden)
+from lux_pipeline.cli._introspect import CommandSpec, hidden  # noqa: E402
 from lux_pipeline.progress import Run  # noqa: E402
 from lux_pipeline.web.api.commands import build_values, form_values, run_again_url  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
@@ -48,7 +47,7 @@ def started(web, monkeypatch):
     runner = client.app.state.runner
 
     def start(command, tail, *, force=False, guarded=None):
-        spec = command_spec(command)
+        spec = CommandSpec.of(command)
         runner.check(command, spec, force, guarded)
         prefix = runner.new_prefix(state.configs(), command)
         from lux_pipeline.progress import RunRecord
@@ -84,6 +83,29 @@ def test_the_catalogue_has_every_command_in_its_group(web):
     row = re.search(r'href="/commands/serve".*?</tr>', html, re.S).group(0)
     assert "not run from here" in row
     assert client.get("/api/commands/merge").json()["name"] == "merge"
+
+
+@pytest.mark.parametrize("name", ["timing-report", "watch"])
+def test_the_json_of_a_command(web, name):
+    """`/api/commands/<name>` and `lux help <name> --json` give exactly the
+    keys, values and order in command_specs.json: `lux help <name> --json`
+    of each command there. A change to one of their options, a global one
+    or their module's docstring changes the file too; nothing else may."""
+    client, _ = web
+    want = json.loads((Path(__file__).parent / "command_specs.json").read_text())[name]
+    assert json.dumps(client.get(f"/api/commands/{name}").json()) == json.dumps(want)
+    assert json.dumps(CommandSpec.of(name).as_dict()) == json.dumps(want)
+
+
+def test_a_command_lux_help_does_not_list_is_never_imported(web, monkeypatch):
+    """`CommandSpec.listed` is the only way from a URL to a command."""
+    client, _ = web
+    seen = []
+    monkeypatch.setattr(CommandSpec, "of", classmethod(lambda cls, name: seen.append(name)))
+    for name in ("nonesuch", "os.path", "lux_pipeline.cli.merge"):
+        assert client.get(f"/api/commands/{name}").status_code == 400
+        assert client.get(f"/commands/{name}").status_code == 400
+    assert seen == []
 
 
 def test_the_catalogue_says_what_is_running(web):
@@ -122,11 +144,11 @@ def test_every_kind_of_option_has_its_input(web):
 
 def test_every_runnable_command_has_a_form(web):
     client, _ = web
-    for spec in all_command_specs():
-        r = client.get(f"/commands/{spec['name']}")
-        assert r.status_code == 200, spec["name"]
-        if spec["runnable"]:
-            assert f'action="/commands/{spec["name"]}"' in r.text
+    for spec in CommandSpec.all():
+        r = client.get(f"/commands/{spec.name}")
+        assert r.status_code == 200, spec.name
+        if spec.runnable:
+            assert f'action="/commands/{spec.name}"' in r.text
         else:
             assert "is not run from the web UI" in r.text and "<form method=\"post\"" not in r.text
 
@@ -135,20 +157,20 @@ def test_a_form_reads_back_as_the_values_the_command_line_has(tmp_path):
     """Every option of every command: a form filled in as a run page's
     "run again" link fills it gives the same command line."""
     from test_cli_introspect import sample
-    for spec in all_command_specs():
-        if not spec["runnable"] or spec["name"] == "build":
+    for spec in CommandSpec.all():
+        if not spec.runnable or spec.name == "build":
             continue
-        for o in spec["options"]:
-            if o["dest"] in hidden(spec["name"]):
+        for o in spec.options:
+            if o.dest in hidden(spec.name):
                 continue
-            required = {r["dest"]: sample(r, tmp_path) for r in spec["options"]
-                        if r["required"] and r["dest"] != o["dest"]}
-            values = {**required, o["dest"]: sample(o, tmp_path)}
-            argv = argv_from_values(spec, values)
-            url = run_again_url(spec["name"], ["lux", *argv, "--no-ui", "--prefix", "/x/p"])
+            required = {r.dest: sample(r, tmp_path) for r in spec.options
+                        if r.required and r.dest != o.dest}
+            values = {**required, o.dest: sample(o, tmp_path)}
+            argv = spec.argv(values)
+            url = run_again_url(spec.name, ["lux", *argv, "--no-ui", "--prefix", "/x/p"])
             query = QueryParams(urlsplit(url).query)
-            assert url, (spec["name"], o["dest"], argv)
-            assert argv_from_values(spec, form_values(spec, query)) == argv, (spec["name"], o["dest"])
+            assert url, (spec.name, o.dest, argv)
+            assert spec.argv(form_values(spec, query)) == argv, (spec.name, o.dest)
 
 
 # --- the command line as it is typed in --------------------------------------

@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import _entry as entry, completion
-from lux_pipeline.cli._introspect import all_command_specs
+from lux_pipeline.cli._introspect import CommandSpec
 from lux_pipeline.cli.build import PHASES
 from lux_pipeline.cli.help import list_commands
 
@@ -72,13 +72,13 @@ def test_the_script_is_bash(script):
 
 
 def test_every_table_entry_names_an_option_that_exists():
-    specs = {s["name"]: s for s in all_command_specs()}
-    dests = {d for s in specs.values() for d in (o["dest"] for o in s["options"])}
+    specs = {s.name: s for s in CommandSpec.all()}
+    dests = {d for s in specs.values() for d in (o.dest for o in s.options)}
     for command, dest in completion.VALUES:
         if command == "*":
             assert dest in dests, dest
         else:
-            assert dest in {o["dest"] for o in specs[command]["options"]}, (command, dest)
+            assert dest in {o.dest for o in specs[command].options}, (command, dest)
 
 
 def test_aliases_still_take_values_but_are_not_offered(script):

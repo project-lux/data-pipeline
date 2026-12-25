@@ -24,7 +24,7 @@ from lux_pipeline.progress import RunRecord, Runs, ensure_run_dir
 
 logger = logging.getLogger("lux_pipeline")
 
-# a form's words for true and false (a ticked box is "on"; `_introspect.coerce`)
+# a form's words for true and false (a ticked box is "on"; `_introspect.Option.coerce`)
 TRUE_WORDS = {"1", "true", "yes", "on", "y", "t"}
 FALSE_WORDS = {"0", "false", "no", "off", "n", "f", ""}
 
@@ -88,7 +88,7 @@ class BaseHandler:
     always_a_run = False
 
     # What `lux help --json`, the web UI and completion say of the command
-    # (`_introspect.command_spec`):
+    # (`_introspect.CommandSpec`):
     # its group in the listing (phases, steps, stores or info), and its
     # place in that group (the web UI's catalogue lists each group in this
     # order)

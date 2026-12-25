@@ -487,14 +487,14 @@ def test_the_changes_step_writes_the_change_set_and_empties_the_queues(tmp_path)
 
 
 def test_listed_by_help_and_a_phase():
-    from lux_pipeline.cli._introspect import command_spec, groups
+    from lux_pipeline.cli._introspect import CommandSpec, groups
     from lux_pipeline.cli.help import list_commands
     assert "update" in dict(list_commands())
     assert "update" in groups()["phases"]
-    spec = command_spec("update")
-    dests = {o["dest"] for o in spec["options"]}
+    spec = CommandSpec.of("update")
+    dests = {o.dest for o in spec.options}
     assert {"start", "stop", "dry_run", "force", "step", "work_dir"} <= dests
-    assert spec["confirms"]
+    assert spec.confirms
 
 
 def test_a_form_never_shows_the_step_options():

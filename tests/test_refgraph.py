@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry, refgraph as refgraph_cli
-from lux_pipeline.cli._introspect import command_spec, confirm_needed, groups
+from lux_pipeline.cli._introspect import CommandSpec, groups
 from lux_pipeline.config import Config
 from lux_pipeline.config_schema import SETTING
 from lux_pipeline.progress import Runs
@@ -651,6 +651,6 @@ def test_lux_refgraph_reads_the_configuration_uninstantiated(tmp_path, qlever, m
 
 def test_lux_refgraph_is_listed_and_build_asks_for_confirmation():
     assert "refgraph" in groups()["stores"]
-    spec = command_spec("refgraph")
-    assert confirm_needed(spec, {"action": "build"}) is True
-    assert confirm_needed(spec, {"action": "status"}) is False
+    spec = CommandSpec.of("refgraph")
+    assert spec.confirm_reason({"action": "build"}) is not None
+    assert spec.confirm_reason({"action": "status"}) is None

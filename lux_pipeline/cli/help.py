@@ -90,9 +90,10 @@ class CommandHandler(BaseHandler):
         if getattr(args, "json", False):
             import json
 
-            from lux_pipeline.cli._introspect import all_command_specs, command_spec
+            from lux_pipeline.cli._introspect import CommandSpec
             topic = getattr(args, "topic", None)
-            data = command_spec(topic) if topic else all_command_specs()
+            data = (CommandSpec.of(topic).as_dict() if topic
+                    else [s.as_dict() for s in CommandSpec.all()])
             print(json.dumps(data, indent=1))
             return data
         if getattr(args, "topic", None):

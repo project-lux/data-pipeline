@@ -402,12 +402,12 @@ def test_the_global_options_are_read_from_the_parser():
 
 
 def test_the_guarded_commands_take_force_once():
-    from lux_pipeline.cli._introspect import command_module, command_spec
+    from lux_pipeline.cli._introspect import CommandSpec, command_module
     from lux_pipeline.cli.help import list_commands
     names = [n for n, _ in list_commands()]
     assert {n for n in names if command_module(n).CommandHandler.guarded} == GUARDED
     for n in GUARDED:
-        assert [o["dest"] for o in command_spec(n)["options"]].count("force") == 1, n
+        assert [o.dest for o in CommandSpec.of(n).options].count("force") == 1, n
 
 
 class Guarded(BaseHandler):

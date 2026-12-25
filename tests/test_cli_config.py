@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
-from lux_pipeline.cli._introspect import command_spec
+from lux_pipeline.cli._introspect import CommandSpec
 from webui_fixtures import add_subconfig_store, make_installation, use_installation, write_fake_run
 
 LOGGER = logging.getLogger("lux_pipeline")
@@ -196,7 +196,7 @@ def test_writes_are_refused_while_a_build_runs(root, capsys):
 
 
 def test_not_run_from_a_form():
-    assert command_spec("config")["runnable"] is False
+    assert CommandSpec.of("config").runnable is False
 
 
 def test_show_a_sources_index_derived_from_its_record(root, capsys, monkeypatch):

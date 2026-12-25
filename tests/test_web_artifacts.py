@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from web_client import csrf, make_client  # noqa: E402
 from webui_fixtures import make_configs, write_fake_run  # noqa: E402
 
-from lux_pipeline.cli._introspect import command_spec  # noqa: E402
+from lux_pipeline.cli._introspect import CommandSpec  # noqa: E402
 from lux_pipeline.web.runner import RunHandle  # noqa: E402
 
 
@@ -57,7 +57,7 @@ def started(web, monkeypatch):
     runner = client.app.state.runner
 
     def start(command, tail, *, force=False, guarded=None):
-        runner.check(command, command_spec(command), force, guarded)
+        runner.check(command, CommandSpec.of(command), force, guarded)
         prefix = runner.new_prefix(state.configs(), command)
         from lux_pipeline.progress import RunRecord
         RunRecord(prefix, command, ["lux", command, *tail], extra={"web": True}).start()
