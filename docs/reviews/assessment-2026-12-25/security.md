@@ -1135,6 +1135,8 @@ manager is DUP-3.10's to add if wanted).
 
 ### SEC32. `CREATE DATABASE` composed with `sql.Identifier` (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written, **high priority** (raised from 3). The line has moved since the spec: `cli/_services.py` went in CLI-1 (#702); `CREATE DATABASE` is now `PostgresServer` in `storage/postgres/server.py:120`. The index functions are still `storage/postgres/base.py:570, 590`. State: approved; not implemented.
+
 Findings SW-9 and SQL-2 (the same line; L). A **fix**.
 
 **Now.** `cli/_services.py:93`: `cur.execute(f'CREATE DATABASE "{name}"')`.

@@ -1137,6 +1137,8 @@ databox_dev that the runs page still lists runs.
 
 ## SEC32. `CREATE DATABASE` composed with `sql.Identifier`
 
+> Approved by Rob, 2026-12-25, high priority (see `security.md` SEC32). `CREATE DATABASE` is now at `storage/postgres/server.py:120` (CLI-1, #702). State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `cli/_services.py`: the function holding `CREATE
