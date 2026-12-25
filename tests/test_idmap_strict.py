@@ -1,7 +1,8 @@
-"""`get_multi(strict=True)` and `strict_get_multi`: what `lux update` asks
-the idmap with, so a failed query raises instead of reading as "no
-YUID" (which would mint for a live record and split its cluster). The
-default, a build's, still logs the failure and answers None. No live
+"""`get_multi(strict=True)`: what `lux update` and identify ask the idmap
+with, so a failed query raises instead of reading as "no YUID" (which
+would mint for a live record and split its cluster). The default, a
+build's, still logs the failure and answers None. A map with no round
+trip (`AbstractIdmap`'s default) takes `strict` and ignores it. No live
 postgres: the connection is stubbed."""
 
 import logging
@@ -15,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
 from lux_pipeline.storage.idmap.postgres import IdMap
-from lux_pipeline.storage.idmap.strict import strict_get_multi, supports_strict
 from lux_pipeline.process.utils.uricache import URICache
 
 INTERNAL = "https://lux.collections.yale.edu/data/"
@@ -82,14 +82,9 @@ def test_strict_raises(key):
         idmap(fail=True).get_multi([key], strict=True)
 
 
-def test_strict_get_multi_asks_postgres_strictly():
-    with pytest.raises(psycopg2.OperationalError):
-        strict_get_multi(idmap(fail=True), [KEY])
-    assert strict_get_multi(idmap(fail=False), [KEY]) == {KEY: None}
+def test_strict_answers_none_for_a_key_not_there():
+    assert idmap(fail=False).get_multi([KEY], strict=True) == {KEY: None}
 
 
-def test_a_map_without_strict_is_asked_plainly():
-    m = MemoryIdMap()
-    assert not supports_strict(m.get_multi)
-    assert supports_strict(idmap(fail=False).get_multi)
-    assert strict_get_multi(m, [KEY]) == {KEY: None}
+def test_a_map_with_no_round_trip_ignores_strict():
+    assert MemoryIdMap().get_multi([KEY], strict=True) == {KEY: None}

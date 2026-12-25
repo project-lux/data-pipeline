@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.sources.lc.loader import LcLoader, line_identifier, links_file, open_links, slice_of
+from cache_doubles import DictCache
 
 LCSH = "http://id.loc.gov/authorities/subjects/"
 MADS = "http://www.loc.gov/mads/rdf/v1#"
@@ -32,7 +33,7 @@ LINKS = (
 LINKS_URL = "https://id.loc.gov/download/externallinks.nt.zip"
 
 
-class Cache(dict):
+class Cache(DictCache):
     def commit(self):
         pass
 

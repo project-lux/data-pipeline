@@ -7,12 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from lux_pipeline.sources.orcid.loader import TOTAL_MEMBERS, OrcidLoader
+from cache_doubles import DictCache
 from test_orcid_download import FULL, IDS, Recorder, write_archive
 
 WITH_DATA = [IDS[0], IDS[2], IDS[4], IDS[6]]
 
 
-class Cache(dict):
+class Cache(DictCache):
     def commit(self):
         pass
 

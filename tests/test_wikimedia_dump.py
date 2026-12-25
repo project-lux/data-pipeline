@@ -17,6 +17,7 @@ from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.sources.wikimedia import wikitext as wt
 from lux_pipeline.sources.wikimedia.loader import WmLoader, file_key
 from lux_pipeline.sources.wikimedia.mapper import WmMapper
+from cache_doubles import DictCache
 
 INFO = """=={{{{int:filedesc}}}}==
 {{{{Information
@@ -61,7 +62,7 @@ def dump(tmp_path, pages=PAGES):
     return path
 
 
-class Cache(dict):
+class Cache(DictCache):
     def checkpoint(self):
         pass
 

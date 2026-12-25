@@ -14,15 +14,17 @@ query). Callers may rely on every method below, on any backend built on
 AbstractCache (PooledCache, FsCache).
 
 Not part of the interface, and so not defined here: capabilities only some
-backends have, which callers find with ``getattr``. Defining a stub for one
-would make every backend appear to have it:
+backends have. Defining a stub for one would make every backend appear to
+have it:
 
 * ``backup(dest_dir, stem, progress)``, ``restore(src_dir, entry,
   progress)``, ``backup_size()``: native backup, which a store kept in
   Postgres has from `storage/postgres/base.PostgresStorage` (`process/backup.py`
-  falls back to a portable JSONL copy without them);
+  falls back to a portable JSONL copy without them, finding them with
+  ``getattr``);
 * Postgres maintenance: ``optimize``, ``bloat``, ``bloat_line``,
-  ``rewrite``, ``drop_time_index``, ``identifier_to_text``;
+  ``rewrite``, ``drop_time_index``, ``identifier_to_text``, which
+  `cli/pg_maintain.py` asks of a cache that is a ``PostgresStorage``;
 * `FsCache`'s operations on records as files (``text``, ``read``,
   ``validate``, ``check``, ``diff``, ``write``, ``write_text``,
   ``create``): what configuration, or any directory of JSON records
@@ -37,6 +39,7 @@ the schema generated from `lux_pipeline.config_schema`.
 """
 
 import datetime
+import itertools
 import logging
 import os
 
@@ -125,6 +128,9 @@ class AbstractCache(object):
     def shutdown(self):
         """Close any connections."""
 
+    def close(self):
+        """Let go of what the cache holds open: nothing, by default."""
+
     def commit(self):
         """Land anything written so far."""
 
@@ -153,6 +159,20 @@ class AbstractCache(object):
     def len_estimate(self):
         """A fast approximate count; exact where that is just as cheap."""
         return self.len()
+
+    def is_empty(self):
+        """Whether the cache holds nothing, without counting it: asked for
+        a first key."""
+        it = iter(self.iter_keys())
+        try:
+            next(it)
+            return False
+        except StopIteration:
+            return True
+        finally:
+            close = getattr(it, "close", None)   # a generator's; a list's iterator has none
+            if close is not None:
+                close()
 
     def latest(self):
         """The newest insert_time as an ISO string, or
@@ -270,6 +290,28 @@ class AbstractCache(object):
                 continue
             data = row.get("data")
             yield row[self.key], (data.get("type") if isinstance(data, dict) else None)
+
+    def sample(self, n=50, typ=None, since=None):
+        """Up to `n` keys, as text: of records of type `typ` (``Concept`` is
+        any concept type; this reads records, so it scans the cache), or
+        with a record time of at least `since`, or any. Nothing is left
+        open afterwards: the iteration is closed and `end_read` called (a
+        backend that iterates on a connection of its own ends that too:
+        `PooledCache.sample`)."""
+        it = None
+        try:
+            if typ:
+                it = self.iter_keys_type(typ)
+            elif since:
+                it = self.iter_keys_since(since)
+            else:
+                it = self.iter_keys()
+            return [str(k) for k in itertools.islice(it, max(0, int(n)))]
+        finally:
+            close = getattr(it, "close", None)   # a generator's; a list's iterator has none
+            if close is not None:
+                close()
+            self.end_read()
 
     @staticmethod
     def _type_matches(row, t):

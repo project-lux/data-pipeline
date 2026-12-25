@@ -271,12 +271,11 @@ says so instead of running), `list.source_rows` / `map_rows` / `index_rows`
 
 web UI item W05: `resolve` any reference (URI, `##qua` key, curie, YUID, or identifier + source;
 works on an unbuilt configuration) and `Journey(cfgs, ref).look()` follows it through datacache, recordcache, identity
-(`get_cluster` where the map has it), merged and marklogic, trying every key form the pipeline
+(`get_cluster`), merged and marklogic, trying every key form the pipeline
 writes; `mapped=True` maps the stored raw record without fetching or storing; a stage that fails is a
 note (`noting`), never an error; a new stage is a method, called in `look`; `instantiate_source`
-builds a source once (`Config.instantiate` rebuilds every call); `sample` (closes its iteration and
-rolls back the cache's `iterating_conn`, which `end_read` does not touch: otherwise a Postgres
-connection stays idle in transaction holding the read lock), `metadata`, `validate`. `lux show REF
+builds a source once (`Config.instantiate` rebuilds every call); a sample of keys is the cache's
+(`AbstractCache.sample`), `metadata`, `validate`. `lux show REF
 [--cache STAGE] [--map] [--validate] [--raw]`, `lux show --sample SOURCE`. `cli/viz.graph_data` is
 `lux viz`'s graph as data
 
@@ -831,13 +830,23 @@ upload not writable or stale an error, another the phases run a warning)
 
 the maps' interfaces, as `AbstractCache` is the caches': `AbstractMap` (required: `get`, `set`,
 `delete`, `has_item`, `iter_keys`, `clear`, `__len__`; the dict methods, `keys`, `update`, `commit`,
-`shutdown` have defaults) and `AbstractIdmap` (`mint`, `assign_bulk` too; `get_multi` and
-`get_cluster` by default; the shortened keys, `_set_prefixes`; `_typed_key`, `_new_yuid`;
-`is_token`, `read_update_token`, `update_token_path`). The member set `get` returns is the caller's
+`shutdown`, `close` (nothing), `iter_items` (`iter_keys` + `get`), `is_empty` (a first key) have
+defaults; class attributes any map answers: `portable_registry` (True on the memory and Postgres
+idmaps: `PortableIdMap`), `master_name` (the subsidiary's master, else None)) and `AbstractIdmap`
+(`mint`, `assign_bulk` too; `get_multi(keys, chunk, strict=False)` (`strict` raises on a failed
+lookup where a map can fail: Postgres, subsidiary; ignored by default; `lux update` and identify
+ask it), `get_cluster`, `has_update_token_multi` (`has_update_token` per key) by default;
+`optimize`, `disable_memory_cache`, `enable_memory_cache` do nothing by default; the shortened
+keys, `_set_prefixes`; `_typed_key`, `_new_yuid`; `is_token`, `token_date`, `read_update_token`,
+`update_token_path`). The member set `get` returns is the caller's
 own to change; `get_cluster`'s and `get_multi`'s may be the memory cache's. The Postgres map has
 one `get` (the memory cache and that copy); what it looks a key up in is `_resolve(key, ikey)`,
-which the subsidiary map overrides to copy the master's class in on a miss. What only some maps can do is not stubbed:
-callers use `getattr` (`tests/test_idmap_abstract.py`)
+which the subsidiary map overrides to copy the master's class in on a miss. What only some maps can do is not stubbed
+(the module docstring lists it, `tests/test_idmap_abstract.py` pins both lists): native backup,
+`backup_refused`, `change_marker`, the portable registry's methods, identify's optional hooks
+(`dump_registry`, `record_presence`, `record_member_presence`), a queue's, a subsidiary's
+`standing`, which callers find with `getattr`; Postgres maintenance, which `pg_maintain` asks
+`isinstance` of
 
 ## `storage/postgres/base.py`, `storage/portable.py`
 
@@ -854,7 +863,8 @@ and `ConnectionPool` (the caches': one to write on, one for server-side cursors;
 store's `TABLES` and `INDEXES` (SQL formatted with `_schema_names`), run by `_ensure_schema` only
 when a table of `backup_tables` is missing, safe with every worker opening the store at once;
 `_has_table`, `_has_column`. `PortableCopy` (`of(store, kind, format)`: `PortableMap`,
-`PortableCache`, `PortableIdMap`; an index has none and is copied as its file, `--portable` or not:
+`PortableCache`, `PortableIdMap` for a map whose `portable_registry` is True; reads through
+`iter_items` and the commit hooks of `AbstractCache` / `AbstractMap`; an index has none and is copied as its file, `--portable` or not:
 `artifacts.indexes.IndexFile`), the `jsonl` / `idmap-jsonl` formats. The formats, file names and
 class paths in a manifest must not change: idmap backups in S3 name them
 
@@ -981,8 +991,8 @@ build's, unchanged); `resolve_identity` reads `temp_dir`'s assertion logs whatev
 time, `_2`... on a clash) plus `taken`, external logs to done unread, `fold` (newest `time` wins,
 read order breaks ties), `resolve_deleted` (`member_keys`: `make_qua`, or the namespace plus
 identifier with every `ok_record_types` class; `live_cluster`; every update lookup is
-`storage/idmap/strict.py` `strict_get_multi`, `get_multi(strict=True)` on Postgres and subsidiary
-maps, so a failed query raises instead of reading as no YUID; unknown: `identity` event
+`get_multi(..., strict=True)` (`AbstractIdmap`'s parameter, honoured by the Postgres and
+subsidiary maps), so a failed query raises instead of reading as no YUID; unknown: `identity` event
 `delete_unknown`), `changes.json` / `deleted.json`; an empty set moves the taken files to done and
 clears nothing. `process/update/identify.py` `IdentifyStep` ->
 `IdentityResolver.apply_incremental(deleted, files=)`: deletes first, `_sort`/`_aggregate_edges`,
@@ -1236,10 +1246,11 @@ one kept whole): YUIDs with `missing_since` before DAYS days ago, deleted with t
 then member URIs with their own `missing_since` before it, and a YUID left with none;
 `IdMap.expire_yuids` / `expiry_token`; first `IdMap.expiry_report`, each table's missing rows split
 into outside `--namespace` / too recent / kept by `keepMissing` / expiring, as `expiry_lines` with
-dates (`token_date`), all `--dry-run` does), `--vacuum`/`--optimize`, run in that order (each logged
+dates (`AbstractIdmap.token_date`), all `--dry-run` does), `--vacuum`/`--optimize`, run in that order (each logged
 with its duration; the expiry's deletes log their progress, `log.LoopProgress`) over
 manage-data.py's tables (sources' datacache/recordcache, results' recordcache) narrowed by
-`--source`/`--cache`, plus `--map` for vacuum/bloat; non-Postgres stores skipped; all but `--bloat`
+`--source`/`--cache`, plus `--map` for vacuum/bloat; a cache that is not a `PostgresStorage`, or a
+map that is not the Postgres idmap, is skipped (`_postgres`, one `isinstance`); all but `--bloat`
 refuse while building; always a run (`always_a_run`: `<log_dir>/pg-maintain-<time>/driver.log`
 without `--prefix`), its report logged, not printed
 
@@ -1250,7 +1261,7 @@ scripts/idmap-subsidiary-report.py as a command, over a subsidiary idmap
 (`storage/idmap/subsidiary.py`; docs/subsidiary-idmap.md): the summary (`divergence_summary`, a full
 outer join, so not in `lux counts`, which only labels a map `(subsidiary of <master>)`:
 `counts.map_master` / `map_label`), `--diff` (`iter_divergence`), `--changes` (`iter_changes`);
-refuses a map that is not a subsidiary. One key's standing is the subsidiary's `standing(key)`
+refuses a map that is not a subsidiary (`master_name` None). One key's standing is the subsidiary's `standing(key)`
 (master's YUID, this map's, `minted_here`, `state`, its `changes(uri=)`; reads the tables, never the
 master), in `records.Journey`'s `subsidiary`, `lux show` and the web record page
 
@@ -1364,10 +1375,15 @@ imported inside `process`). Rich is used only under `cli/`: `_view.py`, `_timing
 ## `storage/cache/abstract.py`
 
 item 38: `AbstractCache`, the cache API contract: required methods raise `NotImplementedError`, the
-rest (`get_multi`, `has_multi`, `get_fresh`, `len_estimate`, type iterators, `iter_keys_with_type`
-(`PooledCache`: two columns, the record never read whole), commit hooks, dict methods) have
-defaults; `PooledCache` and `FsCache` inherit it. Backend-only capabilities (`backup`/`restore`,
-Postgres maintenance) stay out because callers probe for them with `getattr`. `FsCache`
+rest (`get_multi`, `has_multi`, `get_fresh`, `len_estimate`, `is_empty` (a first key), type
+iterators, `iter_keys_with_type` (`PooledCache`: two columns, the record never read whole),
+`sample(n, typ, since)` (keys for a look, nothing left open: the iteration closed, `end_read`;
+`PooledCache.sample` also rolls back its `iterating_conn`, which `end_read` does not touch, or the
+connection stays idle in transaction holding the read lock), commit hooks, `close` (nothing), dict
+methods) have defaults; `PooledCache` and `FsCache` inherit it, and callers call them without
+probing (a test's stand-in is an `AbstractCache`: `tests/cache_doubles.py`). Backend-only
+capabilities stay out: native `backup`/`restore`/`backup_size`, which `process/backup.py` finds
+with `getattr`, and Postgres maintenance, which `pg_maintain` asks of a `PostgresStorage`. `FsCache`
 keeps times as file mtimes and `refresh_time`/`valid`/`change` in `<key>.json.meta`
 
 ## A run's directory

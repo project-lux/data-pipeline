@@ -19,6 +19,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.cli.guess_dump_type import CommandHandler
 from lux_pipeline.process.base.loader import Loader, Pointer
+from cache_doubles import DictCache
 
 BASE = ROOT / "tests" / "loader_tests"
 
@@ -82,7 +83,7 @@ def test_round_trip_the_printed_block_loads_the_directory(tmp_path, capsys):
     assert "should_process_item" in out.err
 
     # pasted into a config: bare paths resolve against the dumps directory
-    ldr = JsonMembersLoader({"name": "rt", "all_configs": StubConfigs(d), "datacache": {},
+    ldr = JsonMembersLoader({"name": "rt", "all_configs": StubConfigs(d), "datacache": DictCache(),
                   "input_files": block})
     ldr.prepare(0, 1)
     ldr.process()
@@ -93,7 +94,7 @@ def test_round_trip_every_checked_in_fixture_directory(capsys):
     for sub in sorted(p for p in BASE.iterdir() if p.is_dir()):
         run(["--path", str(sub)])
         block = block_of(capsys.readouterr().out)
-        ldr = Loader({"name": sub.name, "all_configs": StubConfigs(sub), "datacache": {},
+        ldr = Loader({"name": sub.name, "all_configs": StubConfigs(sub), "datacache": DictCache(),
                       "input_files": block})
         ldr.prepare(0, 1)
         ldr.process()
@@ -157,7 +158,7 @@ def test_source_uses_its_own_dumps_dir(tmp_path, capsys):
     block = block_of(capsys.readouterr().out)
     assert [e["path"] for e in block["records"]] == ["a.jsonl", "b.json", "c.zip", "recs"]
     # and the loader resolves them against the same directory
-    ldr = Loader({"name": "src", "dumps_dir": "dumps", "all_configs": cfgs, "datacache": {},
+    ldr = Loader({"name": "src", "dumps_dir": "dumps", "all_configs": cfgs, "datacache": DictCache(),
                   "input_files": block})
     ldr.prepare(0, 1)
     assert ldr.my_files[0]["path"] == str(d / "a.jsonl")

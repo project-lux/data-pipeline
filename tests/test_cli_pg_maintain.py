@@ -16,9 +16,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_maintain import CommandHandler
 from lux_pipeline.progress import Runs
+from lux_pipeline.storage.cache.postgres import PooledCache
+from lux_pipeline.storage.idmap import postgres
 
 
-class PgCache:
+class PgCache(PooledCache):
+    """A Postgres cache (a `PostgresStorage`), with no connection."""
+
     def __init__(self, label, log):
         self.label, self.log = label, log
 
@@ -45,9 +49,12 @@ class LmdbCache:
     """Not Postgres: none of the maintenance methods."""
 
 
-class IdMap:
+class IdMap(postgres.IdMap):
+    """The Postgres idmap, with no connection."""
+
     def __init__(self, log):
         self.log = log
+        self.keep_missing = []
 
     def optimize(self):
         self.log.append(("vacuum", "idmap"))
@@ -225,13 +232,6 @@ def test_nothing_expiring_deletes_nothing(run, caplog):
 def squeezed(text):
     """The report's lines with their alignment taken out."""
     return re.sub(r" {2,}", " ", text)
-
-
-def test_token_date():
-    assert pg_maintain.token_date("__20261207__") == "2026-12-07"
-    assert pg_maintain.token_date("__20261207a__") == "2026-12-07"
-    assert pg_maintain.token_date("__days3__") == "__days3__"
-    assert pg_maintain.token_date(None) is None
 
 
 def test_expire_yuids_needs_the_postgres_idmap_and_a_sane_number(run):

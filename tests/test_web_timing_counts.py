@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.utils.timing_report import read_phases
 from lux_pipeline.process.utils.timing import PhaseTimer
+from lux_pipeline.storage.cache.postgres import PooledCache
 from lux_pipeline.storage.postgres import pg_tune
 from web_client import make_client
 from webui_fixtures import make_configs, seed_records
@@ -230,7 +231,10 @@ def test_bloat(web, monkeypatch):
     assert d["rows"] == [] and "aat datacache" in d["skipped"]          # filesystem caches
     ended = []
 
-    class PgLike:
+    class PgLike(PooledCache):
+        def __init__(self):
+            pass    # no connection
+
         def bloat(self):
             return {"name": "aat_data_cache", "live": 100, "dead": 80, "heap": 2048, "indexes": 1024,
                     "toast": 10 * 1024 ** 2, "total": 10 * 1024 ** 2 + 3072, "free_percent": 45.0,

@@ -339,7 +339,9 @@ class SnapshotIdMap:
         # a YUID with no current member: the live map's (yuid, set())
         return (yuid, self._lookup(self._in(yuid)) or set())
 
-    def get_multi(self, keys, chunk=1000):
+    def get_multi(self, keys, chunk=1000, strict=False):
+        """`AbstractIdmap.get_multi`: a local file cannot fail a lookup
+        the way a server can, so `strict` changes nothing."""
         out = {}
         for key in keys:
             if not self.configs.is_qua(key) and self._yuid_out not in key:

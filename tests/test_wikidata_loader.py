@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from lux_pipeline.artifacts.indexes import load_rows
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.wikidata.loader import WdLoader
+from cache_doubles import DictCache
 
 
 class Recorder:
@@ -27,7 +28,7 @@ class Recorder:
         return sum(c.get("advance", 0) for c in self.calls)
 
 
-class Cache(dict):
+class Cache(DictCache):
     def __init__(self):
         super().__init__()
         self.times = {}

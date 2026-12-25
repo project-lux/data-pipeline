@@ -20,6 +20,7 @@ from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.isni import downloader as D
 from lux_pipeline.sources.isni.mapper import IsniMapper, format_isni, literals
+from cache_doubles import DictCache
 
 CONTEXT = {"schema": "http://schema.org/", "owl": "http://www.w3.org/2002/07/owl#",
            "madsrdf": "http://www.loc.gov/mads/rdf/v1#"}
@@ -145,7 +146,7 @@ def test_the_rewritten_file_loads_as_tabjson(tmp_path):
     src.write_bytes(array_dump([doc(PERSON), doc(GROUP)]))
     out = tmp_path / "isni-person.jsonl.gz"
     D.flatten(str(src), str(out))
-    ldr = Loader({"name": "isni", "datacache": {},
+    ldr = Loader({"name": "isni", "datacache": DictCache(),
                   "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                   "input_files": {"records": [{"path": str(out), "type": "lines.gz/tabjson"}]}})
     ldr.prepare(0, 1)

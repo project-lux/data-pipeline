@@ -32,26 +32,6 @@ from .backup import add_target_args, index_file
 logger = logging.getLogger("lux_pipeline")
 
 
-def is_empty(store):
-    """Whether `store` holds nothing, without counting it: LMDB answers
-    ``len()`` from its header, anything else is asked for a first key."""
-    if hasattr(store, "env"):
-        return len(store) == 0
-    keys = getattr(store, "iter_keys", None)
-    if keys is None:
-        return len(store) == 0
-    it = keys()
-    try:
-        next(it)
-        return False
-    except StopIteration:
-        return True
-    finally:
-        close = getattr(it, "close", None)
-        if close is not None:
-            close()
-
-
 def render_manifest(backup):
     m = backup.manifest
     lines = [f"backup {m.get('label')} in {backup.directory}",
@@ -154,7 +134,7 @@ class CommandHandler(BaseHandler):
                 entry["name"] in idmaps or entry.get("format") == IDMAP_JSONL)
             if is_idmap and not args.force:
                 problems.append(f"{entry['name']}: refusing to replace the idmap without --force")
-            elif not args.force and not is_empty(store):
+            elif not args.force and not store.is_empty():
                 problems.append(f"{backup.describe(entry)}: not empty; --force replaces it")
             plan.append((entry, store))
         if problems:

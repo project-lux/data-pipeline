@@ -163,8 +163,7 @@ class ValidateManager(TaskManager):
                 cache = getattr(cfgs, which)[name][ctype]
                 counts = {"records": 0, "invalid": 0, "errors": 0, "unvalidatable": 0}
                 out["sources"][f"{name}/{ctype}"] = counts
-                est = getattr(cache, "len_estimate", None)
-                total = (est() if est else 0) // (mx if sliced else 1)
+                total = cache.len_estimate() // (mx if sliced else 1)
                 progress(phase="validate", description=f"{name} {ctype}", total=total,
                          completed=0)
                 records = (cache.iter_records_slice(n, mx) if sliced else cache.iter_records())

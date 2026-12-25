@@ -80,13 +80,15 @@ follow one that runs for hours and its log outlives the terminal.
 """
 
 import logging
-import re
 import time
 from contextlib import contextmanager
 
 from lux_pipeline.cli import _targets as targets
 from lux_pipeline.cli._handler import BaseHandler
 from lux_pipeline.progress import Runs
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
+from lux_pipeline.storage.idmap.postgres import IdMap as PostgresIdMap
+from lux_pipeline.storage.postgres.base import PostgresStorage
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -182,46 +184,51 @@ class CommandHandler(BaseHandler):
     # --- the actions -----------------------------------------------------------
 
     @staticmethod
-    def _has(obj, method, label, skipped):
-        if callable(getattr(obj, method, None)):
+    def _postgres(store, label, skipped, kind=PostgresStorage):
+        """Whether `store` is one this command maintains: a cache kept in
+        Postgres (a `PostgresStorage`: `PooledCache`, which has every
+        action's method), or for a map `kind`, the Postgres identity map,
+        the one map with indexes to report and a vacuum (the reference
+        queues are skipped). Else `label` goes on `skipped`."""
+        if isinstance(store, kind):
             return True
         skipped.append(label)
         return False
 
     def report_bloat(self, tables, maps, skipped):
         for name, t, cache in tables:
-            if self._has(cache, "bloat_line", f"{name} {t}", skipped):
+            if self._postgres(cache, f"{name} {t}", skipped):
                 logger.info(cache.bloat_line())
         for m, store in maps:
-            if self._has(store, "index_sizes", f"map {m}", skipped):
+            if self._postgres(store, f"map {m}", skipped, PostgresIdMap):
                 sizes = store.index_sizes()
                 logger.info(f"map {m}: " + ", ".join(f"{k} {_fmt(v)}" for k, v in sorted(sizes.items())))
 
     def drop_time_indexes(self, tables, skipped):
         dropped = 0
         for name, t, cache in tables:
-            if self._has(cache, "drop_time_index", f"{name} {t}", skipped):
+            if self._postgres(cache, f"{name} {t}", skipped):
                 dropped += bool(cache.drop_time_index())
         logger.info(f"dropped {dropped} insert_time index(es)")
 
     def identifier_text(self, tables, skipped):
         changed = 0
         for name, t, cache in tables:
-            if self._has(cache, "identifier_to_text", f"{name} {t}", skipped):
+            if self._postgres(cache, f"{name} {t}", skipped):
                 changed += bool(cache.identifier_to_text())
         logger.info(f"made {changed} identifier column(s) text")
         return changed
 
     def idmap_indexes(self, keep_old):
         idmap = self.configs.get_idmap()
-        if not callable(getattr(idmap, "ensure_covering_indexes", None)):
+        if not isinstance(idmap, PostgresIdMap):
             raise ValueError(f"the idmap ({type(idmap).__name__}) is not the Postgres one; "
                              f"--idmap-indexes has nothing to build")
         idmap.ensure_covering_indexes(drop_old=not keep_old)
 
     def rewrite(self, tables, skipped):
         for name, t, cache in tables:
-            if self._has(cache, "rewrite", f"{name} {t}", skipped):
+            if self._postgres(cache, f"{name} {t}", skipped):
                 logger.info(f"Rewriting {name} {t}")
                 cache.rewrite()
 
@@ -232,7 +239,7 @@ class CommandHandler(BaseHandler):
         name that means nothing stops the command before it touches
         anything."""
         idmap = self.configs.get_idmap()
-        if not callable(getattr(idmap, "expire_yuids", None)):
+        if not isinstance(idmap, PostgresIdMap):
             raise ValueError(f"the idmap ({type(idmap).__name__}) is not the Postgres one; "
                              f"it records no missing YUIDs to expire")
         kw = {}
@@ -240,7 +247,7 @@ class CommandHandler(BaseHandler):
             kw["only"] = idmap.expiry_prefixes(targets.split(namespaces))
             if not kw["only"]:
                 raise ValueError("--namespace names nothing")
-        keep = getattr(idmap, "keep_missing", None) or []
+        keep = idmap.keep_missing
         if keep:
             kw["keep"] = idmap.expiry_prefixes(keep)
         return idmap, kw
@@ -248,7 +255,7 @@ class CommandHandler(BaseHandler):
     def expire_yuids(self, days, dry_run, scope):
         idmap, kw = scope
         cutoff = idmap.expiry_token(days)
-        since = token_date(cutoff)
+        since = AbstractIdmap.token_date(cutoff)
         logger.info(f"Expiring what has been missing since before {since} ({days} days)"
                     + (": a dry run, nothing is deleted" if dry_run else ""))
         if kw.get("only"):
@@ -278,11 +285,11 @@ class CommandHandler(BaseHandler):
 
     def vacuum(self, tables, maps, skipped):
         for name, t, cache in tables:
-            if self._has(cache, "optimize", f"{name} {t}", skipped):
+            if self._postgres(cache, f"{name} {t}", skipped):
                 logger.info(f"Vacuuming {name} {t}")
                 cache.optimize()
         for m, store in maps:
-            if self._has(store, "optimize", f"map {m}", skipped):
+            if self._postgres(store, f"map {m}", skipped, PostgresIdMap):
                 logger.info(f"Vacuuming map {m}")
                 store.optimize()
 
@@ -353,13 +360,6 @@ class CommandHandler(BaseHandler):
         return out
 
 
-def token_date(token):
-    """``__20261207__`` (or a second build's ``__20261207a__``) as
-    ``2026-12-07``; anything else as it is."""
-    m = re.fullmatch(r"__(\d{4})(\d{2})(\d{2})[a-z]*__", token or "")
-    return f"{m[1]}-{m[2]}-{m[3]}" if m else token
-
-
 def expiry_lines(report, since, dry_run, narrowed):
     """`IdMap.expiry_report` as lines: for the YUIDs and then the member
     URIs, how many are missing, then where each of them stands (not under
@@ -373,7 +373,7 @@ def expiry_lines(report, since, dry_run, narrowed):
             out.append(f"{title}: none")
             continue
         out.append(f"{title}: {r['missing']:,}, the first missing since "
-                   f"{token_date(r['oldest'])}")
+                   f"{AbstractIdmap.token_date(r['oldest'])}")
         rows = [("not under --namespace", r["outside"])] if narrowed else []
         rows += [(f"missing since {since} or later, kept for now", r["recent"]),
                  ("missing longer, kept by keepMissing", r["kept"]),

@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from lux_pipeline.cli import counts
 from lux_pipeline.cli.counts import CommandHandler
+from lux_pipeline.storage.cache.abstract import AbstractCache
+from lux_pipeline.storage.idmap.abstract import AbstractMap
 
 from index_stubs import IndexConfigs, write_index  # noqa: E402
 
@@ -35,17 +37,18 @@ class StubCache:
         return self.exact
 
 
-class PlainCache:
-    """A cache with only ``__len__`` (filesystem, redis)."""
+class PlainCache(AbstractCache):
+    """A cache with only ``len`` (filesystem): its estimate is the base
+    class's, the same."""
 
     def __init__(self, n):
         self.n = n
 
-    def __len__(self):
+    def len(self):
         return self.n
 
 
-class StubStore:
+class StubStore(AbstractMap):
     def __init__(self, n):
         self.n = n
 

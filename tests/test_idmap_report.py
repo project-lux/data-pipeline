@@ -23,6 +23,7 @@ from test_idmap_subsidiary import (AAT, KEY, KEY_IN, OTHER, OTHER_IN, YUID,  # n
 
 from lux_pipeline import records  # noqa: E402
 from lux_pipeline.cli import counts, idmap_report, show  # noqa: E402
+from lux_pipeline.storage.idmap.abstract import AbstractMap  # noqa: E402
 
 T1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
 T2 = datetime.datetime(2026, 12, 2, 11, 30, 0)
@@ -153,6 +154,8 @@ def test_iter_changes_still_takes_since_and_ops_with_the_uri():
 class Subsidiary:
     """A real installation's idmap with a subsidiary's `standing`."""
 
+    master_name = "idmap"
+
     def __init__(self, idmap, standing):
         self.idmap = idmap
         self.answers = standing
@@ -248,7 +251,7 @@ def test_the_record_page_shows_the_standing(tmp_path, monkeypatch):
 # --- lux counts ---------------------------------------------------------------------
 
 
-class Plain:
+class Plain(AbstractMap):
     def __len__(self):
         return 5
 

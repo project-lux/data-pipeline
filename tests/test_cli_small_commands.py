@@ -407,10 +407,9 @@ def test_identify_through_the_entry_point(tmp_path, cwd, resolver, monkeypatch, 
     assert cfgs.log == ["get_idmap", "IdentityResolver"]
 
 
-def test_vacuum_without_optimize_is_skipped():
-    assert vacuum_idmap(object()) is False
+def test_vacuum_is_the_maps_optimize():
     log = []
-    assert vacuum_idmap(Idmap(log)) is True
+    vacuum_idmap(Idmap(log))
     assert log == ["optimize"]
 
 

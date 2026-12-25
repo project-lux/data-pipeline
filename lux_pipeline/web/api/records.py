@@ -165,7 +165,7 @@ def sample_data(state, source, cache="recordcache", typ=None, since=None, n=50):
             when = datetime.datetime.fromisoformat(since)
         except ValueError:
             raise ValueError(f"since: {since!r} is not a date and time") from None
-    keys = records.sample(store, max(1, min(int(n), 1000)), typ=typ or None, since=when)
+    keys = store.sample(max(1, min(int(n), 1000)), typ=typ or None, since=when)
     results = cfg.get("type") == "results"
     return {"source": source, "cache": cache, "type": typ or None, "since": since or None,
             "results": [{"key": k, "q": k, "source": None if results else source} for k in keys],

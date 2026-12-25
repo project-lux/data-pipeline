@@ -61,19 +61,19 @@ from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.process.utils.timing import PhaseTimer, timing_out_dir
 from lux_pipeline.process.work_files import WorkFiles
 from lux_pipeline.config import CONTROL_CHARS
-from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
 
 def live_cluster(idmap, key):
     """``(yuid, members)`` of `key` (a full ``##qua`` URI) in the live map,
     or ``(None, None)`` when the map does not hold it: its YUID, then the
-    YUID's members, each asked with `strict_get_multi`, so a failed lookup
-    raises rather than reading as "not in the map" (`get_cluster` falls
-    back to `get` on an error, which could hide one). Members are full
-    URIs, `key` among them; update tokens are not members."""
-    yuid = strict_get_multi(idmap, [key]).get(key)
-    members = strict_get_multi(idmap, [yuid]).get(yuid) if isinstance(yuid, str) and yuid else None
+    YUID's members, each asked with ``get_multi(..., strict=True)``, so a
+    failed lookup raises rather than reading as "not in the map"
+    (`get_cluster` falls back to `get` on an error, which could hide one).
+    Members are full URIs, `key` among them; update tokens are not
+    members."""
+    yuid = idmap.get_multi([key], strict=True).get(key)
+    members = idmap.get_multi([yuid], strict=True).get(yuid) if isinstance(yuid, str) and yuid else None
     if not isinstance(yuid, str) or not yuid:
         return None, None
     members = {m for m in (members or ()) if not (m.startswith("__") and m.endswith("__"))}
@@ -1081,6 +1081,7 @@ class IdentityResolver(_AssertionFiles):
         registry to dump (the redis-shaped ones stamp tokens in
         assign_bulk as they always did)."""
         counts = {"yuids_missing": 0, "yuids_returned": 0, "yuids_new": 0}
+        # probes: an optional hook only a map with a registry has (Postgres)
         dump = getattr(self.idmap, "dump_registry", None)
         record = getattr(self.idmap, "record_presence", None)
         if dump is None or record is None:
@@ -1129,6 +1130,7 @@ class IdentityResolver(_AssertionFiles):
     # the apply did with its row), so it costs no second scan.
 
     def _keeps_member_presence(self):
+        # a probe: an optional hook only the Postgres and memory maps have
         return bool(getattr(self.idmap, "member_presence", False)) and callable(
             getattr(self.idmap, "record_member_presence", None))
 
@@ -1383,7 +1385,7 @@ class IdentityResolver(_AssertionFiles):
 
     def _yuid_has_members(self, yuid):
         """Whether `yuid` holds members in the live map now."""
-        got = strict_get_multi(self.idmap, [yuid]).get(yuid)
+        got = self.idmap.get_multi([yuid], strict=True).get(yuid)
         if not isinstance(got, (set, frozenset, list, tuple)):
             return False
         return any(not (m.startswith("__") and m.endswith("__")) for m in got)
@@ -1433,8 +1435,8 @@ class IdentityResolver(_AssertionFiles):
            (what is about to change, said first: a rerun finds it done).
            Absorbed YUIDs keep their registry rows, with no members.
 
-        Every lookup is `strict_get_multi`: a failed one raises before
-        anything is written, never reads as a record with no YUID.
+        Every lookup is ``get_multi(..., strict=True)``: a failed one raises
+        before anything is written, never reads as a record with no YUID.
 
         Returns ``{"changed_clusters": {yuid: [members]}, "touched": n,
         "clusters": {yuid: [members]} (every cluster touched, only when at
@@ -1511,7 +1513,7 @@ class IdentityResolver(_AssertionFiles):
                 ask = [n for n in todo if n not in prior]
                 todo = []
                 for chunk in in_batches(ask, self.batch_size):
-                    got = strict_get_multi(idmap, [self.expand(n) for n in chunk])
+                    got = idmap.get_multi([self.expand(n) for n in chunk], strict=True)
                     for n in chunk:
                         if n in prior:
                             continue
@@ -1586,7 +1588,7 @@ class IdentityResolver(_AssertionFiles):
             # never reached (nor absorbed): changed too, with the members
             # it has now
             for y in sorted(left - {yuid for yuid, _m, _p in plan} - set(out["absorbed"])):
-                got = strict_get_multi(idmap, [y]).get(y)
+                got = idmap.get_multi([y], strict=True).get(y)
                 rest = sorted(m for m in (got or ()) if not (m.startswith("__") and m.endswith("__")))
                 if rest:
                     out["changed_clusters"][y] = rest

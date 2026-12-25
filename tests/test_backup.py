@@ -25,6 +25,7 @@ from lux_pipeline.process import backup as bk
 from lux_pipeline.process.backup import Backup
 from lux_pipeline.storage.cache.filesystem import FsCache
 from lux_pipeline.storage.idmap import postgres as pgidmap
+from lux_pipeline.storage.idmap.abstract import AbstractMap
 from lux_pipeline.storage.idmap.filesystem import FsMap
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 from lux_pipeline.storage.portable import dumps, read_jsonl
@@ -464,7 +465,7 @@ def test_cache_portable_round_trip_on_the_filesystem(tmp_path):
     assert verify(dst, str(tmp_path / "bk"), entry) == []
 
 
-class RefsSource:
+class RefsSource(AbstractMap):
     """The shape of either ReferenceMap's iter_items: key -> {dist, type}."""
 
     def iter_items(self):
@@ -493,8 +494,9 @@ def test_a_reference_map_restores_into_another_backend(tmp_path):
                          ("http://b", {"dist": 0, "type": None})]
 
 
-class MultiSource:
-    """A set-valued map, as the redis MultiMap answers: keys and get()."""
+class MultiSource(AbstractMap):
+    """A set-valued map, as the redis MultiMap answered: keys and get(), and
+    `AbstractMap.iter_items` over them."""
 
     data = {"http://x": {"http://z", "http://y"}}
 

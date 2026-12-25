@@ -265,21 +265,12 @@ class MergeHandler(object):
 
     @staticmethod
     def _fetch_members(cache, idents):
-        """A cluster's member rows by identifier, raw where the cache can.
-
-        get_multi() is part of the cache interface (one query on postgres,
-        a loop on FsCache); the in-memory doubles only do single-key access,
-        so this degrades to that rather than requiring it. The raw path is an optimisation -- the fallback
-        returns parsed rows and _data_size handles both."""
-        batch = getattr(cache, "get_multi", None)
-        if batch is not None:
-            return batch(idents, raw=True)
-        out = {}
-        for ident in idents:
-            rec = cache[ident]
-            if rec:
-                out[ident] = rec
-        return out
+        """A cluster's member rows by identifier, raw where the cache can:
+        `get_multi` (`AbstractCache`: one query on postgres, a loop on
+        FsCache). The raw path is an optimisation -- a cache that cannot
+        hand the data over unparsed returns parsed rows and _data_size
+        handles both."""
+        return cache.get_multi(idents, raw=True)
 
     @staticmethod
     def _data_size(rec):

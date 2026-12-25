@@ -63,8 +63,8 @@ rules protect the one store a bad run cannot be rebuilt from:
   never one that another cluster already holds.
 
 Every lookup it makes (and the changes step's, resolving deleted
-records) asks the map strictly (`storage/idmap/strict.py`
-`strict_get_multi`: the Postgres map's `get_multi(strict=True)`): a failed
+records) asks the map strictly (`get_multi(..., strict=True)`, a parameter
+of `AbstractIdmap.get_multi` that the Postgres map honours): a failed
 query raises before anything is written. A build's lookups log a failed
 batch and answer None, which here would read as "no YUID", mint, and move
 the record out of its live cluster.

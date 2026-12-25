@@ -517,6 +517,7 @@ class IdmapBackupUploader(BaseUploader):
         """The map, instantiated; ValueError when it cannot say what has
         changed (not a Postgres idmap)."""
         store = self.configs.instantiate_map(self.map_name())["store"]
+        # a probe: only the Postgres idmap can say what has changed
         if not callable(getattr(store, "change_marker", None)):
             raise ValueError(f"upload {self.name}: map {self.map_name()} is a "
                              f"{type(store).__name__}, which cannot say what has changed; "
@@ -555,7 +556,7 @@ class IdmapBackupUploader(BaseUploader):
         logger.info(f"upload {self.name}: backing up {name} to {out}")
         try:
             backup.add(idmap, "map", name)
-            backup.finish(change_marker=marker, update_token=getattr(idmap, "update_token", None),
+            backup.finish(change_marker=marker, update_token=idmap.update_token,
                           machine=getattr(self.configs, "machine_alias", None))
         except BaseException:
             shutil.rmtree(out, ignore_errors=True)

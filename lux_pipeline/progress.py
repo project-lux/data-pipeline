@@ -133,10 +133,8 @@ def null_progress(**kw):
 
 def estimated_records(cache):
     """How many records `cache` holds, for a progress total: Postgres
-    estimates, FsCache counts its files; ``0`` for a store without
-    len_estimate (progress is advisory)."""
-    est = getattr(cache, "len_estimate", None)
-    return est() if est is not None else 0
+    estimates, FsCache counts its files."""
+    return cache.len_estimate()
 
 
 # --------------------------------------------------------------- a run's files

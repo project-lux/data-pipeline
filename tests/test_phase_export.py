@@ -113,11 +113,6 @@ class Cache:
         self.stored[key] = value
 
 
-class NoEstimateCache(Cache):
-    """A backend without the postgres estimate."""
-    len_estimate = None
-
-
 class MlMapper:
     """The marklogic mapper: transform(record, type) -> the document, or an
     exception for the yuids in `fail`. Records what shape the data had."""
@@ -386,15 +381,6 @@ def test_progress_memory_cache_and_tidy_up(harness):
     assert result["records"]["phase"] == "export"
     assert result["records"]["complete"] is True
     assert (Path(h.cfgs.log_dir) / "timing-export-0.json").exists()
-
-
-def test_a_cache_without_an_estimate_gives_no_total(harness):
-    h = harness
-    p = Recorder()
-    cfgs = h.configure(merged=[merged_row("Y1")])
-    cfgs.results["merged"]["recordcache"] = NoEstimateCache(h.log, "merged", [merged_row("Y1")])
-    h.export(progress=p)
-    assert [c["total"] for c in p.calls if "total" in c] == [0]
 
 
 # --- export_triples_slice: the QLever mapper's (manage-data.py --nt) ----------

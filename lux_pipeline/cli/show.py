@@ -187,7 +187,7 @@ class CommandHandler(BaseHandler):
         cache = cfg.get(SAMPLE_CACHES[cache_name])
         if cache is None:
             raise ValueError(f"{args.sample} has no {cache_name}")
-        keys = records.sample(cache, args.count, typ=args.record_type, since=args.since)
+        keys = cache.sample(args.count, typ=args.record_type, since=args.since)
         for k in keys:
             print(k)
         return keys

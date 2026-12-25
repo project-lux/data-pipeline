@@ -128,10 +128,7 @@ class Reidentifier(object):
         """Every idmap key this record needs, in two round trips. Returns
         {key: value_or_None}; {} means batching is off for this record and
         every lookup falls back to the live idmap."""
-        mget = getattr(self.idmap, "get_multi", None)
-        if mget is None:
-            # filesystem IdMap, test stubs
-            return {}
+        mget = self.idmap.get_multi
         try:
             # merge's "reidentify" in three (timing.stage: none outside a
             # timed phase): collect the keys, look them up, walk the tree

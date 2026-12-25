@@ -23,6 +23,7 @@ from lux_pipeline.sources.yale.pmc.loader import PmcLoader
 from lux_pipeline.sources.yale.ycba.loader import YcbaLoader
 from lux_pipeline.sources.yale.ypm.loader import YpmLoader
 from lux_pipeline.sources.yale.yuag.loader import YuagLoader
+from cache_doubles import DictCache
 
 ROOT = Path(__file__).parent.parent
 
@@ -46,7 +47,7 @@ def write_zip(path, members):
 
 
 def make(cls, tmp_path, name, ns, **cfg):
-    config = {"name": name, "namespace": ns, "datacache": {},
+    config = {"name": name, "namespace": ns, "datacache": DictCache(),
               "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path))}
     config.update(cfg)
     ldr = cls(config)
@@ -86,7 +87,7 @@ def test_ycba_keys_are_the_last_three_path_components(ycba_tar, tmp_path, caplog
 def test_ycba_slices_split_the_members(ycba_tar, tmp_path):
     seen = set()
     for n in range(2):
-        ldr = YcbaLoader({"name": "ycba", "namespace": YCBA_NS, "datacache": {},
+        ldr = YcbaLoader({"name": "ycba", "namespace": YCBA_NS, "datacache": DictCache(),
                           "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                           "dumpFilePath": str(ycba_tar), "dumpFileType": "tar.gz/json"})
         ldr.prepare(n, 2)
@@ -166,7 +167,7 @@ def test_archive_base_filters_and_sizes(tmp_path):
     path = tmp_path / "a.tar.gz"
     write_tar(path, [("d/ok.json", b"x" * MIN_RECORD_BYTES), ("d/small.json", b"x" * (MIN_RECORD_BYTES - 1)),
                      ("d/notes.txt", b"x" * 50), ("flat.json", b"x" * 50)])
-    ldr = ArchiveJsonLoader({"name": "a", "datacache": {},
+    ldr = ArchiveJsonLoader({"name": "a", "datacache": DictCache(),
                              "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path))})
     with tarfile.open(path) as tf:
         from lux_pipeline.process.base.loader import TarPointer

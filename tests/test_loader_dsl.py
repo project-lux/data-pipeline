@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.process.base import loader as loader_mod
 from lux_pipeline.process.base.loader import Loader, Pointer
+from cache_doubles import DictCache
 
 BASE = ROOT / "tests" / "loader_tests"
 
@@ -53,14 +54,14 @@ class Recorder:
         return [c["description"] for c in self.calls if "description" in c]
 
 
-class CommittingCache(dict):
+class CommittingCache(DictCache):
     """What the legacy load() needs: a commit()."""
 
     def commit(self):
         pass
 
 
-class DeferringCache(dict):
+class DeferringCache(DictCache):
     """A cache with the postgres commit API, recording the calls."""
 
     def __init__(self):
@@ -82,7 +83,7 @@ class DeferringCache(dict):
 
 def make_loader(path, typ, name="test", cls=Loader, cache=None, tmp=None, **extra):
     cfg = {"name": name, "all_configs": StubConfigs(BASE, tmp or BASE),
-           "datacache": {} if cache is None else cache,
+           "datacache": DictCache() if cache is None else cache,
            "input_files": {"records": [{"path": str(path), "type": typ}]}}
     cfg.update(extra)
     return cls(cfg)
@@ -200,7 +201,7 @@ def test_configured_total_is_reported_per_slice():
 
 
 def test_overwrite_false_skips_records_already_in_the_cache():
-    cache = {"1": {"id": "old"}, "2": {"id": "old"}}
+    cache = DictCache({"1": {"id": "old"}, "2": {"id": "old"}})
     ldr = make_loader(MULTI, "lines/json", cache=cache)
     ldr.prepare(0, 1)
     assert ldr.process(overwrite=False) == 18
@@ -243,7 +244,7 @@ def test_guess_fmt_from_names():
 
 
 def test_entry_without_type_is_guessed_and_loaded():
-    cfg = {"name": "g", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "g", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"records": [{"path": str(BASE / "lines/records.jsonl.gz")}]}}
     ldr = Loader(cfg)
     ldr.prepare(0, 1)
@@ -256,7 +257,7 @@ def test_entry_without_type_is_guessed_and_loaded():
 
 
 def test_bare_filename_is_resolved_against_dumps_dir():
-    cfg = {"name": "r", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "r", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"records": [{"path": "records.jsonl", "type": "lines/json"}]},
            "dumps_dir": "multi"}
     ldr = Loader(cfg)
@@ -267,7 +268,7 @@ def test_bare_filename_is_resolved_against_dumps_dir():
 
 
 def test_url_without_path_uses_its_last_component():
-    cfg = {"name": "u", "all_configs": StubConfigs(BASE / "lines"), "datacache": {},
+    cfg = {"name": "u", "all_configs": StubConfigs(BASE / "lines"), "datacache": DictCache(),
            "input_files": {"records": [{"url": "https://example.org/dumps/records.jsonl",
                                         "type": "lines/json"}]}}
     ldr = Loader(cfg)
@@ -276,7 +277,7 @@ def test_url_without_path_uses_its_last_component():
 
 
 def test_a_dump_file_with_no_type_is_read_as_its_name_suggests():
-    cfg = {"name": "old", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "old", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "dumpFilePath": str(BASE / "lines/records.jsonl.gz")}
     ldr = Loader(cfg)
     assert ldr.in_path.endswith("records.jsonl.gz")
@@ -286,7 +287,7 @@ def test_a_dump_file_with_no_type_is_read_as_its_name_suggests():
 
 
 def test_dump_file_type_says_how_the_dump_file_is_read():
-    cfg = {"name": "typed", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "typed", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "dumpFilePath": str(BASE / "lines/records.jsonl.gz"), "dumpFileType": "lines.gz/json"}
     ldr = Loader(cfg)
     ldr.prepare(0, 1)
@@ -398,8 +399,8 @@ def test_commits_are_deferred_and_checkpointed_per_record():
     assert "commit" not in cache.events
 
 
-def test_plain_dict_cache_needs_no_commit_api():
-    ldr, _ = load(MULTI, "lines/json", cache={})
+def test_a_cache_with_the_base_commit_hooks_needs_nothing_more():
+    ldr, _ = load(MULTI, "lines/json", cache=DictCache())
     assert len(ldr.out_cache) == 20
 
 
@@ -432,7 +433,7 @@ def test_no_temp_files_without_a_mapper(tmp_path):
 
 
 def test_a_failing_file_is_logged_and_the_rest_still_load(tmp_path, caplog):
-    cfg = {"name": "f", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "f", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"records": [
                {"path": str(tmp_path / "missing.jsonl"), "type": "lines/json"},
                {"path": str(MULTI), "type": "lines/json"}]}}
@@ -508,7 +509,7 @@ def test_lmdb_load_type_counts_for_the_total(tmp_path):
         for i in range(6):
             txn.put(f"src:{i}".encode(), json.dumps({"id": str(i)}).encode())
     env.close()
-    cfg = {"name": "src", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "src", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"lmdb": [{"path": path, "type": "lmdb/json"}]}}
     rec = Recorder()
     ldr = Loader(cfg)
@@ -541,7 +542,7 @@ def test_file_type_overrides_the_configured_type():
 
 
 def test_file_override_guesses_without_a_single_configured_type():
-    cfg = {"name": "t", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "t", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"records": [{"path": "a.jsonl"}, {"path": "b.jsonl"}]}}
     ldr = Loader(cfg)
     ldr.prepare(0, 1, path=str(BASE / "lines/records.jsonl"))
@@ -551,7 +552,7 @@ def test_file_override_guesses_without_a_single_configured_type():
 
 
 def test_file_override_with_a_type_for_a_source_that_configures_none():
-    cfg = {"name": "plain", "dumpFilePath": "/configured.jsonl.gz", "datacache": {},
+    cfg = {"name": "plain", "dumpFilePath": "/configured.jsonl.gz", "datacache": DictCache(),
            "all_configs": StubConfigs(BASE)}
     ldr = Loader(cfg)
     ldr.prepare(0, 1, path=str(BASE / "lines/records.jsonl"), path_type="lines/json")
@@ -594,7 +595,7 @@ def test_file_override_content_beats_the_configured_type(tmp_path):
     # tab-prefixed export, which must not be opened as a zip
     fn = tmp_path / "export_aat.jsonl.gz"
     write_tab_export(fn, ['300025962\t{"id": "http://vocab.getty.edu/aat/300025962"}'])
-    cfg = {"name": "aat", "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": "aat", "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"export": [{"path": "aat/aat.zip", "type": "zip.bz2/json"}]}}
     ldr = Loader(cfg)
     ldr.prepare(0, 1, load_type="export", path=str(fn))
@@ -673,7 +674,7 @@ def identifier_zip(tmp_path, members):
 
 def load_with(tmp_path, path, typ, identifier, namespace=NS, cls=Loader, **entry):
     cfg = {"name": "ex", "namespace": namespace, "all_configs": StubConfigs(BASE, tmp_path),
-           "datacache": {}, "input_files": {"records": [
+           "datacache": DictCache(), "input_files": {"records": [
                {"path": str(path), "type": typ, "identifier": identifier, **entry}]}}
     ldr = cls(cfg)
     ldr.prepare(0, 1)
@@ -770,7 +771,7 @@ def test_a_class_that_extracts_its_own_identifier_still_wins(tmp_path):
 ])
 def test_a_bad_rule_is_refused_at_prepare(tmp_path, rule, typ, namespace, message):
     cfg = {"name": "ex", "namespace": namespace, "all_configs": StubConfigs(BASE, tmp_path),
-           "datacache": {}, "input_files": {"records": [
+           "datacache": DictCache(), "input_files": {"records": [
                {"path": str(tmp_path / "x"), "type": typ, "identifier": rule}]}}
     with pytest.raises(ValueError, match=__import__("re").escape(message)):
         Loader(cfg).prepare(0, 1)
@@ -843,7 +844,7 @@ def test_tabjson_rule_with_file_slicing(tmp_path):
     got = []
     for n in range(2):
         cfg = {"name": "ex", "namespace": NS, "all_configs": StubConfigs(BASE, tmp_path),
-               "datacache": {}, "input_files": {"records": [
+               "datacache": DictCache(), "input_files": {"records": [
                    {"path": str(d), "type": "dir/lines.gz/tabjson", "slice": "files",
                     "identifier": {"from": "name", "form": ["namespace"]}}]}}
         ldr = Loader(cfg)
@@ -856,7 +857,7 @@ def test_tabjson_rule_with_file_slicing(tmp_path):
 def test_lux_load_file_keeps_the_configured_rule(tmp_path):
     z = identifier_zip(tmp_path, {"m.json": {"id": NS + "class/7.json"}})
     cfg = {"name": "ex", "namespace": NS, "all_configs": StubConfigs(BASE, tmp_path),
-           "datacache": {}, "input_files": {"records": [
+           "datacache": DictCache(), "input_files": {"records": [
                {"path": "configured.zip", "type": "zip/json",
                 "identifier": {"from": "record", "form": ["namespace", "extension"]}}]}}
     ldr = Loader(cfg)

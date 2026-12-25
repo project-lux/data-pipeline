@@ -26,13 +26,15 @@ import json
 import pytest
 
 from lux_pipeline.process.merger import MergeHandler
+from cache_doubles import DictCache
 
 
 NS = "https://europeana.linked.art/data/"
 
 
-class PlainCache(dict):
-    """Single-key access only, as FsCache and the in-memory doubles are."""
+class PlainCache(DictCache):
+    """Single-key access only, as FsCache is: `AbstractCache.get_multi`
+    asks `get` for each key."""
 
     def __init__(self, rows):
         super().__init__(rows)
@@ -42,6 +44,9 @@ class PlainCache(dict):
     def __getitem__(self, k):
         self.item_calls += 1
         return dict(super().__getitem__(k)) if k in self else None
+
+    def get(self, k, _key_type=None, raw=False):
+        return self[k]
 
 
 class Cache(PlainCache):
@@ -183,7 +188,7 @@ def test_members_are_fetched_in_one_batch_per_source():
 
 
 def test_a_cache_without_get_multi_still_works():
-    """A store with only single-key access (the in-memory doubles)."""
+    """A store with only single-key access: the base class's get_multi."""
     out, cache, _ = run(50, cap=5, batched=False)
     assert len(out["_merged"]) == 5
     assert cache.item_calls == 50

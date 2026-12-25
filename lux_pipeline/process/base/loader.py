@@ -981,8 +981,7 @@ class Loader(Sliced):
         except Exception as e:
             logger.error(f"Failed to store {record['identifier']} for {self.name}: {e}")
             return False
-        if hasattr(self.out_cache, "checkpoint"):
-            self.out_cache.checkpoint()
+        self.out_cache.checkpoint()
         self.stored += 1
         self.progress(advance=1)
         return True
@@ -1288,8 +1287,7 @@ class Loader(Sliced):
 
         cache = self.out_cache
         self.open_temp_files()
-        if hasattr(cache, "defer_commits"):
-            cache.defer_commits(every=1000)
+        cache.defer_commits(every=1000)
         try:
             for info in self.my_files:
                 path = info["path"]
@@ -1314,10 +1312,7 @@ class Loader(Sliced):
             self._file_level = None
             self._identifier_rule = None
             self._include = None
-            if hasattr(cache, "resume_commits"):
-                cache.resume_commits()
-            elif hasattr(cache, "commit"):
-                cache.commit()
+            cache.resume_commits()
             self.close_temp_files()
             for env in self._lmdb_envs.values():
                 env.close()

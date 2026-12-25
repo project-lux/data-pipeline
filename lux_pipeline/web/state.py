@@ -93,8 +93,7 @@ class AppState:
         with self.lock:
             if self._idmap is None:
                 idmap = self.configs().get_idmap()
-                if hasattr(idmap, "disable_memory_cache"):
-                    idmap.disable_memory_cache()
+                idmap.disable_memory_cache()
                 self._idmap = idmap
             return self._idmap
 
@@ -109,10 +108,10 @@ class AppState:
         for group in SOURCE_TYPES:
             for cfg in getattr(cfgs, group, {}).values():
                 for key in ("datacache", "recordcache"):
-                    shutdown = getattr(cfg.get(key), "shutdown", None)
-                    if shutdown is not None:
+                    cache = cfg.get(key)
+                    if cache is not None:
                         try:
-                            shutdown()
+                            cache.shutdown()
                         except Exception as e:
                             logger.debug(f"closing {cfg.get('name')} {key}: {e}")
 

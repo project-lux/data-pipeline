@@ -18,6 +18,7 @@ from lux_pipeline.artifacts.ndl import SubjectRedirects
 from lux_pipeline.sources.japan.fetcher import JapanShFetcher
 from lux_pipeline.sources.japan.loader import JapanLoader, JapanShLoader, span
 from lux_pipeline.sources.japan.mapper import JapanMapper, JapanShMapper
+from cache_doubles import DictCache
 from marc_fixture import marc_record
 from webui_fixtures import make_configs, make_installation
 
@@ -100,7 +101,7 @@ def loader(tmp_path, *files, my_slice=0, max_slice=1):
     with zipfile.ZipFile(tmp_path / "ndlsh-rdf.zip", "w") as zh:
         for n, text in enumerate(files, 1):
             zh.writestr(f"ndlsh-rdf-{n}.rdf", text)
-    ldr = JapanShLoader({"name": "japansh", "namespace": SH, "datacache": {},
+    ldr = JapanShLoader({"name": "japansh", "namespace": SH, "datacache": DictCache(),
                          "all_configs": SimpleNamespace(dumps_dir=str(tmp_path),
                                                         temp_dir=str(tmp_path)),
                          "input_files": {"records": [{"path": "ndlsh-rdf.zip",
@@ -281,7 +282,7 @@ def names_loader(tmp_path, *records, cache=None, my_slice=0, max_slice=1):
     return ldr
 
 
-class TimedCache(dict):
+class TimedCache(DictCache):
     def __init__(self):
         self.times = {}
 

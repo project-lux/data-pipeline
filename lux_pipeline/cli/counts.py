@@ -19,13 +19,10 @@ def _fmt(n, exact):
 
 
 def _count(cache):
-    """``(count, exact)`` for a cache: the store's estimate when it has one
-    and is large, otherwise an exact ``len()`` -- the rule from
+    """``(count, exact)`` for a cache: the store's estimate when it is
+    large, otherwise an exact ``len()`` -- the rule from
     ``manage-data.py --counts``."""
-    est = getattr(cache, "len_estimate", None)
-    if est is None:
-        return len(cache), True
-    n = est()
+    n = cache.len_estimate()
     if n < EXACT_BELOW:
         return len(cache), True
     return n, False
@@ -163,7 +160,7 @@ def map_master(cfgs, name):
     (`storage.idmap.subsidiary`), else None. Asks nothing of the database:
     what has diverged is ``lux idmap-report``'s, a scan of the whole map."""
     store = targets.map_store(cfgs, name)
-    return getattr(store, "master_name", None) if hasattr(store, "standing") else None
+    return store.master_name
 
 
 def map_snapshot(cfgs, name):

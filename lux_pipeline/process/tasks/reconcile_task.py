@@ -308,6 +308,7 @@ class ReconcileManager(TaskManager):
         except Exception as e:
             logger.warning(f"Could not open all_refs to let go of old claims: {e}")
             return 0
+        # a probe: only a reference queue in Postgres claims references
         release = getattr(store, "release_claims", None)
         n = release() if callable(release) else 0
         if n:
@@ -381,8 +382,7 @@ class ReconcileManager(TaskManager):
             logger.info(line)
         # The map has just been rewritten member by member and nothing else
         # vacuums it; merge is the phase that pays for the litter
-        if hasattr(idmap, "optimize"):
-            logger.info("Vacuuming the identity map")
+        logger.info("Vacuuming the identity map")
         vacuum_idmap(idmap)
         logger.info("Making the idmap snapshot")
         make_snapshot(cfgs, idmap)

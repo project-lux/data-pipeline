@@ -288,6 +288,7 @@ class ReferenceManager(object):
             remaining = cached[1]
         else:
             try:
+                # a probe: the Postgres queue counts what is waiting, unclaimed
                 if hasattr(self.all_refs, "queue_length"):
                     remaining = self.all_refs.queue_length(ceiling)
                 else:

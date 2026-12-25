@@ -68,8 +68,8 @@ def make_snapshot(cfgs, idmap):
 
 
 def vacuum_idmap(idmap):
-    """Vacuum the identity map, when it can be. Returns False for a map
-    without ``optimize()``.
+    """Vacuum the identity map: its ``optimize()``, which does nothing for
+    a map not kept in Postgres (`AbstractIdmap.optimize`).
 
     The map has just been rewritten member by member, and nothing else in
     the pipeline vacuums it -- autovacuum's default 20% scale factor never
@@ -79,8 +79,4 @@ def vacuum_idmap(idmap):
     rather than leaving 9% dead tuples in the two indexes merge probes tens
     of millions of times.
     """
-    optimize = getattr(idmap, "optimize", None)
-    if optimize is None:
-        return False
-    optimize()
-    return True
+    idmap.optimize()
