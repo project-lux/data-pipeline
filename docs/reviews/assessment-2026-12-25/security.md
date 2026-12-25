@@ -1201,6 +1201,8 @@ the other.
 
 ### SEC35. `pg-tune`'s printed psql lines quote the database (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written. One PR with SEC32 and SEC33 (Postgres names and pg-tune). State: approved; not implemented.
+
 Finding SQL-4 (L). A **fix**.
 
 **Now.** `storage/postgres/pg_tune.py:1047-1061`: `-h` and `-U` go through

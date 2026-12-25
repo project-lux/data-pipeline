@@ -1222,6 +1222,8 @@ method taking `_key_type`.
 
 ## SEC35. `pg-tune`'s printed psql lines quote the database
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC35); one PR with SEC32 and SEC33. State: approved; not implemented.
+
 **After.** None. May share a PR with SEC33.
 
 **Files and symbols.** `storage/postgres/pg_tune.py`: the inner `run(database,
