@@ -1250,6 +1250,8 @@ fallbacks now: recommend yes, after `ls` on both build servers.
 
 ### SEC37. A readable `.env` holding a secret is reported (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as recommended: warn now; refuse once the build servers' files are checked (`ls -l ~/.lux/*.env`). State: approved; not implemented.
+
 Finding EN-1 (L). A **fix**.
 
 **Now.** `EnvFile.problem` (`environment.py:71-81`) refuses another owner
@@ -1269,6 +1271,8 @@ run.
 servers' files are checked (`ls -l ~/.lux/*.env`).
 
 ### SEC38. No bare `except:` around network and record handling (priority 3)
+
+> **Approved** (Rob, 2026-12-25), as recommended, **high priority** (raised from 3): the collector and harvester sites now; the fetcher sites inside DUP-3.2. The harvester site is in `process/base/harvester.py`, which #706 (SEC6) changes: the PR is opened after #706 merges. With SEC43a in one PR if that is approved. State: approved; not implemented.
 
 Finding SC-5 (L). A **fix**.
 
@@ -1296,6 +1300,8 @@ reidentifier (58 sites) is the structure fragment's M39, recommended
 "don't" as a sweep.
 
 ### SEC39. A download has a byte limit (priority 3)
+
+> **Not approved** (Rob, 2026-12-25): a byte limit is easily worked around with several files, and a full disk already fails loudly. Rob asked instead for a check before a download starts that its size fits the free space; none exists (only `BackupDirectory.check_space` in `process/backup.py`, for backups). That check is proposed to Rob as a separate item; not recorded as approved. State: not approved.
 
 Finding SC-6 (L). A **fix**, with a new optional key.
 

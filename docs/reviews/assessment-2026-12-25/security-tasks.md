@@ -1284,6 +1284,8 @@ databox_dev once its files are in `~/.lux` and 0600.
 
 ## SEC37. A readable `.env` holding a secret is reported
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC37): warn now, refuse after the build-server check. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `environment.py`: `EnvFile.problem`, the method that
@@ -1311,6 +1313,8 @@ warning can be shown once).
 **Size.** ~12 lines, 1-2 files, 45 min. pipeline-configs: no change.
 
 ## SEC38. No bare `except:` around network and record handling
+
+> Approved by Rob, 2026-12-25, high priority (see `security.md` SEC38): collector and harvester now (after #706), fetchers in DUP-3.2. State: approved; not implemented.
 
 **After.** None. May share a PR with SEC43a (`collector.py`). The fetcher
 sites change inside DUP-3.2, not here.
@@ -1341,6 +1345,8 @@ in one PR).
 **Size.** 7 lines, 2 files, 30 min. pipeline-configs: no change.
 
 ## SEC39. A download has a byte limit
+
+> Not approved by Rob, 2026-12-25 (see `security.md` SEC39). Do not implement. State: not approved.
 
 **After.** None. The per-entry key only if decision 42 asks for it.
 

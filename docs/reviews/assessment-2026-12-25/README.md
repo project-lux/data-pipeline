@@ -155,6 +155,9 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC34** | approved, as written, **high priority**; before DUP-3.12 | approved; not implemented |
 | **SEC35** | approved, as written; one PR with SEC32, SEC33 | approved; not implemented |
 | **SEC36** | approved, as recommended: refuse; drop `data_dir` fallbacks after the build-server check | approved; not implemented |
+| **SEC37** | approved, as recommended: warn now, refuse after the build-server check | approved; not implemented |
+| **SEC38** | approved, **high priority**: collector + harvester now (after #706), fetchers in DUP-3.2 | approved; not implemented |
+| **SEC39** | **not approved** (a free-space check before a download proposed instead) | not approved |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
