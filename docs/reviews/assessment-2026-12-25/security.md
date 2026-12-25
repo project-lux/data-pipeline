@@ -1156,6 +1156,8 @@ functions.
 
 ### SEC33. `pg-tune --idmap-table` validated (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written. State: approved; not implemented.
+
 Finding SQL-1 (L); open since 2026-11. A **fix**.
 
 **Now.** `cli/pg_tune.py:89`: `Tuning.measure(db, args.workers or workers,

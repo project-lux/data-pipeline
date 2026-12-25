@@ -1168,6 +1168,8 @@ instance's).
 
 ## SEC33. `pg-tune --idmap-table` validated
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC33). State: approved; not implemented.
+
 **After.** None. May share a PR with SEC35.
 
 **Files and symbols.** `cli/pg_tune.py`: `CommandHandler` (where
