@@ -875,3 +875,7 @@ module functions pass `cfgs`, `local` and `assume`, and may hide a class),
 `artifacts/ai.py` (its five functions at `:813-863` take `configs`),
 `artifacts/places.py`, `periods.py`, `languages.py`,
 `storage/postgres/pg_tune.py`, and the insides of the mappers.
+
+The assessment of 2026-12-25 (`docs/assessment-2026-12-25/`, index in its
+`README.md`) takes up most of these, the insides of the mappers and the long
+merge methods left alone above among them.
