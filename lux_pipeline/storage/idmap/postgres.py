@@ -28,6 +28,7 @@ lock.
 import datetime
 import functools
 import logging
+import re
 import time
 
 import psycopg2
@@ -238,12 +239,17 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
     }
 
     def _prepare(self):
+        """PREPARE each statement of `PREPARED` (`_stmt`: name to the
+        prepared statement's name), keeping its plain form (`_sql`) for
+        `_run` to fall back on."""
         self._stmt = {}
+        self._sql = {}
         for name, sql in self.PREPARED.items():
             stmt = f"idmap_{name}_{id(self) & 0xffff:x}"
+            sql = sql.format(t=self.table, y=self.yuid_table)
+            self._sql[name] = self._plain_sql(sql)
             try:
-                self._hot.execute(f"PREPARE {stmt} AS "
-                                  + sql.format(t=self.table, y=self.yuid_table))
+                self._hot.execute(f"PREPARE {stmt} AS " + sql)
                 self._stmt[name] = stmt
             except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn) as e:
                 # The plain-SQL fallback would fail the same way: a table of
@@ -256,14 +262,36 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
                     f"Point the cache defaults at the pipeline's database, or set "
                     f"tableName on the map record") from e
             except psycopg2.Error as e:
-                # Not fatal: the callers fall back to plain SQL, just slower
+                # Not fatal: `_run` executes the statement as plain SQL,
+                # just slower
                 logger.error(f"idmap: could not prepare {name}: {str(e).strip()[:80]}")
                 self.conn.rollback()
 
+    @staticmethod
+    def _plain_sql(sql):
+        """A statement written for PREPARE as psycopg2 takes it: `$n`
+        placeholders become `%s` (a literal `%` becomes `%%`), with the
+        0-based index of the parameter each one takes, so a `$n` used out
+        of order or more than once gets its value each time."""
+        order = []
+
+        def placeholder(m):
+            order.append(int(m.group(1)) - 1)
+            return "%s"
+
+        text = re.sub(r"\$(\d+)", placeholder, sql.replace("%", "%%"))
+        return (text, tuple(order))
+
     def _run(self, name, params):
-        """EXECUTE a prepared statement, returning the cursor to fetch from."""
+        """EXECUTE the statement `name`, returning the cursor to fetch from.
+        One that did not prepare (`_prepare`) runs as plain SQL instead."""
+        stmt = self._stmt.get(name)
+        if stmt is None:
+            (sql, order) = self._sql[name]
+            self._hot.execute(sql, tuple(params[i] for i in order))
+            return self._hot
         placeholders = ", ".join(["%s"] * len(params))
-        self._hot.execute(f"EXECUTE {self._stmt[name]} ({placeholders})", params)
+        self._hot.execute(f"EXECUTE {stmt} ({placeholders})", params)
         return self._hot
 
     def shutdown(self):

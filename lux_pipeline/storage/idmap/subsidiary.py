@@ -291,14 +291,14 @@ class IdMap(postgres.IdMap):
         super()._prepare()
         for name, sql in self.SUB_PREPARED.items():
             stmt = f"subidmap_{name}_{id(self) & 0xffff:x}"
+            sql = sql.format(o=self.origin_table, c=self.change_table)
+            self._sql[name] = self._plain_sql(sql)
             try:
-                self._hot.execute(f"PREPARE {stmt} AS "
-                                  + sql.format(o=self.origin_table,
-                                               c=self.change_table))
+                self._hot.execute(f"PREPARE {stmt} AS " + sql)
                 self._stmt[name] = stmt
             except psycopg2.Error as e:
-                # Same treatment as the parent: not fatal, the callers below
-                # fall back to plain SQL.
+                # Same treatment as the parent: not fatal, `_run` executes
+                # the statement as plain SQL.
                 logger.error(f"subsidiary idmap: could not prepare {name}: "
                       f"{str(e).strip()[:80]}")
                 self.conn.rollback()
@@ -496,13 +496,7 @@ class IdMap(postgres.IdMap):
                 rows, page_size=1000)
 
     def _is_hydrated(self, ikey):
-        try:
-            return self._run("origin_has", (ikey,)).fetchone() is not None
-        except KeyError:
-            with self._cursor() as cur:
-                cur.execute(f"SELECT 1 FROM {self.origin_table} WHERE key = %s",
-                            (ikey,))
-                return cur.fetchone() is not None
+        return self._run("origin_has", (ikey,)).fetchone() is not None
 
     def _hydrated_multi(self, ikeys, chunk=1000):
         """Which of these keys have already been resolved against the master."""
