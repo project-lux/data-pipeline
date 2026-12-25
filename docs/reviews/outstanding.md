@@ -3324,7 +3324,9 @@ record of the failing shape under a run prefix and read the JSONL line.
      `Fetcher`; a non-JSON body is an error), SEC38 (the fetchers' bare
      `except:`), P19 (`Fetcher.session` lazy: **BASE CLASS**), BUG38 (the
      VIAF fetcher's redirect recursion; waits with VIAF), WP2a (per-host
-     pace for a Wikipedia client). SEC6 goes before this starts. SEC14
+     pace for a Wikipedia client). SEC6 goes before this starts.
+     Rob, 2026-12-25: SEC14, SEC18, SEC19 and SEC20 are approved and done
+     together, in PR 2. SEC14
      (Rob, 2026-12-25): PR 2 deletes `WmFetcher`'s browser `user_agent`
      override, which `origin/network-clients` kept as a class attribute,
      with SEC14's tests and its ten-record refetch check on databox_dev.

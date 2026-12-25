@@ -799,6 +799,8 @@ Not `process/utils/mapper_utils.get_wikidata_qid`: it has a caller
 
 ## SEC20. The base `Fetcher` names itself and retries
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC20): with SEC14, SEC18 and SEC19 in DUP-3.2's fetcher PR. State: approved; waits on DUP-3.2.
+
 **After.** Inside DUP-3.2's PR.
 
 **Files and symbols.** `process/base/fetcher.py`: `Fetcher.__init__`

@@ -846,6 +846,8 @@ timeout there and the other drops it. `get_wikidata_qid` is BUG45 / M27.
 
 ### SEC20. The base `Fetcher` names itself and retries (priority 2)
 
+> **Approved** (Rob, 2026-12-25), as a requirement of DUP-3.2, done **together with SEC14, SEC18 and SEC19** (the network items) in DUP-3.2's fetcher PR. The non-JSON rule as recommended: yes, after the count on databox_dev. State: approved; waits on DUP-3.2.
+
 Finding F3 (L). A **fix**, inside DUP-3.2.
 
 **Now.** `Fetcher.__init__` (`process/base/fetcher.py:12-20`):
