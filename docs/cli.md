@@ -435,6 +435,18 @@ still run, and the command exits non-zero at the end.
 | `--no-overwrite` | Keep records already in the datacache. |
 | `--endpoint URL` | Harvest this collection (or OAI-PMH endpoint) instead of the configured feed. One `--source` only. |
 
+A walk stays on its feed's site: every page a collection leads to, and every record fetched from a URI
+the feed names (a source with no namespace), must share the collection URL's registrable domain, taken
+from the Public Suffix List (`publicsuffixlist`, which ships the list). So `as.example.co.uk` may page to
+`data.example.co.uk`, but not to `other.co.uk`; an IP address must match exactly. A page on another site
+is logged as an error and ends the walk; such a record is skipped. A feed in a directory (`file://`) keeps
+its own rule (nothing outside the directory).
+
+Requests give up after 10 seconds to connect, and after 120 seconds with no answer for a collection, a
+page or an OAI-PMH list (a server sorting a large table, or under load, can take a while) or 30 seconds
+for a record. A collection, page or list that times out is asked again twice, after 10 and 30 seconds,
+before the walk gives up on it.
+
 ### lux load
 
 Load source dump files into their datacaches.

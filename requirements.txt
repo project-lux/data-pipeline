@@ -15,4 +15,5 @@ python-dotenv
 pyluach
 PyYAML
 rich
+publicsuffixlist
 psutil; sys_platform != 'linux'
