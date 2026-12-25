@@ -26,6 +26,8 @@ dependencies = [
     "pyluach",
     "PyYAML",
     "rich",
+    # the Public Suffix List, shipped in the package: a harvest stays on its feed's site
+    "publicsuffixlist",
     # host cpu counters (lux_pipeline.process.utils.host_cpu) where there is no /proc
     "psutil; sys_platform != 'linux'",
 ]
