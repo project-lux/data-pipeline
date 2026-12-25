@@ -152,6 +152,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC27** | approved, as written, **high priority** | approved; not implemented |
 | **SEC32** | approved, as written, **high priority** (now `storage/postgres/server.py`) | approved; not implemented |
 | **SEC33** | approved, as written | approved; not implemented |
+| **SEC34** | approved, as written, **high priority**; before DUP-3.12 | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 

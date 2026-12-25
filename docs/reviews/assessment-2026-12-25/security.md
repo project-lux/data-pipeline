@@ -1176,6 +1176,8 @@ superuser. Operator input.
 
 ### SEC34. The caches' key column is allow-listed (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written, **high priority** (raised from 3). Done before DUP-3.12 (not started), which then builds on it. The line numbers predate INF-1 (#704): find the sites by `_key_type` in `storage/cache/postgres.py`. State: approved; not implemented.
+
 Finding SQL-3 (L). A **fix**.
 
 **Now.** `storage/cache/postgres.py:377`: `qry = f"SELECT {field} FROM

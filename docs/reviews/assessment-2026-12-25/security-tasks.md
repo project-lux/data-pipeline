@@ -1194,6 +1194,8 @@ instance's).
 
 ## SEC34. The caches' key column is allow-listed
 
+> Approved by Rob, 2026-12-25, high priority (see `security.md` SEC34): before DUP-3.12; re-find the sites by `_key_type`. State: approved; not implemented.
+
 **After.** Not while DUP-3.12 has a PR open on
 `storage/cache/postgres.py`.
 
