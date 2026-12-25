@@ -85,7 +85,7 @@ A priority is the writer's, within their fragment: a priority 1 in
 
 | File | Holds | Review entries | Task entries | Priority 1 / 2 / 3 / none |
 |---|---|---|---|---|
-| `security.md`, `security-tasks.md` | SEC1-SEC47 | 47 | 48 | 7 / 13 / 27 / 0 |
+| `security.md`, `security-tasks.md` | SEC1-SEC48 | 48 | 49 | 7 / 13 / 28 / 0 |
 | `bugs.md`, `bugs-tasks.md` | BUG1-BUG54 | 54 | 54 | 7 / 17 / 30 / 0 |
 | `structure.md`, `structure-tasks.md` | P0-P20, M1-M39 | 60 | 69 | 6 / 15 / 39 / 0 |
 | `architecture.md`, `architecture-tasks.md` | AR1-AR19, IN1-IN60 | 82 | 82 | 5 / 26 / 51 / 0 |
@@ -158,6 +158,8 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC37** | approved, as recommended: warn now, refuse after the build-server check | approved; not implemented |
 | **SEC38** | approved, **high priority**: collector + harvester now (after #706), fetchers in DUP-3.2 | approved; not implemented |
 | **SEC39** | **not approved** (a free-space check before a download proposed instead) | not approved |
+| **SEC40** | approved, as recommended: `--`; `options` retired | approved; not implemented |
+| **SEC48** | approved (Rob's, in place of SEC39): free space checked before a download; after DUP-3.2 | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
@@ -423,6 +425,7 @@ a loop in `process/phases/` or a `with timer.stage(...)` block.
 | SEC45 | An LMDB input is documented as trusted | 3 | fix (docs) | `security.md` |
 | SEC46 | One merger event message is shortened | 3 | fix | `security.md` |
 | SEC47 | A compressed member of a dump is inflated whole | 3 | decision (don't) | `security.md` |
+| SEC48 | A download checks free space before it starts (added 2026-12-25, in place of SEC39) | 3 | fix | `security.md` |
 
 ### Bugs (`bugs.md`, 54 entries)
 

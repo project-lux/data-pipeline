@@ -1301,6 +1301,8 @@ reidentifier (58 sites) is the structure fragment's M39, recommended
 
 ### SEC39. A download has a byte limit (priority 3)
 
+> Replaced by **SEC48** (free space checked before a download), approved the same day.
+
 > **Not approved** (Rob, 2026-12-25): a byte limit is easily worked around with several files, and a full disk already fails loudly. Rob asked instead for a check before a download starts that its size fits the free space; none exists (only `BackupDirectory.check_space` in `process/backup.py`, for backups). That check is proposed to Rob as a separate item; not recorded as approved. State: not approved.
 
 Finding SC-6 (L). A **fix**, with a new optional key.
@@ -1328,7 +1330,44 @@ the task lists every live dump's size first.
 **Decision.** Wanted? A full disk already fails loudly. Recommend: the
 class default only (no new key) unless a source needs its own.
 
+### SEC48. A download checks free space before it starts (priority 3)
+
+> **Approved** (Rob, 2026-12-25), in place of SEC39. Rob's item; written
+> after the approval. Done after DUP-3.2 (which also changes
+> `HttpTransfer`). State: approved; not implemented.
+
+A **fix** (reliability).
+
+**Now.** `BackupDirectory.check_space` (`process/backup.py:144-156`) is the
+only free-space check: it sums the stores' sizes, walks up to an existing
+directory, and raises when `shutil.disk_usage(probe).free` is less. The
+three download transfers know the size before writing and use it only for
+the bar: `HttpTransfer.download` (`process/network/http.py:145`,
+`content-length`; `byte_ranges` for a split download),
+`S3Transfer` (`s3.py:368`, the listing's sizes), `RsyncTransfer`
+(`rsync.py:192`, the dry run's total).
+
+**Problem.** A download larger than the disk runs until the disk is full,
+which also stops whatever else shares it (Postgres, the build).
+
+**Proposed.** The check moves out of `BackupDirectory` into one shared
+helper (beside `Transfer` in `process/network/base.py`, or
+`process/utils/io.py`; backups call it), and each of the three transfers
+calls it before writing: the bytes still to fetch (a resumed part's bytes
+not counted; a replaced file counted whole, as the old one stays until the
+rename) against the destination's free space. Over it: raise, nothing
+written. No size known (no `content-length`): go ahead as now. A
+`decompress` entry checks the compressed size and says the figure is a
+floor. No new key.
+
+**Benefit.** A download that cannot fit fails at once, with the sizes.
+
+**Risk: L.** No build output. A size the server overstates refuses a
+download that would have fitted; the message gives both figures.
+
 ### SEC40. rsync: `--` before the source; `options` retired (priority 3)
+
+> **Approved** (Rob, 2026-12-25), as recommended: `--` before source and destination; `options` retired (command and `config_schema.py`). pipeline-configs: no change. Operational: `rsync --version` on both build servers against the 2025-01 client CVEs. State: approved; not implemented.
 
 Finding SC-7 (L), and the rsync option pass-through open since 2026-11.
 A **fix**.

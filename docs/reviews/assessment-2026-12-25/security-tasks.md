@@ -1378,7 +1378,35 @@ final name.
 
 **Size.** ~20 lines, 1-2 files, 1 h.
 
+## SEC48. A download checks free space before it starts
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC48), in place of
+> SEC39. State: approved; not implemented.
+
+**After.** DUP-3.2 (both change `HttpTransfer.download`).
+
+**Files and symbols.** `process/backup.py`: `BackupDirectory.check_space`.
+`process/network/base.py`: `Transfer`. `process/network/http.py`:
+`HttpTransfer.download`, `byte_ranges`. `process/network/s3.py` (the fetch
+total), `process/network/rsync.py` (the dry-run total).
+
+**Steps.**
+1. Tests: each transfer, with `shutil.disk_usage` patched small, raises
+   before creating the part file; a resumed part reduces what is needed; a
+   download with no size goes ahead; backups still refuse as before.
+2. The shared helper (one; `check_space` calls it).
+3. The three call sites.
+
+**Must stay identical.** Every download that fits; backups' refusal and
+message.
+
+**Docs.** `docs/modules.md`: `process/network/`, `process/backup.py`.
+
+**Size.** ~40 lines plus tests.
+
 ## SEC40. rsync: `--` before the source; `options` retired
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC40): `--`, and `options` retired. State: approved; not implemented.
 
 **After.** None.
 
