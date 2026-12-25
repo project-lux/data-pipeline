@@ -25,6 +25,7 @@ from lux_pipeline.process.tasks import _task_manager, reconcile_task
 from lux_pipeline.process.tasks._task_manager import WorkerFailed
 from lux_pipeline.process.tasks.reconcile_task import ReconcileManager
 from lux_pipeline.progress import StatusWriter, null_progress
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 
 from index_stubs import IndexConfigs, write_index  # noqa: E402
 
@@ -42,7 +43,9 @@ class Datacache:
         return self.size
 
 
-class Idmap:
+class Idmap(AbstractIdmap):
+    """Without `optimize`, the base class's, which does nothing."""
+
     def __init__(self, log, token="__20260101__", optimize=True):
         self.log = log
         self.update_token = token
@@ -389,7 +392,7 @@ def test_the_tail_stamps_identity_with_the_new_token(harness, monkeypatch):
     assert ("IdentityResolver", "__20261027__") in h.log
 
 
-def test_an_idmap_without_optimize_is_fine(harness):
+def test_an_idmap_with_nothing_to_vacuum_is_fine(harness):
     h = harness
     h.configure(optimize=False)
     m = h.manager(workers=1)

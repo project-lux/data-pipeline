@@ -108,7 +108,7 @@ class CommandHandler(BaseHandler):
         for cfg in sources:
             for c in caches:
                 cache = cfg.get(c)
-                if cache is None or not hasattr(cache, "clear"):
+                if cache is None:
                     continue
                 print(f"Clearing {cfg['name']} {c}")
                 cache.clear()

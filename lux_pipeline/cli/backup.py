@@ -181,9 +181,7 @@ class CommandHandler(BaseHandler):
                     print(f"  verify: {p}")
                 if problems:
                     failed.append((t, f"verify found {len(problems)} problem(s)"))
-            close = getattr(store, "close", None) if t.kind == "index" else None
-            if close:
-                close()
+            store.close()
         if backup.entries:
             backup.finish()
             print(f"backup in {backup.directory}")

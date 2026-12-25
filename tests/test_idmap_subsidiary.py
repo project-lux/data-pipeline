@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import psycopg2.extras
 
 from lux_pipeline.storage.idmap import subsidiary
+from lux_pipeline.storage.idmap.abstract import AbstractIdmap
 from lux_pipeline.storage.idmap.subsidiary import (IdMap, MasterUnavailable,
                                                ReadOnlyMaster,
                                                ReadOnlyMasterError)
@@ -61,8 +62,9 @@ class Configs:
         return f"{key}##qua{typ}"
 
 
-class RedisShapedMaster:
-    """What the redis backend offers: get(), and tokens are set members."""
+class RedisShapedMaster(AbstractIdmap):
+    """What the redis backend offered: get(), and tokens are set members;
+    `AbstractIdmap`'s defaults for the rest."""
 
     def __init__(self, fwd, sets, fail=False):
         self.fwd = fwd
@@ -77,9 +79,6 @@ class RedisShapedMaster:
         if key.startswith(INTERNAL):
             return set(self.sets.get(key, set())) or None
         return self.fwd.get(key)
-
-    def get_multi(self, keys, chunk=1000):
-        return {k: self.get(k) for k in keys}
 
     # Present so the read-only proxy has something to refuse.
     def set(self, key, value, typ=""):
@@ -180,8 +179,6 @@ def submap(master, rows=None, origin=None):
     m.log_changes = True
     m.master_name = "master"
     m.master = ReadOnlyMaster(master, "master")
-    m._master_has_cluster = hasattr(m.master, "get_cluster")
-    m._master_has_multi = hasattr(m.master, "get_multi")
 
     state = {"rows": dict(rows or {}), "yuids": {}, "origin": dict(origin or {}),
              "sql": [], "log": []}
@@ -259,9 +256,10 @@ def test_master_reads_are_allowed_writes_are_not():
 
 
 def test_unknown_master_methods_are_still_attribute_errors():
-    """hasattr() has to work, because the backend is probed for get_cluster."""
-    assert not hasattr(ReadOnlyMaster(redis_master(), "idmap"), "get_cluster")
-    assert hasattr(ReadOnlyMaster(pg_master(), "idmap"), "get_cluster")
+    """A read the master does not have is an AttributeError: a master that
+    keeps no tokens answers `has_update_token_multi` with one."""
+    assert not hasattr(ReadOnlyMaster(redis_master(), "idmap"), "has_update_token")
+    assert hasattr(ReadOnlyMaster(pg_master(), "idmap"), "has_update_token")
 
 
 # --------------------------------------------------------------- copying a class
@@ -270,11 +268,12 @@ def test_a_redis_shaped_master_needs_two_lookups_and_loses_the_token():
     master = redis_master()
     m = submap(master)
     assert m.get(KEY) == YUID
-    # forward pointer, then the member set -- get_cluster does not exist here
+    # forward pointer, then the member set -- AbstractIdmap's get_cluster
     assert master.calls == [KEY, YUID]
     assert m.state["rows"] == {KEY_IN: YUID_IN, SIBLING_IN: YUID_IN}
-    # the token was a member on the way in and is a column on the way out
-    assert m.state["yuids"] == {YUID_IN: TOKEN}
+    # get_cluster leaves the token member out, and the master cannot be asked
+    # for it (no has_update_token)
+    assert m.state["yuids"] == {YUID_IN: None}
 
 
 def test_a_postgres_shaped_master_answers_in_one_call():

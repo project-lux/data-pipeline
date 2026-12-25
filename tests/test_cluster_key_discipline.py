@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.merger import MergeHandler
+from cache_doubles import RowCache
 
 X = "https://lux.test/data/person/" + "1" * 32   # the cluster being built
 Y = "https://lux.test/data/person/" + "0" * 32   # a DIFFERENT cluster
@@ -63,10 +64,10 @@ class StubRefMgr:
 def handler(resolves_to):
     dnb = {"name": "dnb", "type": "external", "merge_order": 1,
            "namespace": "https://d-nb.info/gnd/",
-           "recordcache": {"118540238##quaPerson":
-                           {"identifier": "118540238##quaPerson",
-                            "data": {"id": "https://d-nb.info/gnd/118540238",
-                                     "type": "Person"}}}}
+           "recordcache": RowCache({"118540238##quaPerson":
+                                    {"identifier": "118540238##quaPerson",
+                                     "data": {"id": "https://d-nb.info/gnd/118540238",
+                                              "type": "Person"}}})}
     h = object.__new__(MergeHandler)
     h.config = StubConfigs({"dnb": dnb})
     h.idmap = {}

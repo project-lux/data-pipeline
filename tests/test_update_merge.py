@@ -21,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lux_pipeline.cli.merge import CommandHandler
 from lux_pipeline.process.tasks import _task_manager, merge_task
 from lux_pipeline.process.tasks.merge_task import MergeManager
-from lux_pipeline.process.update import base
 from lux_pipeline.process.update.merge import MergeStep
 from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.progress import null_progress
@@ -212,12 +211,14 @@ def test_a_changed_record_alone_is_looked_up_in_the_live_map(world):
 def test_the_lookups_are_strict(world, monkeypatch):
     w = world
     seen = []
+    plain = IdMap.get_multi
 
-    def strict(idmap, keys, **kw):
-        seen.append(list(keys))
-        return idmap.get_multi(keys)
+    def get_multi(self, keys, chunk=1000, strict=False):
+        if strict:
+            seen.append(list(keys))
+        return plain(self, keys, chunk=chunk)
 
-    monkeypatch.setattr(base, "strict_get_multi", strict)
+    monkeypatch.setattr(IdMap, "get_multi", get_multi)
     MergeStep(w.cfgs, w.work, idmap=w.idmap, graph=Inbound({})).run()
     asked = [k for batch in seen for k in batch]
     assert w.key(1) in asked                     # the changed record's key

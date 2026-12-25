@@ -81,7 +81,7 @@ class LoadManager(TaskManager):
         cleared = []
         for which, src in self.sources:
             cache = getattr(self.configs, which)[src].get("datacache")
-            if cache is None or not hasattr(cache, "clear"):
+            if cache is None:
                 logger.warning(f"{src} has no datacache to clear")
                 continue
             logger.info(f"Clearing {src} datacache")

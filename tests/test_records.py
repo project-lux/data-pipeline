@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import records
 from lux_pipeline.records import Journey, Ref, record_keys, resolve
+from lux_pipeline.storage.cache.postgres import PooledCache
 from webui_fixtures import INTERNAL_URI, make_configs, seed_records
 
 AAT = "http://vocab.getty.edu/aat/"
@@ -213,11 +214,11 @@ def test_metadata_and_sample(built):
     assert isinstance(md["record_time"], datetime.datetime)
     ended = []
     cache.end_read = lambda: ended.append(True)
-    assert records.sample(cache) == ["300033618##quaType"]
-    assert records.sample(cache, typ="Type") == ["300033618##quaType"]
-    assert records.sample(cache, typ="Person") == []
-    assert records.sample(cache, since=datetime.datetime(2999, 1, 1)) == []
-    assert records.sample(cache, n=0) == []
+    assert cache.sample() == ["300033618##quaType"]
+    assert cache.sample(typ="Type") == ["300033618##quaType"]
+    assert cache.sample(typ="Person") == []
+    assert cache.sample(since=datetime.datetime(2999, 1, 1)) == []
+    assert cache.sample(n=0) == []
     assert len(ended) == 5
 
 
@@ -232,8 +233,9 @@ def test_sample_leaves_no_iteration_open():
         def rollback(self):
             log.append("rollback")
 
-    class Cache:
-        iterating_conn = Conn()
+    class Cache(PooledCache):
+        def __init__(self):
+            self.iterating_conn = Conn()    # no connection made
 
         def iter_keys(self):
             try:
@@ -245,7 +247,7 @@ def test_sample_leaves_no_iteration_open():
         def end_read(self):
             log.append("end_read")
 
-    assert records.sample(Cache(), n=3) == ["k0", "k1", "k2"]
+    assert Cache().sample(n=3) == ["k0", "k1", "k2"]
     assert log == ["cursor closed", "end_read", "rollback"]
 
 

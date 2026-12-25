@@ -14,7 +14,6 @@ from lux_pipeline.process.reference_manager import RecordGraph
 from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap.abstract import AbstractIdmap
-from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -90,7 +89,7 @@ class UpdateStep:
         """``(key, yuid)`` of each of the ``##qua`` `keys` the live map
         holds, in order."""
         for chunk in in_batches(keys, self.CHUNK):
-            got = strict_get_multi(self.idmap, chunk)
+            got = self.idmap.get_multi(chunk, strict=True)
             for k in chunk:
                 y = got.get(k)
                 if isinstance(y, str) and y:
@@ -101,7 +100,7 @@ class UpdateStep:
         are not members, a YUID with none maps to an empty set."""
         out = {}
         for chunk in in_batches(yuids, self.CHUNK):
-            got = strict_get_multi(self.idmap, chunk)
+            got = self.idmap.get_multi(chunk, strict=True)
             for y in chunk:
                 ms = got.get(y)
                 out[y] = {m for m in (ms if isinstance(ms, (set, frozenset, list, tuple)) else ())

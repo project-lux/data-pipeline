@@ -13,6 +13,7 @@ from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.wikipedia.loader import WpLoader
 from lux_pipeline.sources.wikipedia.mapper import WpMapper
+from cache_doubles import DictCache
 
 ROOT = Path(__file__).parent.parent
 
@@ -24,7 +25,7 @@ def test_loader_keys_articles_by_title_and_drops_untitled(tmp_path):
              {"title": "", "text": "empty title"}, {"title": "Athens", "text": "A city."}]
     with gzip.open(d / "article-texts.json.gz", "wt") as fh:
         fh.write("\n".join(json.dumps(l) for l in lines) + "\n")
-    ldr = WpLoader({"name": "wikipedia", "datacache": {}, "dumps_dir": "wikipedia",
+    ldr = WpLoader({"name": "wikipedia", "datacache": DictCache(), "dumps_dir": "wikipedia",
                     "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                     "input_files": {"records": [{"path": "article-texts.json.gz", "type": "lines.gz/json"}]}})
     ldr.prepare(0, 1)

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.utils import marc
 from lux_pipeline.process.utils.sniff import sniff_spec
+from cache_doubles import DictCache
 from marc_fixture import marc_record
 
 BOOK = marc_record("ocm00001 ", ("007", "ta"), ("007", "cr"), ("008", "  850101s1985    "),
@@ -31,7 +32,7 @@ BOOK_JSON = {
 
 
 def load(tmp_path, path, spec, cls=Loader, my_slice=0, max_slice=1, **entry):
-    ldr = cls({"name": "library", "namespace": "http://example.org/", "datacache": {},
+    ldr = cls({"name": "library", "namespace": "http://example.org/", "datacache": DictCache(),
                "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                "input_files": {"records": [{"path": str(path), "type": spec, **entry}]}})
     ldr.prepare(my_slice, max_slice)

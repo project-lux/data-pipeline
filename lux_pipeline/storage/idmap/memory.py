@@ -16,6 +16,9 @@ class IdMap(AbstractIdmap):
     # still answers its YUID but is left out of the YUID's member set.
     supports_member_dump = True
     member_presence = True
+    # the portable backup's members and registry (`iter_members`,
+    # `iter_yuid_registry`, `load_portable`)
+    portable_registry = True
 
     def __init__(self, config=None):
         # config is optional so tests can construct it bare; when given it

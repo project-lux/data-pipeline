@@ -120,6 +120,7 @@ class Backup:
     @staticmethod
     def refused(store):
         """Why `store` cannot be backed up or restored into, or None."""
+        # a probe: only a store that can refuse has it (the subsidiary idmap)
         fn = getattr(store, "backup_refused", None)
         return fn() if fn is not None else None
 
@@ -143,6 +144,7 @@ class Backup:
     def check_space(self, stores):
         """Refuse, before anything is written, when the `stores` that can
         say how big they are need more than the disk has free."""
+        # a probe: only a store with a native copy can say its size
         need = sum(s.backup_size() or 0 for s in stores if hasattr(s, "backup_size"))
         probe = os.path.abspath(self.directory)
         while not os.path.exists(probe):
@@ -167,6 +169,7 @@ class Backup:
             raise BackupRefused(why)
         os.makedirs(self.directory, exist_ok=True)
         copy = store
+        # a probe: a store with no backup() has no native copy, by design
         if (portable and kind in BY_KIND) or getattr(store, "backup", None) is None:
             copy = PortableCopy.of(store, kind)
         start = time.monotonic()
@@ -212,9 +215,10 @@ class Backup:
                     f"{entry['name']} was backed up natively ({entry['format']}) from "
                     f"{entry.get('store_class')}, and is configured as {self.class_path(store)}: "
                     f"restore it from a portable backup (lux backup --portable)")
+            # a probe: a store with no restore() has no native copy, by design
             if getattr(store, "restore", None) is None:
                 raise BackupRefused(f"{self.class_path(store)} cannot restore {entry['format']}")
-        elif entry["format"] == IDMAP_JSONL and not PortableIdMap.supports(store):
+        elif entry["format"] == IDMAP_JSONL and not store.portable_registry:
             raise BackupRefused(f"{self.class_path(store)} cannot load a portable idmap backup")
 
     def restore(self, store, entry, progress=null_progress):

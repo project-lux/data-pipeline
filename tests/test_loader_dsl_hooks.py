@@ -10,9 +10,10 @@ import pytest
 
 from lux_pipeline.artifacts.indexes import load_rows
 from lux_pipeline.process.base.loader import Loader
+from cache_doubles import DictCache
 
 
-class Cache(dict):
+class Cache(DictCache):
     def __init__(self, *a):
         super().__init__(*a)
         self.times = {}

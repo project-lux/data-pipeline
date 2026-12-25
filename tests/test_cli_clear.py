@@ -31,10 +31,6 @@ class StubStore:
         self.cleared += 1
 
 
-class NoClear:
-    """A store without clear(): skipped, never an error."""
-
-
 class StubConfigs(IndexConfigs):
     def __init__(self, tmp=None):
         self.internal = {
@@ -51,7 +47,7 @@ class StubConfigs(IndexConfigs):
                     "recordcache": StubStore("aat.recordcache"),
                     "indexes": {"reconcile_label": {}, "reconcile_id": {}}},
             "lcnaf": {"name": "lcnaf",
-                      "recordcache": NoClear(),
+                      "recordcache": StubStore("lcnaf.recordcache"),
                       "indexes": {"reconcile_label": {}}},
         }
         self.results = {
@@ -126,15 +122,15 @@ def test_comma_lists_of_sources_and_caches():
 def test_group_clears_only_computed_caches_like_manage_data():
     cfgs = StubConfigs()
     run(cfgs, ["--force"], source="external")
-    # a store without clear() is skipped
-    assert cfgs.cleared() == ["aat.recordcache"]
+    assert cfgs.cleared() == ["aat.recordcache", "lcnaf.recordcache"]
 
 
 def test_source_all_is_every_group_but_not_maps():
     cfgs = StubConfigs()
     run(cfgs, ["--force"], source="all")
     assert cfgs.cleared() == [
-        "ycba.recordcache", "ypm.recordcache", "aat.recordcache", "merged.recordcache"]
+        "ycba.recordcache", "ypm.recordcache", "aat.recordcache", "lcnaf.recordcache",
+        "merged.recordcache"]
 
 
 def test_source_all_never_touches_a_datacache():

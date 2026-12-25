@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from lux_pipeline.cli import pg_maintain
 from lux_pipeline.cli.pg_tune import pipeline_settings
 from lux_pipeline.process.utils.io import size_text
+from lux_pipeline.storage.postgres.base import PostgresStorage
 from lux_pipeline.storage.postgres.pg_tune import Tuning
 from lux_pipeline.web.actions import record
 from lux_pipeline.web.security import from_this_server
@@ -65,15 +66,13 @@ def iter_bloat(state, source="", cache=""):
     """A row per cache table, in configuration order; ``skipped`` for one
     that is not in Postgres."""
     for name, t, store in bloat_targets(state, source, cache):
-        if not callable(getattr(store, "bloat", None)):
+        if not isinstance(store, PostgresStorage):
             yield {"skipped": f"{name} {t}"}
             continue
         try:
             b = store.bloat()
         finally:
-            end = getattr(store, "end_read", None)
-            if end:
-                end()
+            store.end_read()
         # the store says whether it is worth rewriting (`PooledCache.bloat`)
         free = b["free_percent"]
         notes = []

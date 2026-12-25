@@ -93,14 +93,12 @@ satisfy, so it is enforced in three places rather than left to review:
    decision made here, and the master does not get to overwrite it.
 
 The master is reached only through its public interface —
-`get`/`get_multi`/`get_cluster`/`has_item`/`has_update_token` — which is why
-a redis master, a postgres one and the in-memory one all work without the
-subsidiary knowing which it has. Two differences between them are real and
-handled:
+`get`/`get_multi`/`get_cluster`/`has_item`/`has_update_token_multi`, all
+on `AbstractIdmap` — which is why a postgres master and the in-memory one
+both work without the subsidiary knowing which it has. One difference
+between them is real and handled:
 
-- `get_cluster()` exists only on the postgres backend. `_master_cluster()`
-  probes for it and otherwise falls back to the two lookups it replaces.
-- redis keeps update tokens as pseudo-members of the YUID set; postgres keeps
+- redis kept update tokens as pseudo-members of the YUID set; postgres keeps
   them in a column. Tokens are filtered out of incoming member sets, the same
   test `migrate-idmap.py` uses.
 

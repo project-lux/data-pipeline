@@ -19,6 +19,7 @@ from lux_pipeline.process.base.reconciler import LmdbReconciler
 from lux_pipeline.process.merger import MergeHandler, RecordMerger
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.process.reidentifier import Reidentifier
+from cache_doubles import RowCache
 
 
 # ---------------------------------------------------------------------------
@@ -278,13 +279,13 @@ def test_merge_output_independent_of_equivalent_set_order():
 
     def build(order):
         cfg_a = {"name": "aaa", "type": "external", "merge_order": 1,
-                 "recordcache": {"a": {"data": {"id": "yuid:1", "type": "Type",
-                                                "identified_by": [name("Alpha", True, gbl)]},
-                                       "source": "aaa", "identifier": "a"}}}
+                 "recordcache": RowCache({"a": {"data": {"id": "yuid:1", "type": "Type",
+                                                         "identified_by": [name("Alpha", True, gbl)]},
+                                                "source": "aaa", "identifier": "a"}})}
         cfg_b = {"name": "bbb", "type": "external", "merge_order": 1,
-                 "recordcache": {"b": {"data": {"id": "yuid:1", "type": "Type",
-                                                "identified_by": [name("Beta", True, gbl)]},
-                                       "source": "bbb", "identifier": "b"}}}
+                 "recordcache": RowCache({"b": {"data": {"id": "yuid:1", "type": "Type",
+                                                         "identified_by": [name("Beta", True, gbl)]},
+                                                "source": "bbb", "identifier": "b"}})}
         mh = object.__new__(MergeHandler)
         mh.config = StubSplitConfigs({"http://ext/aaa/a": (cfg_a, "a"),
                                       "http://ext/bbb/b": (cfg_b, "b")})

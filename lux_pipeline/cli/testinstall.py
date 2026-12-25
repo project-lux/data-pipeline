@@ -196,7 +196,7 @@ class CommandHandler(BaseHandler):
         for group in ("internal", "external"):
             for name, cfg in getattr(cfgs, group).items():
                 dc = cfg.get("datacache")
-                if dc is not None and hasattr(dc, "len_estimate"):
+                if dc is not None:
                     return f"{built} sources built; {name} datacache has ~{dc.len_estimate():,} records"
         return f"{built} sources built"
 

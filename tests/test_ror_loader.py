@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.ror.loader import RorLoader
+from cache_doubles import DictCache
 
 ORGS = [{"id": "https://ror.org/01abc", "name": "Alpha", "types": ["education"]},
         {"id": "https://ror.org/02def", "name": "Beta", "types": ["company"]},
@@ -33,7 +34,7 @@ def ror_zip(tmp_path):
 
 def make(tmp_path, path, fmt):
     cfg = {"name": "ror", "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
-           "datacache": {}, "dumpFilePath": str(path), "dumpFileType": fmt}
+           "datacache": DictCache(), "dumpFilePath": str(path), "dumpFileType": fmt}
     return RorLoader(cfg)
 
 
@@ -70,5 +71,5 @@ def test_the_legacy_load_is_gone():
 
 
 def test_should_process_item_only_filters_archive_members():
-    ldr = RorLoader({"name": "ror", "datacache": {}})
+    ldr = RorLoader({"name": "ror", "datacache": DictCache()})
     assert ldr.should_process_item({"id": "x"}) is True

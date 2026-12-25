@@ -17,6 +17,7 @@ from lux_pipeline.process.base.downloader import BaseDownloader
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.geonames.loader import GnLoader, open_dump
 from lux_pipeline.sources.geonames.mapper import GnMapper
+from cache_doubles import DictCache
 
 NS = "https://sws.geonames.org/"
 DUMP = "https://download.geonames.org/export/dump/"
@@ -54,7 +55,7 @@ def write(directory, zipped):
 
 
 def loader(path, **extra):
-    cfg = {"name": "geonames", "namespace": NS, "datacache": {},
+    cfg = {"name": "geonames", "namespace": NS, "datacache": DictCache(),
            "all_configs": SimpleNamespace(dumps_dir=str(path.parent)), "dumps_dir": "geonames",
            "input_files": INPUT_FILES, **extra}
     my_slice, max_slice = cfg.pop("slice", (0, 1))
@@ -114,7 +115,7 @@ def test_lux_load_file_names_the_allcountries_file(tmp_path):
     other.mkdir()
     with zipfile.ZipFile(other / "allCountries.zip", "w") as zf:
         zf.writestr("allCountries.txt", row(7, "Elsewhere"))
-    ldr = GnLoader({"name": "geonames", "namespace": NS, "datacache": {},
+    ldr = GnLoader({"name": "geonames", "namespace": NS, "datacache": DictCache(),
                     "all_configs": SimpleNamespace(dumps_dir=str(tmp_path)), "dumps_dir": "geonames",
                     "input_files": INPUT_FILES})
     ldr.prepare(0, 1, progress=Progress(), path=str(other / "allCountries.zip"))
@@ -149,7 +150,7 @@ def test_constructing_the_loader_opens_no_file(tmp_path, monkeypatch):
     write(tmp_path / "geonames", zipped=False)
     opened = []
     monkeypatch.setattr("builtins.open", lambda *a, **k: opened.append(a) or (_ for _ in ()).throw(AssertionError))
-    GnLoader({"name": "geonames", "namespace": NS, "datacache": {},
+    GnLoader({"name": "geonames", "namespace": NS, "datacache": DictCache(),
               "all_configs": SimpleNamespace(dumps_dir=str(tmp_path)), "dumps_dir": "geonames",
               "input_files": INPUT_FILES})
     assert opened == []
@@ -158,7 +159,7 @@ def test_constructing_the_loader_opens_no_file(tmp_path, monkeypatch):
 # --- in parallel -------------------------------------------------------------------------------
 
 
-class DeferringCache(dict):
+class DeferringCache(DictCache):
     """A dict that records the deferred-commit calls a Postgres cache gets."""
 
     def __init__(self):
@@ -244,7 +245,7 @@ def test_a_place_in_the_datacache_is_not_loaded_over_nor_built(tmp_path, monkeyp
     monkeypatch.setattr(GnMapper, "place_from_columns",
                         classmethod(lambda cls, ns, cols, parent=None:
                                     built.append(cols[0]) or real(ns, cols, parent)))
-    ldr = loader(d, datacache={"2": {"fetched": True}})
+    ldr = loader(d, datacache=DictCache({"2": {"fetched": True}}))
     assert ldr.process(overwrite=True) == 2
     assert ldr.out_cache["2"] == {"fetched": True} and built == ["1", "3"]
 

@@ -25,6 +25,7 @@ from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.process.utils import sniff
 from lux_pipeline.process.utils.sniff import (discover_input_files, sniff_compression,
                                               sniff_container, sniff_spec)
+from cache_doubles import DictCache
 
 BASE = ROOT / "tests" / "loader_tests"
 
@@ -36,7 +37,7 @@ class StubConfigs:
 
 
 def load_with(path, spec, name="t"):
-    cfg = {"name": name, "all_configs": StubConfigs(BASE), "datacache": {},
+    cfg = {"name": name, "all_configs": StubConfigs(BASE), "datacache": DictCache(),
            "input_files": {"records": [{"path": str(path), "type": spec}]}}
     ldr = Loader(cfg)
     ldr.prepare(0, 1)
@@ -348,7 +349,7 @@ def test_discover_a_whole_directory_and_paths_outside(tmp_path):
 
 
 def make_loader():
-    return Loader({"name": "src", "all_configs": StubConfigs(BASE), "datacache": {}})
+    return Loader({"name": "src", "all_configs": StubConfigs(BASE), "datacache": DictCache()})
 
 
 def test_guess_fmt_sniffs_content_and_logs_it(tmp_path, caplog):
@@ -366,7 +367,7 @@ def test_guess_fmt_unplaceable_says_set_type(tmp_path):
 
 def test_entry_without_type_loads_through_the_sniffer(tmp_path):
     fn = write(tmp_path / "records.json", json.dumps({"a": {"id": "1"}, "b": {"id": "2"}}))
-    cfg = {"name": "g", "all_configs": StubConfigs(tmp_path), "datacache": {},
+    cfg = {"name": "g", "all_configs": StubConfigs(tmp_path), "datacache": DictCache(),
            "input_files": {"records": [{"path": "records.json"}]}}
     ldr = Loader(cfg)
     ldr.prepare(0, 1)

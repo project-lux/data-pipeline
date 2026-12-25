@@ -18,6 +18,7 @@ from lux_pipeline.storage.lmdb.index import open_index
 from lux_pipeline.sources.oclc.loader import ViafLoader, index_key
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 from lux_pipeline.sources.oclc.reconciler import ViafReconciler
+from cache_doubles import DictCache
 
 NS = 'xmlns:ns1="http://viaf.org/viaf/terms#"'
 PERSON = (f'<ns1:VIAFCluster {NS}><ns1:viafID>102333412</ns1:viafID>'
@@ -33,7 +34,7 @@ WORK = (f'<ns1:VIAFCluster {NS}><ns1:viafID>777</ns1:viafID>'
         '<ns1:source nsid="Q1">WKP|Q1</ns1:source></ns1:sources></ns1:VIAFCluster>')
 
 
-class Cache(dict):
+class Cache(DictCache):
     def commit(self):
         pass
 

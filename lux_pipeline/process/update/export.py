@@ -201,9 +201,7 @@ class ExportStep(UpdateStep):
 
         # the mappers only read the idmap, as the build's export does (a map
         # with no memory cache, the filesystem or memory one, reads it as is)
-        enable = getattr(self.idmap, "enable_memory_cache", None)
-        if enable is not None:
-            enable()
+        self.idmap.enable_memory_cache()
 
         records, missing = self.built_records(set(deleted))
         out_dir = self.out_dir or os.path.join(self.cfgs.exports_dir, self.UPDATES_DIR)

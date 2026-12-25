@@ -558,13 +558,5 @@ def export_cache_slice(cfgs, targets, my_slice=-1, max_slice=-1, fmt="jsonl", ou
 def _fetch_multi(cache, keys):
     """``{key: record}`` for those of `keys` that `cache` holds, with the
     data as JSON text where the backend can hand it over unparsed: one query
-    for Postgres, a lookup per key for anything else."""
-    get_multi = getattr(cache, "get_multi", None)
-    if get_multi is not None:
-        return get_multi(keys, raw=True)
-    got = {}
-    for k in keys:
-        rec = cache[k]
-        if rec is not None:
-            got[k] = rec
-    return got
+    for Postgres, a lookup per key for anything else (`AbstractCache.get_multi`)."""
+    return cache.get_multi(keys, raw=True)

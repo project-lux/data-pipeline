@@ -22,12 +22,13 @@ from lux_pipeline.sources.bne.loader import BneLoader
 from lux_pipeline.sources.bnf.loader import BnfLoader
 from lux_pipeline.sources.bnf.mapper import BnfXmlMapper
 from lux_pipeline.sources.pleiades.loader import PleiadesLoader
+from cache_doubles import DictCache
 
 ROOT = Path(__file__).parent.parent
 
 
 def make(cls, tmp_path, name, records, **extra):
-    cfg = {"name": name, "datacache": {}, "dumps_dir": name,
+    cfg = {"name": name, "datacache": DictCache(), "dumps_dir": name,
            "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
            "input_files": {"records": records}}
     cfg.update(extra)
@@ -62,7 +63,7 @@ def test_bne_arraylines_and_array_files_keyed_by_id_variants(tmp_path):
 
 
 def test_bne_extract_identifier_order():
-    ldr = BneLoader({"name": "bne", "datacache": {}})
+    ldr = BneLoader({"name": "bne", "datacache": DictCache()})
     assert ldr.extract_identifier({"id": f"{BNE}A", "@id": f"{BNE}B", "idBNE": "C"}) == "A"
     assert ldr.extract_identifier({"@id": f"{BNE}B", "idBNE": "C"}) == "B"
     assert ldr.extract_identifier({"idBNE": "C"}) == "C"
@@ -118,7 +119,7 @@ def test_bnf_maps_exact_matches_as_equivalents_and_not_close_ones():
 
 
 def test_bnf_extract_identifier_and_bad_xml(tmp_path, caplog):
-    ldr = BnfLoader({"name": "bnf", "datacache": {}})
+    ldr = BnfLoader({"name": "bnf", "datacache": DictCache()})
     assert ldr.extract_identifier({"xml": '<rdf:RDF><rdf:Description rdf:about="https://data.bnf.fr/ark:/12148/cb9#about"/></rdf:RDF>'}) == "cb9"
     assert ldr.extract_identifier({"xml": "<x/>"}) is None
     bad = tmp_path / "bad.xml"
@@ -184,7 +185,7 @@ def test_pleiades_types_are_stored_in_a_real_cache(tmp_path):
 
 def test_graph_is_a_base_container():
     assert "graph" in CONTAINERS
-    ldr = Loader({"name": "g", "datacache": {}}).prepare(0, 1)
+    ldr = Loader({"name": "g", "datacache": DictCache()}).prepare(0, 1)
     assert ldr.process_fmt("graph.gz/raw") == [["graph", "gz"], ["raw"]]
     assert list(ldr.iterate_graph(io.BytesIO(b'{"@graph": [1, 2]}'), None, ["raw"])) == [1, 2]
     assert list(ldr.iterate_graph(io.BytesIO(b'[1]'), None, ["raw"])) == []
@@ -202,6 +203,6 @@ def test_samples_parse_and_resolve(sample):
     for k, v in d.items():
         if k.endswith("Class") and v:
             assert importObject(v) is not None
-    ldr = importObject(d["loaderClass"])({"name": d["name"], "datacache": {}})
+    ldr = importObject(d["loaderClass"])({"name": d["name"], "datacache": DictCache()})
     for e in d["input_files"]["records"]:
         assert ldr.process_fmt(e["type"])

@@ -212,6 +212,14 @@ def test_unknown_keys_are_none(built):
     assert f"{AAT}1##quaType" not in reader
 
 
+def test_a_strict_lookup_answers_as_a_plain_one(built):
+    # identify and lux update ask every idmap with strict=True
+    # (AbstractIdmap.get_multi); the snapshot takes it and answers the same
+    _, reader, _ = built
+    keys = [f"{AAT}1##quaType", f"{INTERNAL}person/{Y2}"]
+    assert reader.get_multi(keys, strict=True) == reader.get_multi(keys)
+
+
 def test_type_argument_and_unqualified_keys_as_the_live_map(built):
     _, reader, _ = built
     assert reader.get(f"{AAT}300404670", "Type") == f"{INTERNAL}concept/{Y2}"

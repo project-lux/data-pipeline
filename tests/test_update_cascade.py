@@ -14,7 +14,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.process.update import base
 from lux_pipeline.process.update.cascade import CascadeStep
 from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.sources.lux.marklogic.mapper import MlMapper
@@ -308,12 +307,14 @@ def test_no_marklogic_record_protects_only_the_globals(tmp_path):
 
 def test_the_lookups_are_strict(server, tmp_path, monkeypatch):
     seen = []
+    plain = IdMap.get_multi
 
-    def strict(idmap, keys, **kw):
-        seen.append(list(keys))
-        return idmap.get_multi(keys)
+    def get_multi(self, keys, chunk=1000, strict=False):
+        if strict:
+            seen.append(list(keys))
+        return plain(self, keys, chunk=chunk)
 
-    monkeypatch.setattr(base, "strict_get_multi", strict)
+    monkeypatch.setattr(IdMap, "get_multi", get_multi)
     s = Scenario(server, tmp_path, before={"obj": ([], INT)}, emptied=["obj"])
     s.run()
     asked = [k for batch in seen for k in batch]

@@ -32,6 +32,7 @@ logger = logging.getLogger("lux_pipeline")
 def _is_empty(store):
     """Whether a reference queue holds nothing: counted no further than one
     row where the store can (`queue_length`), exactly otherwise."""
+    # a probe: the Postgres queue's waiting rows (unclaimed) are not its rows
     queue_length = getattr(store, "queue_length", None)
     if queue_length is not None:
         return queue_length(1) == 0

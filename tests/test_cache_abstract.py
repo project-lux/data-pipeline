@@ -209,6 +209,36 @@ def test_batching_is_plain_writes(fs):
     assert dict(fs.iter_items())["b"]["data"] == {"id": "aat:0"}
 
 
+def test_empty_without_counting(fs):
+    """The first key is asked for, and the iteration closed."""
+    assert fs.is_empty()
+    fill(fs, 2)
+    assert not fs.is_empty()
+    closed = []
+
+    def keys():
+        try:
+            yield from ["a", "b"]
+        finally:
+            closed.append(True)
+    fs.iter_keys = keys
+    assert not fs.is_empty() and closed == [True]
+
+
+def test_close_does_nothing_by_default(fs):
+    assert fs.close() is None
+
+
+def test_a_sample_of_keys(fs):
+    fill(fs)
+    ended = []
+    fs.end_read = lambda: ended.append(True)
+    assert fs.sample(n=2) == ["30000/x", "30001/x"]
+    assert fs.sample(typ="Type") == ["30001/x", "30003/x", "30005/x"]
+    assert fs.sample(since=datetime.datetime(2999, 1, 1)) == []
+    assert fs.sample(n=0) == [] and len(ended) == 4
+
+
 def test_a_yuid_keyed_cache(tmp_path):
     c = MergedRecordCache({"name": "merged", "base_dir": str(tmp_path)})
     y = "0123456789abcdef0123456789abcdef0123"

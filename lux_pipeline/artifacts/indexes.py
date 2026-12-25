@@ -292,6 +292,10 @@ class IndexFile:
         # 0 for one never made: restore asks before replacing anything
         return index_entries(self.path) if os.path.isfile(self.path) else 0
 
+    def is_empty(self):
+        """As a cache's or map's: from the file's header, not a count."""
+        return len(self) == 0
+
     def backup_size(self):
         rows = self.rows()
         return os.path.getsize(self.path) + (rows.size if rows else 0)

@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.yale.library.loader import NAMESPACE, YulLoader
+from cache_doubles import DictCache
 
 
 class StubConfigs:
@@ -47,7 +48,7 @@ def write_dump(dirpath, files=4, per_file=3, ns="http://x.org/", prefix="f"):
 
 
 def make(cls, tmp_path, entries, **extra):
-    cfg = {"name": "test", "all_configs": StubConfigs(tmp_path), "datacache": {},
+    cfg = {"name": "test", "all_configs": StubConfigs(tmp_path), "datacache": DictCache(),
            "input_files": {"records": entries}}
     cfg.update(extra)
     ldr = cls(cfg)
@@ -178,7 +179,7 @@ def test_file_override_with_one_file_is_sliced_by_record(tmp_path):
 
 
 def yul(tmp_path, **cfg):
-    base = {"name": "ils", "all_configs": StubConfigs(tmp_path), "datacache": {}}
+    base = {"name": "ils", "all_configs": StubConfigs(tmp_path), "datacache": DictCache()}
     base.update(cfg)
     ldr = YulLoader(base)
     ldr.opened = []
@@ -210,7 +211,7 @@ def test_yul_identifier_strips_the_namespace(tmp_path):
 
 
 def test_yul_default_does_not_change_the_source_config(tmp_path):
-    cfg = {"name": "ils", "all_configs": StubConfigs(tmp_path), "datacache": {},
+    cfg = {"name": "ils", "all_configs": StubConfigs(tmp_path), "datacache": DictCache(),
            "dumpFilePath": str(tmp_path / "yul")}
     (tmp_path / "yul").mkdir()
     YulLoader(cfg).prepare(0, 1)

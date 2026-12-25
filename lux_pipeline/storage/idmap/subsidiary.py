@@ -13,14 +13,13 @@ does not exist here. The first lookup that touches it copies what the master
 knows into the local tables; from then on the local tables are the only thing
 answered from, and the master is never consulted about that key again.
 
-The master is read through its own public interface -- get/get_multi/
-get_cluster/has_item -- which is the whole reason this works against a redis
-master, a postgres one, or the in-memory one, without caring which. Two
-places where that difference is real and handled here: get_cluster only
-exists on the postgres backend (`_master_cluster` falls back to the two
-lookups it replaces), and redis keeps update tokens as pseudo-members of the
-YUID set while postgres keeps them in a column (`is_token` filters them out
-on the way in).
+The master is read through the identity map's interface
+(`storage/idmap/abstract.AbstractIdmap`: get/get_multi/get_cluster/has_item/
+has_update_token_multi), which is the whole reason this works against a
+postgres master or the in-memory one without caring which. Update tokens
+that a map keeps as pseudo-members of the YUID set are filtered out on the
+way in (`is_token`); a master that keeps no tokens (the memory map) answers
+`has_update_token_multi` with AttributeError, and nothing is copied.
 
 Isolation is enforced three ways, because "must not affect the master" is the
 requirement the whole thing exists to satisfy:
@@ -72,7 +71,6 @@ import psycopg2.extras
 
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.storage.idmap import postgres
-from lux_pipeline.storage.idmap.strict import strict_get_multi
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -239,16 +237,6 @@ class IdMap(postgres.IdMap):
         self._guard_distinct(master)
         self.master = ReadOnlyMaster(master, self.master_name)
 
-        # Capability probe rather than an isinstance check: the master is
-        # whatever its own config says, and only the postgres backend has
-        # get_cluster.
-        if not hasattr(self.master, "get"):
-            raise ValueError(
-                f"map store '{self.master_name}' has no get() and cannot be "
-                f"a master identity map")
-        self._master_has_cluster = hasattr(self.master, "get_cluster")
-        self._master_has_multi = hasattr(self.master, "get_multi")
-
     def _guard_distinct(self, master):
         """Refuse to share storage with the master.
 
@@ -322,12 +310,8 @@ class IdMap(postgres.IdMap):
     def _master_get_multi(self, keys, chunk=1000, strict=False):
         if not keys:
             return {}
-        if not self._master_has_multi:
-            return {k: self._master_get(k) for k in keys}
         try:
-            if strict:
-                return strict_get_multi(self.master, keys, chunk=chunk)
-            return self.master.get_multi(keys, chunk=chunk)
+            return self.master.get_multi(keys, chunk=chunk, strict=strict)
         except ReadOnlyMasterError:
             raise
         except Exception as e:
@@ -342,23 +326,16 @@ class IdMap(postgres.IdMap):
         drifted would otherwise hand back a class the key is not in, and the
         key would never get an origin row -- so every lookup would re-ask.
         """
-        if self._master_has_cluster:
-            try:
-                (yuid, members) = self.master.get_cluster(key)
-            except ReadOnlyMasterError:
-                raise
-            except Exception as e:
-                raise MasterUnavailable(
-                    f"master idmap '{self.master_name}' get_cluster({key}) "
-                    f"failed: {e}") from e
-            if not yuid:
-                return (None, None)
-            return (yuid, set(members or ()) | {key})
-
-        yuid = self._master_get(key)
+        try:
+            (yuid, members) = self.master.get_cluster(key)
+        except ReadOnlyMasterError:
+            raise
+        except Exception as e:
+            raise MasterUnavailable(
+                f"master idmap '{self.master_name}' get_cluster({key}) "
+                f"failed: {e}") from e
         if not yuid:
             return (None, None)
-        members = self._master_get(yuid)
         return (yuid, set(members or ()) | {key})
 
     # -------------------------------------------------------------- hydration
@@ -465,10 +442,8 @@ class IdMap(postgres.IdMap):
         if not ask or not self.copy_update_token:
             return out
         try:
-            if hasattr(self.master, "has_update_token_multi"):
-                current = self.master.has_update_token_multi(ask)
-            else:
-                current = {y for y in ask if self.master.has_update_token(y)}
+            # AttributeError: a master that keeps no tokens (the memory map)
+            current = self.master.has_update_token_multi(ask)
         except (AttributeError, ReadOnlyMasterError):
             return out
         except Exception as e:

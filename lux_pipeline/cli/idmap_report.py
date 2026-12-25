@@ -68,7 +68,7 @@ def subsidiary_store(cfgs, name):
     if name not in cfgs.map_stores:
         raise ValueError(f"No map called {name!r} (maps: {', '.join(sorted(cfgs.map_stores))})")
     store = targets.map_store(cfgs, name)
-    if not hasattr(store, "iter_divergence"):
+    if store.master_name is None:
         raise ValueError(f"{name!r} is not a subsidiary identity map: it is "
                          f"{type(store).__module__}.{type(store).__name__}")
     return store

@@ -48,14 +48,35 @@ def test_every_idmap_provides_the_required_methods(store):
 
 
 @pytest.mark.parametrize("name", [
-    "iter_items", "has_update_token", "has_update_token_multi", "iter_members",
-    "iter_yuid_registry", "load_portable", "backup", "restore", "backup_refused",
-    "change_marker", "dump_members", "dump_registry", "record_presence",
-    "record_member_presence", "optimize", "expire_yuids", "ensure_covering_indexes",
-    "popitems", "queue_length", "release_claims", "standing", "iter_divergence"])
+    "has_update_token", "add_update_token", "iter_members", "iter_yuid_registry",
+    "load_portable", "backup", "restore", "backup_refused", "change_marker", "dump_members",
+    "dump_registry", "record_presence", "record_member_presence", "expire_yuids",
+    "ensure_covering_indexes", "index_sizes", "popitems", "queue_length", "release_claims",
+    "standing", "iter_divergence"])
 def test_what_only_some_maps_can_do_is_not_in_the_interface(name):
-    """Callers find these with getattr."""
+    """Callers find these with getattr, or ask isinstance (pg_maintain)."""
     assert not hasattr(AbstractIdmap, name)
+
+
+@pytest.mark.parametrize("name", ["iter_items", "is_empty", "close", "portable_registry",
+                                  "master_name"])
+def test_what_every_map_answers_is_in_the_interface(name):
+    assert hasattr(AbstractMap, name)
+
+
+@pytest.mark.parametrize("name", ["has_update_token_multi", "token_date", "optimize",
+                                  "disable_memory_cache", "enable_memory_cache"])
+def test_what_every_idmap_answers_is_in_the_interface(name):
+    assert hasattr(AbstractIdmap, name) and not hasattr(AbstractMap, name)
+
+
+def test_what_kind_of_map_it_is():
+    """The portable registry is the memory and Postgres maps' (the
+    subsidiary's through the Postgres one); only the subsidiary has a
+    master."""
+    assert [c for c in MAPS if c.portable_registry] == [memory.IdMap, postgres.IdMap,
+                                                        subsidiary.IdMap]
+    assert AbstractMap.master_name is None and all(c.master_name is None for c in MAPS)
 
 
 @pytest.fixture
@@ -91,6 +112,45 @@ def test_the_defaults_look_up_clusters(fsmap):
     assert fsmap.get_cluster(key) == (yuid, {key}) == fsmap.get_cluster(AAT + "1", "Type")
     assert fsmap.get_cluster("nope##quaType") == (None, None)
     assert fsmap.get_multi([key, "x##quaType"]) == {key: yuid, "x##quaType": None}
+
+
+def test_the_defaults_every_map_has(fsmap):
+    """The map in a file has neither iter_items nor is_empty of its own."""
+    assert fsmap.is_empty()
+    fsmap["a"] = "1"
+    fsmap["b"] = "2"
+    assert not fsmap.is_empty()
+    assert list(fsmap.iter_items()) == [("a", "1"), ("b", "2")]
+    assert fsmap.close() is None
+
+
+def test_strict_is_taken_and_ignored_by_default(fsmap):
+    key = AAT + "1##quaType"
+    yuid = fsmap.mint(AAT + "1", "concept", "Type")
+    assert fsmap.get_multi([key], strict=True) == {key: yuid}
+
+
+def test_update_tokens_many_at_once_by_default(fsmap):
+    """`has_update_token` asked of each; a map that keeps no tokens raises
+    AttributeError, as asking it directly does (the subsidiary catches it)."""
+    yes = fsmap.mint(AAT + "1", "concept", "Type")
+    no = fsmap.mint(AAT + "2", "concept", "Type")
+    fsmap.add_update_token(yes)
+    assert fsmap.has_update_token_multi([yes, no]) == {yes}
+    with pytest.raises(AttributeError):
+        memory.IdMap().has_update_token_multi(["x"])
+
+
+def test_maintenance_does_nothing_by_default():
+    m = memory.IdMap()
+    assert (m.optimize(), m.disable_memory_cache(), m.enable_memory_cache()) == (None,) * 3
+
+
+def test_token_date():
+    assert AbstractIdmap.token_date("__20261207__") == "2026-12-07"
+    assert AbstractIdmap.token_date("__20261207a__") == "2026-12-07"
+    assert AbstractIdmap.token_date("__days3__") == "__days3__"
+    assert AbstractIdmap.token_date(None) is None
 
 
 def test_a_write_needs_a_class(fsmap):

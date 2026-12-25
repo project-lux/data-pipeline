@@ -6,7 +6,7 @@ type, followed through every cache and the identity map.
     ref = resolve(cfgs, "obj/12345", source="ycba")  # a bare identifier
     ref = resolve(cfgs, "7f3a...")                    # a YUID (bare UUID or full URI)
     j = Journey(cfgs, ref).look()    # datacache, recordcache, identity, merged, marklogic
-    keys = sample(cfgs.external["aat"]["recordcache"], n=20, typ="Type")
+    keys = cfgs.external["aat"]["recordcache"].sample(n=20, typ="Type")
 
 What `lux interactive`, `lux viz` and ``manage-data.py --debug-record``
 did by hand, for `lux show` and the web UI's record pages. Everything is
@@ -34,7 +34,6 @@ the MarkLogic mapper, as the export makes it (`Journey.exported`).
 """
 
 import copy
-import itertools
 import logging
 import re
 from contextlib import contextmanager
@@ -397,20 +396,10 @@ class Journey:
     def find_cluster(self, keys):
         """``(key, yuid, members)`` for the first of `keys` the idmap
         knows, or None."""
-        idmap = self.idmap
-        if hasattr(idmap, "get_cluster"):
-            for k in keys:
-                yuid, members = idmap.get_cluster(k)
-                if yuid:
-                    return k, yuid, members
-            return None
-        if len(keys) > 1 and hasattr(idmap, "get_multi"):
-            found = idmap.get_multi(keys)
-            keys = [k for k in keys if found.get(k)]
         for k in keys:
-            yuid = idmap.get(k)
+            yuid, members = self.idmap.get_cluster(k)
             if yuid:
-                return k, yuid, idmap.get(yuid)
+                return k, yuid, members
         return None
 
     def set_identity(self, key, yuid, members):
@@ -426,7 +415,7 @@ class Journey:
         master say about the first of `keys` either knows, else the first
         tried, with the ``key`` looked at (`IdMap.standing`). None when the
         idmap is not a subsidiary."""
-        if not hasattr(self.idmap, "standing"):
+        if self.idmap.master_name is None:
             return None
         first = None
         with self.noting("subsidiary"):
@@ -652,44 +641,6 @@ def metadata(cache, key):
         if md and md.get(field) is not None:
             out[field] = md[field]
     return out
-
-
-def sample(cache, n=50, typ=None, since=None):
-    """Up to `n` keys of `cache`: of records of type `typ` (``Concept``
-    is any concept type; this reads records, so it scans the cache), or
-    with a record time of at least `since`, or any.
-
-    Nothing is left open afterwards. A Postgres cache iterates through a
-    server-side cursor on a second connection (``iterating_conn``); stopping
-    after `n` keys closes the cursor (closing the generator) but would leave
-    that connection idle in its transaction, holding the table's ACCESS
-    SHARE lock (a later TRUNCATE or CLUSTER of the table then fails), and
-    ``end_read`` ends only the main connection's. So that transaction is
-    rolled back here, where the iteration is known to be over; not in
-    ``end_read``, which a build calls while a slice may still be
-    iterating."""
-    it = None
-    try:
-        if typ:
-            it = cache.iter_keys_type(typ)
-        elif since:
-            it = cache.iter_keys_since(since)
-        else:
-            it = cache.iter_keys()
-        return [str(k) for k in itertools.islice(it, max(0, int(n)))]
-    finally:
-        close = getattr(it, "close", None)
-        if close is not None:
-            close()
-        end = getattr(cache, "end_read", None)
-        if end is not None:
-            end()
-        conn = getattr(cache, "iterating_conn", None)
-        if conn is not None and not getattr(conn, "autocommit", True):
-            try:
-                conn.rollback()
-            except Exception as e:  # a look must not fail on tidying up
-                logger.debug(f"ending the iteration's transaction: {e}")
 
 
 def validate(cfgs, row):

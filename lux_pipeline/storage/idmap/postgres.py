@@ -90,6 +90,9 @@ def _changes_members(method):
 class IdMap(AbstractIdmap, PostgresStorage):
     # True when the table is the map's name for want of a tableName
     _table_from_name = False
+    # the portable backup's members and registry (`iter_members`,
+    # `iter_yuid_registry`, `load_portable`)
+    portable_registry = True
 
     def __init__(self, config):
         self.configs = config["all_configs"]

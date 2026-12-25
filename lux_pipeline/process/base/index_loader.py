@@ -80,7 +80,7 @@ class IndexLoader(Sliced):
         ``("names"|"uris", key, recid, type)`` for each name (lower-cased;
         too long ones dropped) and each equivalent URI of each record that
         acquires and has a type. ``self.records`` counts the records read."""
-        ttl = self.in_cache.len_estimate() if hasattr(self.in_cache, "len_estimate") else -1
+        ttl = self.in_cache.len_estimate()
         if self.sliced():
             if ttl and ttl > 0:
                 ttl = -(-ttl // self.max_slice)

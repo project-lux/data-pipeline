@@ -454,6 +454,27 @@ class PooledCache(AbstractCache, PostgresStorage):
             return
         self.conn.rollback()
 
+    def sample(self, n=50, typ=None, since=None):
+        """`AbstractCache.sample`, and the iterating connection's
+        transaction ended too. The keys come through a server-side cursor
+        on that second connection (`iterating_conn`); stopping after `n`
+        closes the cursor (closing the generator) but would leave the
+        connection idle in its transaction, holding the table's ACCESS
+        SHARE lock (a later TRUNCATE or CLUSTER of the table then fails),
+        and `end_read` ends only the main connection's. So it is rolled
+        back here, where the iteration is known to be over; not in
+        `end_read`, which a build calls while a slice may still be
+        iterating."""
+        try:
+            return super().sample(n, typ=typ, since=since)
+        finally:
+            conn = self.iterating_conn
+            if conn is not None and not conn.autocommit:
+                try:
+                    conn.rollback()
+                except Exception as e:  # a look must not fail on tidying up
+                    logger.debug(f"ending the iteration's transaction: {e}")
+
     def latest(self):
         # max() reads one entry off the insert_time index. The obvious
         # spelling, ORDER BY insert_time DESC LIMIT 1, could not: DESC implies

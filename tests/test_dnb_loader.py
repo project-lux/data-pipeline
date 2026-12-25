@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline.process.utils.objects import importObject
 from lux_pipeline.process.base.loader import Loader
 from lux_pipeline.sources.dnb.loader import DnbLoader
+from cache_doubles import DictCache
 
 ROOT = Path(__file__).parent.parent
 GND = "https://d-nb.info/gnd/"
@@ -46,7 +47,7 @@ def dumps(tmp_path):
 
 
 def make(tmp_path, records, workers=(0, 1)):
-    ldr = DnbLoader({"name": "dnb", "namespace": GND, "datacache": {}, "dumps_dir": "dnb",
+    ldr = DnbLoader({"name": "dnb", "namespace": GND, "datacache": DictCache(), "dumps_dir": "dnb",
                      "all_configs": SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path)),
                      "input_files": {"records": records}})
     ldr.prepare(*workers)
@@ -107,7 +108,7 @@ def test_ndjson_lines_with_no_id_are_skipped_and_counted(tmp_path, caplog):
 
 
 def test_extract_identifier_handles_both_shapes():
-    ldr = DnbLoader({"name": "dnb", "datacache": {}})
+    ldr = DnbLoader({"name": "dnb", "datacache": DictCache()})
     assert ldr.extract_identifier(entity("7")) == "7"
     assert ldr.extract_identifier({"list": [subject("9")]}) == "9"
     assert ldr.extract_identifier({"no": "id"}) is None
@@ -117,8 +118,8 @@ def test_the_container_is_only_known_to_dnb():
     assert DnbLoader.extra_containers == ("sachbegriff",)
     assert not hasattr(DnbLoader, "load")
     with pytest.raises(ValueError, match="container type 'sachbegriff'"):
-        Loader({"name": "x", "datacache": {}}).process_fmt("sachbegriff.gz/json")
-    assert DnbLoader({"name": "dnb", "datacache": {}}).process_fmt("sachbegriff.gz/json") == [["sachbegriff", "gz"], ["json"]]
+        Loader({"name": "x", "datacache": DictCache()}).process_fmt("sachbegriff.gz/json")
+    assert DnbLoader({"name": "dnb", "datacache": DictCache()}).process_fmt("sachbegriff.gz/json") == [["sachbegriff", "gz"], ["json"]]
 
 
 def test_sample_parses_and_resolves():

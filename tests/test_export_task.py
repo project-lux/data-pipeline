@@ -24,6 +24,7 @@ from lux_pipeline.process.tasks import _task_manager, export_task
 from lux_pipeline.process.tasks._task_manager import WorkerFailed
 from lux_pipeline.process.tasks.export_task import ExportManager, RUN_LABEL
 from lux_pipeline.progress import StatusWriter, null_progress
+from lux_pipeline.storage.cache.abstract import AbstractCache
 
 PHASES = ("export_slice", "export_triples_slice", "export_used",
           "export_cache_slice")
@@ -352,12 +353,16 @@ def test_a_source_is_added_once(harness):
 # --- export_used -------------------------------------------------------------
 
 
-class MemCache:
+class MemCache(AbstractCache):
     def __init__(self, rows, multi=True):
         self.rows = rows
         if not multi:
-            self.get_multi = None
+            # no get_multi of its own: AbstractCache's, a get per key
+            self.get_multi = lambda keys, raw=False: AbstractCache.get_multi(self, keys, raw=raw)
         self.queries = 0
+
+    def get(self, k, _key_type=None, raw=False):
+        return self[k]
 
     def iter_keys(self):
         return iter(self.rows)

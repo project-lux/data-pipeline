@@ -12,7 +12,8 @@ such form: it is one LMDB file, copied as it is (`artifacts.indexes.IndexFile`).
   YUID registry (``{"yuid", "token", "minted"[, "missing_since"]}``), so the
   update tokens, minted YUIDs without members and the members no source has
   any more survive. A map supports it by having
-  ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``.
+  ``iter_members()``, ``iter_yuid_registry()`` and ``load_portable()``, and
+  says so with ``portable_registry = True`` (`AbstractMap`).
 
 One class a kind of store: `PortableMap`, `PortableCache` and
 `PortableIdMap`; `PortableCopy.of` picks. Everything streams: nothing
@@ -23,7 +24,6 @@ its ``load_portable`` may do in one (Postgres).
 
 import datetime
 import gzip
-import inspect
 import json
 import os
 import random
@@ -84,7 +84,7 @@ class PortableCopy:
     def of(store, kind, fmt=None):
         """The copy for `store`, a cache or map: to read `fmt`, a
         manifest entry's format, or, with none, to write what it supports."""
-        if fmt == IDMAP_JSONL or (fmt is None and kind == "map" and PortableIdMap.supports(store)):
+        if fmt == IDMAP_JSONL or (fmt is None and kind == "map" and store.portable_registry):
             return PortableIdMap(store)
         return BY_KIND[kind](store)
 
@@ -94,15 +94,9 @@ class PortableCopy:
     # --- writing ---
 
     def items(self):
-        """``(key, value)`` for every key in the store, streamed: the
-        store's own ``iter_items()`` when it has one, else each key of ``iter_keys()`` looked up."""
-        store = self.store
-        fn = getattr(store, "iter_items", None)
-        if fn is not None:
-            yield from fn()
-            return
-        for k in store.iter_keys():
-            yield k, store.get(k)
+        """``(key, value)`` for every key in the store, streamed: its
+        ``iter_items()`` (`AbstractCache`, `AbstractMap`)."""
+        yield from self.store.iter_items()
 
     def backup(self, dest_dir, stem, progress=null_progress):
         """Write the store under `dest_dir`; the manifest entry's fields."""
@@ -175,9 +169,6 @@ class PortableMap(PortableCopy):
                     self.store.set(r["k"], member)
             else:
                 self.store.set(r["k"], r["v"])
-        checkpoint = getattr(self.store, "checkpoint", None)
-        if checkpoint is not None:
-            checkpoint()
 
 
 class PortableCache(PortableCopy):
@@ -197,29 +188,20 @@ class PortableCache(PortableCopy):
                                **{f: rec[f] for f in self.FIELDS if rec.get(f) not in (None, "")}}
 
     def begin(self):
-        try:
-            self.accepted = set(inspect.signature(self.store.set).parameters)
-        except (TypeError, ValueError):
-            self.accepted = set()
-        self.deferring = hasattr(self.store, "defer_commits")
-        if self.deferring:
-            self.store.defer_commits(every=CHUNK)
+        self.store.defer_commits(every=CHUNK)
 
     def put(self, chunk):
         for r in chunk:
             v = r["v"]
-            kw = {f: v[f] for f in self.SET_FIELDS if f in v and f in self.accepted}
+            kw = {f: v[f] for f in self.SET_FIELDS if f in v}
             if "identifier" not in kw and "yuid" not in kw:
-                kw[getattr(self.store, "key", "identifier")] = r["k"]
+                kw[self.store.key] = r["k"]
             self.store.set(v["data"], **kw)
-        checkpoint = getattr(self.store, "checkpoint", None)
-        if checkpoint is not None:
-            checkpoint()
+        self.store.checkpoint()
 
     def end(self):
-        if self.deferring:
-            self.store.flush()
-            self.store.resume_commits()
+        self.store.flush()
+        self.store.resume_commits()
 
     def same(self, got, value):
         return got is not None and super().same(got["data"], value["data"])
@@ -227,11 +209,6 @@ class PortableCache(PortableCopy):
 
 class PortableIdMap(PortableCopy):
     """The identity map: its members, and its registry of YUIDs."""
-
-    @staticmethod
-    def supports(store):
-        return all(hasattr(store, m) for m in ("iter_members", "iter_yuid_registry",
-                                               "load_portable"))
 
     def members(self):
         """The members' rows as written; ``missing_since`` only on one that

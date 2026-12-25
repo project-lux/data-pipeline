@@ -115,9 +115,8 @@ class RefetchManager(TaskManager):
             counts = {"fetched": 0, "empty": 0, "redirected": 0, "failed": 0}
             out[name] = counts
             cache = cfg["datacache"] if self.all_records else cfg["recordcache"]
-            est = getattr(cache, "len_estimate", None)
             progress(phase="refetch", description=name,
-                     total=(est() if est else 0) // max(mx, 1), completed=0)
+                     total=cache.len_estimate() // max(mx, 1), completed=0)
             done = 0
             for ident in self.identifiers(cfgs, cfg, n):
                 if self.max_records > -1 and done >= self.max_records:
