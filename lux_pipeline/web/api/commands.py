@@ -4,7 +4,7 @@ form makes, and starting it (`web/runner.py`).
 
 A submitted form is read the same way for the live preview and for the
 real start (`form_values`), and turned into a command line by
-`_introspect.argv_from_values`, which checks it as the command's parser
+`_introspect.CommandSpec.argv`, which checks it as the command's parser
 would. Options a form never shows (`_introspect.hidden`: the prefix, the
 console view, one worker of many, ... and a command's own `hidden`) are the
 runner's, or the command's.
@@ -16,28 +16,19 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 
 from lux_pipeline.cli.build import PHASES as BUILD_PHASES
-from lux_pipeline.cli._introspect import (all_command_specs, argv_from_values, confirm_reason,
-                                         groups, hidden, listed_command_spec, option_name,
-                                         values_from_argv)
+from lux_pipeline.cli._introspect import CommandSpec, groups
 
 router = APIRouter(prefix="/api/commands", tags=["commands"])
 GROUP_LABELS = {"phases": "Build phases", "steps": "Steps between and after the phases",
                 "stores": "Caches, maps and indexes", "info": "Information"}
 
 
-def shown(spec):
-    """The options a form shows, global ones first, each with the
-    ``name`` a command line spells it with."""
-    hide = hidden(spec["name"])
-    return [{**o, "name": option_name(o)} for o in spec["options"] if o["dest"] not in hide]
-
-
 def catalogue():
-    specs = {s["name"]: s for s in all_command_specs()}
+    specs = {s.name: s for s in CommandSpec.all()}
     out = []
     for gid, names in groups().items():
-        cmds = [{"name": n, "summary": specs[n]["summary"], "runnable": specs[n]["runnable"],
-                 "confirms": specs[n]["confirms"], "runs_workers": specs[n]["runs_workers"]}
+        cmds = [{"name": n, "summary": specs[n].summary, "runnable": specs[n].runnable,
+                 "confirms": specs[n].confirms, "runs_workers": specs[n].runs_workers}
                 for n in names if n in specs]
         if cmds:
             out.append({"group": gid, "label": GROUP_LABELS[gid], "commands": cmds})
@@ -55,17 +46,17 @@ def form_values(spec, form):
     option two fields, a repeated one a line each, an optional value given
     bare a ``<dest>__bare`` box; empty fields are left out."""
     out = {}
-    for o in shown(spec):
-        d = o["dest"]
-        if o["kind"] == "flag":
+    for o in spec.shown_options():
+        d = o.dest
+        if o.kind == "flag":
             if _get(form, d):
-                out[d] = o["flag_value"]
-        elif isinstance(o["nargs"], int):
+                out[d] = o.flag_value
+        elif isinstance(o.nargs, int):
             items = [v.strip() for v in form.getlist(d) if isinstance(v, str) and v.strip()] \
                 if hasattr(form, "getlist") else []
             if items:
                 out[d] = items
-        elif o["repeat"]:
+        elif o.repeat:
             texts = form.getlist(d) if hasattr(form, "getlist") else [form.get(d) or ""]
             items = [line.strip() for t in texts if isinstance(t, str)
                      for line in t.splitlines() if line.strip()]
@@ -75,7 +66,7 @@ def form_values(spec, form):
             value = _get(form, d)
             if value:
                 out[d] = value
-            elif o["nargs"] == "?" and o["const"] is not None and _get(form, f"{d}__bare"):
+            elif o.nargs == "?" and o.const is not None and _get(form, f"{d}__bare"):
                 out[d] = True
     return out
 
@@ -83,7 +74,7 @@ def form_values(spec, form):
 def build_values(form):
     """`lux build`'s values from its page: the phases ticked become
     ``--skip`` for those that are not (clear is ``--clear``)."""
-    spec = listed_command_spec("build")
+    spec = CommandSpec.listed("build")
     values = form_values(spec, form)
     if hasattr(form, "getlist") and "phases_shown" in form:
         ticked = set(form.getlist("phase"))
@@ -101,10 +92,10 @@ def command_line(spec, values):
     after the command, the whole command line as it will run (``lux``, the
     runner's ``--no-ui --prefix``), and why it needs confirming.
     ValueError for values the command's parser would refuse."""
-    argv = argv_from_values(spec, values)
+    argv = spec.argv(values)
     tail = argv[1:]
-    text = "lux " + shlex.join(argv) + " --no-ui --prefix <log_dir>/" + spec["name"] + "-<timestamp>"
-    return tail, text, confirm_reason(spec, values)
+    text = "lux " + shlex.join(argv) + " --no-ui --prefix <log_dir>/" + spec.name + "-<timestamp>"
+    return tail, text, spec.confirm_reason(values)
 
 
 def preview(spec, values):
@@ -119,10 +110,10 @@ def preview(spec, values):
 def run_again_url(command, argv):
     """A link to the form, filled in as the run was."""
     try:
-        spec = listed_command_spec(command)
-        if not spec["runnable"]:
+        spec = CommandSpec.listed(command)
+        if not spec.runnable:
             return None
-        values = values_from_argv(spec, argv)
+        values = spec.values(argv)
     except (ValueError, SystemExit):
         return None
     query = []
@@ -148,7 +139,7 @@ def get_catalogue():
 
 @router.get("/{name}")
 def get_spec(name: str):
-    return listed_command_spec(name)
+    return CommandSpec.listed(name).as_dict()
 
 
 @router.post("/{name}/preview")
@@ -156,7 +147,7 @@ async def post_preview(request: Request, name: str):
     """The command line for a form (what the page sends as it is typed
     in: the error, if any, in the answer) or for JSON ``{"values": {dest:
     value}}`` (a value the command cannot take is a 400)."""
-    spec = listed_command_spec(name)
+    spec = CommandSpec.listed(name)
     if "json" in request.headers.get("content-type", ""):
         body = await request.json()
         values = body.get("values", body) if isinstance(body, dict) else None
@@ -173,5 +164,5 @@ async def post_preview(request: Request, name: str):
 async def post_dry_run(request: Request):
     form = await request.form()
     values = build_values(form)
-    tail, _, _ = command_line(listed_command_spec("build"), values)
+    tail, _, _ = command_line(CommandSpec.listed("build"), values)
     return {"steps": request.app.state.runner.dry_run(tail)}

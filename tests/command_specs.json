@@ -1,0 +1,548 @@
+{
+ "timing-report": {
+  "name": "timing-report",
+  "module": "lux_pipeline.cli.timing_report",
+  "doc": "Add up the build's per-slice timing, stage by stage, and its profiles.\n\n    lux timing-report                          # each phase's latest run in log_dir\n    lux timing-report --phase merge\n    lux timing-report --dir <log_dir>/build-<ts>   # one run, or a build's steps\n    lux timing-report --dir /path/to/logs\n    lux timing-report --compare old/ new/      # two runs side by side\n    lux timing-report --profile                # and the top 20 functions (--profile runs)\n    lux timing-report --profile 40 --phase reconcile\n    lux --no-ui timing-report                  # plain text, for logs and diffs\n\nEvery phase's `PhaseTimer` writes\n``timing-<phase>-<slice>.json`` into its run's directory\n(``<log_dir>/<command>-<timestamp>/``; ``log_dir`` itself for a run\nwith no prefix); this finds each phase's latest run in the directory\ngiven and the runs below it, and adds that run's slices up: records,\nwall time, worker- and cpu-hours, the share of worker time in each stage\n(nested stages listed under their parent, never subtracted twice), and the\nslow and fast slices. Works on a running build\ntoo: a phase still in flight shows as not finished, with partial numbers.\nPhases are listed in the order the build runs them (reconcile,\nreconcile-refs, identify, merge, ...).\n\nWith more than one phase, a summary of them all follows: start to end\nand the time between phases, a timeline, the stages that account for\nthe most elapsed time across every phase, and the phases that waited on\na slow slice.\n\n``--profile [N]`` adds the top N functions from the\n``profile-<phase>-<slice>.prof`` files that ``lux reconcile|merge|export\n--profile`` (or ``LUX_PROFILE=1``) leaves beside the JSON, by cumulative\nand by own time, and what each stage's same-named function calls.\n\n``--dir`` (and ``--compare``) take ``log_dir``, a run's or a build's\ndirectory, or an old flat copy, and read them without loading\nthe configuration; otherwise the configuration is read, not instantiated,\nfor ``log_dir``. Read-only, so safe while a build runs.\n\nRendered with Rich: a panel per phase, a bar for each stage's share of\nworker time, slow slices in red, and in ``--compare`` changes coloured by\nwhether they are better or worse. ``--no-ui`` prints plain text, for logs\nand diffs.",
+  "summary": "Add up the build's per-slice timing, stage by stage, and its profiles.",
+  "group": "info",
+  "runs_workers": false,
+  "needs_configs": false,
+  "runnable": true,
+  "confirms": null,
+  "options": [
+   {
+    "dest": "log",
+    "flags": [
+     "--log"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Log level: DEBUG, INFO, WARNING, ERROR (default INFO)",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "debug",
+    "flags": [
+     "--debug"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Log at DEBUG and re-raise errors",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "env",
+    "flags": [
+     "--env"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Use this .env instead of ./.env and ~/.lux/.env: a bare NAME is ~/.lux/<NAME>.env, a path (./x, ~/x, /x) a file or a directory's .env",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "source",
+    "flags": [
+     "--source",
+     "--sources"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Sources to process: all, internal, external, results, or names separated by commas",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "max_records",
+    "flags": [
+     "--max-records",
+     "--max_records"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Stop each worker after this many records",
+    "default": -1,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "max_workers",
+    "flags": [
+     "--max-workers",
+     "--max_workers"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Number of workers (default: LUX_MAX_WORKERS or the system record's max_workers, else cpus - 3)",
+    "default": 0,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "my_worker",
+    "flags": [
+     "--my-worker",
+     "--my_worker"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Run as this worker of --max-workers in this process (engine null)",
+    "default": -1,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "engine",
+    "flags": [
+     "--engine"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Task engine (default mp)",
+    "default": null,
+    "choices": [
+     "mp",
+     "ray",
+     "null"
+    ],
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "no_ui",
+    "flags": [
+     "--no-ui",
+     "--no_ui",
+     "--disable-ui"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Plain output instead of the console view",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "prefix",
+    "flags": [
+     "--prefix"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "This run's directory: its record, logs and workers' status files (default <log_dir>/<command>-<timestamp>)",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "background",
+    "flags": [
+     "-b",
+     "--background"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Start the command in the background and return: output in <prefix>/stdout.log, follow it with lux watch <prefix>",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "dir",
+    "flags": [
+     "--dir"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "A run's or build's directory, or one holding runs or timing-*.json (default: log_dir, each phase's latest run)",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": false
+   },
+   {
+    "dest": "phase",
+    "flags": [
+     "--phase"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Only this phase, e.g. merge or reconcile-refs",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": false
+   },
+   {
+    "dest": "compare",
+    "flags": [
+     "--compare"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Two runs' or builds' directories, side by side",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": 2,
+    "const": null,
+    "repeat": false,
+    "global": false
+   },
+   {
+    "dest": "profile",
+    "flags": [
+     "--profile"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Also the top N (default 20) functions from the profile-*.prof files a --profile run leaves",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": "?",
+    "const": 20,
+    "repeat": false,
+    "global": false
+   }
+  ]
+ },
+ "watch": {
+  "name": "watch",
+  "module": "lux_pipeline.cli.watch",
+  "doc": "Attach to a running or finished build and show its progress and logs.\n\n    lux watch <log_dir>/reconcile-2026-11-03-101500    # one run: its workers and its driver\n    lux watch <log_dir>/build-2026-11-03-101500        # a lux build: step by step, to the end\n    lux watch --latest                                 # the newest run; its build, if it has one\n\nA run is a directory under ``log_dir``: the workers' ``w<n>.status`` and\n``w<n>.log``, the driver's ``driver.log`` and its record ``run.json``.\nThe view shows a row per worker and tails every log,\nthe driver's included, so a phase's tail -- reconcile's identify,\nmetatypes and write-refs after its workers have finished -- is seen as it\nruns, and the view ends when the run's record says it is over (or, for a\nrun with no record, when every worker says done).\n\nA ``lux build`` has no workers of its own: watching it follows its steps\nin turn, each as its own run, moving on as the build's record marks one\nfinished and the next started, until the build ends.",
+  "summary": "Attach to a running or finished build and show its progress and logs.",
+  "group": "info",
+  "runs_workers": false,
+  "needs_configs": false,
+  "runnable": false,
+  "confirms": null,
+  "options": [
+   {
+    "dest": "log",
+    "flags": [
+     "--log"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Log level: DEBUG, INFO, WARNING, ERROR (default INFO)",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "debug",
+    "flags": [
+     "--debug"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Log at DEBUG and re-raise errors",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "env",
+    "flags": [
+     "--env"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Use this .env instead of ./.env and ~/.lux/.env: a bare NAME is ~/.lux/<NAME>.env, a path (./x, ~/x, /x) a file or a directory's .env",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "source",
+    "flags": [
+     "--source",
+     "--sources"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Sources to process: all, internal, external, results, or names separated by commas",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "max_records",
+    "flags": [
+     "--max-records",
+     "--max_records"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Stop each worker after this many records",
+    "default": -1,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "max_workers",
+    "flags": [
+     "--max-workers",
+     "--max_workers"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Number of workers (default: LUX_MAX_WORKERS or the system record's max_workers, else cpus - 3)",
+    "default": 0,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "my_worker",
+    "flags": [
+     "--my-worker",
+     "--my_worker"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Run as this worker of --max-workers in this process (engine null)",
+    "default": -1,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "engine",
+    "flags": [
+     "--engine"
+    ],
+    "positional": false,
+    "kind": "str",
+    "type_name": null,
+    "help": "Task engine (default mp)",
+    "default": null,
+    "choices": [
+     "mp",
+     "ray",
+     "null"
+    ],
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": true
+   },
+   {
+    "dest": "no_ui",
+    "flags": [
+     "--no-ui",
+     "--no_ui",
+     "--disable-ui"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Plain output instead of the console view",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "background",
+    "flags": [
+     "-b",
+     "--background"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Start the command in the background and return: output in <prefix>/stdout.log, follow it with lux watch <prefix>",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": true,
+    "flag_value": true
+   },
+   {
+    "dest": "prefix",
+    "flags": [],
+    "positional": true,
+    "kind": "str",
+    "type_name": null,
+    "help": "The run to watch: its directory",
+    "default": null,
+    "choices": null,
+    "required": false,
+    "nargs": "?",
+    "const": null,
+    "repeat": false,
+    "global": false
+   },
+   {
+    "dest": "latest",
+    "flags": [
+     "--latest"
+    ],
+    "positional": false,
+    "kind": "flag",
+    "type_name": null,
+    "help": "Watch the newest run in log_dir",
+    "default": false,
+    "choices": null,
+    "required": false,
+    "nargs": 0,
+    "const": true,
+    "repeat": false,
+    "global": false,
+    "flag_value": true
+   },
+   {
+    "dest": "interval",
+    "flags": [
+     "--interval"
+    ],
+    "positional": false,
+    "kind": "float",
+    "type_name": "float",
+    "help": "Seconds between file reads",
+    "default": 0.5,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": false
+   },
+   {
+    "dest": "workers",
+    "flags": [
+     "--workers"
+    ],
+    "positional": false,
+    "kind": "int",
+    "type_name": "int",
+    "help": "Worker count (default: from the status files)",
+    "default": 0,
+    "choices": null,
+    "required": false,
+    "nargs": null,
+    "const": null,
+    "repeat": false,
+    "global": false
+   }
+  ]
+ }
+}

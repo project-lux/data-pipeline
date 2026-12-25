@@ -304,12 +304,12 @@ def test_lux_upload_file_goes_with_one_upload_and_only_to_send(installation, sen
     assert sent == []
 
 def test_upload_command_is_listed_and_confirmed():
-    from lux_pipeline.cli._introspect import command_spec, confirm_needed, groups
+    from lux_pipeline.cli._introspect import CommandSpec, groups
     assert "upload" in groups()["phases"]
-    spec = command_spec("upload")
-    assert confirm_needed(spec, {"type": "ml"})
-    assert not confirm_needed(spec, {"type": "ml", "list": True})
-    assert not confirm_needed(spec, {"all": True, "check": True})
+    spec = CommandSpec.of("upload")
+    assert spec.confirm_reason({"type": "ml"}) is not None
+    assert spec.confirm_reason({"type": "ml", "list": True}) is None
+    assert spec.confirm_reason({"all": True, "check": True}) is None
 
 
 # --- {machine} -------------------------------------------------------------------------
