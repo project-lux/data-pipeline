@@ -1495,6 +1495,8 @@ per changed source returns the same records over https.
 
 ## SEC43a. The collector's `done` is a set
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC43): in one PR with SEC38's collector sites. State: approved; not implemented.
+
 **After.** None. May share a PR with SEC38.
 
 **Files and symbols.** `process/collector.py`: `Collector.collect` (`done`).
@@ -1521,6 +1523,8 @@ PR #699), not byte identity.
 change.
 
 ## SEC43b. The collector's crawl has a limit
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC43): the databox_dev measurement first; the `MAX_EQUIVALENTS` value goes to Rob before it is set. State: approved; not implemented.
 
 **After.** SEC43a merged; the measurement; decision 46's value.
 

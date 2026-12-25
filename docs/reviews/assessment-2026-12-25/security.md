@@ -1435,6 +1435,8 @@ http (each host then redirects to https). Builds do not fetch.
 
 ### SEC43. The collector's crawl is bounded (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as recommended. SEC43a (`done` a set) now, in one PR with SEC38's collector sites (both edit `process/collector.py`), checked against the assertion files. SEC43b: the measurement on databox_dev first (crawl size, hop depth for IS13, repeat acquires for BUG53); the `MAX_EQUIVALENTS` value then comes back to Rob before it is set. State: approved; not implemented.
+
 Finding SC-8 (L). Two parts: SEC43a a **move**, SEC43b a **fix**.
 
 **Now.** `Collector.collect` (`process/collector.py:136-279`): `done = []`,
