@@ -107,6 +107,8 @@ also in BUG38.
 
 ## SEC1. The Wikidata sender validates plan rows and the pointer
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC1 for the decision and any amendment). State: in progress: branch `signed-uploads` (paused under the one-agent rule).
+
 **After.** None. May share a PR with SEC21.
 
 **Files and symbols.** `sources/wikidata/uploader.py`: `QID`,
@@ -149,6 +151,8 @@ a refusal.
 
 ## SEC2. An S3 key stays below the download directory (BASE CLASS)
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC2 for the decision and any amendment). State: queued: branch `sec2-s3-paths`.
+
 **After.** None. May share a PR with SEC25.
 
 **Files and symbols.** `process/network/base.py`: `Transfer` (new classmethod
@@ -178,6 +182,8 @@ in `tests/test_s3_downloader.py` unchanged).
 **Size.** ~25 lines, 2 files, 1 h. pipeline-configs: no change.
 
 ## SEC3. The idmap backup pointer is guarded by host (BASE CLASS)
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC3 for the decision and any amendment). State: queued after SEC1 (same files).
 
 **After.** SEC1 and SEC2 merged (same files).
 
@@ -273,6 +279,8 @@ web runner.
 
 ## SEC5. Completion never expands a configuration name
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC5 for the decision and any amendment). State: **PR #705**.
+
 **After.** None.
 
 **Files and symbols.** `cli/completion.py`: `names`, `TEMPLATE`
@@ -310,6 +318,8 @@ databox_dev as well as on macOS's bash 3.2.
 **Size.** ~30 lines, 1 file + tests, 1-2 h. pipeline-configs: no change.
 
 ## SEC6. The feed walk stays on the feed's host, with a timeout
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC6 for the decision and any amendment). State: **PR #706**.
 
 **After.** None; before DUP-3.2 starts. May share a PR with SEC13.
 
@@ -387,6 +397,8 @@ pipeline-configs: no change.
 
 ## SEC8. The QLever token is not logged or put in a URL
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC8 for the decision and any amendment). State: approved; not implemented.
+
 **After.** None; before DUP-3.3. May share a PR with SEC9.
 
 **Files and symbols.** `storage/qlever/base.py`: `SparqlClient.update`,
@@ -448,6 +460,8 @@ machines.
 **Size.** ~15 lines, 2 files, 1 h. pipeline-configs: no change.
 
 ## SEC10. `maxGrowth` and a per-tab diff for the Sheet
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC10 for the decision and any amendment). State: approved; not implemented.
 
 **After.** None.
 

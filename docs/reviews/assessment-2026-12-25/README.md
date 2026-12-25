@@ -123,6 +123,21 @@ fragments were finished. They are not proposals and have no task here.
 | **ART-1** | The `Artifact` class in `artifacts/artifact.py` | **merged, PR #703** | `architecture.md` (IN9 to IN16, IN18, AR5a, AR14 wait on it: met) |
 | **INF-1** | The storage interface declared on the abstract bases, the probe sites made plain calls (identify's presence hooks and the backup's probes stay probes, with a comment: the option Rob took) | **merged, PR #704** | `architecture.md` (AR7, AR8, IN2 to IN8, IN32, IN35, IN41 wait on it: met); `structure.md` (P15 waits on it: met) |
 
+
+Security items approved on 2026-12-25 (each marked at its heading in `security.md`, with any amendment):
+
+| Item | Decision | State |
+|---|---|---|
+| **SEC1** | approved, with signing added | in progress: branch `signed-uploads` (paused under the one-agent rule) |
+| **SEC2** | approved, as written | queued: branch `sec2-s3-paths` |
+| **SEC3** | approved, as written | queued after SEC1 (same files) |
+| **SEC5** | approved, as written | **PR #705** |
+| **SEC6** | approved, amended (see the item) | **PR #706** |
+| **SEC8** | approved, amended (see the item) | approved; not implemented |
+| **SEC10** | approved, as written | approved; not implemented |
+
+Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
+
 Every item that follows one of the four begins its task with "read that
 PR's diff": whatever the PR already did is struck from the item. The
 architecture fragment was written before any of the four existed and was

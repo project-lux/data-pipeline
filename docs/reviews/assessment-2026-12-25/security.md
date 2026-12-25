@@ -186,6 +186,8 @@ YUID. Archives are never extracted to disk (`loader.py:423-443`).
 
 ### SEC1. The Wikidata sender validates plan rows and the pointer (priority 1)
 
+> **Approved** (Rob, 2026-12-25), with an addition: the plan is also **signed**. The bucket policy exists but may change, and the code acts on the plan. An HMAC-SHA256 over every plan file's SHA-256, the plan directory's name and the pointer token goes in a new signature file beside `plan.json`. The key is one per upload record at `~/.lux/keys/<upload>.key` (0600), made by the signing side (the build server) and copied to the sender VM. An unsigned plan is refused unless `--allow-unsigned` is given; a wrong signature is always refused. The same signing covers the idmap backup (with its own key, which never goes on the VM). State: in progress: branch `signed-uploads` (paused under the one-agent rule).
+
 Finding WD-1 (M). A **fix**.
 
 **Now.** `LuxIdUploader.fetch_latest` (`sources/wikidata/uploader.py:655-670`)
@@ -228,6 +230,8 @@ records it. Recommend: Rob confirms the policy exists and the doc names it.
 
 ### SEC2. An S3 key stays below the download directory (priority 1) **BASE CLASS**
 
+> **Approved** (Rob, 2026-12-25), as written (`Transfer.path_problem` on the base class). State: queued: branch `sec2-s3-paths`.
+
 Finding S3-1 (M). A **fix**.
 
 **Now.** `S3Transfer.listing` (`process/network/s3.py:300`):
@@ -259,6 +263,8 @@ added method, no signature changes). Alternative: a function in
 both users (here and SEC25) are transfers' paths.
 
 ### SEC3. The idmap backup pointer is guarded by host (priority 1) **BASE CLASS**
+
+> **Approved** (Rob, 2026-12-25), as written: the host check, and `check_canonical` moved to `BaseUploader`. Decision 3: no `LUX_CANONICAL_IDMAP` requirement for the idmap upload (the recommendation). State: queued after SEC1 (same files).
 
 Finding ID-1 (M). A **fix**, with one **move**.
 
@@ -341,6 +347,8 @@ item and SEC26.
 
 ### SEC5. Completion never expands a configuration name (priority 1)
 
+> **Approved** (Rob, 2026-12-25), high priority, as written. Decision 2 (refusing such keys at load) is not part of it. State: **PR #705**.
+
 Finding SW-2 (M). A **fix**.
 
 **Now.** `cli/completion.py:461`:
@@ -376,6 +384,8 @@ Recommend: an error in `lux config check` first, a refusal at load only
 after the live configuration checks clean; not in this item.
 
 ### SEC6. The feed walk stays on the feed's host, with a timeout (priority 1)
+
+> **Approved** (Rob, 2026-12-25), high priority, **amended**. The walk stays within the collection URL's **registrable domain** (Public Suffix List, the `publicsuffixlist` package), not its exact host: `as.example.co.uk` may page to `data.example.co.uk`, but never to any other `.co.uk`. Timeouts: 10s to connect; 120s with no answer for a collection, page or OAI-PMH list, 30s for a record; a timed-out collection or page is retried twice (after 10 and 30 seconds). State: **PR #706**.
 
 Finding SC-1 (M). A **fix**.
 
@@ -459,6 +469,8 @@ one click, and `ssh -L` to a TCP port keeps working.
 
 ### SEC8. The QLever token is not logged or put in a URL (priority 2)
 
+> **Approved** (Rob, 2026-12-25), **amended**: `lux initialize` makes the local reference graph's token (`QleverStorage.token()` already writes `<refgraph_dir>/access_token`, 0600, on first use; initialize asks for it up front). An external QLever instance's token is its operator's; the pipeline only reads it. Proposed to Rob, not yet decided: a fresh token at every `QleverStorage.start()` (not when already running), so a token seen in `ps` or a log stops working at the next restart. State: approved; not implemented.
+
 Finding QL-1 (M). A **fix**.
 
 **Now.** `storage/qlever/base.py:331` writes `ACCESS_TOKEN = {self.token()}`
@@ -515,6 +527,8 @@ non-loopback `refgraph_url`: warning or refusal? Recommend warning (a
 QLever on another host is a legitimate layout).
 
 ### SEC10. `maxGrowth` and a per-tab diff for the Sheet (priority 2)
+
+> **Approved** (Rob, 2026-12-25), as written: `maxGrowth` (optional, catalogued, pipeline-configs companion), 0.25 on the Sheet's artifact records to start, after the row counts are checked; the per-tab diff in `made_from`. State: approved; not implemented.
 
 Finding SH-1 (M, design). A **fix**.
 
