@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 from lux_pipeline.process import identity_resolver as ir
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog, IdentityResolver
 
 from test_assertion_log_lifecycle import StubConfigs, StubIdmap, a_record
 
@@ -41,7 +41,7 @@ def resolver(tmp_path):
 
 def test_close_sorts_the_slice_file_in_byte_order(tmp_path):
     cfgs = StubConfigs(tmp_path)
-    w = IdentityResolver(cfgs, StubIdmap(cfgs), 3)
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 3)
     for n in (5, 1, 10, 2):
         w.write_record(a_record(n))
     w.close()
@@ -54,7 +54,7 @@ def test_close_sorts_the_slice_file_in_byte_order(tmp_path):
 
 def test_a_failed_presort_leaves_the_file_and_warns(tmp_path, monkeypatch, caplog):
     cfgs = StubConfigs(tmp_path)
-    w = IdentityResolver(cfgs, StubIdmap(cfgs), 4)
+    w = AssertionLog(cfgs, StubIdmap(cfgs), 4)
     w.write_record(a_record(2))
     w.write_record(a_record(1))
 

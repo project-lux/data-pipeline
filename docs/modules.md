@@ -78,7 +78,7 @@ edited)
 `split_uri` takes a source's `matches` entry only where a URI's host starts (`match_at_start`,
 `MATCH_PREFIX`: a scheme, slashes, whole host labels; never inside a path), a namespace around
 another source's URI (double wrapping) names nothing, and `fix_identifier` refuses control
-characters (`CONTROL_CHARS`; `IdentityResolver.write_record` refuses them too): data from outside
+characters (`CONTROL_CHARS`; `AssertionLog.write_record` refuses them too): data from outside
 cannot name another source's records or split the assertion files. A machine's settings are `LUX_*`
 variables (the table `config_schema.SETTINGS`, a `Setting` each: its key, variable, default and
 whether it is a directory, a number or required; `Config.settle_settings` gives each its default
@@ -386,14 +386,16 @@ reads the file when no idmap); `write_refs` (`--write-refs`). The files the phas
 live under `temp_dir`, never the working directory: `process/work_files.py` `WorkFiles` names them
 (`assertions(n)`, `metatypes(n)`, `references()`, the patterns), `WorkFiles.for_run(cfgs,
 work_dir=None)` the one place an update's directory replaces `temp_dir`; `metatypes`,
-`metatypes_pattern` and `references` create the directory, the assertion names do not (the log is
-opened on its first write)
+`metatypes_pattern` and `references` create the directory, the assertion names do not. Each slice's
+assertion log is an `AssertionLog` (`process/identity_resolver.py`, beside the `IdentityResolver`
+that reads it; the one set-up line in `reconcile_slice`): `write_record`, `close`, opened on its
+first write and presorted at `close()`
 
 ## `process/phases/identify.py`
 
 `resolve_identity`, `report_lines`, `vacuum_idmap`: `run-identify.py`'s body, also
 `ReconcileManager.finish`'s first step. `IdentityResolver` (`process/identity_resolver.py`) is the
-sort pipeline: each reconcile slice presorts its `assertions-<n>.tsv` at `close()` and identify
+sort pipeline: each reconcile slice's `AssertionLog` presorts its `assertions-<n>.tsv` at `close()` and identify
 merges (`sort -m`) when `sort -c` passes on every input; sorts are keyless where the line is the
 order; `-S` defaults to `25%` of memory (`LUX_SORT_BUFFER`), `--parallel` to the core count up to 16
 (`LUX_SORT_PARALLEL`). Its last step, `presence`, dumps the Postgres registry and diffs it against
@@ -967,7 +969,7 @@ stubbed by conftest `_uploads_ready`; refuses unless `--force`), after identify 
 `UPLOAD_AFTER` is what `after` may be) through `uploader.UpdatePatchUploader` (`P/upload-export`:
 the files `P/work/export.json` names, the update found through `LUX_PARENT_RUN`, or `lux upload
 --type NAME --file P` by hand); a failed upload step carries on and the update ends failed.
-Everything an update writes is under `P/work`: `reconcile_slice`, `IdentityResolver`,
+Everything an update writes is under `P/work`: `reconcile_slice`, `AssertionLog`, `IdentityResolver`,
 `ReferenceManager`, `write_refs` and `WorkFiles.for_run` take `work_dir=None` (None: `temp_dir`, a
 build's, unchanged); `resolve_identity` reads `temp_dir`'s assertion logs whatever the resolver's
 `work_dir`.

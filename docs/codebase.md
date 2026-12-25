@@ -18,7 +18,7 @@ The rest of the code is divided according to function:
   * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`). Nothing here knows of sources; the classes sources instantiate are in base/
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
-  * identity_resolver: resolve the identity map from the assertions reconcile logs
+  * identity_resolver: each reconcile slice's log of assertions (`AssertionLog`), and the identity map resolved from them (`IdentityResolver`)
   * merger: merge records that describe the same entity down to one record
   * reidentifier: rewrite external URIs in a record to internal identifiers
   * reference_manager: manage the references between records (`ReferenceManager`), and what a merged record says in the reference graph (`RecordGraph`)

@@ -18,7 +18,7 @@ from test_assertion_log_lifecycle import StubConfigs, StubIdmap  # noqa: E402
 from webui_fixtures import make_configs  # noqa: E402
 
 from lux_pipeline.config import CONTROL_CHARS, match_at_start  # noqa: E402
-from lux_pipeline.process.identity_resolver import IdentityResolver  # noqa: E402
+from lux_pipeline.process.identity_resolver import AssertionLog  # noqa: E402
 from lux_pipeline.process.utils import safe_xml  # noqa: E402
 
 ROOT = Path(__file__).parent.parent / "lux_pipeline"
@@ -155,7 +155,7 @@ def test_an_identifier_with_a_control_character_names_nothing(cfgs, bad):
 
 def test_the_assertions_file_gets_no_line_nobody_wrote(tmp_path, caplog):
     stub = StubConfigs(tmp_path)
-    w = IdentityResolver(stub, StubIdmap(stub))
+    w = AssertionLog(stub, StubIdmap(stub))
     forged = ("http://vocab.getty.edu/aat/1\nhttp://example.org/A##quaType\t"
               "http://example.org/B##quaType\tF1\nX")
     w.write_record({"data": {"id": "http://example.org/rec/1", "type": "Type",

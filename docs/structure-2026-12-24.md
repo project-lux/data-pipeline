@@ -262,7 +262,7 @@ inside `runtime.py` (keeps the bootstrap in one file, at 400 lines).
 
 ## B. Identity
 
-### B1. `AssertionLog` split from `IdentityResolver` (priority 1)
+### B1. `AssertionLog` split from `IdentityResolver` (priority 1) **[done #699]**
 
 **Now.** `process/identity_resolver.py:128` `IdentityResolver` is 1,468 lines
 and 49 methods. Its docstring starts "Two roles":

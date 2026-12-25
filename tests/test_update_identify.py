@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from lux_pipeline.process.identity_resolver import IdentityResolver
+from lux_pipeline.process.identity_resolver import AssertionLog, IdentityResolver
 from lux_pipeline.process.update.identify import IdentifyStep
 from lux_pipeline.process.update.work import WorkDir
 from lux_pipeline.storage.idmap.memory import IdMap as MemoryIdMap
@@ -188,8 +188,8 @@ def env(request, tmp_path, monkeypatch):
 
         def write(self, *records, n=0):
             """The reconcile step's assertion log: each record its URI and
-            its equivalents' (IdentityResolver.write_record)."""
-            log = IdentityResolver(cfgs, inner, n, work_dir=str(work))
+            its equivalents' (AssertionLog.write_record)."""
+            log = AssertionLog(cfgs, inner, n, work_dir=str(work))
             for uri, *equivs in records:
                 log.write_record({"data": {"id": uri, "type": "Person",
                                            "equivalent": [{"id": e} for e in equivs]}})

@@ -140,9 +140,9 @@ def make_stubs(log, queue):
         def write_metatypes(self, my_slice):
             log.append(("write_metatypes", my_slice))
 
-    class IdentityResolver:
-        def __init__(self, cfgs, idmap, my_slice=-1, max_slice=-1):
-            log.append(("IdentityResolver", cfgs, idmap, my_slice, max_slice))
+    class AssertionLog:
+        def __init__(self, cfgs, idmap, my_slice=-1, work_dir=None):
+            log.append(("AssertionLog", cfgs, idmap, my_slice))
 
         def write_record(self, rec):
             log.append(("write_record", rec["data"]["id"], rec["data"].get("reconciled")))
@@ -162,7 +162,7 @@ def make_stubs(log, queue):
         def put_all(self, name):
             log.append(("put_all", name))
 
-    return Reconciler, ReferenceManager, IdentityResolver, PoolManager
+    return Reconciler, ReferenceManager, AssertionLog, PoolManager
 
 
 class StubConfigs:
@@ -253,7 +253,7 @@ def test_each_record_goes_through_the_steps_in_order(harness):
     # set-up: the three collaborators, built with what the script gave them
     assert h.log[0] == ("Reconciler", h.cfgs, h.idmap, h.networkmap)
     assert h.log[1] == ("ReferenceManager", h.cfgs, h.idmap, 1)      # unsliced: one worker
-    assert h.log[2] == ("IdentityResolver", h.cfgs, h.idmap, -1, -1)
+    assert h.log[2] == ("AssertionLog", h.cfgs, h.idmap, -1)
     assert h.log[3] == ("memory_cache", True)                       # unsliced: cache stays accurate
     assert h.log[4] == ("iter_records", "ycba")
 
@@ -312,7 +312,7 @@ def test_sliced_run(harness):
     h.configure(ycba_rows=[row("0"), row("1"), row("2"), row("3")])
     h.run(ycba_todo(h), my_slice=1, max_slice=2)
     assert ("ReferenceManager", h.cfgs, h.idmap, 2) in h.log
-    assert ("IdentityResolver", h.cfgs, h.idmap, 1, -1) in h.log
+    assert ("AssertionLog", h.cfgs, h.idmap, 1) in h.log
     assert ("memory_cache", False) in h.log and ("memory_cache", True) not in h.log
     assert h.only("iter_records_slice") == [("iter_records_slice", "ycba", 1, 2)]
     assert [c[2] for c in h.only("acquire")] == ["1", "3"]
