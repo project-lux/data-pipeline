@@ -37,6 +37,7 @@ from pathlib import Path
 
 from lux_pipeline.cli._handler import BaseHandler
 from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.config_store import KEY_RE
 from lux_pipeline.process.utils.io import Replacing
 
 logger = logging.getLogger("lux_pipeline")
@@ -309,7 +310,10 @@ def sourced(path):
 
 
 def names(cfgs, kind):
-    """The names of `kind` (`NAME_KINDS`) in configuration `cfgs`, sorted."""
+    """The names of `kind` (`NAME_KINDS`) in configuration `cfgs`, sorted:
+    only those a key may be (`config_store.KEY_RE`), since the shell script
+    puts them on a command line. A record's key comes from its file's name,
+    which nothing but `lux config` checks."""
     if kind == "sources":
         out = [*cfgs.internal, *cfgs.external, *cfgs.results]
     elif kind == "maps":
@@ -322,7 +326,7 @@ def names(cfgs, kind):
         out = [*cfgs.record_origins, *getattr(cfgs, "derived_artifacts", {})]
     else:
         raise ValueError(f"unknown kind of name {kind!r}: one of {', '.join(NAME_KINDS)}")
-    return sorted(set(out))
+    return sorted({n for n in out if isinstance(n, str) and KEY_RE.match(n)})
 
 
 class CommandHandler(BaseHandler):
@@ -404,21 +408,34 @@ _lux_names() {{
     _lux_found=${{!vval}}
 }}
 
-# the names --env takes: ~/.lux/NAME.env
-_lux_envs() {{
+# the names --env takes: ~/.lux/NAME.env (in a subshell: it globs, which
+# _lux_value turns off)
+_lux_envs() (
     local f
+    set +f
     for f in "$HOME"/.lux/*.env; do
         [[ -e $f ]] || continue
         f=${{f##*/}}
         printf '%s\n' "${{f%.env}}"
     done
-}}
+)
 
 # COMPREPLY for a value: $1 a _lux_takes line, $2 the word so far, $3 the
 # --env given, $4 what to put before each answer (an --option= readline
-# will replace)
+# will replace). Runs with globbing off (set -f), restored after: names come
+# from the configuration's files, and none may be expanded or evaluated
 _lux_value() {{
-    local cur=$2 env=$3 prefix=$4 how comma words head=""
+    local globbing=1 rc
+    [[ $- == *f* ]] && globbing=0
+    set -f
+    _lux_value_noglob "$@"
+    rc=$?
+    (( globbing )) && set +f
+    return $rc
+}}
+
+_lux_value_noglob() {{
+    local cur=$2 env=$3 prefix=$4 how comma words head="" w
     set -- $1
     how=$2 comma=$3
     shift 3
@@ -438,7 +455,10 @@ _lux_value() {{
             compopt -o filenames 2>/dev/null
             return ;;
         envs)
-            COMPREPLY=($(compgen -W "$(_lux_envs)" -- "$cur") $(compgen -f -- "$cur"))
+            for w in $(_lux_envs); do
+                [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+            done
+            COMPREPLY+=($(compgen -f -- "$cur"))
             compopt -o filenames 2>/dev/null
             return ;;
         commands) words=$_lux_commands ;;
@@ -458,7 +478,10 @@ $words" ;;
         done
         words=$keep
     fi
-    COMPREPLY=($(compgen -P "$prefix$head" -W "$words" -- "$cur"))
+    # matched here, not by compgen -W, which would expand each word
+    for w in $words; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$prefix$head$w")
+    done
 }}
 
 _lux() {{
