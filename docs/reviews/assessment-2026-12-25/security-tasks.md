@@ -600,6 +600,8 @@ files. Any non-zero count: report, do not add the rule.
 
 ## SEC14. `WmFetcher` says who it is
 
+> Approved by Rob, 2026-12-25: done inside DUP-3.2's PR 2, not as its own PR (see `security.md` SEC14 and `outstanding.md` DUP-3.2 step 7). State: approved; waits on DUP-3.2.
+
 **After.** None.
 
 **Files and symbols.** `sources/wikimedia/fetcher.py`: `WmFetcher.__init__`.

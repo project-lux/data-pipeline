@@ -663,6 +663,8 @@ elsewhere would lose them.
 
 ### SEC14. `WmFetcher` says who it is (priority 2)
 
+> **Approved** (Rob, 2026-12-25), folded into DUP-3.2: no PR of its own. With `HttpClient` the base fetcher sends `USER_AGENT`, but `origin/network-clients` keeps a browser `user_agent` class attribute on `WmFetcher`; DUP-3.2's PR 2 (fetchers through `HttpClient`) deletes that override and carries this item's tests and the ten-record check. A one-line fix first only if a Wikimedia refetch is planned before then. State: approved; waits on DUP-3.2.
+
 Finding F1 (M). A **fix**.
 
 **Now.** `sources/wikimedia/fetcher.py:9-11`:
