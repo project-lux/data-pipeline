@@ -719,6 +719,8 @@ later secret key is one entry.
 
 ### SEC16. `*Class` paths resolve inside `lux_pipeline` only (priority 2)
 
+> **Approved** (Rob, 2026-12-25), with `extension_roots` (not package only). `_resolve` tries `lux_pipeline.<path>` first; a path outside the package is imported only when its top-level name is listed in SEC17's `extension_roots`, and is refused otherwise. The list reaches `_resolve` from `Config` (no module global). State: approved; not implemented. Do with SEC17, one PR.
+
 Finding CF-2 (L). A **fix**.
 
 **Now.** `process/utils/objects._resolve` (`:20`):
@@ -744,6 +746,8 @@ classes outside `lux_pipeline`? If no (recommended): package only. If yes:
 SEC17's `extension_roots` key governs which roots are allowed.
 
 ### SEC17. A configuration check does not import outside the package (priority 2)
+
+> **Approved** (Rob, 2026-12-25), the `extension_roots` option: a new optional system key (a list of top-level package names, default empty, catalogued in `config_schema.py`); `class_problems` and `class_state` import only under `lux_pipeline` or a listed root and report any other path as "warning: not checked here" without importing. New key, so `docs/` and `config_schema.py` say it; pipeline-configs needs no edit while the list is empty (all 144 live values are package paths). State: approved; not implemented. One PR with SEC16.
 
 Finding SW-3 (L). A **fix**.
 

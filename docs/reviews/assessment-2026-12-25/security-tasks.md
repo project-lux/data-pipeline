@@ -665,6 +665,8 @@ needs a sentence too: put it in the PR body, do not edit the file.
 
 ## SEC16. `*Class` paths resolve inside `lux_pipeline` only
 
+> Approved by Rob, 2026-12-25, with `extension_roots` (see `security.md` SEC16). Done in one PR with SEC17. State: approved; not implemented.
+
 **After.** None. May share a PR with SEC17. Not open with SEC42.
 
 **Files and symbols.** `process/utils/objects.py`: `_resolve`,
@@ -695,6 +697,8 @@ it says a record may name any importable class.
 **Size.** ~10 lines + tests, 1 h. pipeline-configs: no change.
 
 ## SEC17. A configuration check does not import outside the package
+
+> Approved by Rob, 2026-12-25: the `extension_roots` key, not "the test only" (see `security.md` SEC17). One PR with SEC16. State: approved; not implemented.
 
 **After.** SEC16 decided. May share its PR.
 
