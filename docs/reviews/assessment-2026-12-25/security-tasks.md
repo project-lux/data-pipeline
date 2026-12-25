@@ -501,6 +501,8 @@ files, to choose the value.
 
 ## SEC11. A confidence floor and canonical check for AI links
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC11: minConfidence 0.75). State: approved; not implemented.
+
 **After.** SEC10 merged (for `maxGrowth` on `ai_links`); the rest is
 independent.
 

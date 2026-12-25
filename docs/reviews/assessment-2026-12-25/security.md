@@ -566,6 +566,8 @@ last three months' row counts (to be measured). (3) DUP-3.10's
 
 ### SEC11. A confidence floor and canonical check for AI links (priority 2)
 
+> **Approved** (Rob, 2026-12-25): `minConfidence` **0.75** to start, to be raised later (the implementer confirms chai's confidence is on a 0-1 scale first); `maxGrowth` 0.5 for `ai_links` (the recommendation); the `left_out` check. State: approved; not implemented.
+
 Finding AI-1 (M). A **fix**.
 
 **Now.** `artifacts/ai.py:818-820` (`at_confidence`): `if floor is None:
