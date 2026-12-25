@@ -149,6 +149,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC23** | approved, the check (key kept) | approved; not implemented |
 | **SEC24** | approved, built | approved; not implemented |
 | **SEC25** | approved, after SEC2 | approved; waits on SEC2 |
+| **SEC27** | approved, as written, **high priority** | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 

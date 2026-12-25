@@ -1022,6 +1022,8 @@ SEC4).
 
 ### SEC27. A local override's key is checked (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written, **high priority** (raised from 3). State: approved; not implemented.
+
 Finding SW-4 (L). A **fix**.
 
 **Now.** `ConfigStore.change_local` (`config_store.py:368`):

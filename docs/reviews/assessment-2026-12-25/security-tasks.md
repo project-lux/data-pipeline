@@ -994,6 +994,8 @@ still gets `LUX_WEB_SETTINGS` (it is uvicorn's child, not a run): start
 
 ## SEC27. A local override's key is checked
 
+> Approved by Rob, 2026-12-25, high priority (see `security.md` SEC27). State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `config_store.py`: `ConfigStore.change_local`,
