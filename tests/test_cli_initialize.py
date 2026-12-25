@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from lux_pipeline import runtime
 from lux_pipeline.cli import initialize, testinstall
 from lux_pipeline.config import Config
+from lux_pipeline.environment import EnvFile
 
 PIPELINE_CONFIGS = ROOT.parent / "pipeline-configs"
 
@@ -903,7 +904,7 @@ def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monk
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     assert from_anywhere(monkeypatch, elsewhere) == str(bp)
-    assert runtime.resolve_env("default") == default
+    assert EnvFile.named("default").path == default
     # a rerun uses it, and asks nothing
     monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
@@ -932,7 +933,7 @@ def test_a_later_install_is_named_for_its_directory(tmp_path, monkeypatch, capsy
     out = capsys.readouterr().out
     assert "this one is ~/.lux/lux-data.env: lux --env lux-data" in out
     assert "  lux --env lux-data testinstall" in out
-    assert runtime.resolve_env("lux-data") == named
+    assert EnvFile.named("lux-data").path == named
     # another directory of the same name gets a number
     init([str(tmp_path / "x" / "lux data")], home=True)
     assert (lux_dir() / "lux-data-2.env").exists()
@@ -1030,7 +1031,6 @@ def test_every_dotenv_written_is_mode_0600(tmp_path, monkeypatch, capsys):
 
 
 def test_setting_a_value_makes_the_file_private(tmp_path):
-    from lux_pipeline.cli._env_file import EnvFile
     env = tmp_path / ".env"
     env.write_text("LUX_BASEPATH=/x\n")
     env.chmod(0o664)
@@ -1042,7 +1042,7 @@ def test_setting_a_value_makes_the_file_private(tmp_path):
 
 
 def test_an_env_file_read_and_what_it_says(tmp_path):
-    from lux_pipeline.cli._env_file import EnvFile, EnvHome
+    from lux_pipeline.environment import EnvHome
     env = EnvFile(tmp_path / ".env")
     assert (env.values, env.basepath, env.is_of(tmp_path)) == ({}, "", False)
     env.write(f"# mine\nLUX_BASEPATH='{tmp_path}/inst/system'\nOTHER=1\nLUX_LOG_DIR=here\nLUX_DATA_DIR=\n")

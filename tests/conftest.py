@@ -45,8 +45,8 @@ def _a_new_process(monkeypatch):
 
 from pathlib import Path
 
-from lux_pipeline import runtime
 from lux_pipeline.config_schema import MACHINE_VARIABLES
+from lux_pipeline.environment import EnvFile
 
 # this checkout's own .env (the developer's machine settings): never read by a test
 REPO_DOTENV = (Path(__file__).resolve().parent.parent / ".env").resolve()
@@ -68,9 +68,9 @@ def _no_machine_settings(monkeypatch, _test_home):
     import os
     saved = {k: os.environ.pop(k) for k in MACHINE_VARS if k in os.environ}
     monkeypatch.setenv("HOME", str(_test_home))
-    real = runtime.dotenv_paths
-    monkeypatch.setattr(runtime, "dotenv_paths",
-                        lambda: [p for p in real() if p.resolve() != REPO_DOTENV])
+    real = EnvFile.paths
+    monkeypatch.setattr(EnvFile, "paths",
+                        staticmethod(lambda: [p for p in real() if p.resolve() != REPO_DOTENV]))
     yield
     for k in MACHINE_VARS:
         os.environ.pop(k, None)

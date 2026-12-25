@@ -17,96 +17,31 @@ the configuration as ``None`` only moves the failure somewhere less obvious.
 import logging
 import os
 import sys
-from pathlib import Path
-
-from dotenv import dotenv_values
 
 from lux_pipeline.config import Config
+from lux_pipeline.environment import EnvFile
 from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import lux_home_file
 
 logger = logging.getLogger("lux_pipeline")
 
 _cfgs = None
 
 
-def dotenv_paths():
-    """Where ``lux`` looks for a ``.env``, in order of precedence: the
-    current directory, then ``~/.lux/.env``."""
-    return [Path.cwd() / ".env", Path(lux_home_file(".env"))]
-
-
-def find_dotenvs():
-    """The `dotenv_paths` that exist, as strings, in order."""
-    return [str(p) for p in dotenv_paths() if p.is_file()]
-
-
-# A .env sets only these. A .env is read from the current directory, and
-# every variable it set reached every worker and child process: PYTHONPATH
-# or LD_PRELOAD in a .env another user left in a directory the operator
-# ran `lux` from ran their code as the operator
-ENV_PREFIX = "LUX_"
-
-
-def dotenv_problem(path):
-    """Why the ``.env`` at `path` must not be read, or None: one another
-    user owns or can write could set ``LUX_BASEPATH``, and with it every
-    class the configuration names."""
-    st = os.stat(path)
-    if hasattr(os, "getuid") and st.st_uid != os.getuid():
-        return f"{path} belongs to another user"
-    if st.st_mode & 0o022:
-        return f"{path} can be written by other users (chmod go-w {path})"
-    return None
-
-
-def read_dotenv(path):
-    """The ``LUX_`` variables of the ``.env`` at `path` (`ENV_PREFIX`); any
-    other is ignored, with a warning once per file."""
-    values = dotenv_values(path)
-    ignored = sorted(k for k in values if not k.startswith(ENV_PREFIX))
-    if ignored:
-        warn_once(f"{path}: only {ENV_PREFIX} variables are read from a .env; ignored "
-                  f"{', '.join(ignored)}", key=(".env", str(path)))
-    return {k: v for k, v in values.items() if k.startswith(ENV_PREFIX) and v is not None}
-
-
-def resolve_env(value):
-    """The ``.env`` file ``--env value`` names. A bare name (no ``/``) is
-    ``~/.lux/<name>.env`` and nothing else, so a file or directory of that
-    name in the current directory is never read in its place; a path (a
-    ``/`` in it, as ``./prod`` or ``~/lux/data``) is that file, or that
-    directory's ``.env``. Raises ``FileNotFoundError`` saying what was
-    tried."""
-    if "/" not in value and os.sep not in value and value not in (".", ".."):
-        named = Path(lux_home_file(f"{value}.env"))
-        if named.is_file():
-            return named
-        raise FileNotFoundError(f"no .env for --env {value} (tried {named}; for a file or "
-                                f"directory here, write ./{value})")
-    p = Path(value).expanduser()
-    if p.is_file():
-        return p
-    if p.is_dir() and (p / ".env").is_file():
-        return p / ".env"
-    tried = p / ".env" if p.is_dir() else p
-    raise FileNotFoundError(f"no .env for --env {value} (tried {tried})")
-
-
 def use_env(value):
-    """``--env``: load the file `resolve_env` finds over the environment
+    """``--env``: load the file `EnvFile.named` finds over the environment
     (it wins over the shell's variables and over ``./.env`` and
     ``~/.lux/.env``, which `get_basepath` then only fills in around it), and
     record it as ``LUX_ENV_FILE``. Spawned workers and subprocesses inherit
-    the result. Only its ``LUX_`` variables are read (`read_dotenv`).
+    the result. Only its ``LUX_`` variables are read (`EnvFile.values`).
     Raises ``ValueError`` when the file sets no ``LUX_BASEPATH``, or
-    belongs to or can be written by another user (`dotenv_problem`).
+    belongs to or can be written by another user (`EnvFile.problem`).
     Returns the file."""
-    fn = resolve_env(value)
-    problem = dotenv_problem(fn)
+    env = EnvFile.named(value)
+    fn = env.path
+    problem = env.problem()
     if problem:
         raise ValueError(f"not reading --env {value}: {problem}")
-    values = read_dotenv(fn)
+    values = env.values
     if not values.get("LUX_BASEPATH"):
         raise ValueError(f"{fn} does not set LUX_BASEPATH")
     # the shell's machine settings were for whatever it pointed at
@@ -134,8 +69,8 @@ def get_basepath():
     """``LUX_BASEPATH``, after loading ``./.env`` and ``~/.lux/.env``. A
     variable already in the environment wins, then the current directory's
     file, then the one in ``~/.lux``. Empty string when unset. Only ``LUX_``
-    variables are read (`read_dotenv`), and a file another user owns or
-    can write is skipped with a warning (`dotenv_problem`).
+    variables are read (`EnvFile.values`), and a file another user owns or
+    can write is skipped with a warning (`EnvFile.problem`).
 
     The machine settings (`machine_variables`: directories, workers,
     Postgres) belong to an installation: a file that names another
@@ -144,12 +79,13 @@ def get_basepath():
     another that ``./.env`` names. A file with no ``LUX_BASEPATH`` gives
     them."""
     files = []
-    for fn in find_dotenvs():
-        problem = dotenv_problem(fn)
+    for env in EnvFile.found():
+        fn = env.path
+        problem = env.problem()
         if problem:
             warn_once(f"not reading {problem}", key=(".env", str(fn)))
             continue
-        files.append((fn, read_dotenv(fn)))
+        files.append((fn, env.values))
     basepath = os.getenv("LUX_BASEPATH") or next(
         (values["LUX_BASEPATH"] for _, values in files if values.get("LUX_BASEPATH")), "")
     machine = set(machine_variables())
