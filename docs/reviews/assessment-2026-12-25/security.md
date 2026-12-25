@@ -1220,6 +1220,8 @@ printed command that does something else when pasted.
 
 ### SEC36. Google credential files must be private (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as recommended: (1) refuse, not warn; (2) the `data_dir` fallbacks (`token.json`, `credentials.json`, `google_sheet_id.txt`) go, after `ls` on both build servers shows what is still there (moved first if so). State: approved; not implemented.
+
 Finding SH-2 (L). A **fix**.
 
 **Now.** `process/sheets.py:427-429`: `if os.stat(key).st_mode & 0o077:

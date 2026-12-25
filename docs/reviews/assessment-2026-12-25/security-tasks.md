@@ -1247,6 +1247,8 @@ path)` and `show(database, sql)` that build the printed lines.
 
 ## SEC36. Google credential files must be private
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC36): refuse; drop the `data_dir` fallbacks after checking both build servers. State: approved; not implemented.
+
 **After.** `ls -l ~/.lux/ $LUX_GOOGLE_SERVICE_ACCOUNT` and
 `ls <data_dir>/{token.json,credentials.json,google_sheet_id.txt}` on both
 build servers, reported to Rob.

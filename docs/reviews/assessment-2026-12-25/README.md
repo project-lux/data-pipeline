@@ -154,6 +154,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC33** | approved, as written | approved; not implemented |
 | **SEC34** | approved, as written, **high priority**; before DUP-3.12 | approved; not implemented |
 | **SEC35** | approved, as written; one PR with SEC32, SEC33 | approved; not implemented |
+| **SEC36** | approved, as recommended: refuse; drop `data_dir` fallbacks after the build-server check | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
