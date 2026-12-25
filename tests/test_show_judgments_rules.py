@@ -104,10 +104,11 @@ def test_a_dropped_record_says_why(tmp_path):
     own = ref.uri
     entry = {"uri": own, "applies": "record",
              "judgment": {"id": None, "origin": [{"artifact": "sheet", "row": 4}]}}
-    assert entity_judgments.describe(entry) == "record dropped: judged to be nothing (sheet row 4)"
+    describe = entity_judgments.JudgmentStore.describe
+    assert describe(entry) == "record dropped: judged to be nothing (sheet row 4)"
     entry["judgment"] = {"id": RENAMED, "type": "Person", "origin": []}
-    assert entity_judgments.describe(entry) == (f"record dropped: replaced by {RENAMED}; class Person "
-                                         f"(origin not recorded)")
+    assert describe(entry) == (f"record dropped: replaced by {RENAMED}; class Person "
+                               f"(origin not recorded)")
 
 
 def test_without_the_stores_there_is_nothing_to_list(tmp_path):

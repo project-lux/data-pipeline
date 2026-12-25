@@ -596,7 +596,7 @@ class Journey:
         own.discard(None)
         ids, equivs = set(own), set()
         for d in records:
-            ids |= entity_judgments.record_ids(d)
+            ids |= entity_judgments.Judging.ids(d)
             for eq in d.get("equivalent") or []:
                 if isinstance(eq, dict) and isinstance(eq.get("id"), str):
                     equivs.add(eq["id"])

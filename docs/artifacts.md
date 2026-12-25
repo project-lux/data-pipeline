@@ -1251,8 +1251,9 @@ As built (item 9, 2026-12-03):
 four for a record: `fixes` (the record fixes rows), `pairs`, `judgments`
 (each entity judgment of an id in the record, saying whether it applies
 to the `record` itself, an `equivalent` or a `reference`, and what it
-does: `judgments.describe`) and `rules` (each record rule of the source
-and class with the rows of its table the record finds). Judgments and
+does: `JudgmentStore.describe`; `FixesStore.describe` and
+`PairsStore.describe` for the others) and `rules` (each record rule of
+the source and class with the rows of its table the record finds). Judgments and
 rules are applied as the record is mapped, so the stored record has
 already lost what they found: a reference renamed, an equivalent
 removed, a period placeholder filled. With `--map` (the web page's "Map
@@ -1496,7 +1497,8 @@ companion PR.
      * `FixesStore.rows_for` looks up the record's `<source>:<identifier>` (less
        `##qua`) and the `uri:` keys of its id and its equivalents in one
        transaction, and keeps this source's and `*` rows of its class;
-     * `apply` applies them; `DELETE /` returns None.
+     * `FixesStore.apply` applies them; `DELETE /` returns None for the
+       record.
    * `UNLINK` is `xpath_ops.unlink`. The mapper's `resolve_yuid` is None,
      and the merged mapper's (`Cleaner.resolve_yuid`) looks up the
      target's YUID for each reference's class in the idmap, then compares
@@ -1595,10 +1597,11 @@ companion PR.
      cycles in Getty's data.
 
    As built (8b):
-   * `Mapper.apply_judgments` (`artifacts/stores/entity_judgments.py`) reads the
-     store's entries for every id in the record in one transaction
-     (`record_ids`: its own, its equivalents', every nested reference's but
-     access points' and `conforms_to`) and applies them (`apply`): the
+   * `Mapper.apply_judgments` calls `JudgmentStore.apply`
+     (`artifacts/stores/entity_judgments.py`), which reads the store's
+     entries for every id in the record in one transaction (`Judging.ids`:
+     its own, its equivalents', every nested reference's but access
+     points' and `conforms_to`) and applies them (`Judging.apply`): the
      record dropped when its own URI is replaced or judged null; a nested
      reference renamed, or its id removed (label and class kept); an
      equivalent renamed or removed, and not kept twice or naming the
@@ -1606,7 +1609,7 @@ companion PR.
    * The record's class comes from its own URI's judgment, else from the
      first equivalent's that applies to its class (as `type_overrides`
      was applied: an LCSH heading linked to a Wikidata language).
-   * `retype`: the classes' parent properties (`PARENT_PROPERTY`, break
+   * `Judging.retype`: the classes' parent properties (`PARENT_PROPERTY`, break
      cycles' table: `part_of`, `member_of`, `broader`). A parent moves to
      the new class's property only when it is judged to be of the new class
      too; any other is dropped, since a concept's parent is not a place.

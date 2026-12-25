@@ -222,12 +222,8 @@ class PairsStore(StoreReader):
         except Exception:
             return None
 
-
-# --- applied as a record is mapped --------------------------------------------------------------
-
-
-
-def describe(pair):
-    """A pair as one line: what it says and where it came from."""
-    origins = ", ".join(where(o) for o in pair.get("origin") or []) or "origin not recorded"
-    return f"{pair['relation']} {pair['partner']} ({origins})"
+    @staticmethod
+    def describe(pair):
+        """A pair as one line: what it says and where it came from."""
+        origins = ", ".join(where(o) for o in pair.get("origin") or []) or "origin not recorded"
+        return f"{pair['relation']} {pair['partner']} ({origins})"

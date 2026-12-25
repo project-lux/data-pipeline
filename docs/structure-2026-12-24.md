@@ -609,7 +609,7 @@ do 3.10's generator bullet in the same PR or after it, not before.
 `pairs`, `artifacts/base.py:130-154`), which would be **a base class change**
 and gives every generator methods most do not use.
 
-### E2. Fixes and judgments applied by their store readers (priority 2)
+### E2. Fixes and judgments applied by their store readers (priority 2) **[done #697]**
 
 **Now.** Three compiled stores change a record as it is mapped
 (`process/base/mapper.py:360-460`). Each has a reader class, but only one
