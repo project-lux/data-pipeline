@@ -519,7 +519,7 @@ classes; no overridden method changes. No configuration.
    databox_dev (dup list 4.1). Recommended: after that comparison, so two
    changes to the loader are not checked by one run.
 
-### D2. `Sniffer` classes (priority 2)
+### D2. `Sniffer` classes (priority 2) **[done #695]**
 
 **Now.** `process/utils/sniff.py` has the most module functions in the
 package: 30, with 63 calls between them. They pass the same things down the
