@@ -473,7 +473,7 @@ it again; plain Postgres `IdMap` only (`supported`, a type check: a subsidiary m
 `reader(what, quiet)` is a `SnapshotIdMap` (the read calls, same answers as live, writes raise
 `ReadOnlyIdMapError`, a key too long for LMDB asked of live) or the live map with a warning:
 `merge_slice(use_snapshot=)` (and the final mapper through `Cleaner.use_idmap`), write-refs,
-`portal.roots_of`. `lux counts` shows its state on the idmap row (`counts.map_snapshot`: `meta`)
+`PortalTagger.roots`. `lux counts` shows its state on the idmap row (`counts.map_snapshot`: `meta`)
 
 ## `storage/qlever/base.py`
 
@@ -522,8 +522,8 @@ them in memory (`mlock` through ctypes; in order while they fit `RLIMIT_MEMLOCK`
 raises the soft limit to the hard one) until its workers finish; one process holding the page
 cache's pages keeps them for every worker mapping the file. Read in once and evicted, they cost a
 disk read a lookup (databox_dev: ~2,200 major faults/s through a merge, 611 us against 1.7 us). Used
-by merge (the idmap snapshot, `MergeManager.snapshot_file`), portal (the snapshot during `roots_of`,
-`portal.snapshot_held`: `IdmapSnapshot.usable_path`) and reconcile
+by merge (the idmap snapshot, `MergeManager.snapshot_file`), portal (the snapshot during `PortalTagger.roots`,
+`PortalTagger.run`: `IdmapSnapshot.usable_path`) and reconcile
 (`reconcile_task.reconcile_files`: `RECONCILE_STORES`, then every usable index from
 `reconciler.reconciler_indexes`; not for `--recid`; released before the tail). A file left out or a lock refused is a warning and stays read in once; `LUX_PIN_FILES=0` only
 reads them in
@@ -1120,14 +1120,20 @@ artifact --type google_sheets --read` selects a file. Optional libraries are imp
 
 ## `process/phases/portal.py`, `cli/portal.py`
 
-`lux portal`: `post-build-portal.py`. The portals are configuration, not code: `portal_sources`
-reads every internal source with `"portal": true` (tag = the source's name) or `"portal": "<tag>"`;
-none set tags nothing. Each portal source's records are distance 0 (their YUIDs from the idmap,
-looked up as merge does: `roots_of`, `source_roots` in the pool, from each record's identifier and
-type alone, `iter_keys_with_type`); references walked to distance 5; the tags (several joined with
-`|`) set as `change` in the merged recordcache metadata; the MarkLogic and QLever mappers accept
-`portal_tags` beside their fixed unit list; spawn process pools whose workers use
-`runtime.get_configs()`
+`lux portal`: `post-build-portal.py`, as one class, `PortalTagger(cfgs, workers=None)` (workers
+default to two thirds of the cpus; `run(sources=None)` the whole step, returning `(reached,
+tagged)`). The portals are configuration, not code: the classmethod `PortalTagger.sources` reads
+every internal source with `"portal": true` (tag = the source's name) or `"portal": "<tag>"`; none
+set tags nothing. Each portal source's records are distance 0 (their YUIDs from the idmap, looked up
+as merge does: `roots`, `source_roots` in the pool, from each record's identifier and type alone,
+`iter_keys_with_type`); references walked (`walk`, a classmethod; `distances`) to distance 5; the
+tags (several joined with `|`) set as `change` in the merged recordcache metadata (`set_tags`); the
+MarkLogic and QLever mappers accept the classmethod `PortalTagger.tags` beside their fixed unit
+list. Its own spawn process pools (`parallel`, not a `TaskManager`: its workers have no log or
+status files); the three worker entry points (`source_roots`, `process_recids`, `set_portal`) stay
+module functions, since a spawned process imports them by name, and each builds a `PortalTagger`
+from `runtime.get_configs()` and calls a method (`roots`, `references`, `set_tags`). The loops were
+moved verbatim: the names they read are bound at the top of each method
 
 ## `process/utils/io.py`
 

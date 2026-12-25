@@ -14,7 +14,7 @@ running (``--force`` overrides): merge is still writing the records it
 walks.
 """
 
-from lux_pipeline.process.phases.portal import portal_sources, tag_portal
+from lux_pipeline.process.phases.portal import PortalTagger
 from lux_pipeline.progress import Runs
 
 from ._handler import BaseHandler
@@ -28,11 +28,11 @@ class CommandHandler(BaseHandler):
     def process(self, args, rest):
         super().process(args, rest)
         Runs.of(self.configs).refuse_while_building("portal", args.force)
-        sources = portal_sources(self.configs)
+        sources = PortalTagger.sources(self.configs)
         if not sources:
             print("Portal: no source has 'portal' set in its configuration; nothing to tag")
             return 0, 0
         print("Portal: " + ", ".join(f"{s} -> {t}" for s, t in sorted(sources.items())))
-        reached, tagged = tag_portal(self.configs, args.max_workers or None, sources)
+        reached, tagged = PortalTagger(self.configs, args.max_workers or None).run(sources)
         print(f"Portal: {reached} records in reach, {tagged} tagged")
         return reached, tagged

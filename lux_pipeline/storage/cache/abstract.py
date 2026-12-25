@@ -261,7 +261,7 @@ class AbstractCache(object):
         `maxSlice` (as `iter_records_slice`) when `maxSlice` is over 1:
         the data's top-level ``type``, None when it has none. For a caller
         that needs only the two, such as finding a record's ``##qua`` key
-        (`process/phases/portal.roots_of`); a backend that can read them
+        (`process/phases/portal.PortalTagger.roots`); a backend that can read them
         without the whole record does (`PooledCache`)."""
         rows = (self.iter_records_slice(mySlice, maxSlice) if maxSlice > 1
                 else self.iter_records())

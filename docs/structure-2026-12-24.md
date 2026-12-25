@@ -12,7 +12,18 @@ each in `phases/reconcile.py` and `phases/merge.py`; `AssertionLog` in
 `identity_resolver.py`, after A1; "can have a snapshot" stays a type check
 inside `IdmapSnapshot` (no base class change). Rob also approved A3, with
 the module named `lux_pipeline/environment.py` rather than `env_file.py`.
-The rest wait.
+Rob approved C1 with option (a): `PortalTagger(cfgs, workers=None)` in
+`process/phases/portal.py`, no base class change, not a `TaskManager`.
+Rob approved D2 as proposed: same module, same two entry points
+(`sniff_spec`, `discover_input_files`) with the same results, `MAGIC`,
+`TEXT_RULES` and the constants left as module-level tables, the LMDB part
+moved unchanged (3.12 covers changing it). Rob approved E1 with mixins
+(`GivesTables` and `GivesJudgments` in `artifacts/copied.py`, `GivesPairs` in
+`artifacts/pairs.py`), not behaviour on `ArtifactGenerator`; done before dup
+item 3.10's generator bullet, which is still undecided. Rob also approved E2,
+including its change to `Mapper`: the bodies of `apply_judgments` and
+`apply_record_fixes` change, not their signatures, docstrings, order in
+`post_mapping` or debug log lines. The rest wait.
 
 Paths are relative to `lux_pipeline/`. Line numbers are from `main` at
 `2ac5f9e2` (after #687) and will move.
@@ -365,7 +376,7 @@ again): cleaner, but **a base class change**.
 
 ## C. Phases
 
-### C1. `PortalTagger` (priority 2)
+### C1. `PortalTagger` (priority 2) **[done #694]**
 
 **Now.** `process/phases/portal.py` is fifteen module functions ("post-build-
 portal.py's body as functions", its docstring says). They pass `cfgs`,

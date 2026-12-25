@@ -269,21 +269,37 @@ def test_reconcile_of_chosen_records_holds_nothing(harness, monkeypatch):
 
 # --- portal ------------------------------------------------------------------------
 
+def portal_holds(monkeypatch, get_idmap):
+    """What `PortalTagger.run` holds in memory while its workers read the
+    idmap: the walk and the tagging are stubbed out."""
+    log = []
+    monkeypatch.setattr(portal, "pinned", Recorder(log))
+    monkeypatch.setattr(portal.PortalTagger, "distances",
+                        lambda self, source: log.append(("walk", source)) or {})
+    monkeypatch.setattr(portal.PortalTagger, "parallel", lambda self, fn, slices, *extra: iter([]))
+    cfgs = Namespace(get_idmap=get_idmap)
+    assert portal.PortalTagger(cfgs, workers=1).run({"ypm": "ypm"}) == (0, 0)
+    assert log[1:] == [("walk", "ypm"), ("release",)]
+    return log[0]
+
+
 def test_portal_holds_a_snapshot_the_workers_will_use(monkeypatch, tmp_path):
-    cfgs = Namespace(get_idmap=lambda: "live")
     snap = portal.IdmapSnapshot
     real_problem = snap.problem
     monkeypatch.setattr(snap, "path", property(lambda s: "/i/idmap.lmdb"))
     monkeypatch.setattr(snap, "problem", lambda s: None)
-    assert portal.snapshot_held(cfgs) == ["/i/idmap.lmdb"]
+    held = ("hold", ["/i/idmap.lmdb"], "portal: the idmap snapshot")
+    assert portal_holds(monkeypatch, lambda: "live") == held
     monkeypatch.setattr(snap, "problem", lambda s: "stale")
-    assert portal.snapshot_held(cfgs) == []
+    assert portal_holds(monkeypatch, lambda: "live") == ("hold", [], "portal: the idmap snapshot")
     # "live" is no Postgres map: it has none
     monkeypatch.setattr(snap, "problem", real_problem)
-    assert portal.snapshot_held(cfgs) == []
+    assert portal_holds(monkeypatch, lambda: "live") == ("hold", [], "portal: the idmap snapshot")
 
 
-def test_portal_holds_nothing_when_the_map_cannot_be_opened():
+def test_portal_holds_nothing_when_the_map_cannot_be_opened(monkeypatch, caplog):
     def broken():
         raise RuntimeError("no database")
-    assert portal.snapshot_held(Namespace(get_idmap=broken)) == []
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        assert portal_holds(monkeypatch, broken) == ("hold", [], "portal: the idmap snapshot")
+    assert "not holding the idmap snapshot in memory (RuntimeError: no database)" in caplog.text
