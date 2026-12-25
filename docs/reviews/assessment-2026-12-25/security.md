@@ -1394,6 +1394,8 @@ allow-list? Recommend retire: nothing uses it. pipeline-configs: no change.
 
 ### SEC41. `git clone --` (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written. State: approved; not implemented.
+
 Open since 2026-11. A **fix**.
 
 **Now.** `cli/initialize.py:509`: `subprocess.run(["git", "clone", url,
@@ -1408,6 +1410,8 @@ str(target)], ...)`, `url` from `--clone URL`.
 **Decision.** Approve.
 
 ### SEC42. Fetch templates over https (priority 3)
+
+> **Approved** (Rob, 2026-12-25), with a check first: before the pipeline-configs PR, the implementer fetches one real identifier from each of the five templates over `http://` (`curl -sIL`, or `requests` with redirects shown) and confirms each host redirects to `https://` on the same host and answers 200 there; and fetches the same identifier over `https://` directly and confirms the same record. A template whose host does not upgrade, or answers differently, is reported to Rob and left as it is. The results go in the PR body. State: approved; not implemented.
 
 Open since 2026-11. A **fix**, mostly in pipeline-configs.
 

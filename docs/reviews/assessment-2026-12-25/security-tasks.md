@@ -1436,6 +1436,8 @@ against the 2025-01 CVEs on both servers (reported, not coded).
 
 ## SEC41. `git clone --`
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC41). State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `cli/initialize.py`: `clone`.
@@ -1458,6 +1460,8 @@ clones for real, once, by hand).
 **Size.** 1 line, 15 min. pipeline-configs: no change.
 
 ## SEC42. Fetch templates over https
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC42). **Confirm first:** each of the five `http://` templates upgrades to https on its host and the https URL serves the same record; report any that does not. State: approved; not implemented.
 
 **After.** Not open together with SEC16/SEC17 (`config_checks.py`).
 

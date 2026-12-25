@@ -159,6 +159,8 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC38** | approved, **high priority**: collector + harvester now (after #706), fetchers in DUP-3.2 | approved; not implemented |
 | **SEC39** | **not approved** (a free-space check before a download proposed instead) | not approved |
 | **SEC40** | approved, as recommended: `--`; `options` retired | approved; not implemented |
+| **SEC41** | approved, as written | approved; not implemented |
+| **SEC42** | approved, after a check that each `http://` template upgrades to https and serves the same record | approved; not implemented |
 | **SEC48** | approved (Rob's, in place of SEC39): free space checked before a download; after DUP-3.2 | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
