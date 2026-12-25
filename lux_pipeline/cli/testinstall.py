@@ -30,20 +30,25 @@ import time
 from pathlib import Path
 
 from lux_pipeline import runtime
-from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.config_schema import SETTINGS, SOURCE_TYPES
 from lux_pipeline.environment import EnvFile
 from lux_pipeline.process.tasks._task_manager import TaskManager
 from lux_pipeline.process.utils.io import size_text
 from lux_pipeline.progress import Run, read_status
+from lux_pipeline.storage.postgres.server import PostgresServer
 
-from . import _services
 from ._handler import BaseHandler
+from .initialize import base_record_path
 
 logger = logging.getLogger("lux_pipeline")
 
-# not backup_dir: `lux backup` creates it, and its default (under data_dir)
-# need not exist before the first backup
-DIR_KEYS = ("data_dir", "dumps_dir", "exports_dir", "nt_dir", "indexes_dir", "log_dir", "temp_dir")
+# The directory settings (`config_schema.SETTINGS`) the data directories
+# check reads: every one but those the command that first writes there makes,
+# whose defaults need not exist before it runs. backup_dir (`lux backup`; its
+# default is under data_dir), distribution_dir (`lux export --format lmdb`),
+# artifacts_dir (`lux artifact`), refgraph_dir (`lux refgraph`)
+MADE_WHEN_FIRST_WRITTEN = ("backup_dir", "distribution_dir", "artifacts_dir", "refgraph_dir")
+DIR_KEYS = tuple(s.key for s in SETTINGS if s.directory and s.key not in MADE_WHEN_FIRST_WRITTEN)
 
 
 def schema_names(validator):
@@ -147,7 +152,7 @@ class CommandHandler(BaseHandler):
         cc = Path(self.basepath) / "config_cache"
         if not cc.is_dir():
             raise FileNotFoundError(f"{cc} does not exist")
-        if not any((cc / f"{n}.json").exists() for n in ("system", "base")):
+        if base_record_path(cc) is None:
             raise FileNotFoundError(f"{cc} has no system.json or base.json")
         return str(cc)
 
@@ -161,8 +166,7 @@ class CommandHandler(BaseHandler):
                 f"{len(cfgs.results)} results, {len(cfgs.map_stores)} maps, max_workers {cfgs.max_workers}")
 
     def check_postgres(self):
-        settings = _services.postgres_settings(self.cfgs.defaults.get("cache") or {})
-        return _services.probe_postgres(settings)
+        return PostgresServer.of(self.cfgs).probe()
 
     def check_idmap(self):
         idmap = self.cfgs.get_idmap()

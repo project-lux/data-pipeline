@@ -31,6 +31,11 @@ def schema_file_names():
     return ["core.json"] + [f"{v}.json" for v in SCHEMA_FILES.values()]
 
 
+def missing_schema_files(schema_dir):
+    """The schema files (`schema_file_names`) not present under `schema_dir`."""
+    return [fn for fn in schema_file_names() if not os.path.exists(os.path.join(schema_dir, fn))]
+
+
 class Validator(object):
     """Validates mapped records against the Linked Art JSON schemas in
     ``<data_dir>/schema/`` (``core.json`` plus one file per class, from
@@ -51,7 +56,7 @@ class Validator(object):
 
     def missing(self):
         """The schema files not present under ``schema_dir``."""
-        return [fn for fn in schema_file_names() if not os.path.exists(os.path.join(self.schema_dir, fn))]
+        return missing_schema_files(self.schema_dir)
 
     def load(self):
         """Read and register the schemas; `FileNotFoundError` naming what is

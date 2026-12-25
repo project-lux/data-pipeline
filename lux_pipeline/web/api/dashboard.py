@@ -5,8 +5,8 @@ import os
 
 from fastapi import APIRouter, Request
 
-from lux_pipeline.cli._services import describe_postgres, postgres_settings
 from lux_pipeline.config_schema import SOURCE_TYPES
+from lux_pipeline.storage.postgres.server import PostgresServer
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -20,7 +20,7 @@ def installation(state):
     out = {k: getattr(cfgs, k, None) for k in DIRS}
     out.update(basepath=cfgs.config_dir, max_workers=getattr(cfgs, "max_workers", None),
                base_record=cfgs.base_record_key, env_file=os.environ.get("LUX_ENV_FILE"),
-               postgres=describe_postgres(postgres_settings(cfgs.defaults.get("cache") or {})))
+               postgres=PostgresServer.of(cfgs).describe())
     return out
 
 

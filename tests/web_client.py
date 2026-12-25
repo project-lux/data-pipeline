@@ -18,7 +18,7 @@ def make_client(tmp_path, monkeypatch, *, seed=True, root="inst", settings=None,
                 postgres="PostgreSQL (stub)"):
     from fastapi.testclient import TestClient
 
-    from lux_pipeline.cli import _services
+    from lux_pipeline.storage.postgres.server import PostgresServer
     from lux_pipeline.web.app import create_app
     from lux_pipeline.web.settings import Settings
 
@@ -34,12 +34,12 @@ def make_client(tmp_path, monkeypatch, *, seed=True, root="inst", settings=None,
             seed_records(make_configs(inst, instantiate=True))
         use_installation(monkeypatch, inst)
 
-    def probe(settings_):
+    def probe(server):
         if isinstance(postgres, Exception):
             raise postgres
         return postgres
 
-    monkeypatch.setattr(_services, "probe_postgres", probe)
+    monkeypatch.setattr(PostgresServer, "probe", probe)
     app = create_app(settings or Settings(open_browser=False, token=None))
     # a browser on this machine names it 127.0.0.1 (security.host_allowed)
     return TestClient(app, base_url="http://127.0.0.1"), app.state.lux
