@@ -635,6 +635,8 @@ place of `--token`: recommend yes; with SEC7 a hand-chosen token is rare.
 
 ### SEC13. A feed item's id is checked before it is a line (priority 2)
 
+> **Approved** (Rob, 2026-12-25), as written: the id check, and ids outside the source's namespace skipped too, once a databox_dev harvest of each unit shows none exists. State: approved; not implemented.
+
 Finding SC-2 (L). A **fix**.
 
 **Now.** Phase 1 writes ids raw (`process/base/harvester.py:650`):

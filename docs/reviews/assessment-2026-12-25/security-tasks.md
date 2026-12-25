@@ -570,6 +570,8 @@ mentions `--token`.
 
 ## SEC13. A feed item's id is checked before it is a line
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC13, as written). State: approved; not implemented.
+
 **After.** None. May share a PR with SEC6.
 
 **Files and symbols.** `process/base/harvester.py`:

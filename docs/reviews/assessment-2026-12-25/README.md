@@ -136,6 +136,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC8** | approved, amended (see the item) | approved; not implemented |
 | **SEC10** | approved, as written | approved; not implemented |
 | **SEC11** | approved, `minConfidence` 0.75 to start | approved; not implemented |
+| **SEC13** | approved, as written (namespace skip after the databox_dev check) | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
