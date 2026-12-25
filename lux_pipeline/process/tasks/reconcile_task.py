@@ -88,7 +88,7 @@ def reconcile_files(cfgs):
     out = []
     for name in RECONCILE_STORES:
         if name in (cfgs.artifacts or {}):
-            out.extend(cache.file_path(rel) for rel in cache.files(name)
+            out.extend(cache.file_path(rel) for rel in cache.artifact(name).files
                        if rel.endswith(".lmdb"))
     for source, _which, index, name in reconciler_indexes(cfgs):
         if not index_unusable(cache, name):

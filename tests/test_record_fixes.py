@@ -65,12 +65,12 @@ def made(tmp_path, *members):
                    store_record([n for n, _ in members]))
     cache = make_configs(root, sources=SOURCES).artifacts_cache
     for name in cache.make_order([n for n, _ in members]):
-        cache.make(name)
+        cache.artifact(name).make()
     return cache
 
 
 def read(cache):
-    return FixesStore(cache.path("record_fixes"))
+    return FixesStore(cache.artifact("record_fixes").path())
 
 
 # --- compiling ---------------------------------------------------------------------------------
@@ -102,7 +102,7 @@ def test_rows_are_compiled_typed_and_keyed(tmp_path):
     assert s.get(f"uri:{AAT}3")[0]["argument"] == {"id": AAT + "4", "type": "Type"}
     assert s.get(f"uri:{AAT}3")[0]["operation"] == "APPEND"
     assert s.meta["members"]["m"]["rows"] == 6
-    assert cache.entry("record_fixes")["files"][0]["rows"] == 6
+    assert cache.artifact("record_fixes").entry["files"][0]["rows"] == 6
     s.close()
 
 
@@ -122,18 +122,18 @@ def test_a_bad_row_is_left_out_and_the_store_made_with_the_rest(tmp_path, caplog
     assert len(s) == 1 and s.get("ycba:obj/1")[0]["argument"] == "fixed"
     assert s.meta["members"]["m"]["bad"] == 2 and s.meta["left out"] == 2
     s.close()
-    entry = cache.entry("record_fixes")
+    entry = cache.artifact("record_fixes").entry
     assert [o["origin"] for o in entry["left_out"]] == ["m row 2", "m row 3"]
     assert "does not parse" in entry["left_out"][0]["problem"]
     # a warning until it is made without them; an error never
-    level, why = cache.stale("record_fixes")
+    level, why = cache.artifact("record_fixes").stale()
     assert level == "warning" and why.startswith("2 left out when it was made, the first m row 2: ")
 
 
 def test_a_store_made_without_rows_left_out_has_no_left_out(tmp_path):
     cache = made(tmp_path, ("m", [row()]))
-    assert "left_out" not in cache.entry("record_fixes")
-    assert cache.stale("record_fixes") is None
+    assert "left_out" not in cache.artifact("record_fixes").entry
+    assert cache.artifact("record_fixes").stale() is None
 
 
 def test_with_no_good_row_nothing_is_made(tmp_path):
@@ -160,7 +160,7 @@ def test_unconfigured_sources_and_uncanonical_uris_are_left_out_with_a_warning(t
                                         "not canonical": 3}
     # the rows dropped whole are listed in the manifest; the one kept under
     # its canonical equivalent is not
-    assert [o["origin"] for o in cache.entry("record_fixes")["left_out"]] == [
+    assert [o["origin"] for o in cache.artifact("record_fixes").entry["left_out"]] == [
         "m row 1", "m row 2", "m row 4"]
     s.close()
 
@@ -280,8 +280,8 @@ def built(tmp_path, rows, store=True):
     root = install(tmp_path, *records_)
     if store:
         cache = make_configs(root, sources=SOURCES).artifacts_cache
-        cache.make("m")
-        cache.make("record_fixes")
+        cache.artifact("m").make()
+        cache.artifact("record_fixes").make()
     cfgs = make_configs(root, instantiate=True, sources=SOURCES)
     cfgs.results["merged"]["reconciler"] = SimpleNamespace(reconcile=lambda recid, kind: [])
     return cfgs
@@ -387,7 +387,7 @@ def test_the_sheets_fixes_tab_makes_the_store(tmp_path):
     cfgs = make_configs(root, sources=SOURCES)
     make_sheet(cfgs, str(tabs))
     # making the sheet made the store after it (make_order)
-    s = FixesStore(cfgs.artifacts_cache.path("record_fixes"))
+    s = FixesStore(cfgs.artifacts_cache.artifact("record_fixes").path())
     assert s.get("ycba:obj/1")[0]["origin"] == {"artifact": "google_sheets", "row": 2}
     assert s.get("ycba:obj/1")[0]["operation"] == "UPDATE"
     assert s.get("ycba:obj/2")[0]["origin"] == {"artifact": "google_sheets", "row": 4}
@@ -406,8 +406,8 @@ def test_journey_and_lux_show_list_the_rows_a_record_got(tmp_path):
                 store_record(["m"])):
         (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec))
     cache = make_configs(root).artifacts_cache
-    cache.make("m")
-    cache.make("record_fixes")
+    cache.artifact("m").make()
+    cache.artifact("record_fixes").make()
     cfgs = make_configs(root, instantiate=True)
     ref = records.resolve(cfgs, seeded["ycba"]["uri"])
     j = records.Journey(cfgs, ref).look()

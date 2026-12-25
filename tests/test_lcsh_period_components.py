@@ -67,7 +67,7 @@ def lcsh(tmp_path, periods, records=(RULE, FILE, STORE)):
     cache = cfgs.artifacts_cache
     if "rule_tables" in cfgs.artifacts:
         for name in cache.make_order([TABLE]):
-            cache.make(name)
+            cache.artifact(name).make()
     return make_configs(root, instantiate=True, sources=SOURCES).external["lcsh"]
 
 

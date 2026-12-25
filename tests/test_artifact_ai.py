@@ -137,7 +137,7 @@ def link(other, relation="sameAs"):
 
 def held(cache, name="ai_links"):
     """``{subject: [chai id, ...]}`` of the made file."""
-    store = AiStore(cache.path(name))
+    store = AiStore(cache.artifact(name).path())
     try:
         return {s: [v["id"] for v in vals] for s, vals in store.items()}
     finally:
@@ -163,11 +163,11 @@ def test_a_full_pull_keeps_each_subjects_current_values_in_the_order_chai_made_t
     cfgs = install(tmp_path)
     cache = ArtifactCache(cfgs)
 
-    entry = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()
 
     got = held(cache)
     assert got == {a: [first, second], b: [third, chai.rows[5]["id"]]}
-    store = AiStore(cache.path("ai_links"))
+    store = AiStore(cache.artifact("ai_links").path())
     assert store.get(a)[0] == {"id": first, "value": link(NAF + "n2")}
     assert store.subject_of(third) == b
     assert store.get(ILS + "nothing") == []
@@ -202,21 +202,21 @@ def test_rows_breaking_the_contract_are_left_out_by_reason(tmp_path, chai, subje
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path))
 
-    entry = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()
 
     assert held(cache) == {ILS + "a": [good]}
     assert entry["from"]["left_out"] == {reason: 1}
     assert entry["left_out"] == [{"origin": f"chai result {bad}",
                                   "problem": entry["left_out"][0]["problem"]}]
     assert entry["left_out"][0]["problem"].startswith(f"{reason}: ")
-    level, why = cache.stale("ai_links")
+    level, why = cache.artifact("ai_links").stale()
     assert level == "warning" and "1 left out" in why
 
 
 def test_without_a_value_schema_any_value_is_kept(tmp_path, chai):
     chai.add(ILS + "a", "a sentence", 1)
     cache = ArtifactCache(install(tmp_path, record(valueSchema=None)))
-    cache.make("ai_links")
+    cache.artifact("ai_links").make()
     assert len(held(cache)[ILS + "a"]) == 1
 
 
@@ -231,8 +231,8 @@ def test_an_update_applies_corrections_retractions_and_rejections(tmp_path, chai
     moved = chai.add(b, link(ILS + "y"), 5)
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path))
-    cache.make("ai_links")
-    assert cache.stale("ai_links") is None
+    cache.artifact("ai_links").make()
+    assert cache.artifact("ai_links").stale() is None
 
     # after the pull: a correction, a correction moving to another subject,
     # a retraction, a rejection, a new answer, an error row, a bad row
@@ -244,10 +244,10 @@ def test_an_update_applies_corrections_retractions_and_rejections(tmp_path, chai
     chai.add(a, None, 105, ok=False)
     bad = chai.add(a, link(NAF + "n5"), 106, version=7)
     chai.clock = at(110)
-    level, why = cache.stale("ai_links")
+    level, why = cache.artifact("ai_links").stale()
     assert (level, why) == ("warning", "chai has results of task links since its last pull")
 
-    entry = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()
 
     assert held(cache) == {a: [keep, correction], c: [elsewhere, new]}
     made = entry["from"]
@@ -256,7 +256,7 @@ def test_an_update_applies_corrections_retractions_and_rejections(tmp_path, chai
     assert (made["added"], made["dropped"], made["values"], made["subjects"]) == (3, 4, 4, 2)
     assert made["left_out"] == {"version": 1}
     assert entry["left_out"][0]["origin"] == f"chai result {bad}"
-    store = AiStore(cache.path("ai_links"))
+    store = AiStore(cache.artifact("ai_links").path())
     assert store.subject_of(moved) is None and store.subject_of(elsewhere) == c
     store.close()
 
@@ -269,12 +269,12 @@ def test_an_update_is_idempotent_over_the_overlap(tmp_path, chai):
     bad = chai.add(a, link(NAF + "n3"), 4, version=9)      # left out by the pull
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path))
-    cache.make("ai_links")
+    cache.artifact("ai_links").make()
     late = chai.add(a, link(NAF + "n4"), 8)                # committed after the pull, made before
     chai.clock = at(20)
 
-    entry = cache.make("ai_links")                         # re-reads from 9 minutes before 0:10
-    again = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()             # re-reads from 9 minutes before 0:10
+    again = cache.artifact("ai_links").make()
 
     assert held(cache) == {a: [first, late]}
     assert (entry["from"]["added"], entry["from"]["dropped"]) == (1, 0)
@@ -290,12 +290,13 @@ def test_a_full_pull_again_when_the_basis_changes_or_on_request(tmp_path, chai):
     chai.clock = at(10)
     cfgs = install(tmp_path)
     cache = ArtifactCache(cfgs)
-    assert cache.make("ai_links")["from"]["pull"] == "full"
-    assert cache.make("ai_links")["from"]["pull"] == "update"
-    assert cache.make("ai_links", params={"full": True})["from"]["why_full"] == "asked for (--full)"
+    assert cache.artifact("ai_links").make()["from"]["pull"] == "full"
+    assert cache.artifact("ai_links").make()["from"]["pull"] == "update"
+    assert cache.artifact("ai_links").make(params={"full": True})["from"]["why_full"] == \
+        "asked for (--full)"
 
     cfgs.artifacts["ai_links"]["versions"] = [1, 2]
-    entry = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()
 
     assert entry["from"]["why_full"] == "its task, versions or valueSchema changed"
     assert len(held(cache)[ILS + "a"]) == 2
@@ -305,11 +306,11 @@ def test_a_value_emptied_subject_loses_its_key(tmp_path, chai):
     only = chai.add(ILS + "a", link(NAF + "n1"), 1)
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path))
-    cache.make("ai_links")
+    cache.artifact("ai_links").make()
     chai.reject(only, 100)
     chai.clock = at(110)
 
-    entry = cache.make("ai_links", force=True)             # one row to none: past maxShrink
+    entry = cache.artifact("ai_links").make(force=True)   # one row to none: past maxShrink
 
     assert held(cache) == {}
     assert entry["from"]["subjects"] == 0
@@ -323,20 +324,21 @@ def test_with_no_connection_string_making_it_is_blocked_and_staleness_says_nothi
     monkeypatch.delenv("LUX_CHAI_DSN")
     chai.add(ILS + "a", link(NAF + "n1"), 1)
     cache = ArtifactCache(install(tmp_path))
-    cache.make("ai_links")                                 # the stub needs no setting
+    cache.artifact("ai_links").make()                                 # the stub needs no setting
 
-    gen = cache.generator_class("ai_links")(cache.record("ai_links"), cache.configs)
+    gen = cache.artifact("ai_links").generator_class()(cache.record("ai_links"), cache.configs)
     [(why, do)] = gen.blocker_steps()
     assert why == "LUX_CHAI_DSN is not set"
     assert do.startswith("put chai's connection string in the .env as LUX_CHAI_DSN, or make it "
                          "from a dump") and "lux artifact --type ai_links --read FILE" in do
-    assert gen.changed(cache.entry("ai_links")) is None
-    assert "LUX_CHAI_DSN is not set" in "; ".join(cache.cannot_make("ai_links"))
+    assert gen.changed(cache.artifact("ai_links").entry) is None
+    assert "LUX_CHAI_DSN is not set" in "; ".join(cache.artifact("ai_links").cannot_make())
 
 
 def test_the_record_names_the_setting_and_a_machine_setting_is_read(tmp_path, chai, monkeypatch):
     cfgs = install(tmp_path, record(chai="LUX_CHAI_OTHER"))
-    gen = ArtifactCache(cfgs).generator_class("ai_links")(cfgs.artifacts["ai_links"], cfgs)
+    cls = ArtifactCache(cfgs).artifact("ai_links").generator_class()
+    gen = cls(cfgs.artifacts["ai_links"], cfgs)
     assert gen.dsn() is None
     monkeypatch.setenv("LUX_CHAI_OTHER", " host=other ")
     assert gen.dsn() == "host=other"
@@ -348,13 +350,13 @@ def test_the_record_names_the_setting_and_a_machine_setting_is_read(tmp_path, ch
 def test_changed_says_nothing_when_chai_cannot_be_asked(tmp_path, chai, monkeypatch):
     cache = ArtifactCache(install(tmp_path))
     chai.add(ILS + "a", link(NAF + "n1"), 1)
-    cache.make("ai_links")
+    cache.artifact("ai_links").make()
 
     def down(self, connect_timeout=30):
         raise OSError("connection refused")
 
     monkeypatch.setattr(AiResults, "open_chai", down)
-    assert cache.stale("ai_links") is None
+    assert cache.artifact("ai_links").stale() is None
 
 
 def test_the_records_own_checks():
@@ -403,9 +405,9 @@ def test_a_processor_gives_a_stores_entries_from_the_values(tmp_path, chai):
     chai.add(a, link(NAF + "n2", "differentFrom"), 2)
     cfgs = install(tmp_path, record(processorClass="artifact_fixtures.SameAsLinks"))
     cache = ArtifactCache(cfgs)
-    cache.make("ai_links")
-    gen = cache.generator("ai_links")
-    files = {"ai_links.lmdb": cache.path("ai_links")}
+    cache.artifact("ai_links").make()
+    gen = cache.artifact("ai_links").build_generator()
+    files = {"ai_links.lmdb": cache.artifact("ai_links").path()}
 
     assert list(gen.pairs(files)) == [("equivs", a, NAF + "n1", {"artifact": "ai_links", "id": yes})]
     assert list(gen.judgments(files)) == []
@@ -414,9 +416,9 @@ def test_a_processor_gives_a_stores_entries_from_the_values(tmp_path, chai):
 def test_without_a_processor_nothing_is_given(tmp_path, chai):
     chai.add(ILS + "a", link(NAF + "n1"), 1)
     cache = ArtifactCache(install(tmp_path))
-    cache.make("ai_links")
-    files = {"ai_links.lmdb": cache.path("ai_links")}
-    assert list(cache.generator("ai_links").pairs(files)) == []
+    cache.artifact("ai_links").make()
+    files = {"ai_links.lmdb": cache.artifact("ai_links").path()}
+    assert list(cache.artifact("ai_links").build_generator().pairs(files)) == []
 
 
 # --- lux show ------------------------------------------------------------------------------------
@@ -427,7 +429,7 @@ def test_values_for_and_lux_shows_lines(tmp_path, chai):
     cfgs = install(tmp_path)
     assert ai.ai_artifacts(cfgs) == {"ai_links": cfgs.artifacts["ai_links"]}
     assert ai.values_for(cfgs, [a]) == []                  # not made yet
-    ArtifactCache(cfgs).make("ai_links")
+    ArtifactCache(cfgs).artifact("ai_links").make()
 
     found = ai.values_for(cfgs, [a, NAF + "n9"])
 
@@ -473,8 +475,8 @@ def test_links_become_pairs_in_the_pairs_store(tmp_path, chai):
     cfgs = install(tmp_path, links_record(), pairs_record(["ai_links"]))
     cache = ArtifactCache(cfgs)
 
-    cache.make("ai_links")
-    cache.make("pairs")
+    cache.artifact("ai_links").make()
+    cache.artifact("pairs").make()
 
     store = PairsStore.opened(cfgs)
     found = {(p["relation"], p["partner"]): p["origin"] for p in store.pairs_of([a])}
@@ -483,8 +485,8 @@ def test_links_become_pairs_in_the_pairs_store(tmp_path, chai):
     # a made member changed makes the store stale, as for any member
     chai.add(a, link(NAF + "n7"), 20)
     chai.clock = at(30)
-    cache.make("ai_links")
-    level, why = cache.stale("pairs")
+    cache.artifact("ai_links").make()
+    level, why = cache.artifact("pairs").stale()
     assert level == "warning" and "ai_links changed" in why
 
 
@@ -495,11 +497,11 @@ def test_links_check_values_with_their_own_schema(tmp_path, chai):
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path, links_record()))
 
-    entry = cache.make("ai_links")
+    entry = cache.artifact("ai_links").make()
 
     assert entry["from"]["left_out"] == {"schema": 2}
     assert entry["left_out"][0]["origin"] == f"chai result {bad}"
-    store = AiStore(cache.path("ai_links"))
+    store = AiStore(cache.artifact("ai_links").path())
     assert store.meta["basis"]["valueSchema"]["required"] == ["relation", "other"]
     store.close()
 
@@ -576,10 +578,10 @@ def test_made_from_a_dump_with_no_chai(tmp_path, no_chai):
     dump = write_dump(tmp_path / "links.jsonl", dump_rows())
     cfgs = install(tmp_path / "inst", record())
     cache = ArtifactCache(cfgs)
-    gen = cache.generator_class("ai_links")(cfgs.artifacts["ai_links"], cfgs)
+    gen = cache.artifact("ai_links").generator_class()(cfgs.artifacts["ai_links"], cfgs)
     assert gen.blocker_steps()                              # nothing to make it from yet
 
-    entry = cache.make("ai_links", params={"file": dump})
+    entry = cache.artifact("ai_links").make(params={"file": dump})
 
     assert held(cache) == {ILS + "a": ["r1", "r3"], NAF + "n1": ["r7"]}
     made = entry["from"]
@@ -587,25 +589,27 @@ def test_made_from_a_dump_with_no_chai(tmp_path, no_chai):
     assert made["file"] == dump and made["md5"] == artifact_cache.md5_file(dump)
     assert made["clock"] == at(8).isoformat()
     assert gen.blocker_steps() == []                        # the dump is still there
-    assert cache.stale("ai_links") is None
+    assert cache.artifact("ai_links").stale() is None
 
 
 def test_one_made_from_a_dump_reads_it_again_until_full(tmp_path, no_chai, monkeypatch):
     path = tmp_path / "links.jsonl"
     dump = write_dump(path, dump_rows())
     cache = ArtifactCache(install(tmp_path / "inst", record()))
-    cache.make("ai_links", params={"file": dump})
+    cache.artifact("ai_links").make(params={"file": dump})
 
-    again = cache.make("ai_links")                          # no chai asked
+    again = cache.artifact("ai_links").make()                          # no chai asked
     assert again["from"]["why_full"] == "made from a dump: read again"
     assert held(cache)[NAF + "n1"] == ["r7"]
 
     write_dump(path, dump_rows()[:2])
-    assert cache.stale("ai_links") == ("warning", f"{dump}, the dump it was made from, changed since")
+    assert cache.artifact("ai_links").stale() == \
+        ("warning", f"{dump}, the dump it was made from, changed since")
     path.unlink()
-    assert cache.stale("ai_links") == ("warning", f"{dump}, the dump it was made from, is gone")
+    assert cache.artifact("ai_links").stale() == \
+        ("warning", f"{dump}, the dump it was made from, is gone")
     with pytest.raises(ArtifactError, match="which is gone: --read another dump, or --full"):
-        cache.make("ai_links")
+        cache.artifact("ai_links").make()
 
     state = Chai()
     state.add(ILS + "q", link(NAF + "n9"), 1)
@@ -613,10 +617,10 @@ def test_one_made_from_a_dump_reads_it_again_until_full(tmp_path, no_chai, monke
     monkeypatch.setenv("LUX_CHAI_DSN", "host=x")
     monkeypatch.setattr(AiResults, "open_chai",
                         lambda self, connect_timeout=30: StubSource(state, self.task))
-    full = cache.make("ai_links", params={"full": True}, force=True)
+    full = cache.artifact("ai_links").make(params={"full": True}, force=True)
     assert full["from"]["why_full"] == "asked for (--full)" and "file" not in full["from"]
     assert list(held(cache)) == [ILS + "q"]
-    assert cache.make("ai_links")["from"]["pull"] == "update"   # from chai from now on
+    assert cache.artifact("ai_links").make()["from"]["pull"] == "update"   # from chai from now on
 
 
 def test_a_bad_dump_line_is_an_error(tmp_path, no_chai):
@@ -624,7 +628,7 @@ def test_a_bad_dump_line_is_an_error(tmp_path, no_chai):
     path.write_text('{"id": "r1"}\nnot json\n')
     cache = ArtifactCache(install(tmp_path / "inst", record()))
     with pytest.raises(ArtifactError, match="a line is not JSON"):
-        cache.make("ai_links", params={"file": str(path)})
+        cache.artifact("ai_links").make(params={"file": str(path)})
 
 
 def test_lux_artifact_read_takes_a_dump_for_an_ai_artifact(tmp_path, chai):
@@ -663,10 +667,10 @@ def test_class_overrides_retype_records_through_entity_judgments(tmp_path, chai)
     cfgs = install(tmp_path, classes_record(), judgments_record(["ai_classes"]))
     cache = ArtifactCache(cfgs)
 
-    cache.make("ai_classes")
-    cache.make("entity_judgments")
+    cache.artifact("ai_classes").make()
+    cache.artifact("entity_judgments").make()
 
-    store = JudgmentStore(cache.path("entity_judgments"))
+    store = JudgmentStore(cache.artifact("entity_judgments").path())
     try:
         found = store.get_many([NAF + "sh1", NAF + "n2"])
     finally:
@@ -695,7 +699,7 @@ def test_class_overrides_check_values_with_their_own_schema(tmp_path, chai, valu
     chai.clock = at(10)
     cache = ArtifactCache(install(tmp_path, classes_record()))
 
-    entry = cache.make("ai_classes")
+    entry = cache.artifact("ai_classes").make()
 
     assert entry["from"]["left_out"] == {"schema": 1}
     assert list(held(cache, "ai_classes")) == [NAF + "sh1"]

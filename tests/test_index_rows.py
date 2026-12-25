@@ -192,7 +192,7 @@ def test_the_index_is_merged_from_the_newest_complete_set(tmp_path):
     cfgs = configs(tmp_path)
     load(cfgs, "load-1")
     cache = cfgs.artifacts_cache
-    entry_ = cache.make(IDS)
+    entry_ = cache.artifact(IDS).make()
     # the smallest identifier wins a key, whatever the slices; values are bare ids
     assert read(cfgs.index_path("ulan", "reconcile_id")) == {
         "isni:1": "500000001", "lcnaf:n2": "500000002", "wikidata:Q3": "500000002"}
@@ -201,7 +201,7 @@ def test_the_index_is_merged_from_the_newest_complete_set(tmp_path):
     assert entry_["files"][0]["rows"] == 3
     # the rows stay, so it can be made again without a load
     assert latest_load_rows(cfgs, "ulan", "reconcile_id") is not None
-    assert cache.stale(IDS) is None
+    assert cache.artifact(IDS).stale() is None
 
 
 def test_no_complete_rows_is_an_error_naming_lux_load(tmp_path):
@@ -210,29 +210,30 @@ def test_no_complete_rows_is_an_error_naming_lux_load(tmp_path):
     # loaded, but by no load that wrote rows (before PR 4, or by hand)
     cfgs.external["ulan"]["datacache"]["500000001"] = {"id": "x", "type": "Person"}
     why = "no complete reconcile_id rows from a load of ulan: lux load --source ulan"
-    assert why in cache.cannot_make(IDS)
+    assert why in cache.artifact(IDS).cannot_make()
     with pytest.raises(ArtifactError, match=why):
-        cache.make(IDS)
+        cache.artifact(IDS).make()
     load(cfgs, "load-1", only=[0])
-    assert why in cache.cannot_make(IDS)
+    assert why in cache.artifact(IDS).cannot_make()
     load(cfgs, "load-1", only=[1])
-    assert cache.cannot_make(IDS) == []
+    assert cache.artifact(IDS).cannot_make() == []
 
 
 def test_newer_rows_make_the_index_stale(tmp_path):
     cfgs = configs(tmp_path)
     cache = cfgs.artifacts_cache
     load(cfgs, "load-1")
-    cache.make(IDS)
+    cache.artifact(IDS).make()
     load(cfgs, "load-2", only=[0])          # still being written: not yet
-    assert cache.stale(IDS) is None
+    assert cache.artifact(IDS).stale() is None
     load(cfgs, "load-2", only=[1])
-    assert cache.stale(IDS) == ("warning", "the load load-2 wrote newer reconcile_id rows "
-                                           "since it was made")
+    assert cache.artifact(IDS).stale() == ("warning", "the load load-2 wrote newer reconcile_id "
+                                           "rows since it was made")
     # a reader's check does not look
-    assert cache.stale(IDS, check_sources=False) is None
-    cache.make(IDS)
-    assert cache.stale(IDS) is None and cache.entry(IDS)["from"]["rows"] == "load-2"
+    assert cache.artifact(IDS, check_sources=False).stale() is None
+    cache.artifact(IDS).make()
+    assert cache.artifact(IDS).stale() is None
+    assert cache.artifact(IDS).entry["from"]["rows"] == "load-2"
 
 
 def test_the_manager_merges_rows_without_workers(tmp_path):
@@ -244,7 +245,7 @@ def test_the_manager_merges_rows_without_workers(tmp_path):
     m._distributed = lambda *a: called.append(a)
     assert m.process(cache, "mp", None) == {"made": [IDS], "failed": {}}
     assert called == [] and m.plans[IDS]["rows"].run == "load-1"
-    assert cache.entry(IDS)["from"]["rows"] == "load-1"
+    assert cache.artifact(IDS).entry["from"]["rows"] == "load-1"
     assert read(cfgs.index_path("ulan", "reconcile_id"))["isni:1"] == "500000001"
 
 
@@ -295,7 +296,7 @@ def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
     cfgs = configs(tmp_path)
     cache = cfgs.artifacts_cache
     load(cfgs, "load-1")
-    made = cache.make(IDS)
+    made = cache.artifact(IDS).make()
     out = tmp_path / "backup"
     backup = Backup.new(str(out))
     entry = backup.add(index_file(cfgs, "ulan", "reconcile_id"), "index", "ulan",
@@ -309,10 +310,10 @@ def test_backup_and_restore_take_the_rows_with_the_index(tmp_path):
     del manifest[IDS]
     Path(cache.manifest_path).write_text(json.dumps(manifest))
     assert backup.restore(index_file(cfgs, "ulan", "reconcile_id"), entry) == 3
-    assert cache.entry(IDS) == made and cache.stale(IDS) is None
+    assert cache.artifact(IDS).entry == made and cache.artifact(IDS).stale() is None
     # and it can be made again from the rows restored, with no load
     assert latest_load_rows(cfgs, "ulan", "reconcile_id").run == "load-1"
-    cache.make(IDS)
+    cache.artifact(IDS).make()
     assert cache.check(IDS) == []
 
 
@@ -338,7 +339,7 @@ def test_a_stand_in_with_no_rows_is_left_by_stale(tmp_path, monkeypatch, caplog)
     idx = new_index(str(old), 2**20)
     idx.update({"isni:1": "500000001"})
     idx.close()
-    cfgs.artifacts_cache.stand_in(IDS, {"ulan.reconcile_id.lmdb": str(old)})
+    cfgs.artifacts_cache.artifact(IDS).stand_in({"ulan.reconcile_id.lmdb": str(old)})
     use_installation(monkeypatch, root, sources=SOURCES)
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert entry.run(["artifact", "--no-ui", "--stale"]) == 0

@@ -178,8 +178,8 @@ def built(tmp_path, rows, store=True):
     if store:
         (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(STORE))
         cache = make_configs(root, sources=SOURCES).artifacts_cache
-        cache.make("m")
-        cache.make("entity_judgments")
+        cache.artifact("m").make()
+        cache.artifact("entity_judgments").make()
     cfgs = make_configs(root, instantiate=True, sources=SOURCES)
     cfgs.results["merged"]["reconciler"] = SimpleNamespace(reconcile=lambda recid, kind: [])
     return cfgs
@@ -233,13 +233,13 @@ def test_the_build_record_names_the_versions_it_read(tmp_path):
     cfgs = built(tmp_path, [[OLD, {"id": NEW}]])
     versions = artifact_versions(cfgs)
     assert set(versions) == {"m", "entity_judgments"}
-    entry = cfgs.artifacts_cache.entry("entity_judgments")
+    entry = cfgs.artifacts_cache.artifact("entity_judgments").entry
     content = versions["entity_judgments"].pop("content")
     assert versions["entity_judgments"] == {"generated_at": entry["generated_at"],
                                             "md5": [entry["files"][0]["md5"]]}
     assert "content" not in versions["m"]        # only the stores applied as records are mapped
     # compiled again from the same member: a new file, the same entries
-    cfgs.artifacts_cache.make("entity_judgments")
+    cfgs.artifacts_cache.artifact("entity_judgments").make()
     again = artifact_versions(cfgs)["entity_judgments"]
     assert again["content"] == content
     # with another judgment: other entries

@@ -130,7 +130,7 @@ def test_make_writes_the_files_and_the_manifest_entry(tmp_path):
     install(tmp_path, lines_record(files=["lines.txt", "sub/more.csv"]))
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    entry = cache.make("lines")
+    entry = cache.artifact("lines").make()
     d = Path(cfgs.artifacts_dir)
     assert (d / "lines.txt").read_text().startswith("lines.txt 0\n")
     assert (d / "sub" / "more.csv").exists()
@@ -147,9 +147,9 @@ def test_make_writes_the_files_and_the_manifest_entry(tmp_path):
     assert datetime.datetime.fromisoformat(entry["generated_at"]).tzinfo is not None
     # no temporary directory left behind
     assert [p.name for p in d.iterdir() if p.name.startswith(".tmp-")] == []
-    assert cache.path("lines", "sub/more.csv") == str(d / "sub" / "more.csv")
+    assert cache.artifact("lines").path("sub/more.csv") == str(d / "sub" / "more.csv")
     with pytest.raises(ArtifactError, match="say which"):
-        cache.path("lines")
+        cache.artifact("lines").path()
 
 
 def test_an_lmdb_file_is_made_under_indexes_dir(tmp_path):
@@ -160,15 +160,15 @@ def test_an_lmdb_file_is_made_under_indexes_dir(tmp_path):
     cache = cfgs.artifacts_cache
     lmdb_dir = Path(cfgs.indexes_dir) / "artifacts"
     assert cache.lmdb_directory == str(lmdb_dir) != cfgs.artifacts_dir
-    cache.make("lines")
-    cache.make("only")
+    cache.artifact("lines").make()
+    cache.artifact("only").make()
     d = Path(cfgs.artifacts_dir)
     assert (lmdb_dir / "s.lmdb").exists() and not (d / "s.lmdb").exists()
     assert (d / "s.txt").exists() and (d / "manifest.json").exists()
     assert not (lmdb_dir / "manifest.json").exists()
-    assert cache.path("lines", "s.lmdb") == str(lmdb_dir / "s.lmdb")
+    assert cache.artifact("lines").path("s.lmdb") == str(lmdb_dir / "s.lmdb")
     assert cfgs.artifact_path("only") == str(lmdb_dir / "o.lmdb")
-    assert cache.stale("lines") is None and cache.check() == []
+    assert cache.artifact("lines").stale() is None and cache.check() == []
     # no temporary directory left in either
     assert [p.name for p in [*d.iterdir(), *lmdb_dir.iterdir()] if p.name.startswith(".tmp-")] == []
 
@@ -177,17 +177,17 @@ def test_an_lmdb_made_in_artifacts_dir_before_is_missing_until_made_again(tmp_pa
     install(tmp_path, lines_record(files=["s.lmdb"]))
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    cache.make("lines")
+    cache.artifact("lines").make()
     lmdb = Path(cache.lmdb_directory) / "s.lmdb"
     old = Path(cfgs.artifacts_dir) / "s.lmdb"
     lmdb.rename(old)
-    level, why = cache.stale("lines")
+    level, why = cache.artifact("lines").stale()
     assert level == "error" and "s.lmdb missing" in why and "make it again" in why
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
-        cache.make("lines")
+        cache.artifact("lines").make()
     assert lmdb.exists() and not old.exists()
     assert f"removed {old}" in caplog.text
-    assert cache.stale("lines") is None
+    assert cache.artifact("lines").stale() is None
 
 
 def test_with_indexes_dir_not_set_lmdb_files_are_in_artifacts_dir(tmp_path):
@@ -199,17 +199,17 @@ def test_with_indexes_dir_not_set_lmdb_files_are_in_artifacts_dir(tmp_path):
     cfgs.artifacts_dir = os.path.join(cfgs.data_dir, "artifacts")
     cache = artifact_cache.ArtifactCache(cfgs)
     assert cache.lmdb_directory == cache.directory
-    cache.make("lines")
+    cache.artifact("lines").make()
     assert cache.old_copy("s.lmdb") is None
-    assert cache.path("lines") == os.path.join(cfgs.data_dir, "artifacts", "s.lmdb")
+    assert cache.artifact("lines").path() == os.path.join(cfgs.data_dir, "artifacts", "s.lmdb")
 
 
 def test_two_artifacts_keep_both_entries(tmp_path):
     install(tmp_path, lines_record("a", ["a.txt"]), lines_record("b", ["b.txt"]))
     cache = make_configs(tmp_path).artifacts_cache
-    cache.make("a")
-    cache.make("b")
-    cache.make("a")
+    cache.artifact("a").make()
+    cache.artifact("b").make()
+    cache.artifact("a").make()
     assert sorted(cache.entries()) == ["a", "b"]
 
 
@@ -217,13 +217,13 @@ def test_a_failed_generator_leaves_the_previous_files_and_entry(tmp_path):
     install(tmp_path, lines_record())
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    before = cache.make("lines")
-    text = Path(cache.path("lines")).read_text()
+    before = cache.artifact("lines").make()
+    text = Path(cache.artifact("lines").path()).read_text()
     cfgs.artifacts["lines"].update(rows=20, fail=True)
     with pytest.raises(RuntimeError, match="the generator failed"):
-        cache.make("lines")
-    assert Path(cache.path("lines")).read_text() == text
-    assert cache.entry("lines") == before
+        cache.artifact("lines").make()
+    assert Path(cache.artifact("lines").path()).read_text() == text
+    assert cache.artifact("lines").entry == before
     assert [p for p in Path(cfgs.artifacts_dir).iterdir() if p.name.startswith(".tmp-")] == []
 
 
@@ -231,16 +231,16 @@ def test_a_file_that_shrinks_too_far_is_refused_unless_forced(tmp_path):
     install(tmp_path, lines_record(rows=100))
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    before = cache.make("lines")
+    before = cache.artifact("lines").make()
     cfgs.artifacts["lines"]["rows"] = 60          # 40% fewer: within the default 0.5
-    cache.make("lines")
+    cache.artifact("lines").make()
     cfgs.artifacts["lines"]["rows"] = 20          # 67% fewer
     with pytest.raises(ArtifactError, match="down from 60, more than its maxShrink of 50%"):
-        cache.make("lines")
-    assert cache.entry("lines")["files"][0]["rows"] == 60
-    assert cache.make("lines", force=True)["files"][0]["rows"] == 20
+        cache.artifact("lines").make()
+    assert cache.artifact("lines").entry["files"][0]["rows"] == 60
+    assert cache.artifact("lines").make(force=True)["files"][0]["rows"] == 20
     cfgs.artifacts["lines"].update(rows=1, maxShrink=1)
-    assert cache.make("lines")["files"][0]["rows"] == 1
+    assert cache.artifact("lines").make()["files"][0]["rows"] == 1
     assert before["files"][0]["rows"] == 100
 
 
@@ -273,14 +273,14 @@ def test_needs_sources_refuses_without_the_source(tmp_path):
     cache = make_configs(tmp_path).artifacts_cache
     with pytest.raises(ArtifactError, match="made from wikidata: source wikidata is not "
                                             "configured"):
-        cache.make("lines")
+        cache.artifact("lines").make()
     assert cache.entries() == {}
 
 
 def test_an_unknown_artifact_is_an_error(tmp_path):
     cache = make_configs(tmp_path).artifacts_cache
     with pytest.raises(ArtifactError, match="no artifact record 'nope'"):
-        cache.make("nope")
+        cache.artifact("nope").make()
 
 
 # --- staleness and checking ------------------------------------------------------------------
@@ -290,41 +290,41 @@ def test_stale_reasons(tmp_path):
     install(tmp_path, lines_record())
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    assert cache.stale("lines") == ("error", "never made")
-    cache.make("lines")
-    assert cache.stale("lines") is None
+    assert cache.artifact("lines").stale() == ("error", "never made")
+    cache.artifact("lines").make()
+    assert cache.artifact("lines").stale() is None
     later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=31)
-    assert cache.stale("lines", now=later) == \
+    assert cache.artifact("lines", now=later).stale() == \
         ("warning", "made 31 days ago, more than its maxAgeDays of 30")
     cfgs.artifacts["lines"]["maxAgeDays"] = None
-    assert cache.stale("lines", now=later) == \
+    assert cache.artifact("lines", now=later).stale() == \
         ("warning", "its configuration record changed since it was made")
-    cache.make("lines")
-    assert cache.stale("lines", now=later) is None        # no maxAgeDays: never stale by age
+    cache.artifact("lines").make()
+    assert cache.artifact("lines", now=later).stale() is None   # no maxAgeDays: never stale by age
     cfgs.artifacts["lines"]["generatorClass"] = "artifact_fixtures.Lines2"
-    level, why = cache.stale("lines")
+    level, why = cache.artifact("lines").stale()
     assert level == "warning" and why.startswith("its generator is now artifact_fixtures.Lines2")
     cfgs.artifacts["lines"]["generatorClass"] = LINES
-    os.remove(cache.path("lines"))
-    assert cache.stale("lines") == ("error", "lines.txt missing")
+    os.remove(cache.artifact("lines").path())
+    assert cache.artifact("lines").stale() == ("error", "lines.txt missing")
 
 
 def test_a_new_code_commit_alone_is_not_stale(tmp_path):
     install(tmp_path, lines_record())
     cache = make_configs(tmp_path).artifacts_cache
-    cache.make("lines")
+    cache.artifact("lines").make()
     manifest = Path(cache.manifest_path)
     js = json.loads(manifest.read_text())
     js["lines"]["code"]["commit"] = "0" * 40
     manifest.write_text(json.dumps(js))
-    assert cache.stale("lines") is None
+    assert cache.artifact("lines").stale() is None
 
 
 def test_status_lists_configured_artifacts_and_entries_without_a_record(tmp_path):
     install(tmp_path, lines_record("a", ["a.txt"]), lines_record("b", ["b.txt"]))
     cfgs = make_configs(tmp_path)
     cache = cfgs.artifacts_cache
-    cache.make("a")
+    cache.artifact("a").make()
     del cfgs.artifacts["a"]
     rows = {r["name"]: r for r in cache.status()}
     assert rows["a"]["configured"] is False and rows["a"]["stale"] == "no configuration record"
@@ -338,13 +338,13 @@ def test_status_lists_configured_artifacts_and_entries_without_a_record(tmp_path
 def test_check_compares_sizes_and_md5s(tmp_path):
     install(tmp_path, lines_record("a", ["a.txt"]), lines_record("b", ["b.txt"]))
     cache = make_configs(tmp_path).artifacts_cache
-    cache.make("a")
-    cache.make("b")
+    cache.artifact("a").make()
+    cache.artifact("b").make()
     assert cache.check() == []
-    path = Path(cache.path("a"))
+    path = Path(cache.artifact("a").path())
     text = path.read_text()
     path.write_text(text.replace("0", "9"))                   # same size, other bytes
-    os.remove(cache.path("b"))
+    os.remove(cache.artifact("b").path())
     assert cache.check() == [{"artifact": "a", "path": "a.txt",
                               "problem": "md5 differs from the manifest's"},
                              {"artifact": "b", "path": "b.txt", "problem": "missing"}]
@@ -361,7 +361,7 @@ def test_a_manifest_that_is_not_json(tmp_path, caplog):
         assert cache.entries() == {}
     assert "cannot be read" in caplog.text
     with pytest.raises(ArtifactError, match="cannot be read"):
-        cache.make("lines")
+        cache.artifact("lines").make()
 
 
 # --- the versions in the manifest ------------------------------------------------------------
@@ -420,7 +420,7 @@ def test_artifact_path_reads_the_made_artifact(tmp_path, caplog):
         assert cfgs.artifact_path("lines") == os.path.join(cfgs.data_dir, "lines.txt")
         cfgs.artifact_path("lines")
     assert caplog.text.count("artifact lines has not been made: reading") == 1
-    cfgs.artifacts_cache.make("lines")
+    cfgs.artifacts_cache.artifact("lines").make()
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         assert cfgs.artifact_path("lines") == os.path.join(cfgs.artifacts_dir, "lines.txt")
@@ -448,7 +448,7 @@ def test_artifact_path_with_one_file_ignores_the_old_name(tmp_path):
     is what artifacts_dir has."""
     install(tmp_path, lines_record(files=["getty/replaced.json"]))
     cfgs = make_configs(tmp_path)
-    cfgs.artifacts_cache.make("lines")
+    cfgs.artifacts_cache.artifact("lines").make()
     assert cfgs.artifact_path("lines", "old_name.json") == \
         os.path.join(cfgs.artifacts_dir, "getty", "replaced.json")
 
@@ -465,12 +465,12 @@ def test_the_getty_generator_writes_the_sparql_result(tmp_path, monkeypatch):
     install(tmp_path, getty_record())
     cfgs = make_configs(tmp_path)
     seen = getty_answers(monkeypatch, sparql())
-    entry = cfgs.artifacts_cache.make("getty_replacement_uris")
+    entry = cfgs.artifacts_cache.artifact("getty_replacement_uris").make()
     assert seen == [(getty.ENDPOINT, {"query": getty.QUERY})]
     assert entry["files"][0]["rows"] == 2
     assert Path(cfgs.artifacts_dir, "getty_replacement_uris.json").read_text() == sparql()
     # what the entity judgments store reads
-    gen = cfgs.artifacts_cache.generator("getty_replacement_uris")
+    gen = cfgs.artifacts_cache.artifact("getty_replacement_uris").build_generator()
     path = Path(cfgs.artifacts_dir, "getty_replacement_uris.json")
     assert list(gen.judgments({"getty_replacement_uris.json": str(path)})) == [
         (f, {"id": t}) for f, t in ROWS]
@@ -479,7 +479,7 @@ def test_the_getty_generator_writes_the_sparql_result(tmp_path, monkeypatch):
 def test_the_getty_generator_uses_the_records_endpoint_and_query(tmp_path, monkeypatch):
     install(tmp_path, getty_record(endpoint="https://example.org/sparql", query="SELECT 1"))
     seen = getty_answers(monkeypatch, sparql())
-    make_configs(tmp_path).artifacts_cache.make("getty_replacement_uris")
+    make_configs(tmp_path).artifacts_cache.artifact("getty_replacement_uris").make()
     assert seen == [("https://example.org/sparql", {"query": "SELECT 1"})]
 
 
@@ -487,7 +487,7 @@ def test_a_bad_answer_is_asked_again(tmp_path, monkeypatch):
     install(tmp_path, getty_record())
     answers = [Answer(""), Answer("busy", 429), Answer(sparql())]
     monkeypatch.setattr(artifact_base.requests, "get", lambda *a, **kw: answers.pop(0))
-    entry = make_configs(tmp_path).artifacts_cache.make("getty_replacement_uris")
+    entry = make_configs(tmp_path).artifacts_cache.artifact("getty_replacement_uris").make()
     assert entry["files"][0]["rows"] == 2 and answers == []
 
 
@@ -502,7 +502,7 @@ def test_a_bad_answer_from_getty_makes_nothing(tmp_path, monkeypatch, text, stat
     cache = make_configs(tmp_path).artifacts_cache
     getty_answers(monkeypatch, text, status)
     with pytest.raises(ArtifactError, match=message):
-        cache.make("getty_replacement_uris")
+        cache.artifact("getty_replacement_uris").make()
     assert cache.entries() == {}
 
 

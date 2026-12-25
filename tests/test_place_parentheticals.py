@@ -155,12 +155,12 @@ def made(tmp_path):
     cfgs = make_configs(root, sources=SOURCES)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["place_parentheticals", "rule_tables"]):
-        cache.make(name)
+        cache.artifact(name).make()
     return root, cfgs
 
 
 def read_file(cfgs, rel):
-    path = cfgs.artifacts_cache.path("place_parentheticals", rel)
+    path = cfgs.artifacts_cache.artifact("place_parentheticals").path(rel)
     if rel.endswith(".json"):
         return json.loads(Path(path).read_text())
     with open(path, newline="") as fh:
@@ -240,13 +240,13 @@ def test_the_tables_and_the_report(tmp_path):
     assert why["Smith"] == "Smith: the lcnaf heading 'Smith' is a Person"
     assert why["Springfield"] == ("Springfield: several lcnaf headings Springfield (...): "
                                   "springfield (ill.), springfield (mass.)")
-    entry = cfgs.artifacts_cache.entry("place_parentheticals")
+    entry = cfgs.artifacts_cache.artifact("place_parentheticals").entry
     assert {f["path"]: f["rows"] for f in entry["files"]} == {FILES[0]: 7, FILES[1]: 3, FILES[2]: None}
 
 
 def test_the_rules_use_them(tmp_path):
     root, cfgs = made(tmp_path)
-    assert not cfgs.artifacts_cache.entry("rule_tables").get("left_out")
+    assert not cfgs.artifacts_cache.artifact("rule_tables").entry.get("left_out")
     rules = rule_tables.RuleSet(cfgs, "ils").for_class("Place")
     store = rule_tables.TableStore.opened(cfgs)
 
@@ -302,24 +302,24 @@ def test_it_needs_the_label_indexes_made(tmp_path):
     with pytest.raises(Exception, match=r"input lcnaf.reconcile_label: never made; .*make its "
                                         r"inputs first: lux artifact --type "
                                         r"lcnaf.reconcile_label,lcsh.reconcile_label"):
-        cfgs.artifacts_cache.make("place_parentheticals")
+        cfgs.artifacts_cache.artifact("place_parentheticals").make()
 
 
 def test_an_authority_not_among_its_inputs(tmp_path):
     root = install(tmp_path, records=(dict(GENERATOR, inputs=["lcnaf.reconcile_label"]),))
     cfgs = make_configs(root, sources=SOURCES)
     with pytest.raises(Exception, match="lcsh.reconcile_label is not among its inputs"):
-        cfgs.artifacts_cache.make("place_parentheticals")
+        cfgs.artifacts_cache.artifact("place_parentheticals").make()
 
 
 def test_a_label_index_made_again_makes_it_stale(tmp_path):
     root, cfgs = made(tmp_path)
     cache = cfgs.artifacts_cache
-    assert cache.stale("place_parentheticals", check_sources=False) is None
+    assert cache.artifact("place_parentheticals", check_sources=False).stale() is None
     assert cache.make_order(["lcnaf.reconcile_label"]) == [
         "lcnaf.reconcile_label", "place_parentheticals", "rule_tables"]
     write_index(cfgs, "lcnaf", "reconcile_label", dict(LABELS, extra=["n99", "Place"]))
-    assert cache.stale("place_parentheticals", check_sources=False) == (
+    assert cache.artifact("place_parentheticals", check_sources=False).stale() == (
         "warning", "input lcnaf.reconcile_label made again since it was made")
 
 
@@ -327,5 +327,5 @@ def test_it_needs_both_datacaches_loaded(tmp_path):
     root = make_installation(tmp_path, sources=SOURCES)
     (root / "config_cache" / "place_parentheticals.json").write_text(json.dumps(GENERATOR))
     cfgs = make_configs(root, sources=SOURCES)
-    level, why = cfgs.artifacts_cache.stale("place_parentheticals")
+    level, why = cfgs.artifacts_cache.artifact("place_parentheticals").stale()
     assert level == "error"

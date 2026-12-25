@@ -47,7 +47,7 @@ def write_index(cfgs, source, index, entries):
     its file and its manifest entry. Returns the file's path."""
     name = Index.of(index).artifact_name(source)
     cache = cfgs.artifacts_cache
-    rel = cache.files(name)[0]
+    rel = cache.artifact(name).files[0]
     os.makedirs(cache.lmdb_directory, exist_ok=True)
     tmp = tempfile.mkdtemp(dir=cache.lmdb_directory, prefix=".tmp-test-")
     path = os.path.join(tmp, rel)

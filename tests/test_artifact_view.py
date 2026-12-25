@@ -1,5 +1,5 @@
 """What ``lux artifact`` shows an operator: each stale artifact's step (what
-mends it: `ArtifactCache.stale_step`, `cannot_make_steps`, the status rows'
+mends it: `Artifact.stale_step`, `cannot_make_steps`, the status rows'
 ``do`` and ``blocked``), the listing as a tree of stores and what they are
 made from (`cli/_artifact_listing.Listing`, plain and Rich), and the summary
 after making (`Summary`). On the W00 installation with the generators
@@ -53,18 +53,20 @@ def store(name, members):
 def test_stale_step_says_what_mends_it(tmp_path):
     install(tmp_path, record(), record("loaded", sources=["aat"]))
     cache = make_configs(tmp_path).artifacts_cache
-    assert cache.stale_step("lines") == ("error", "never made", "lux artifact --type lines")
-    assert cache.stale("lines") == ("error", "never made")
+    assert cache.artifact("lines").stale_step() == \
+        ("error", "never made", "lux artifact --type lines")
+    assert cache.artifact("lines").stale() == ("error", "never made")
     # never made comes first; what stops making it is the source's step
-    assert cache.stale_step("loaded") == ("error", "never made", "lux artifact --type loaded")
+    assert cache.artifact("loaded").stale_step() == \
+        ("error", "never made", "lux artifact --type loaded")
     assert cache.source_step("aat", "loaded") == "lux load --source aat"
-    assert cache.cannot_make_steps("loaded") == [("source aat's datacache is empty",
+    assert cache.artifact("loaded").cannot_make_steps() == [("source aat's datacache is empty",
                                                   "lux load --source aat")]
     # the text forms keep the step, as they always said it
-    assert cache.cannot_make("loaded") == \
+    assert cache.artifact("loaded").cannot_make() == \
         ["source aat's datacache is empty: lux load --source aat"]
-    cache.make("lines")
-    assert cache.stale_step("lines") is None
+    cache.artifact("lines").make()
+    assert cache.artifact("lines").stale_step() is None
 
 
 def test_status_rows_say_the_step_and_what_blocks_a_store(tmp_path):
@@ -100,8 +102,8 @@ def test_the_listing_is_a_tree_of_stores_and_what_they_are_made_from(tmp_path):
             store("pairs", ["lines", "other"]),
             record("reader", generatorClass="artifact_fixtures.Reader", inputs=["other"]))
     cache = make_configs(tmp_path).artifacts_cache
-    cache.make("other")
-    cache.make("alone")
+    cache.artifact("other").make()
+    cache.artifact("alone").make()
     lines = Listing(cache.status()).lines()
     text = "\n".join(lines)
     assert lines[0] == "✗ 2 need a step first   ↻ 1 to make again   ✓ 2 current"

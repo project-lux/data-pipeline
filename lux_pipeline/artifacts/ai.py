@@ -347,7 +347,7 @@ class AiResults(ArtifactGenerator):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # the manifest entry's "from": what this make read (`ArtifactCache.make`)
+        # the manifest entry's "from": what this make read (`Artifact.make`)
         self.made_from = None
         self._validator = None
         self._processor = None
@@ -407,7 +407,7 @@ class AiResults(ArtifactGenerator):
         """The artifact's published file, or None."""
         from .cache import ArtifactCache
         try:
-            return ArtifactCache(self.configs).path(self.name)
+            return ArtifactCache(self.configs).artifact(self.name).path()
         except ArtifactError:
             return None
 
@@ -654,7 +654,7 @@ class AiResults(ArtifactGenerator):
             return []
         from .cache import ArtifactCache
         try:
-            made = (ArtifactCache(self.configs).entry(self.name) or {}).get("from") or {}
+            made = (ArtifactCache(self.configs).artifact(self.name).entry or {}).get("from") or {}
         except Exception:
             made = {}
         if made.get("file") and os.path.isfile(made["file"]):

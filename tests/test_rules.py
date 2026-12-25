@@ -66,7 +66,7 @@ def made(tmp_path, rows, *more, members=None):
                    *more)
     cache = make_configs(root, sources=SOURCES).artifacts_cache
     for name in cache.make_order([m["name"] for m in members]):
-        cache.make(name)
+        cache.artifact(name).make()
     return cache
 
 
@@ -157,21 +157,21 @@ def test_the_store_keeps_each_tables_rows_checked_by_its_rule(tmp_path, caplog):
         ["periods_by_name", "jurassic", "x"],                         # no rule reads it
         [PLACES, "France", ENGLAND],                                  # later wins
     ])
-    s = TableStore(cache.path("rule_tables"))
+    s = TableStore(cache.artifact("rule_tables").path())
     assert s.lookup([(PLACES, "France"), (PLACES, "Germany"), (PLACES, "Atlantis")]) == {
         (PLACES, "France"): ENGLAND, (PLACES, "Germany"): GERMANY}
     assert s.get(f"{PLACES}:France")["origin"] == {"artifact": "m", "row": 7}
     meta = s.meta
     assert meta["tables"] == {PLACES: 2} and meta["members"]["m"]["no rule"] == 1
     s.close()
-    entry = cache.entry("rule_tables")
+    entry = cache.artifact("rule_tables").entry
     assert [x["origin"] for x in entry["left_out"]] == [
         f"m row {n} ({PLACES})" for n in (3, 4, 5)]
     assert entry["left_out"][0]["problem"] == "'not a uri' is not a URI"
     assert "cannot be made canonical" in entry["left_out"][2]["problem"]
     assert "no configured rule reads periods_by_name (1 rows)" in caplog.text
     assert "1 keys given twice with different values" in caplog.text
-    level, why = cache.stale("rule_tables")
+    level, why = cache.artifact("rule_tables").stale()
     assert level == "warning" and "3 left out" in why
 
 
@@ -179,9 +179,9 @@ def test_with_no_good_row_nothing_is_made(tmp_path):
     root = install(tmp_path, rule_record(), member("m", [[PLACES, "A", "x"]]),
                    store_record(["m"]))
     cache = make_configs(root, sources=SOURCES).artifacts_cache
-    cache.make("m")
+    cache.artifact("m").make()
     with pytest.raises(ArtifactError, match="no good row"):
-        cache.make("rule_tables")
+        cache.artifact("rule_tables").make()
 
 
 # --- applied as a record is mapped ---------------------------------------------------------------
@@ -281,10 +281,10 @@ def test_the_tab_is_the_places_table(tmp_path):
         ["France", FRANCE, "country"], ["Atlantis", "nowhere"]])))
     assert counts["places"] == 1
     cache = cfgs.artifacts_cache
-    assert cache.entry("google_sheets")["left_out"] == [
+    assert cache.artifact("google_sheets").entry["left_out"] == [
         {"origin": "Parenthetical Places row 3", "problem": "'nowhere' in B is not a URI"}]
     # making the sheet made the store after it (make_order)
-    s = TableStore(cache.path("rule_tables"))
+    s = TableStore(cache.artifact("rule_tables").path())
     assert s.get(f"{PLACES}:France") == {"value": FRANCE,
                                          "origin": {"artifact": "google_sheets", "row": 2}}
     s.close()
@@ -294,14 +294,14 @@ def test_no_tab_keeps_the_previous_file(tmp_path):
     root = install(tmp_path, SHEET)
     cfgs = make_configs(root, sources=SOURCES)
     make_sheet(cfgs, str(tabs_dir(tmp_path / "first", [["France", FRANCE]])))
-    path = cfgs.artifacts_cache.path("google_sheets", "parenthetical_places.json")
+    path = cfgs.artifacts_cache.artifact("google_sheets").path("parenthetical_places.json")
     before = Path(path).read_text()
     second = tmp_path / "second"
     tabs_dir(second, [])
     (second / f"{sheets.PLACES_SHEET}.csv").unlink()
     # the rows of the file kept
     assert make_sheet(cfgs, str(second))["places"] == 1
-    assert Path(cfgs.artifacts_cache.path("google_sheets", "parenthetical_places.json")
+    assert Path(cfgs.artifacts_cache.artifact("google_sheets").path("parenthetical_places.json")
                 ).read_text() == before
 
 

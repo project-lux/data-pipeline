@@ -61,34 +61,34 @@ def test_a_list_is_copied_judged_and_compiled(tmp_path, caplog):
     cache = cfgs.artifacts_cache
     caplog.set_level(logging.WARNING, logger="lux_pipeline")
     for name in cache.make_order(["unidentified"]):
-        cache.make(name)
-    entry = cache.entry("unidentified")
+        cache.artifact(name).make()
+    entry = cache.artifact("unidentified").entry
     assert entry["files"][0]["rows"] == 4
     assert entry["from"]["note"] == "no one"
     assert entry["from"]["files"][LIST]["path"] == os.path.join(cfgs.data_dir, LIST)
     assert "1 lines that are not URIs left out (lines 5)" in caplog.text
-    s = JudgmentStore(cache.path("entity_judgments"))
+    s = JudgmentStore(cache.artifact("entity_judgments").path())
     assert s.get(ULAN + "500385134") == {
         "id": None, "origin": [{"artifact": "unidentified", "line": 2}]}
     assert s.get(ULAN + "500115493") is None
-    assert cache.stale("unidentified") is None
+    assert cache.artifact("unidentified").stale() is None
 
 
 def test_the_list_changed_makes_it_stale_until_made_again(tmp_path):
     cfgs = installed(tmp_path, listed())
     cache = cfgs.artifacts_cache
-    cache.make("unidentified")
+    cache.artifact("unidentified").make()
     Path(cfgs.data_dir, LIST).write_text(TEXT + f"{ULAN}500000001\n")
-    level, why = cache.stale("unidentified")
+    level, why = cache.artifact("unidentified").stale()
     assert level == "warning" and "changed since" in why
-    cache.make("unidentified")
-    assert cache.stale("unidentified") is None
+    cache.artifact("unidentified").make()
+    assert cache.artifact("unidentified").stale() is None
 
 
 def test_no_list_makes_nothing(tmp_path):
     cfgs = installed(tmp_path, listed(), text=None)
     with pytest.raises(ArtifactError, match="does not exist; put the file there"):
-        cfgs.artifacts_cache.make("unidentified")
+        cfgs.artifacts_cache.artifact("unidentified").make()
 
 
 @pytest.mark.parametrize("change,problem", [
@@ -162,15 +162,15 @@ def test_the_uris_a_query_selects_are_written_judged_and_compiled(tmp_path, monk
     cfgs = installed(tmp_path, asked(), store(["unidentified"]), text=None)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["unidentified"]):
-        cache.make(name)
+        cache.artifact(name).make()
     assert seen == [(ENDPOINT, QUERY)]
-    entry = cache.entry("unidentified")
+    entry = cache.artifact("unidentified").entry
     assert entry["files"][0]["rows"] == 2
     assert entry["from"] == {"endpoint": ENDPOINT, "note": "no one"}
     # the file a copied UriJudgments reads: what --from-file publishes
-    assert Path(cache.path("unidentified")).read_text() == (
+    assert Path(cache.artifact("unidentified").path()).read_text() == (
         f"uri\n{ULAN}500385134\n{ULAN}500385142\n")
-    s = JudgmentStore(cache.path("entity_judgments"))
+    s = JudgmentStore(cache.artifact("entity_judgments").path())
     assert s.get(ULAN + "500385134") == {
         "id": None, "origin": [{"artifact": "unidentified", "line": 2}]}
     s.close()
@@ -184,8 +184,8 @@ def test_nothing_or_not_uris_makes_nothing(tmp_path, monkeypatch, bindings, mess
     answers(monkeypatch, bindings)
     cfgs = installed(tmp_path, asked(), text=None)
     with pytest.raises(ArtifactError, match=message):
-        cfgs.artifacts_cache.make("unidentified")
-    assert cfgs.artifacts_cache.entry("unidentified") is None
+        cfgs.artifacts_cache.artifact("unidentified").make()
+    assert cfgs.artifacts_cache.artifact("unidentified").entry is None
 
 
 def test_a_saved_answer_is_a_stand_in_until_the_endpoint_answers(tmp_path, monkeypatch):
@@ -193,13 +193,13 @@ def test_a_saved_answer_is_a_stand_in_until_the_endpoint_answers(tmp_path, monke
     cfgs = installed(tmp_path, asked(), text=None)
     cache = cfgs.artifacts_cache
     with pytest.raises(ArtifactError, match="403"):
-        cache.make("unidentified")
+        cache.artifact("unidentified").make()
     saved = tmp_path / "saved.csv"
     saved.write_text(f"uri\n{ULAN}500385134\n")
-    cache.stand_in("unidentified", {LIST: str(saved)})
-    assert cache.stale("unidentified")[1].startswith("a stand-in")
+    cache.artifact("unidentified").stand_in({LIST: str(saved)})
+    assert cache.artifact("unidentified").stale()[1].startswith("a stand-in")
     assert [u for u, _ in SparqlUriJudgments(asked(), cfgs).judgments(
-        {LIST: cache.path("unidentified")})] == [ULAN + "500385134"]
+        {LIST: cache.artifact("unidentified").path()})] == [ULAN + "500385134"]
 
 
 @pytest.mark.parametrize("change, problem", [
@@ -251,16 +251,17 @@ def test_kept_getty_files_are_copied_judged_and_compiled(tmp_path):
                      store(["getty_replacement_uris", "unidentified_people_ulan"]), text=None)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["getty_replacement_uris", "unidentified_people_ulan"]):
-        cache.make(name)
+        cache.artifact(name).make()
     rep = json.loads(Path(package_path(KEPT + "getty_replacement_uris.json")).read_text())
     first = rep["results"]["bindings"][0]
-    assert cache.entry("getty_replacement_uris")["files"][0]["rows"] == len(rep["results"]["bindings"])
-    s = JudgmentStore(cache.path("entity_judgments"))
+    assert cache.artifact("getty_replacement_uris").entry["files"][0]["rows"] == \
+        len(rep["results"]["bindings"])
+    s = JudgmentStore(cache.artifact("entity_judgments").path())
     assert s.get(first["from"]["value"])["id"] == first["to"]["value"]
     some = next(u for _, u in uri_lines(package_path(KEPT + "unidentified_people_ulan.csv")))
     assert s.get(some)["id"] is None
-    assert cache.stale("getty_replacement_uris") is None
-    assert cache.stale("unidentified_people_ulan") is None
+    assert cache.artifact("getty_replacement_uris").stale() is None
+    assert cache.artifact("unidentified_people_ulan").stale() is None
     for name, rec in (("getty_replacement_uris", kept_replacements()),
                       ("unidentified_people_ulan", kept_unidentified())):
         assert ArtifactCheck(name, rec, cfgs).own_problems() == []
@@ -272,5 +273,5 @@ def test_a_kept_replacements_file_that_is_not_a_sparql_result_makes_nothing(tmp_
     cfgs = installed(tmp_path, kept_replacements(**{"from": {"getty_replacement_uris.json": str(bad)}}),
                      text=None)
     with pytest.raises(ArtifactError, match="every row should have from and to"):
-        cfgs.artifacts_cache.make("getty_replacement_uris")
+        cfgs.artifacts_cache.artifact("getty_replacement_uris").make()
     assert issubclass(ReplacementFile, CopiedFile)

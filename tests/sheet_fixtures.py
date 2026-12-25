@@ -13,8 +13,8 @@ def make_sheet(cfgs, path=None, force=False):
     cache = cfgs.artifacts_cache
     entry = None
     for name in cache.make_order([sheets.ARTIFACT]):
-        made = cache.make(name, force=force,
-                          params={"file": path} if path and name == sheets.ARTIFACT else None)
+        made = cache.artifact(name).make(
+            force=force, params={"file": path} if path and name == sheets.ARTIFACT else None)
         if name == sheets.ARTIFACT:
             entry = made
     rows = {f["path"]: f.get("rows") for f in entry["files"]}

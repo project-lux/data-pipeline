@@ -278,8 +278,9 @@ class IndexFile:
         self.configs = cfgs
         self.name = name
         self.cache = cfgs.artifacts_cache
-        self.path = self.cache.file_path(self.cache.files(name)[0])
-        rec = self.cache.record(name)
+        artifact = self.cache.artifact(name)
+        self.path = self.cache.file_path(artifact.files[0])
+        rec = artifact.record
         self.source, self.index = rec.get("derived_from"), rec.get("index")
 
     def rows(self):
@@ -301,7 +302,8 @@ class IndexFile:
         os.makedirs(target, exist_ok=True)
         shutil.copyfile(self.path, os.path.join(target, "data.mdb"))
         files = [rel]
-        extra = {"path": self.path, "artifact": self.name, "entry": self.cache.entry(self.name)}
+        extra = {"path": self.path, "artifact": self.name,
+                 "entry": self.cache.artifact(self.name).entry}
         rows = self.rows()
         if rows is not None:
             run = os.path.basename(rows.directory)

@@ -101,7 +101,7 @@ def install(tmp_path, record=RECORD):
 def test_the_overrides_are_the_languages_and_their_identifiers(tmp_path, monkeypatch):
     cfgs = install(tmp_path)
     asked = endpoints(monkeypatch)
-    entry = cfgs.artifacts_cache.make("type_overrides")
+    entry = cfgs.artifacts_cache.artifact("type_overrides").make()
     data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
     assert data == {u: "Language" for u in [
         ESPERANTO, FRENCH, JIBU,                         # every item with a code
@@ -125,7 +125,7 @@ def test_the_records_settings_are_used(tmp_path, monkeypatch):
     cfgs = install(tmp_path, {**RECORD, "codeProperties": ["P220"], "aatRoot": "300000000",
                               "lcVocabularies": ["languages", "iso639-1"]})
     asked = endpoints(monkeypatch)
-    cfgs.artifacts_cache.make("type_overrides")
+    cfgs.artifacts_cache.artifact("type_overrides").make()
     data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
     assert "http://id.loc.gov/vocabulary/iso639-1/fr" in data
     assert "?item wdt:P220 []" in asked[0][1]
@@ -136,7 +136,7 @@ def test_counts_are_logged(tmp_path, monkeypatch, caplog):
     cfgs = install(tmp_path)
     endpoints(monkeypatch)
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
-        cfgs.artifacts_cache.make("type_overrides")
+        cfgs.artifacts_cache.artifact("type_overrides").make()
     assert ("type_overrides: 11 identifiers of languages: wikidata 3, aat 2, aat replaced 1, "
             "aat not a language 2, lcsh 2, lc not a subject 1, lc vocabulary 2, "
             "lc vocabulary other 1") in caplog.text
@@ -150,17 +150,17 @@ def test_an_empty_answer_makes_nothing(tmp_path, monkeypatch, kwargs, message):
     cfgs = install(tmp_path)
     endpoints(monkeypatch, **kwargs)
     with pytest.raises(ArtifactError, match=message):
-        cfgs.artifacts_cache.make("type_overrides")
+        cfgs.artifacts_cache.artifact("type_overrides").make()
     assert cfgs.artifacts_cache.entries() == {}
 
 
 def test_a_much_smaller_answer_is_refused(tmp_path, monkeypatch):
     cfgs = install(tmp_path)
     endpoints(monkeypatch)
-    cfgs.artifacts_cache.make("type_overrides")
+    cfgs.artifacts_cache.artifact("type_overrides").make()
     endpoints(monkeypatch, items=[ESPERANTO], identifiers={}, replaced=[])
     with pytest.raises(ArtifactError, match="down from 11"):
-        cfgs.artifacts_cache.make("type_overrides")
+        cfgs.artifacts_cache.artifact("type_overrides").make()
 
 
 def test_post_reconcile_changes_nothing():
@@ -193,8 +193,8 @@ def built(tmp_path, monkeypatch):
     (root / "config_cache" / "entity_judgments.json").write_text(json.dumps(STORE))
     endpoints(monkeypatch)
     cache = make_configs(root).artifacts_cache
-    cache.make("type_overrides")
-    cache.make("entity_judgments")
+    cache.artifact("type_overrides").make()
+    cache.artifact("entity_judgments").make()
     cfgs = make_configs(root, instantiate=True)
     # merged's reconciler, which trash_different_from asks for known
     # different-from pairs: this installation has none configured
@@ -293,7 +293,7 @@ def test_a_kept_aat_list_stands_for_getty_and_the_rest_is_asked(tmp_path, monkey
     cfgs = install(tmp_path, record)
     asked = endpoints(monkeypatch)
     with caplog.at_level(logging.INFO, logger="lux_pipeline"):
-        entry = cfgs.artifacts_cache.make("type_overrides")
+        entry = cfgs.artifacts_cache.artifact("type_overrides").make()
     data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
     assert data == {u: "Language" for u in [
         ESPERANTO, FRENCH, JIBU, *KEPT_AAT,             # the kept AAT list, as it is
@@ -307,9 +307,9 @@ def test_a_kept_aat_list_stands_for_getty_and_the_rest_is_asked(tmp_path, monkey
     assert "wikidata 3, aat kept 3, lcsh 2" in caplog.text
     assert entry["from"]["aatFrom"]["path"] == str(kept)
     cache = cfgs.artifacts_cache
-    assert cache.stale("type_overrides") is None
+    assert cache.artifact("type_overrides").stale() is None
     kept.write_text(kept.read_text() + AAT + "300000010\n")
-    level, why = cache.stale("type_overrides")
+    level, why = cache.artifact("type_overrides").stale()
     assert level == "warning" and "its aatFrom, changed" in why
 
 
@@ -317,7 +317,7 @@ def test_the_kept_aat_list_in_the_codebase_is_aat_ids(tmp_path, monkeypatch):
     record = {**RECORD, "aatFrom": "package:lux_pipeline.sources.getty/data/aat_languages.csv"}
     cfgs = install(tmp_path, record)
     endpoints(monkeypatch)
-    cfgs.artifacts_cache.make("type_overrides")
+    cfgs.artifacts_cache.artifact("type_overrides").make()
     data = json.loads(Path(cfgs.artifacts_dir, "type_overrides.json").read_text())
     aat = [u for u in data if u.startswith(AAT)]
     assert len(aat) > 1000 and AAT + "300388282" in aat
@@ -332,7 +332,7 @@ def test_a_bad_kept_aat_list_makes_nothing(tmp_path, monkeypatch, lines, message
     cfgs = install(tmp_path, record)
     endpoints(monkeypatch)
     with pytest.raises(ArtifactError, match=message):
-        cfgs.artifacts_cache.make("type_overrides")
+        cfgs.artifacts_cache.artifact("type_overrides").make()
 
 
 def test_aat_from_record_problems():

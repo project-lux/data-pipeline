@@ -1,7 +1,7 @@
 """Downloaded artifacts (docs/artifacts.md, "Downloaded or generated"): a
 record with a source's download keys and no generatorClass gets
 `Download`, which fetches with the source downloader (checksum, ``.part``,
-a splash-page `downloaderClass`) into `ArtifactCache.make`'s temporary
+a splash-page `downloaderClass`) into `Artifact.make`'s temporary
 directory; the files, manifest, row counts and shrink check are an
 artifact's. Served by a local HTTP server; no other network."""
 
@@ -67,11 +67,11 @@ def test_a_download_is_made_like_any_artifact(tmp_path, served):
     rec["input_files"]["records"][0]["checksum"] = f"sha256:{sha}"
     cfgs = configs(tmp_path, rec)
     assert ArtifactCheck("macs", cfgs.artifacts["macs"], cfgs).own_problems() == []
-    entry = cfgs.artifacts_cache.make("macs")
+    entry = cfgs.artifacts_cache.artifact("macs").make()
     assert entry["generator"] == GENERATOR
     assert entry["files"][0]["rows"] == 10
     assert Path(cfgs.artifacts_dir, "macs.nt").read_text() == NT
-    assert cfgs.artifacts_cache.stale("macs") is None
+    assert cfgs.artifacts_cache.artifact("macs").stale() is None
     assert [p.name for p in Path(cfgs.artifacts_dir).iterdir()
             if p.name.startswith(".tmp-")] == []
 
@@ -83,7 +83,7 @@ def test_a_checksum_that_does_not_match_publishes_nothing(tmp_path, served):
     rec["input_files"]["records"][0]["checksum"] = "md5:" + "0" * 32
     cfgs = configs(tmp_path, rec)
     with pytest.raises(IOError, match="md5 checksum mismatch"):
-        cfgs.artifacts_cache.make("macs")
+        cfgs.artifacts_cache.artifact("macs").make()
     assert cfgs.artifacts_cache.entries() == {}
     assert not os.path.exists(os.path.join(cfgs.artifacts_dir, "macs.nt"))
 
@@ -92,7 +92,7 @@ def test_a_missing_file_publishes_nothing(tmp_path, served):
     _, base = served
     cfgs = configs(tmp_path, download_record(f"{base}/gone.nt"))
     with pytest.raises(Exception, match="404"):
-        cfgs.artifacts_cache.make("macs")
+        cfgs.artifacts_cache.artifact("macs").make()
     assert cfgs.artifacts_cache.entries() == {}
 
 
@@ -100,10 +100,10 @@ def test_a_download_that_shrinks_is_refused(tmp_path, served):
     root, base = served
     (root / "macs.nt").write_text(NT)
     cfgs = configs(tmp_path, download_record(f"{base}/macs.nt"))
-    cfgs.artifacts_cache.make("macs")
+    cfgs.artifacts_cache.artifact("macs").make()
     (root / "macs.nt").write_text(NT.splitlines(keepends=True)[0])
     with pytest.raises(ArtifactError, match="has 1 rows, down from 10"):
-        cfgs.artifacts_cache.make("macs")
+        cfgs.artifacts_cache.artifact("macs").make()
     assert Path(cfgs.artifacts_dir, "macs.nt").read_text() == NT
 
 
@@ -114,7 +114,7 @@ def test_remote_dump_file_and_a_subdirectory(tmp_path, served):
            "remoteDumpFile": f"{base}/links.nt", "dumpFilePath": "lcsh/external_links.nt"}
     cfgs = configs(tmp_path, rec)
     assert ArtifactCheck("lcsh_links", rec, cfgs).own_problems() == []
-    cfgs.artifacts_cache.make("lcsh_links")
+    cfgs.artifacts_cache.artifact("lcsh_links").make()
     assert cfgs.artifact_path("lcsh_links") == \
         os.path.join(cfgs.artifacts_dir, "lcsh", "external_links.nt")
 
@@ -127,7 +127,7 @@ def test_a_splash_page_downloader(tmp_path, served):
            "downloaderClass": "artifact_fixtures.SplashDownloader",
            "splash": f"{base}/splash.json"}
     cfgs = configs(tmp_path, rec)
-    cfgs.artifacts_cache.make("macs")
+    cfgs.artifacts_cache.artifact("macs").make()
     assert Path(cfgs.artifacts_dir, "macs.nt").read_text() == NT
 
 
@@ -162,7 +162,7 @@ def test_record_checks_for_downloads(tmp_path):
     assert any("rsync is not supported" in p
                for p in ArtifactCheck("x", rsync, cfgs).own_problems())
     with pytest.raises(ArtifactError, match="rsync is not supported"):
-        configs(tmp_path / "b", rsync).artifacts_cache.make("x")
+        configs(tmp_path / "b", rsync).artifacts_cache.artifact("x").make()
 
 
 def test_lux_config_check_knows_the_download_keys(tmp_path, monkeypatch, capsys):

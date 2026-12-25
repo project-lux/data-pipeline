@@ -72,8 +72,9 @@ class IndexManager(TaskManager):
         for name in self.names:
             rows = None
             try:
-                gen = cache.generator(name)
-                rec = cache.record(name)
+                artifact = cache.artifact(name)
+                gen = artifact.build_generator()
+                rec = artifact.record
                 source = rec["derived_from"]
                 cfg = self.configs.source_config(source)
                 if load_fed(cfg, rec["index"]):
@@ -85,7 +86,7 @@ class IndexManager(TaskManager):
             except (ArtifactError, KeyError, TypeError) as e:
                 self.fail(name, e)
                 continue
-            rel = cache.files(name)[0]
+            rel = artifact.files[0]
             os.makedirs(cache.lmdb_directory, exist_ok=True)
             tmp = tempfile.mkdtemp(prefix=f".tmp-{name}-{os.getpid()}-", dir=cache.lmdb_directory)
             self.plans[name] = {"source": source, "index": rec["index"], "tmp": tmp, "rel": rel,

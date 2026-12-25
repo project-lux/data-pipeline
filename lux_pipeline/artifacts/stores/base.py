@@ -9,7 +9,7 @@ files become the store's entries (`ArtifactGenerator.judgments`,
 (under ``indexes_dir``: `ArtifactCache.home`). Every entry keeps its ``origin``: the member and, where
 the member says, the place in it (a sheet's row).
 
-`ArtifactCache.generator` refuses to build a store whose member is not
+`Artifact.build_generator` refuses to build a store whose member is not
 configured, never made or an error, and a member made again since the store
 was makes the store stale (a warning); ``lux artifact`` makes a member's
 stores again after it.

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from lux_pipeline import runtime
 from lux_pipeline.config_checks import ArtifactCheck
 from lux_pipeline.artifacts import base as artifact_base
-from lux_pipeline.artifacts import cache as artifact_cache
+from lux_pipeline.artifacts.artifact import Artifact
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.languages import LanguageTypes
 from lux_pipeline.artifacts.stores.base import write_store
@@ -65,7 +65,7 @@ def cache_for(tmp_path, *records):
 
 
 def read(cache, name="entity_judgments"):
-    return JudgmentStore(cache.path(name))
+    return JudgmentStore(cache.artifact(name).path())
 
 
 def sparql(rows):
@@ -93,15 +93,14 @@ def test_a_store_compiles_the_getty_ids_and_the_language_types(tmp_path, monkeyp
     monkeypatch.setattr(artifact_base.requests, "get", lambda *a, **k: Answer(sparql([
         (AAT + "300000001", AAT + "300000002"),
         (ULAN + "500000001-agent", ULAN + "500000002")])))
-    cache.make("getty_replacement_uris")
+    cache.artifact("getty_replacement_uris").make()
     # LanguageTypes' file, as it writes it, read by its own judgments()
     langs_file = Path(cache.directory, "type_overrides.json")
-    cache.make("type_overrides")
+    cache.artifact("type_overrides").make()
     langs_file.write_text(json.dumps({AAT + "300388277": "Language", WD + "Q1860": "Language"}))
-    monkeypatch.setattr(artifact_cache.ArtifactCache, "generator_class",
-                        _with_language_types(artifact_cache.ArtifactCache.generator_class))
+    monkeypatch.setattr(Artifact, "generator_class", _with_language_types(Artifact.generator_class))
 
-    entry = cache.make("entity_judgments")
+    entry = cache.artifact("entity_judgments").make()
     store_ = read(cache)
     assert store_.get(AAT + "300000001") == {
         "id": AAT + "300000002", "origin": [{"artifact": "getty_replacement_uris"}]}
@@ -117,8 +116,8 @@ def test_a_store_compiles_the_getty_ids_and_the_language_types(tmp_path, monkeyp
     assert meta["members"]["getty_replacement_uris"]["judgments"] == 2
     assert entry["files"][0]["rows"] == 3
     assert entry["artifacts"] == {
-        m: {"generated_at": cache.entry(m)["generated_at"],
-            "md5": [cache.entry(m)["files"][0]["md5"]]}
+        m: {"generated_at": cache.artifact(m).entry["generated_at"],
+            "md5": [cache.artifact(m).entry["files"][0]["md5"]]}
         for m in ("getty_replacement_uris", "type_overrides")}
     assert store_.get_many([AAT + "300000001", AAT + "nothing"]).keys() == {AAT + "300000001"}
     store_.close()
@@ -127,8 +126,8 @@ def test_a_store_compiles_the_getty_ids_and_the_language_types(tmp_path, monkeyp
 def _with_language_types(original):
     """generator_class with type_overrides' generator LanguageTypes, whose
     generate asks Wikidata: the test writes its file instead."""
-    def generator_class(self, name):
-        return LanguageTypes if name == "type_overrides" else original(self, name)
+    def generator_class(self):
+        return LanguageTypes if self.name == "type_overrides" else original(self)
     return generator_class
 
 
@@ -140,10 +139,10 @@ def test_a_later_member_wins_and_a_class_comes_with_its_replaces(tmp_path, caplo
                       judged("second", [[a, {"id": AAT + "300000008"}],
                                         [b, {"type": "Place", "origin": {"row": 7}}]]),
                       store(["first", "second"]))
-    cache.make("first")
-    cache.make("second")
+    cache.artifact("first").make()
+    cache.artifact("second").make()
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
-        cache.make("entity_judgments")
+        cache.artifact("entity_judgments").make()
     assert "2 URIs judged differently by two members" in caplog.text
     s = read(cache)
     assert s.get(a)["id"] == AAT + "300000008"
@@ -156,8 +155,8 @@ def test_a_replacement_by_itself_keeps_only_its_class(tmp_path):
     cache = cache_for(tmp_path, judged("m", [[a, {"id": "https://vocab.getty.edu/aat/300000001"}],
                                              [b, {"id": b, "type": "Language"}]]),
                       store(["m"]))
-    cache.make("m")
-    cache.make("entity_judgments")
+    cache.artifact("m").make()
+    cache.artifact("entity_judgments").make()
     s = read(cache)
     assert s.get(a) is None
     assert s.get(b) == {"type": "Language", "origin": [{"artifact": "m"}]}
@@ -183,15 +182,15 @@ def test_chains_are_followed_and_take_the_first_class_on_them():
 def test_a_cycle_is_an_error_and_leaves_the_store_as_it_was(tmp_path):
     a, b = AAT + "300000001", AAT + "300000002"
     cache = cache_for(tmp_path, judged("m", [[a, {"id": AAT + "300000003"}]]), store(["m"]))
-    cache.make("m")
-    cache.make("entity_judgments")
-    before = cache.entry("entity_judgments")
+    cache.artifact("m").make()
+    cache.artifact("entity_judgments").make()
+    before = cache.artifact("entity_judgments").entry
     rec = cache.records["m"]
     rec["judgments"] = [[a, {"id": b}], [b, {"id": a}]]
-    cache.make("m")
+    cache.artifact("m").make()
     with pytest.raises(ArtifactError, match="a cycle of replacements"):
-        cache.make("entity_judgments")
-    assert cache.entry("entity_judgments") == before
+        cache.artifact("entity_judgments").make()
+    assert cache.artifact("entity_judgments").entry == before
     assert read(cache).get(a)["id"] == AAT + "300000003"
 
 
@@ -217,10 +216,10 @@ def test_good_judgments():
 
 def test_a_bad_judgment_from_a_member_makes_nothing(tmp_path):
     cache = cache_for(tmp_path, judged("m", [[AAT + "1", {"type": "Lnguage"}]]), store(["m"]))
-    cache.make("m")
+    cache.artifact("m").make()
     with pytest.raises(ArtifactError, match="member m: .*Lnguage is not a Linked Art class"):
-        cache.make("entity_judgments")
-    assert cache.entry("entity_judgments") is None
+        cache.artifact("entity_judgments").make()
+    assert cache.artifact("entity_judgments").entry is None
 
 
 def test_write_store_leaves_out_keys_lmdb_cannot_hold(tmp_path):
@@ -239,33 +238,34 @@ def test_write_store_leaves_out_keys_lmdb_cannot_hold(tmp_path):
 
 def test_a_store_refuses_a_member_never_made(tmp_path):
     cache = cache_for(tmp_path, judged("m", []), judged("n", []), store(["m", "n"]))
-    cache.make("m")
+    cache.artifact("m").make()
     with pytest.raises(ArtifactError, match="member n: never made; make its members first: "
                                             "lux artifact --type m,n"):
-        cache.make("entity_judgments")
+        cache.artifact("entity_judgments").make()
 
 
 def test_a_member_that_changed_makes_the_store_stale(tmp_path):
     cache = cache_for(tmp_path, judged("m", []), store(["m"]))
-    cache.make("m")
-    cache.make("entity_judgments")
-    assert cache.stale("entity_judgments") is None
+    cache.artifact("m").make()
+    cache.artifact("entity_judgments").make()
+    assert cache.artifact("entity_judgments").stale() is None
     # made again, the same: still current
-    cache.make("m")
-    assert cache.stale("entity_judgments") is None
+    cache.artifact("m").make()
+    assert cache.artifact("entity_judgments").stale() is None
     cache.records["m"]["judgments"] = [[AAT + "300000001", {"id": None}]]
-    cache.make("m")
-    assert cache.stale("entity_judgments") == ("warning", "m changed since it was compiled")
-    cache.make("entity_judgments")
-    assert cache.stale("entity_judgments") is None
+    cache.artifact("m").make()
+    assert cache.artifact("entity_judgments").stale() == \
+        ("warning", "m changed since it was compiled")
+    cache.artifact("entity_judgments").make()
+    assert cache.artifact("entity_judgments").stale() is None
 
 
 def test_a_member_not_configured_is_an_error(tmp_path):
     cache = cache_for(tmp_path, judged("m", []), store(["m"]))
-    cache.make("m")
-    cache.make("entity_judgments")
+    cache.artifact("m").make()
+    cache.artifact("entity_judgments").make()
     del cache.configs.artifacts["m"]
-    assert cache.stale("entity_judgments") == ("error", "member m is not configured")
+    assert cache.artifact("entity_judgments").stale() == ("error", "member m is not configured")
     row = {r["name"]: r for r in cache.status()}["entity_judgments"]
     assert row["artifacts"] == ["m"] and row["level"] == "error"
 
@@ -365,9 +365,9 @@ def test_a_stand_in_is_published_compiled_and_replaced_when_the_generator_works(
     assert s.get(a) == {"id": None, "origin": [{"artifact": "getty"}]}
     s.close()
     cache = make_configs(tmp_path, sources=SOURCES).artifacts_cache
-    level, why = cache.stale("getty")
+    level, why = cache.artifact("getty").stale()
     assert level == "warning" and why.startswith(f"a stand-in, published from {old} (changed ")
-    assert cache.stale("entity_judgments") is None
+    assert cache.artifact("entity_judgments").stale() is None
 
     # --stale tries the generator again; still down, the stand-in stays
     assert run("--stale") == 1
@@ -393,11 +393,11 @@ def test_what_a_stand_in_refuses(tmp_path, monkeypatch, capsys):
     f.write_text(json.dumps([[AAT + "300000001", {"id": None}]] * 0))
     cache = make_configs(tmp_path, sources=SOURCES).artifacts_cache
     with pytest.raises(ArtifactError, match="is a store, compiled from one"):
-        cache.stand_in("entity_judgments", {"entity_judgments.lmdb": str(f)})
+        cache.artifact("entity_judgments").stand_in({"entity_judgments.lmdb": str(f)})
     with pytest.raises(ArtifactError, match="give a file for each"):
-        cache.stand_in("two", {"two.json": str(f)})
+        cache.artifact("two").stand_in({"two.json": str(f)})
     with pytest.raises(ArtifactError, match="is not a file"):
-        cache.stand_in("one", {"one.json": str(tmp_path / "nothing.json")})
+        cache.artifact("one").stand_in({"one.json": str(tmp_path / "nothing.json")})
 
     assert run("--from-file", str(f)) == 1
     assert "--from-file needs --type naming the one artifact" in capsys.readouterr().err

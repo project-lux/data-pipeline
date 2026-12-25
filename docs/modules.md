@@ -467,7 +467,7 @@ under `<indexes_dir>/artifacts`, `sources: [source]`, `derived_from`, `index`, `
 keys are `Index.ENTRY_KEYS` (`path`, `indexClass`, `reconcileDbPath` / `inverseEquivDbPath` /
 `differentDbPath` / `reconcileDumpPath` are retired: `config_checks.SourceCheck.index_problems`; an
 artifacts_cache record with a derived name is replaced and an error). Newer datacache records do not
-make an index stale (`ArtifactCache.note`, shown by `lux artifact`); `Config.index_path(source,
+make an index stale (`Artifact.note`, shown by `lux artifact`); `Config.index_path(source,
 index, warn=)` is where a reconciler reads it (an artifact names it in `inputs`) (`LazyIndexes` logs
 a stale one once as it opens it; readers open with `index.open_index`, read only, no lock).
 `SourceIndex` makes one in process; `lux artifact` (`--source NAMES` too) makes the index artifacts
@@ -632,24 +632,32 @@ and downloaded (publishing) is deferred. `artifacts/base.py` `ArtifactGenerator`
 public services or files, never a datacache unless the record names `sources`), `ArtifactError`.
 `artifacts/record.py` `ArtifactRecord` reads one record: its `generator` and `generator_class`,
 `sources` (its own, else the generator's `needs_sources`), `members`, `inputs`, `needed`, `files`,
-`is_index`, `sha256` (`ArtifactCache.read(name)`). The commits the manifest keeps are
+`is_index`, `sha256` (`Artifact.artifact_record`). The commits the manifest keeps are
 `process/utils/checkout.py` (`Checkout`, `code_version`).
 `artifacts/cache.py` `ArtifactCache` (`cfgs.artifacts_cache`, lazy) is the only writer in
-artifacts_dir: `make` runs a generator into `.tmp-<name>-*` and `set`s it; `set` checks the files
+artifacts_dir, and holds the directory's, the manifest's and the sources' part (`entries`,
+`file_path`, `datacache`, `source_state`, `make_order`, `versions`, `status`, `check`, `set`);
+`artifact(name, entry=None, check_sources=True, now=None)` builds an `artifacts/artifact.py`
+`Artifact`, one artifact's record, `ArtifactRecord` and manifest entry, each read once (from the
+manifest as it first read it: built per question, not kept; the members and inputs it asks about
+share that reading, each built once; `status` reads the manifest once and builds each once), which
+answers everything about that artifact: `path(file)`, `stale()`, `cannot_make_steps()`, `make()`.
+`Artifact.make` runs a generator into `.tmp-<name>-*` and `set`s it; `set` checks the files
 and the shrink, moves them in and rewrites the entry in `manifest.json` (generated_at, seconds,
 files size/md5/rows, code commit/dirty/version, config commit/dirty/path/record_sha256) under an
 fcntl lock; `stale` returns None or `(level, why)`: an error (never made, a file missing, past
 errorAgeDays, a source not configured or empty) or a warning (past maxAgeDays, record or generator
 changed, a source's datacache newer than the artifact; a code commit alone is not);
-`check_sources=False` skips the datacaches; `datacache` builds only a named source's datacache,
-`close` shuts it. `status` (rows with `level`, `stale`), `check`. `stand_in` (`lux artifact --type
+an `Artifact` built with `check_sources=False` skips the datacaches; `datacache` builds only a named source's datacache,
+`close` shuts it. `status` (rows with `level`, `stale`: `Artifact.status_row`), `check`.
+`Artifact.stand_in` (`lux artifact --type
 NAME --from-file [FILE=]PATH`): existing files (an old copy in `data_dir`) published when the
 generator cannot make them (Getty down), `"stand_in": true` and `from` in the entry, a warning until
 the generator makes it (`--stale` keeps trying), its age from publishing; the stores compiled from
 it made again, one with another member never made waiting. `lux build`'s `artifacts` phase runs `lux
 artifact --stale --type google_sheets` (`--type` with `--stale`: those and every stale one, one make
 order); an error stops the build before its first phase only when making it cannot mend it
-(`ArtifactCache.cannot_make`: a source not configured or loaded, a member's), else after that phase
+(`Artifact.cannot_make`: a source not configured or loaded, a member's), else after that phase
 if one is left (`build.check_artifacts`, `artifacts_usable`; `--force`), or before the first phase
 without that phase; and fails testinstall's check; `artifact_path` only logs it.
 `Config.artifact_path(name, file)` is how code reads one: the made file (stale: a warning once per
@@ -666,8 +674,8 @@ stores made again after it: `ArtifactCache.make_order`, but not a store `--stale
 tree of the stores and what they are made from (`cli/_artifact_listing.Listing`, Rich in
 `cli/_artifact_view.py`, plain with `--no-ui`), each artifact marked ✓ current / ↻ `--stale` makes
 it / ✗ a step first, with that step under it, and after making ends with a summary (`Summary`).
-The steps are data: `ArtifactCache.stale_step` (`(level, why, do)`), `cannot_make_steps` /
-`source_step` / a generator's `blocker_steps` (`[(why, do)]`; `cannot_make`, `source_problems`,
+The steps are data: `Artifact.stale_step` (`(level, why, do)`), `cannot_make_steps` /
+`ArtifactCache.source_step` / a generator's `blocker_steps` (`[(why, do)]`; `cannot_make`, `source_problems`,
 `blockers` are the text, `base.said`), a status row's `do` and `blocked` (`[{why, do, via}]`); a
 shrink past `maxShrink` is `ShrinkError`; `lux list --artifacts`; testinstall's last check. Compiled
 stores (docs/artifacts.md, "Applied changes"): a record's `artifacts` lists its members in order; a
@@ -682,9 +690,9 @@ reader class, `PairsStore.opened(cfgs)`: `Config.open_stores` (`OpenStores`) fin
 keeps one reader of it per process, whichever configuration asks (LMDB refuses to open a file twice
 in a process); None when there is no record of it or it is not made. Each store
 is one module of `artifacts/stores/` holding how it is compiled, read and applied:
-`entity_judgments`, `record_fixes`, `rule_tables`, `pairs`; `ArtifactCache.generator` refuses a
+`entity_judgments`, `record_fixes`, `rule_tables`, `pairs`; `Artifact.build_generator` refuses a
 member not configured or an error (a disabled member is left out of its stores:
-`ArtifactCache.members`; one compiled with it is stale; a disabled input an error) and hands it
+`Artifact.members`; one compiled with it is stale; a disabled input an error) and hands it
 `members` {name: (generator, {rel: path})}; the store's entry keeps each member's generated_at and
 md5s (`member_versions`), a changed member is a warning; `config_checks.ArtifactCheck.member_problems`. An
 artifact's `inputs` are artifacts its generator reads but is not compiled from
@@ -692,7 +700,7 @@ artifact's `inputs` are artifacts its generator reads but is not compiled from
 `self.inputs` {name: {rel: path}}, refused when one is never made or an error (`input_problems`),
 kept in the entry's `inputs` (`input_versions`), one changed since a warning (`inputs_made_since`),
 ordered and added like members (`ArtifactRecord.needed`: `make_order`, `cannot_make`);
-`config_checks.ArtifactCheck.input_problems`; a generator's own `changed` is `ArtifactCache.made_from_changed`.
+`config_checks.ArtifactCheck.input_problems`; a generator's own `changed` is `Artifact.made_from_changed`.
 `EntityJudgments` / `JudgmentStore`: canonical URI -> `{id (replacement or null), type, replaces,
 via, origin: [{artifact, ...}]}`, chains followed, a cycle an error; members
 `getty_replacement_uris`, `type_overrides`. Applied as every record is mapped:
@@ -734,7 +742,7 @@ made outside: `relation` sameAs|differentFrom, `files` copied from `<data_dir>/<
 {file: path}, a path that may be `package:<package>/<path>` (`package_path`: `yul-wiki-recon.csv`,
 matched by hand, lives in `lux_pipeline/sources/yale/library/data/`, package data in pyproject),
 `note`; a source changed or gone since the copy (md5) is a warning: a generator's `changed(entry)`,
-asked by `ArtifactCache.stale` when it checks inputs; `csv_pairs` skips an `s,o` header);
+asked by `Artifact.stale` when it checks inputs; `csv_pairs` skips an `s,o` header);
 `getty_differents` is generated instead: `artifacts/getty.py` `DistinguishedFrom`, `predicates`
 {file: predicate URI}, Getty's `gvp:aat2100_` / `tgn3001_` / `ulan1007_distinguished_from` as sorted
 `from,to` CSVs, a predicate with no pair an error; `wikidata_differents` too: `artifacts/pairs.py`

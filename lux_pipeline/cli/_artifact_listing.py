@@ -267,7 +267,7 @@ class Result:
     @classmethod
     def made(cls, cache, name):
         """From its manifest entry."""
-        entry = cache.entry(name) or {}
+        entry = cache.artifact(name).entry or {}
         counts = [f["rows"] for f in entry.get("files", []) if f.get("rows") is not None]
         notes = []
         if entry.get("stand_in"):

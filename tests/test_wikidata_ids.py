@@ -198,7 +198,8 @@ def edited(cfgs, *edits):
             fh.write("\t".join((str(n), "2025-06-05T14:08:50Z", *edit)) + "\n")
     cfgs.artifacts = {EDITS: {}}
     cfgs.made = []
-    cfgs.artifacts_cache = SimpleNamespace(path=lambda name: str(path), make=cfgs.made.append)
+    cfgs.artifacts_cache = SimpleNamespace(artifact=lambda name: SimpleNamespace(
+        path=lambda: str(path), make=lambda: cfgs.made.append(name)))
 
 
 def test_only_the_machine_whose_env_says_so(cfgs):
@@ -397,7 +398,8 @@ def test_no_plan_without_the_bots_edits(cfgs, idmap):
     edited(cfgs)
     with pytest.raises(RuntimeError, match="no LUX id the bot added"):
         u.read_uploads()
-    cfgs.artifacts_cache.path = lambda name: None   # never the whole history by surprise
+    # never the whole history by surprise
+    cfgs.artifacts_cache = SimpleNamespace(artifact=lambda name: SimpleNamespace(path=lambda: None))
     with pytest.raises(RuntimeError, match="has not been made here"):
         u.read_uploads()
 
