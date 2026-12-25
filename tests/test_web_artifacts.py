@@ -43,7 +43,7 @@ def web(tmp_path, monkeypatch):
                  "generatorClass": "lux_pipeline.artifacts.stores.pairs.Pairs",
                  "files": ["store.lmdb"], "artifacts": ["made", "never"]}):
         (inst / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec, indent=2))
-    make_configs(inst).artifacts_cache.make("made")
+    make_configs(inst).artifacts_cache.artifact("made").make()
     state.reset()
     return client, state
 
@@ -214,7 +214,7 @@ def test_a_stand_in_with_rows_left_out(web, tmp_path):
     old = tmp_path / "old.txt"
     old.write_text("a\nb\n")
     cache = make_configs(Path(tmp_path) / "inst").artifacts_cache
-    cache.stand_in("never", {"never.txt": str(old)})
+    cache.artifact("never").stand_in({"never.txt": str(old)})
     entry = json.loads(Path(cache.manifest_path).read_text())["never"]
     entry["left_out"] = [{"origin": f"line {n}", "problem": "not a URI"} for n in range(3)]
     entry["left_out_count"] = 250

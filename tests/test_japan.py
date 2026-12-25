@@ -214,7 +214,7 @@ def test_a_subject_wikidata_names_is_renamed_and_a_name_is_not(installation):
     cache = make_configs(installation, sources=SOURCES).artifacts_cache
     cache.datacache("japansh")["00564570"] = AUDIT_JSON
     for name in cache.make_order(["ndl_subject_redirects", "entity_judgments"]):
-        cache.make(name)
+        cache.artifact(name).make()
     cache.close()
 
     cfgs = make_configs(installation, instantiate=True, sources=SOURCES)
@@ -234,7 +234,8 @@ def test_a_subject_wikidata_names_is_renamed_and_a_name_is_not(installation):
 
 def test_nothing_loaded_makes_no_redirects(installation):
     with pytest.raises(Exception, match="datacache is empty"):
-        make_configs(installation, sources=SOURCES).artifacts_cache.make("ndl_subject_redirects")
+        cache = make_configs(installation, sources=SOURCES).artifacts_cache
+        cache.artifact("ndl_subject_redirects").make()
 
 
 def test_record_problems():

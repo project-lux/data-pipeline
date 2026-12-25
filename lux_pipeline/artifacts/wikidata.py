@@ -196,10 +196,10 @@ class BotEdits(ArtifactGenerator):
     def generate(self, out_dir):
         rel = self.config["files"][0]
         path = self.out_path(out_dir, rel)
-        cache = self.configs.artifacts_cache
+        artifact = self.configs.artifacts_cache.artifact(self.name)
         what = {"users": self.config["users"], "property": self.config["property"]}
-        made = (cache.entry(self.name) or {}).get("from") or {}
-        previous = cache.path(self.name)
+        made = (artifact.entry or {}).get("from") or {}
+        previous = artifact.path()
         if previous and any(made.get(k, v) != v for k, v in what.items()):
             previous = None
         held, last, seen = 0, None, set()

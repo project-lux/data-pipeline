@@ -61,7 +61,7 @@ one stale enough to be an error (never made, older than its
 ``errorAgeDays``, a source it is made from not loaded) stops the build from
 starting, unless ``--force``; a warning is logged. With the artifacts phase
 in the build, only an error making it again cannot mend stops it there (a
-source it is made from not configured or not loaded: `ArtifactCache.cannot_make`);
+source it is made from not configured or not loaded: `Artifact.cannot_make`);
 the rest are left to that phase. An
 artifact the phase could not make (a service down, a file shrinking by
 more than its ``maxShrink``, another build looking to be running) does not
@@ -122,11 +122,12 @@ SHEET_ARTIFACT = "google_sheets"
 def made_by_phases(cfgs, phases):
     """The configured artifacts the build's `phases` make: with the
     artifacts phase, every one but those making cannot mend
-    (`ArtifactCache.cannot_make`), in the order they are made."""
+    (`Artifact.cannot_make`), in the order they are made."""
     if ALL_ARTIFACTS not in phases or not cfgs.artifacts:
         return []
     cache = cfgs.artifacts_cache
-    return [a for a in cache.make_order(list(cfgs.artifacts)) if not cache.cannot_make(a)]
+    return [a for a in cache.make_order(list(cfgs.artifacts))
+            if not cache.artifact(a).cannot_make()]
 
 
 def check_artifacts(cfgs, force=False, made_here=(), skip_indexes=False):

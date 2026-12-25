@@ -337,12 +337,13 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         those are not put back either."""
         name = self.record.get("edits") or self.optional_keys["edits"]
         artifacts = self.configs.artifacts_cache
-        if name not in self.configs.artifacts or artifacts.path(name) is None:
+        if name not in self.configs.artifacts or artifacts.artifact(name).path() is None:
             raise RuntimeError(f"artifact {name} has not been made here, and without it an id a "
                                f"person removed cannot be told from one never added "
                                f"(docs/wikidata-ids.md)")
-        artifacts.make(name)
-        for _, _, qid, action, value in BotEdits.read(artifacts.path(name)):
+        artifact = artifacts.artifact(name)
+        artifact.make()
+        for _, _, qid, action, value in BotEdits.read(artifact.path()):
             if not self.is_lux_id(value):
                 continue
             if not action.startswith("wbremoveclaims"):

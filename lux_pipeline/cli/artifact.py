@@ -22,7 +22,7 @@ warning (older than its record's ``maxAgeDays``, its record changed, a
 source it is made from loaded since) or an error (never made, older than
 ``errorAgeDays``, a source it is made from not loaded). ``lux build``'s
 artifacts phase makes the stale ones again; the build refuses to start only
-on an error that making it again cannot mend (`ArtifactCache.cannot_make`),
+on an error that making it again cannot mend (`Artifact.cannot_make`),
 and stops after that phase if one is still an error (docs/artifacts.md).
 
 The listing (docs/artifacts.md, "What lux artifact shows") marks each
@@ -49,7 +49,7 @@ their workers' logs in the run's directory (``--prefix``, default
 
 ``--from-file [FILE=]PATH`` publishes files that exist already as one
 artifact (``--type`` naming just it) when its generator cannot make it, the
-service it asks being down: a stand-in (`ArtifactCache.stand_in`), better
+service it asks being down: a stand-in (`Artifact.stand_in`), better
 old data than none. ``FILE=`` says which of the record's files `PATH` is,
 needed only when it has more than one; give one for each. The stores
 compiled from it are made again. It is a warning until its generator makes
@@ -229,7 +229,7 @@ class CommandHandler(BaseHandler):
         added = [n for n in order if n not in names]
         if added:
             logger.info(f"Also making {', '.join(added)}: made from what is made")
-        indexes = [n for n in order if cache.read(n).is_index]
+        indexes = [n for n in order if cache.artifact(n).is_index]
         failed = self.make_indexes(cfgs, cache, indexes, args) if indexes else []
         self.make_all(cache, [n for n in order if n not in indexes], args.force,
                       unmendable + failed, params)
@@ -245,7 +245,7 @@ class CommandHandler(BaseHandler):
         if name not in cache.records:
             raise ArtifactError(f"no artifact record {name}; configured: "
                                 f"{', '.join(sorted(cache.records)) or 'none'}")
-        if not getattr(cache.generator_class(name), "reads_file", None):
+        if not getattr(cache.artifact(name).generator_class(), "reads_file", None):
             raise ArtifactError(f"artifact {name}'s generator reads no file it is given: "
                                 f"--read does not apply")
         if not os.path.exists(args.read):
@@ -265,21 +265,21 @@ class CommandHandler(BaseHandler):
             if name not in cache.records:
                 raise ArtifactError(f"no artifact record {name}; configured: "
                                     f"{', '.join(sorted(cache.records)) or 'none'}")
-            if not issubclass(cache.generator_class(name), AiResults):
+            if not issubclass(cache.artifact(name).generator_class(), AiResults):
                 raise ArtifactError(f"artifact {name} is not an AI artifact: --full does not apply")
             params[name] = {**params.get(name, {}), "full": True}
         return params
 
     def mendable(self, cache):
         """``--stale``: the stale artifacts making again can mend. One it
-        cannot (`ArtifactCache.cannot_make`: a stand-in index fed by a load
+        cannot (`Artifact.cannot_make`: a stand-in index fed by a load
         that has not written rows yet) is logged and left; one of those that
         is an error is a failure once the rest are made."""
         names, unmendable, self.left = [], [], []
         for r in cache.status():
             if not (r["configured"] and r["level"]):
                 continue
-            why = cache.cannot_make(r["name"])
+            why = cache.artifact(r["name"]).cannot_make()
             if not why:
                 names.append(r["name"])
                 continue
@@ -315,7 +315,7 @@ class CommandHandler(BaseHandler):
 
     def from_files(self, cfgs, cache, args):
         """``--from-file``: publish the files as the one ``--type`` artifact
-        (`ArtifactCache.stand_in`), then make the stores compiled from it."""
+        (`Artifact.stand_in`), then make the stores compiled from it."""
         names = [n.strip() for n in (args.type or "").split(",") if n.strip()]
         if len(names) != 1:
             raise ArtifactError("--from-file needs --type naming the one artifact the files are")
@@ -323,7 +323,7 @@ class CommandHandler(BaseHandler):
         if name not in cache.records:
             raise ArtifactError(f"no artifact record {name}; configured: "
                                 f"{', '.join(sorted(cache.records)) or 'none'}")
-        want = cache.files(name)
+        want = cache.artifact(name).files
         paths = {}
         for given in args.from_file:
             rel, sep, path = given.partition("=")
@@ -339,15 +339,16 @@ class CommandHandler(BaseHandler):
                 raise ArtifactError(f"--from-file gives {rel} twice")
             paths[rel] = path
         Runs.of(cfgs).refuse_while_building("artifact", args.force)
-        cache.stand_in(name, paths, force=args.force)
+        cache.artifact(name).stand_in(paths, force=args.force)
         self.record_results([Result.made(cache, name)])
         stores = cache.make_order([name])[1:]
         # a store with another member not made yet waits for it, as making
         # that member makes the store (stand-ins given one after the other);
         # so does an artifact reading another input not made yet
-        waiting = [s for s in stores if cache.needed_problems(s)]
+        waiting = [s for s in stores if cache.artifact(s).needed_problems()]
         for s in waiting:
-            logger.warning(f"artifact {s} not made yet: {'; '.join(cache.needed_problems(s))}")
+            logger.warning(f"artifact {s} not made yet: "
+                           f"{'; '.join(cache.artifact(s).needed_problems())}")
         stores = [s for s in stores if s not in waiting]
         if stores:
             logger.info(f"Also making {', '.join(stores)}: made from {name}")
@@ -357,15 +358,16 @@ class CommandHandler(BaseHandler):
         """Make each of `order` in turn; raise naming those not made (and
         `failed`, made before and not). What a failed one is a member or
         input of is made from the files it has from before, when it has any
-        that can be used (`ArtifactCache.needed_problem`), else not made.
+        that can be used (`Artifact.needed_problem`), else not made.
         `params` is ``{name: generator params}`` (``--read``)."""
         failed = list(failed)
         for name in order:
+            artifact = cache.artifact(name)
             without = [(kind, m) for kind, names in
-                       (("member", cache.members(name)), ("input", cache.inputs(name)))
+                       (("member", artifact.members), ("input", artifact.inputs))
                        for m in names if m in failed]
             blocked = [f"its {kind} {m}" for kind, m in without
-                       if cache.needed_problem(kind, m, name)]
+                       if artifact.needed_problem(kind, m)]
             if blocked:
                 logger.error(f"artifact {name} not made: {', '.join(blocked)} was not made")
                 failed.append(name)
@@ -373,9 +375,9 @@ class CommandHandler(BaseHandler):
                 continue
             for kind, m in without:
                 logger.warning(f"artifact {name}: its {kind} {m} was not made again; using the "
-                               f"one of {cache.entry(m)['generated_at'][:10]}")
+                               f"one of {cache.artifact(m).entry['generated_at'][:10]}")
             try:
-                cache.make(name, force=force, params=(params or {}).get(name))
+                artifact.make(force=force, params=(params or {}).get(name))
             except Exception as e:
                 logger.error(f"artifact {name} not made: {type(e).__name__}: {e}")
                 failed.append(name)

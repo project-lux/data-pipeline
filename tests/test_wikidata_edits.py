@@ -87,8 +87,8 @@ def cfgs(tmp_path):
 
 def make(cfgs, **record):
     cfgs.artifacts[NAME] = {**RECORD, **record}
-    entry = cfgs.artifacts_cache.make(NAME)
-    return entry, [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))]
+    entry = cfgs.artifacts_cache.artifact(NAME).make()
+    return entry, [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.artifact(NAME).path())]
 
 
 def test_the_first_make_reads_every_edit(cfgs, api):
@@ -118,7 +118,8 @@ def test_it_carries_on_from_a_file_made_on_another_machine(cfgs, api, tmp_path):
     _, before = make(cfgs)
     other = make_configs(tmp_path / "other")
     other.artifacts[NAME] = RECORD
-    other.artifacts_cache.stand_in(NAME, {RECORD["files"][0]: cfgs.artifacts_cache.path(NAME)})
+    other.artifacts_cache.artifact(NAME).stand_in(
+        {RECORD["files"][0]: cfgs.artifacts_cache.artifact(NAME).path()})
     api.edits += LATER
     api.asked.clear()
     entry, rows = make(other)
@@ -151,8 +152,8 @@ def test_giving_up_leaves_the_published_file(cfgs, api):
     _, before = make(cfgs)
     api.refuse = [Answer(status=429)] * wikidata_api.WikidataApi.ATTEMPTS
     with pytest.raises(ArtifactError, match="answered 429"):
-        cfgs.artifacts_cache.make(NAME)
-    assert [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.path(NAME))] == before
+        cfgs.artifacts_cache.artifact(NAME).make()
+    assert [tuple(r) for r in BotEdits.read(cfgs.artifacts_cache.artifact(NAME).path())] == before
 
 
 def test_a_summary_is_not_the_value_and_a_plans_edit_is_marked(cfgs, api):

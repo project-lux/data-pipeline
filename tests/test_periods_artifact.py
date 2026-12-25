@@ -119,7 +119,7 @@ def made(tmp_path):
     cfgs = make_configs(root, sources=SOURCES)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["periods_by_name", "rule_tables", "pairs"]):
-        cache.make(name)
+        cache.artifact(name).make()
     return root, cfgs
 
 
@@ -190,13 +190,14 @@ def test_lcsh_periods_reads_temporal_blank_components_and_its_own_type():
 def test_the_table_and_the_pairs(tmp_path):
     root, cfgs = made(tmp_path)
     cache = cfgs.artifacts_cache
-    table = json.loads(Path(cache.path("periods_by_name", "periods_by_name.json")).read_text())
+    periods = cache.artifact("periods_by_name")
+    table = json.loads(Path(periods.path("periods_by_name.json")).read_text())
     assert table == {
         "1800-1899": lib(1),             # 19th century and 1800-1900: the first
         "victoria, 1837-1901": lib(3),
         "10th century": SH + "sh6",      # no library record: LCSH's own period
     }                                    # Siege, 1501: nothing has it; Group instruction: no period
-    with open(cache.path("periods_by_name", "sameAs/periods.csv"), newline="") as fh:
+    with open(cache.artifact("periods_by_name").path("sameAs/periods.csv"), newline="") as fh:
         rows = list(csv.reader(fh))
     assert rows[0] == ["from", "to", "key"]
     assert sorted(rows[1:]) == sorted([
@@ -205,20 +206,20 @@ def test_the_table_and_the_pairs(tmp_path):
         [lib(3), lib(4), "victoria | 1837..1901"],
         [lib(5), lib(6), "new york"],
     ])
-    entry = cache.entry("periods_by_name")
+    entry = cache.artifact("periods_by_name").entry
     assert {f["path"]: f["rows"] for f in entry["files"]} == {
         "periods_by_name.json": 3, "sameAs/periods.csv": 4}
 
 
 def test_the_stores_take_them(tmp_path):
     root, cfgs = made(tmp_path)
-    store = PairsStore(cfgs.artifacts_cache.path("pairs"))
+    store = PairsStore(cfgs.artifacts_cache.artifact("pairs").path())
     assert {k: sorted(v) for k, v in store.partners("equivs", [lib(1)]).items()} == {
         lib(1): sorted([lib(2), SH + "sh4"])}
     assert store.partners("equivs", [lib(4)]) == {lib(4): [lib(3)]}
     assert store.origins("equivs", lib(1), lib(2)) == [{"artifact": "periods_by_name", "line": 2}]
-    assert not cfgs.artifacts_cache.entry("pairs").get("left_out")
-    assert not cfgs.artifacts_cache.entry("rule_tables").get("left_out")
+    assert not cfgs.artifacts_cache.artifact("pairs").entry.get("left_out")
+    assert not cfgs.artifacts_cache.artifact("rule_tables").entry.get("left_out")
 
 
 def test_an_lcsh_heading_gets_the_library_period(tmp_path):
@@ -241,7 +242,7 @@ def test_it_needs_both_datacaches_loaded(tmp_path):
     for rec in (GENERATOR,):
         (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec))
     cfgs = make_configs(root, sources=SOURCES)
-    level, why = cfgs.artifacts_cache.stale("periods_by_name")
+    level, why = cfgs.artifacts_cache.artifact("periods_by_name").stale()
     assert level == "error"
     with pytest.raises(Exception, match="datacache is empty"):
-        cfgs.artifacts_cache.make("periods_by_name")
+        cfgs.artifacts_cache.artifact("periods_by_name").make()

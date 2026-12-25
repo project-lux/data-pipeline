@@ -62,7 +62,7 @@ def made(tmp_path, *more):
                          rule("ils_ycba_exhibitions", "Activity"), FILES, STORE, *more)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["ils_ycba_links"]):
-        cache.make(name)
+        cache.artifact(name).make()
     return root, cache
 
 
@@ -88,16 +88,16 @@ def test_csv_tables_are_a_key_and_its_values(tmp_path):
 
 def test_the_files_are_the_tables_and_bad_rows_are_left_out(tmp_path):
     _, cache = made(tmp_path)
-    entry = cache.entry("ils_ycba_links")
+    entry = cache.artifact("ils_ycba_links").entry
     assert [f["rows"] for f in entry["files"]] == [3, 1]
-    s = TableStore(cache.path("rule_tables"))
+    s = TableStore(cache.artifact("rule_tables").path())
     assert s.get("ils_ycba_objects:583000") == {
         "value": [OBJ1, OBJ2], "origin": {"artifact": "ils_ycba_links", "file": "ils-objs.csv",
                                           "line": 1}}
     assert s.get("ils_ycba_exhibitions:583000")["value"] == [EXH]
     assert s.get("ils_ycba_objects:777") is None
     s.close()
-    [left] = cache.entry("rule_tables")["left_out"]
+    [left] = cache.artifact("rule_tables").entry["left_out"]
     assert left["problem"] == "http://elsewhere.org/x cannot be made canonical"
 
 
@@ -209,15 +209,15 @@ def test_downloaded_tables_are_the_same_tables(tmp_path, served):
     assert ArtifactCheck("ils_ycba_links", rec, cfgs).own_problems() == []
     cache = cfgs.artifacts_cache
     for name in cache.make_order(["ils_ycba_links"]):
-        cache.make(name)
-    entry = cache.entry("ils_ycba_links")
+        cache.artifact(name).make()
+    entry = cache.artifact("ils_ycba_links").entry
     assert entry["generator"] == "lux_pipeline.artifacts.copied.TableDownload"
     assert [(f["path"], f["rows"]) for f in entry["files"]] == [
         ("ils-objs.csv", 3), ("ils-exhs.csv", 1)]
     assert entry["from"] == {"note": "from YCBA"}
     # nothing read from data_dir
     assert Path(cfgs.data_dir, "ils-objs.csv").read_text() == OBJS
-    s = TableStore(cache.path("rule_tables"))
+    s = TableStore(cache.artifact("rule_tables").path())
     assert s.get("ils_ycba_objects:995830003408651")["value"] == [OBJ1, OBJ2]
     assert s.get("ils_ycba_exhibitions:995830003408651")["origin"] == {
         "artifact": "ils_ycba_links", "file": "ils-exhs.csv", "line": 1}
@@ -236,8 +236,8 @@ def test_a_downloaded_table_that_is_not_one_is_refused(tmp_path, served):
     rec["input_files"]["records"][1]["path"] = "ils-exhs.json"
     _, cfgs = install(tmp_path, rec)
     with pytest.raises(Exception, match="a JSON table is one object"):
-        cfgs.artifacts_cache.make("ils_ycba_links")
-    assert cfgs.artifacts_cache.entry("ils_ycba_links") is None
+        cfgs.artifacts_cache.artifact("ils_ycba_links").make()
+    assert cfgs.artifacts_cache.artifact("ils_ycba_links").entry is None
 
 
 def test_table_download_record_problems():

@@ -11,7 +11,7 @@ A generator reads public services or files, never a source's datacache, so
 an artifact does not depend on which sources an installation has. One that
 is by nature derived from a source's data names the sources in its record's
 ``sources`` (the class's `needs_sources` is the default), and
-`ArtifactCache.make` refuses to run it unless each is configured and its
+`Artifact.make` refuses to run it unless each is configured and its
 datacache holds records; the generator gets their configurations as
 `self.sources` and opens their caches in `generate`, never in ``__init__``.
 
@@ -19,7 +19,7 @@ An artifact that is downloaded rather than computed has no generator of its
 own: its record carries a source's download keys and gets
 `lux_pipeline.artifacts.download.Download`.
 
-Generators are built only when an artifact is made (`ArtifactCache.make`),
+Generators are built only when an artifact is made (`Artifact.make`),
 never by `Config.instantiate_all`, and like every component their
 ``__init__`` opens nothing.
 
@@ -60,7 +60,7 @@ class ShrinkError(ArtifactError):
 
 def said(why, do=None):
     """A reason and the step that mends it as one line of text: ``why: do``,
-    or `why` alone (`ArtifactCache.cannot_make`, `source_problems`)."""
+    or `why` alone (`Artifact.cannot_make`, `source_problems`)."""
     return f"{why}: {do}" if do else why
 
 
@@ -89,14 +89,14 @@ class ArtifactGenerator:
         # made the artifact from, for the manifest entry
         self.params = params or {}
         # {name: source configuration} of the record's sources, checked to be
-        # configured and loaded (ArtifactCache.generator); nothing opened
+        # configured and loaded (Artifact.build_generator); nothing opened
         self.sources = sources or {}
         # a store's members, in the record's order: {name: (generator,
         # {relative path: absolute path})}, each checked to be made
-        # (ArtifactCache.generator); nothing opened
+        # (Artifact.build_generator); nothing opened
         self.members = members or {}
         # the artifacts the record's ``inputs`` names, each checked to be
-        # made (ArtifactCache.generator): {name: {relative path: absolute
+        # made (Artifact.build_generator): {name: {relative path: absolute
         # path}}; nothing opened
         self.inputs = inputs or {}
         # what the generator read but did not use, for the manifest entry
@@ -155,14 +155,14 @@ class ArtifactGenerator:
 
     def changed(self, entry):
         """Why what the artifact was made from changed since its manifest
-        `entry` was written (a warning in `ArtifactCache.stale`), or None.
+        `entry` was written (a warning in `Artifact.stale`), or None.
         Only for an input the generator can check cheaply and offline (a
         file it copies); the default says nothing."""
         return None
 
     def blockers(self):
         """``[why]`` making the artifact would fail whatever the generator
-        does, beyond its sources and members (`ArtifactCache.cannot_make`):
+        does, beyond its sources and members (`Artifact.cannot_make`):
         what only something else can make (an index fed by the load with no
         rows from one). Checked cheaply and offline; `blocker_steps` as
         text."""

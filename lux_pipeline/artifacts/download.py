@@ -21,7 +21,7 @@ builds it from the record and runs its `process` on each of its
 `get_urls()`, so a download streams to ``.part``, checks the ``checksum``
 and sends the same ``User-Agent`` as ``lux download``. The difference is
 where the files go: each ``path`` is relative to ``artifacts_dir`` and one
-of the record's ``files``, written under `ArtifactCache.make`'s temporary
+of the record's ``files``, written under `Artifact.make`'s temporary
 directory and published from there.
 
 A generator that is a subclass of `Download` (`artifacts.pairs.NtPairs`:

@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.config_store import ConfigRecords, errors_only
-from lux_pipeline.artifacts import cache as artifact_cache
+from lux_pipeline.artifacts.artifact import Artifact
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.cli import build as build_cli
 from lux_pipeline.cli import _entry as entry
@@ -98,16 +98,16 @@ def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     assert counts == {"equivs": 2, "diffs": 1, "fixes": 1, "judgments": 0, "places": 0}
     cache = cfgs.artifacts_cache
     # each pair with its row in the sheet: the pairs store's origin
-    assert read_csv(cache.path("google_sheets", "sameAs/google.csv")) == [
+    assert read_csv(cache.artifact("google_sheets").path("sameAs/google.csv")) == [
         [AAT + "1", OTHER + "1", "2"], [AAT + "2", OTHER + "2", "3"]]
-    fixes = json.loads(Path(cache.path("google_sheets", "xpath_fixes.json")).read_text())
+    fixes = json.loads(Path(cache.artifact("google_sheets").path("xpath_fixes.json")).read_text())
     assert fixes[0]["operation"] == "UPDATE" and fixes[0]["argument"] == "fixed"
-    entry = cache.entry("google_sheets")
+    entry = cache.artifact("google_sheets").entry
     assert entry["from"] == {"sheet": "SHEET-ID"}
     assert entry["generator"] == RECORD["generatorClass"]
     # nothing in data_dir
     assert not Path(cfgs.data_dir, "sameAs", "google.csv").exists()
-    assert cache.stale("google_sheets") is None
+    assert cache.artifact("google_sheets").stale() is None
 
 
 def test_the_env_wins_over_an_id_file_left_in_data_dir(tmp_path, monkeypatch):
@@ -116,7 +116,7 @@ def test_the_env_wins_over_an_id_file_left_in_data_dir(tmp_path, monkeypatch):
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("OLD\n")
     assert cfgs.google_sheet_id == "SHEET-ID"
     make_sheet(cfgs)
-    assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "SHEET-ID"}
+    assert cfgs.artifacts_cache.artifact("google_sheets").entry["from"] == {"sheet": "SHEET-ID"}
 
 
 def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatch, caplog):
@@ -125,7 +125,7 @@ def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatc
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("FROM-FILE\n")
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         make_sheet(cfgs)
-    assert cfgs.artifacts_cache.entry("google_sheets")["from"] == {"sheet": "FROM-FILE"}
+    assert cfgs.artifacts_cache.artifact("google_sheets").entry["from"] == {"sheet": "FROM-FILE"}
     assert "put it in the .env as LUX_GOOGLE_SHEET_ID" in caplog.text
 
 
@@ -140,15 +140,16 @@ def test_a_file_makes_the_same_artifact_and_says_so(tmp_path, monkeypatch):
     cfgs = make_configs(install(tmp_path))
     exported = tabs_dir(tmp_path / "exported")
     make_sheet(cfgs, str(exported))
-    entry = cfgs.artifacts_cache.entry("google_sheets")
+    entry = cfgs.artifacts_cache.artifact("google_sheets").entry
     assert entry["from"]["directory"] == str(exported)
     assert set(entry["from"]["md5"]) == {"Same As.csv", "Different From.csv", "Fixes.csv"}
     # made from the sheet again, it replaces the file's
     google(monkeypatch, {**TABS, "Same As": [[AAT + "9", OTHER + "9"]] * 2})
     make_sheet(cfgs)
-    entry = cfgs.artifacts_cache.entry("google_sheets")
+    entry = cfgs.artifacts_cache.artifact("google_sheets").entry
     assert entry["from"] == {"sheet": "SHEET-ID"}
-    assert read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))[0][:2] == \
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    assert read_csv(sheet.path("sameAs/google.csv"))[0][:2] == \
         [AAT + "9", OTHER + "9"]
 
 
@@ -162,14 +163,15 @@ def test_a_workbook_records_its_path_and_md5(tmp_path, monkeypatch):
 def test_a_missing_tab_keeps_the_previous_file(tmp_path, monkeypatch):
     cfgs = make_configs(install(tmp_path))
     make_sheet(cfgs, str(tabs_dir(tmp_path / "full")))
-    before = Path(cfgs.artifacts_cache.path("google_sheets", "xpath_fixes.json")).read_text()
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    before = Path(sheet.path("xpath_fixes.json")).read_text()
     # no Fixes tab, and an empty Same As
     make_sheet(cfgs, str(tabs_dir(tmp_path / "part", {
         "Same As": [], "Different From": [[AAT + "4", OTHER + "4"]]})), force=True)
     cache = cfgs.artifacts_cache
-    assert Path(cache.path("google_sheets", "xpath_fixes.json")).read_text() == before
-    assert len(read_csv(cache.path("google_sheets", "sameAs/google.csv"))) == 2
-    assert read_csv(cache.path("google_sheets", "differentFrom/google.csv")) == [
+    assert Path(cache.artifact("google_sheets").path("xpath_fixes.json")).read_text() == before
+    assert len(read_csv(cache.artifact("google_sheets").path("sameAs/google.csv"))) == 2
+    assert read_csv(cache.artifact("google_sheets").path("differentFrom/google.csv")) == [
         [AAT + "4", OTHER + "4", "2"]]
 
 
@@ -178,9 +180,10 @@ def test_a_first_make_keeps_what_data_dir_had_or_writes_empty(tmp_path):
     Path(cfgs.data_dir, "xpath_fixes.json").write_text('[{"source": "old"}]')
     make_sheet(cfgs, str(tabs_dir(tmp_path / "t", {"Same As": TABS["Same As"]})))
     cache = cfgs.artifacts_cache
-    assert json.loads(Path(cache.path("google_sheets", "xpath_fixes.json")).read_text()) == \
+    sheet = cache.artifact("google_sheets")
+    assert json.loads(Path(sheet.path("xpath_fixes.json")).read_text()) == \
         [{"source": "old"}]
-    assert Path(cache.path("google_sheets", "differentFrom/google.csv")).read_text() == ""
+    assert Path(cache.artifact("google_sheets").path("differentFrom/google.csv")).read_text() == ""
 
 
 def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
@@ -189,9 +192,10 @@ def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
     make_sheet(cfgs, str(tabs_dir(tmp_path / "many", many)))
     with pytest.raises(ArtifactError, match="maxShrink"):
         make_sheet(cfgs, str(tabs_dir(tmp_path / "few")))
-    assert len(read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))) == 10
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    assert len(read_csv(sheet.path("sameAs/google.csv"))) == 10
     make_sheet(cfgs, str(tabs_dir(tmp_path / "few")), force=True)
-    assert len(read_csv(cfgs.artifacts_cache.path("google_sheets", "sameAs/google.csv"))) == 2
+    assert len(read_csv(sheet.path("sameAs/google.csv"))) == 2
 
 
 def test_the_record_lists_only_files_the_sheet_writes(tmp_path):
@@ -208,7 +212,8 @@ def test_a_record_listing_some_files_keeps_only_those_tabs(tmp_path, caplog):
     counts = make_sheet(cfgs, str(tabs_dir(tmp_path / "t")))
     assert counts["places"] is None and counts["equivs"] == 2
     assert "does not list parenthetical_places.json" in caplog.text
-    assert [f["path"] for f in cfgs.artifacts_cache.entry("google_sheets")["files"]] == FILES[:4]
+    entry_ = cfgs.artifacts_cache.artifact("google_sheets").entry
+    assert [f["path"] for f in entry_["files"]] == FILES[:4]
 
 
 def test_the_record_checks_clean(tmp_path):
@@ -248,11 +253,11 @@ def test_lux_artifact_reads_a_file_then_makes_the_stores(tmp_path, monkeypatch, 
     cfgs = make_configs(root)
     cache = cfgs.artifacts_cache
     assert set(cache.entries()) == {"google_sheets", "record_fixes", "pairs"}
-    entry_ = cache.entry("google_sheets")
+    entry_ = cache.artifact("google_sheets").entry
     assert entry_["from"]["directory"] == str(exported) and not entry_.get("stand_in")
     assert [f["rows"] for f in entry_["files"]][:3] == [2, 1, 1]
     from lux_pipeline.artifacts.stores.pairs import PairsStore
-    store = PairsStore(cache.path("pairs"))
+    store = PairsStore(cache.artifact("pairs").path())
     canon = cfgs.canonicalize
     assert store.partners("equivs", [canon(AAT + "1")]) == {canon(AAT + "1"): [canon(OTHER + "1")]}
     assert store.origins("diffs", canon(AAT + "3"), canon(OTHER + "3")) == [
@@ -292,9 +297,9 @@ def test_stale_and_type_make_both_and_each_store_once(tmp_path, monkeypatch):
             {"name": name, "type": "artifact", "generatorClass": cls,
              "files": [f"{name}.lmdb"], "artifacts": ["google_sheets"]}))
     made = []
-    real = artifact_cache.ArtifactCache.make
-    monkeypatch.setattr(artifact_cache.ArtifactCache, "make",
-                        lambda self, name, **kw: made.append(name) or real(self, name, **kw))
+    real = Artifact.make
+    monkeypatch.setattr(Artifact, "make",
+                        lambda self, **kw: made.append(self.name) or real(self, **kw))
     # never made: all three are stale, and the sheet is named too
     assert run_artifact(monkeypatch, root, "--stale", "--type", "google_sheets") == 0
     assert sorted(made) == ["google_sheets", "pairs", "record_fixes"]
@@ -395,12 +400,12 @@ def test_the_replacements_tab_is_an_entity_judgments_member(tmp_path):
     counts = make_sheet(cfgs, str(d))
     assert counts["judgments"] == 4
     cache = cfgs.artifacts_cache
-    entry = cache.entry("google_sheets")
+    entry = cache.artifact("google_sheets").entry
     assert [b["origin"] for b in entry["left_out"]] == [
         f"Replacements row {n}" for n in (7, 8, 9, 10, 11)]
-    level, why = cache.stale("google_sheets")
+    level, why = cache.artifact("google_sheets").stale()
     assert level == "warning" and why.startswith("5 left out when it was made")
-    s = JudgmentStore(cache.path("entity_judgments"))
+    s = JudgmentStore(cache.artifact("entity_judgments").path())
     assert s.get(AAT + "10") == {"id": YCBA + "obj/1", "type": "HumanMadeObject",
                                  "origin": [{"artifact": "google_sheets", "row": 2}]}
     assert s.get(AAT + "12") == {"type": "Place",
@@ -412,8 +417,9 @@ def test_no_replacements_tab_keeps_the_previous_file(tmp_path):
     cfgs = make_configs(install(tmp_path))
     d = tabs_dir(tmp_path / "first", {**TABS, "Replacements": REPLACEMENTS[:2]})
     make_sheet(cfgs, str(d))
-    path = cfgs.artifacts_cache.path("google_sheets", "replacements.json")
+    path = cfgs.artifacts_cache.artifact("google_sheets").path("replacements.json")
     before = Path(path).read_text()
     assert len(json.loads(before)) == 2
     make_sheet(cfgs, str(tabs_dir(tmp_path / "second")))
-    assert Path(cfgs.artifacts_cache.path("google_sheets", "replacements.json")).read_text() == before
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    assert Path(sheet.path("replacements.json")).read_text() == before

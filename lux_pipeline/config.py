@@ -483,16 +483,17 @@ class Config(object):
         cache = self.artifacts_cache
         if name in self.artifacts:
             try:
-                files = cache.files(name)
-                rel = cache.file_name(name, None if len(files) == 1 else file)
+                artifact = cache.artifact(name, check_sources=False)
+                files = artifact.files
+                rel = artifact.file_name(None if len(files) == 1 else file)
             except ArtifactError as e:
                 warn_once(str(e))
                 return None
-            path = cache.path(name, rel)
+            path = artifact.path(rel)
             if path:
                 # its sources were checked before the build started; a worker
                 # does not open their datacaches to check them again
-                state = cache.stale(name, check_sources=False)
+                state = artifact.stale()
                 if state:
                     level, why = state
                     warn_once(f"artifact {name} is stale ({level}: {why}): lux artifact --type "
@@ -901,9 +902,10 @@ class Config(object):
         if not rec or rec.get("derived_from") != source:
             return ""
         cache = self.artifacts_cache
-        path = cache.file_path(cache.files(name)[0])
+        artifact = cache.artifact(name, check_sources=False)
+        path = cache.file_path(artifact.files[0])
         if warn and os.path.isfile(path):
-            state = cache.stale(name, check_sources=False)
+            state = artifact.stale()
             if state:
                 level, why = state
                 warn_once(f"index {name} is stale ({level}: {why}): lux artifact --type {name} "

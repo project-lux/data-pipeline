@@ -67,7 +67,7 @@ class SheetArtifact(ArtifactGenerator):
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
-        # where the rows came from, for the manifest entry (`ArtifactCache.make`)
+        # where the rows came from, for the manifest entry (`Artifact.make`)
         self.made_from = None
 
     def importer(self):
@@ -84,7 +84,7 @@ class SheetArtifact(ArtifactGenerator):
         for which, rel in sheets.SHEET_FILES.items():
             if rel not in listed:
                 continue
-            path = cache.path(self.name, rel)
+            path = cache.artifact(self.name).path(rel)
             if path is None:
                 legacy = os.path.join(self.configs.data_dir, rel)
                 path = legacy if os.path.isfile(legacy) else None

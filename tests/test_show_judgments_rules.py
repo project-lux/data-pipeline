@@ -51,7 +51,7 @@ def installed(tmp_path, records_=RECORDS):
     cache = make_configs(root, sources=SOURCES).artifacts_cache
     for rec in records_:
         if rec["type"] == "artifact":
-            cache.make(rec["name"])
+            cache.artifact(rec["name"]).make()
     cfgs = make_configs(root, instantiate=True, sources=SOURCES)
     seeded = seed_records(cfgs)["ycba"]
     raw = {"@context": "https://linked.art/ns/v1/linked-art.json", "id": seeded["uri"],

@@ -53,7 +53,7 @@ def needed_rows(cache, names, kept, changed):
             rows.append({"name": m, "configured": False, "state": ERROR,
                          "why": "not configured", "compiled_from": None, "changed": False})
             continue
-        got = cache.stale(m, check_sources=False)
+        got = cache.artifact(m, check_sources=False).stale()
         rows.append({"name": m, "configured": True,
                      "state": state_of(got[0] if got else None),
                      "why": got[1] if got else None,
@@ -78,7 +78,7 @@ def artifacts_data(state):
         for r in rows:
             r["state"] = state_of(r["level"])
             r["stores"] = stores_of(cache, r["name"]) if r["configured"] else []
-            r["cannot_make"] = cache.cannot_make(r["name"]) \
+            r["cannot_make"] = cache.artifact(r["name"]).cannot_make() \
                 if r["configured"] and r["level"] else []
     finally:
         cache.close()
@@ -98,37 +98,38 @@ def artifact_data(state, name):
         entry = entries.get(name)
         if rec is None and entry is None:
             raise KeyError(name)
+        artifact = cache.artifact(name, entry=entry or {}) if rec is not None else None
         if rec is None:
             level, why = WARNING, "no configuration record"
         else:
             try:
-                got = cache.stale(name, entry=entry or {})
+                got = artifact.stale()
             except ArtifactError as e:
                 got = (ERROR, str(e))
             level, why = got if got else (None, None)
         made = {f.get("path"): f for f in (entry or {}).get("files", [])}
-        rels = cache.files(name) if rec is not None else list(made)
+        rels = artifact.files if rec is not None else list(made)
         files = []
         for rel in rels:
             f = made.get(rel, {})
             path = cache.file_path(rel)
             files.append({"path": rel, "full_path": path, "rows": f.get("rows"),
                           "size": f.get("size"), "md5": f.get("md5"),
-                          "exists": cache.path(name, rel) is not None if rec is not None
+                          "exists": artifact.path(rel) is not None if rec is not None
                           else None})
         sources = []
-        for s in (cache.sources(name) if rec is not None else []):
+        for s in (artifact.sources if rec is not None else []):
             latest, s_level, s_why = cache.source_state(s)
             sources.append({"name": s, "latest": latest.isoformat(timespec="seconds")
                             if latest else None, "level": s_level,
                             "why": said(s_why, cache.source_step(s, name)) if s_why else None})
         made = rec is not None and entry
-        members = needed_rows(cache, cache.members(name) if rec is not None else [],
+        members = needed_rows(cache, artifact.members if rec is not None else [],
                               (entry or {}).get("artifacts"),
-                              set(cache.members_changed(name, entry)) if made else set())
-        inputs = needed_rows(cache, cache.inputs(name) if rec is not None else [],
+                              set(artifact.members_changed()) if made else set())
+        inputs = needed_rows(cache, artifact.inputs if rec is not None else [],
                              (entry or {}).get("inputs"),
-                             set(cache.inputs_made_since(name, entry)) if made else set())
+                             set(artifact.inputs_made_since()) if made else set())
         origin = (getattr(cfgs, "record_origins", {}) or {}).get(name) or {}
         return {
             "name": name, "configured": rec is not None, "record": rec,
@@ -148,7 +149,7 @@ def artifact_data(state, name):
             "max_age_days": (rec or {}).get("maxAgeDays"),
             "error_age_days": (rec or {}).get("errorAgeDays"),
             "max_shrink": (rec or {}).get("maxShrink"),
-            "cannot_make": cache.cannot_make(name) if rec is not None else [],
+            "cannot_make": artifact.cannot_make() if rec is not None else [],
         }
     finally:
         cache.close()

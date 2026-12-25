@@ -254,14 +254,38 @@ write, so the manifest cannot drift from the files: there is no separate
 "now record it" step for a generator or a command to forget. Readers go
 through it too.
 
+It holds what concerns the directory, the manifest and the sources:
+
 | Method | Does |
 |---|---|
-| `path(name, file=None)` | the artifact's file (`file` for one with several); `None` when missing |
-| `entry(name)` / `entries()` | manifest entries |
-| `stale(name, check_sources=True)` | `None`, or `(level, why)` (see "Stale: warnings and errors"); `check_sources=False` does not read the sources' datacaches |
-| `set(name, files, config, generator=None, seconds=None, force=False)` | publish `files` (`{relative path: (temporary path, rows)}`) as artifact `name` |
-| `make(name, force=False)` | build the record's generator, run it into a temporary directory, `set` the result |
+| `artifact(name, entry=None, check_sources=True, now=None)` | the `Artifact` of a configured artifact (`ArtifactError` when there is no record) |
+| `entries()` | the manifest, `{name: entry}` |
+| `home(rel)` / `file_path(rel)` / `old_copy(rel)` | where a file goes (an LMDB file under `indexes_dir`) |
+| `datacache(source)` / `source_state(source)` / `source_step(source, name)` / `close()` | a source's datacache, when it was last written to, what mends it |
+| `disabled(name)`, `make_order(names)`, `versions(names)` | across artifacts |
+| `status(now=None)` | a row per artifact (`Artifact.status_row`), the manifest read once |
+| `set(name, files, generator=None, seconds=None, force=False, ...)` | publish `files` (`{relative path: (temporary path, rows)}`) as artifact `name` |
 | `check(name=None)` | recompute sizes and md5s against the manifest |
+
+`Artifact` (`artifacts/artifact.py`) is one artifact: its record, its
+`ArtifactRecord` (`files`, `members` less the disabled ones,
+`disabled_members`, `inputs`, `sources`, `is_index`, `generator`,
+`sha256`) and its manifest `entry`, each read once, and what is asked of
+that one artifact:
+
+| Method | Does |
+|---|---|
+| `path(file=None)` / `file_name(file=None)` | the artifact's file (`file` for one with several); `None` when missing |
+| `stale()` / `stale_step()` | `None`, or `(level, why)` / `(level, why, do)` (see "Stale: warnings and errors"); built with `check_sources=False` it does not read the sources' datacaches |
+| `cannot_make_steps()`, `needed_problems()`, `source_steps()` | what stops it being made (see "What `lux artifact` shows") |
+| `make(force=False, params=None)` | build the record's generator (`build_generator`), run it into a temporary directory, `ArtifactCache.set` the result |
+| `stand_in(paths, force=False)` | publish existing files as it ("Stand-ins") |
+| `status_row()` | its row of `status` |
+
+An `Artifact` answers from the manifest as it first read it, so one is
+built for each question (`cache.artifact(name).stale()`), not kept; the
+members and inputs it asks about share that reading and are each built
+once. `make` and `stand_in` read the manifest again.
 
 It is not an `FsCache`: an artifact is a file of any format (CSV, N-Triples,
 JSON), not a JSON record, and has several files under one name. It borrows
@@ -283,10 +307,10 @@ written normalized (2-space, sorted, `/` unescaped) so it diffs well.
 4. removes the temporary directory, on failure too. A failed run leaves the
    previous files and entry as they were.
 
-`make` is what `lux artifact` calls; `params` hands the generator what the
-command adds for one run (`--read`: the sheet from an export). Code that
-writes an artifact's files itself calls `set` with what it wrote, and gets
-the same checks and manifest entry.
+`Artifact.make` is what `lux artifact` calls; `params` hands the generator
+what the command adds for one run (`--read`: the sheet from an export).
+Code that writes an artifact's files itself calls `set` with what it wrote,
+and gets the same checks and manifest entry.
 
 `Config.artifacts_cache` is built on first use, not at construction, like
 the other lazily opened stores.
@@ -331,7 +355,7 @@ the other lazily opened stores.
 
 Decided 2026-12-01 (item 3). A stale artifact is a **warning** (it should be made again, and
 a build can still use it) or an **error** (a build should not start with
-it). `ArtifactCache.stale(name)` returns `(level, why)`, or None when the
+it). `Artifact.stale()` returns `(level, why)`, or None when the
 artifact is current; when several apply, the error is the one reported.
 
 Errors:
@@ -370,7 +394,7 @@ Where the levels count:
 | `lux artifact` (`--list`), `lux list --artifacts` | `warning: why`, and the step that mends it | `error: why`, and the step that mends it |
 | `lux artifact --stale` | made again | made again |
 | `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
-| `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `ArtifactCache.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
+| `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `Artifact.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
 | `lux build`'s artifacts phase (`lux artifact --stale --type google_sheets`) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
 | `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
 
@@ -396,7 +420,7 @@ waits for it: the reason and step are under the member. The last lines say
 what to run next. `--no-ui` prints the same lines without colour, which is
 what `lux build`'s artifacts phase logs; `--json` gives the rows.
 
-The step is data. `ArtifactCache.stale_step` is `stale` with a third item,
+The step is data. `Artifact.stale_step` is `stale` with a third item,
 `do`: mostly `lux artifact --type NAME`, which `--stale` does. Other values:
 
 * a left-out row: mend it at its origin, then make it again;
@@ -404,14 +428,15 @@ The step is data. `ArtifactCache.stale_step` is `stale` with a third item,
 * an input disabled: `lux config unset NAME disabled` (a disabled member is
   left out of its stores, so needs no step).
 
-`cannot_make_steps` gives `[(why, do)]`. Its sources' steps come from
-`source_step`: `lux load --source S` for an empty datacache, or configuring
+`Artifact.cannot_make_steps` gives `[(why, do)]`. Its sources' steps come
+from `ArtifactCache.source_step`: `lux load --source S` for an empty
+datacache, or configuring
 the source (or taking it out of `sources`). A generator's own come from
 `blocker_steps`: an index fed by a load with no rows gives
 `lux load --source S`. `cannot_make`, `source_problems` and `blockers` are
-the same as text (`base.said`: `why: do`). Every `status` row has `do` and
-`blocked` (`[{"why", "do", "via"}]`, `via` the member or input a reason
-comes from).
+the same as text (`base.said`: `why: do`). Every `status` row
+(`Artifact.status_row`) has `do` and `blocked` (`[{"why", "do", "via"}]`,
+`via` the member or input a reason comes from).
 
 After making (`--stale`, `--type`, `--all`, `--source`, `--from-file`),
 `lux artifact` ends with a summary:
@@ -497,7 +522,7 @@ Added 2026-12-03, when Getty's SPARQL endpoint answered 499 ("Service
 temporarily degraded") for a day and `entity_judgments` could not be
 compiled because `getty_replacement_uris` and `type_overrides` had never
 been made: old data is better than none. `lux artifact --type NAME
---from-file PATH` (`ArtifactCache.stand_in`) publishes files that exist
+--from-file PATH` (`Artifact.stand_in`) publishes files that exist
 already, typically the copy still in `data_dir`, as artifact NAME. `FILE=`
 says which of the record's files PATH is, needed only when it has more
 than one; each needs one. The files are copied (the originals stay), counted
@@ -1176,7 +1201,7 @@ As built (item 9, 2026-12-03):
   `lux_pipeline/sources/yale/library/data/yul-wiki-recon.csv` (package
   data), copied in by `yul_wiki_recon` (2026-12-03). A source file that
   changed or is gone since the copy was made (by md5) is a warning
-  (`ArtifactGenerator.changed`, which `ArtifactCache.stale` asks when it
+  (`ArtifactGenerator.changed`, which `Artifact.stale` asks when it
   checks inputs) until it is made again.
   Two Getty artifacts are kept the same way since 2026-12-14, when Getty
   moved its SPARQL endpoint to `https://data.getty.edu/vocab/sparql`, which
@@ -1386,7 +1411,7 @@ companion PR.
    `{"file": path, "md5": …}` (a workbook) or `{"directory": path, "md5":
    {tab file: md5}}` (CSVs). Made from the sheet again later, it replaces
    them. A command passes what is only for one run to the generator as
-   `params` (`ArtifactCache.make(name, params=…)`), and a generator's
+   `params` (`Artifact.make(params=…)`), and a generator's
    `made_from` goes into the entry (`set(made_from=…)`), for any artifact.
    * A tab the spreadsheet lacks, or a pairs tab with no rows, keeps the
      artifact's previous file (`data_dir`'s on the first make; empty when
@@ -1545,7 +1570,7 @@ companion PR.
      generator is a `CompiledStore` whose `compiles` names the member
      method it reads (`EntityJudgments.compiles = "judgments"`); its
      `required_keys` is `artifacts`.
-   * `ArtifactCache.generator` refuses to build a store whose member is
+   * `Artifact.build_generator` refuses to build a store whose member is
      not configured or is an error for its files (never made, missing,
      past `errorAgeDays`; the member's own `sources` are not checked: only
      its made files are read), and hands the store each member's generator
@@ -1556,7 +1581,7 @@ companion PR.
      one made again with the same content is not. A member not configured
      is an error.
    * A member switched off (`lux config set NAME disabled true`) is left
-     out: the store is compiled from the others (`ArtifactCache.members`,
+     out: the store is compiled from the others (`Artifact.members`,
      `disabled_members`), `lux config check` does not count it a problem,
      and a store compiled with it is a warning ("compiled with m, disabled
      since") until it is compiled again; enabled again, it is "changed".
@@ -1971,7 +1996,7 @@ key changes:
 * The web artifact page lists an artifact's inputs (*Reads*) and the
   artifacts reading it (*Read by*).
 * The generator's `changed` (a copied file's source) is now asked by
-  `ArtifactCache.made_from_changed`, so "inputs" means only this key.
+  `Artifact.made_from_changed`, so "inputs" means only this key.
 * The merged source's fallback to its old global indexes, with no `pairs`
   record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
 * `lux backup --index` copies an index's file as it is, with its manifest
@@ -2011,7 +2036,7 @@ key changes:
   (`rows`, `load`, `loaded`, `slices`). `IndexManager` plans it as a merge
   in the driver, with no worker. No complete set is an error naming
   `lux load --source <source>`, and one making it again cannot mend
-  (`ArtifactGenerator.blockers`, read by `ArtifactCache.cannot_make`, so
+  (`ArtifactGenerator.blockers`, read by `Artifact.cannot_make`, so
   `lux build` does not try).
 * **Stale.** A newer complete set than the entry's `from.rows` is a
   warning ("the load X wrote newer reconcile_id rows since it was made"),

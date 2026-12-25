@@ -82,7 +82,7 @@ def read(path):
 def age(cfgs, name, days):
     """Make `name`'s manifest entry `days` days old."""
     cache = cfgs.artifacts_cache
-    entry = cache.entry(name)
+    entry = cache.artifact(name).entry
     made = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
     entry["generated_at"] = made.isoformat(timespec="seconds")
     cache._write_entry(name, entry)
@@ -158,7 +158,7 @@ def test_the_indexes_block_is_checked():
 def test_source_index_makes_one_file_with_its_md5(tmp_path):
     cfgs = seeded(tmp_path)
     cache = cfgs.artifacts_cache
-    entry = cache.make(LABEL)
+    entry = cache.artifact(LABEL).make()
     path = Path(cfgs.index_path("aat", "reconcile_label"))
     assert read(path) == {"paintings": ["300033618", "Type"], "watercolors": ["300015045", "Type"],
                           "gold": ["300011021", "Material"]}
@@ -166,14 +166,14 @@ def test_source_index_makes_one_file_with_its_md5(tmp_path):
                                "md5": hashlib.md5(path.read_bytes()).hexdigest(), "rows": 3}]
     assert entry["generator"] == "lux_pipeline.artifacts.indexes.SourceIndex"
     assert sorted(p.name for p in path.parent.iterdir()) == ["aat.reconcile_label.lmdb"]
-    assert cache.stale(LABEL) is None
+    assert cache.artifact(LABEL).stale() is None
     assert cache.check(LABEL) == []
 
 
 def test_newer_records_are_a_note_not_stale(tmp_path):
     cfgs = seeded(tmp_path)
     cache = cfgs.artifacts_cache
-    cache.make(LABEL)
+    cache.artifact(LABEL).make()
     age(cfgs, LABEL, 3)
     cache.close()
     row = next(r for r in cache.status() if r["name"] == LABEL)
@@ -184,18 +184,20 @@ def test_newer_records_are_a_note_not_stale(tmp_path):
 def test_age_and_a_changed_record_make_it_stale(tmp_path):
     cfgs = seeded(tmp_path)
     cache = cfgs.artifacts_cache
-    cache.make(LABEL)
+    cache.artifact(LABEL).make()
     age(cfgs, LABEL, 91)
-    assert cache.stale(LABEL) == ("warning", "made 91 days ago, more than its maxAgeDays of 90")
+    assert cache.artifact(LABEL).stale() == \
+        ("warning", "made 91 days ago, more than its maxAgeDays of 90")
     age(cfgs, LABEL, 0)
     cfgs.artifacts[LABEL]["basis"]["namespace"] = "http://elsewhere/"
-    assert cache.stale(LABEL) == ("warning", "its configuration record changed since it was made")
+    assert cache.artifact(LABEL).stale() == \
+        ("warning", "its configuration record changed since it was made")
 
 
 def test_an_empty_datacache_is_refused(tmp_path):
     cfgs = seeded(tmp_path, records={})
     with pytest.raises(ArtifactError, match="datacache is empty"):
-        cfgs.artifacts_cache.make(LABEL)
+        cfgs.artifacts_cache.artifact(LABEL).make()
 
 
 def test_the_manager_slices_the_source_and_merges_each_index(tmp_path):
@@ -211,7 +213,7 @@ def test_the_manager_slices_the_source_and_merges_each_index(tmp_path):
     assert m.summary() == {"made": [LABEL, IDS], "failed": {}}
     assert read(cfgs.index_path("aat", "reconcile_id")) == {
         "http://www.wikidata.org/entity/Q3305213": ["300033618", "Type"]}
-    assert cache.entry(IDS)["files"][0]["rows"] == 1
+    assert cache.artifact(IDS).entry["files"][0]["rows"] == 1
 
 
 def test_a_slice_not_written_fails_its_index_at_the_merge(tmp_path, caplog):
@@ -231,7 +233,8 @@ def test_lux_artifact_source_makes_its_indexes(tmp_path, monkeypatch):
     args = Namespace(command="artifact", engine="null", max_workers=0, my_worker=-1,
                      prefix=str(tmp_path / "run"), log="INFO", no_ui=True)
     CommandHandler(cfgs).process(args, ["--source", "aat"])
-    assert cfgs.artifacts_cache.stale(LABEL) is None and cfgs.artifacts_cache.stale(IDS) is None
+    assert cfgs.artifacts_cache.artifact(LABEL).stale() is None
+    assert cfgs.artifacts_cache.artifact(IDS).stale() is None
     assert (tmp_path / "run" / "w0.status").exists()
     leftover = [p.name for p in (Path(cfgs.indexes_dir) / "artifacts").iterdir()
                 if p.name.startswith(".tmp-")]
@@ -248,8 +251,8 @@ def test_reconcile_refuses_missing_and_out_of_date_indexes(tmp_path):
     cache = cfgs.artifacts_cache
     assert unusable_indexes(cfgs) == [("aat", "name", LABEL, "never made"),
                                       ("aat", "id", IDS, "never made")]
-    cache.make(LABEL)
-    cache.make(IDS)
+    cache.artifact(LABEL).make()
+    cache.artifact(IDS).make()
     assert unusable_indexes(cfgs) == []
     age(cfgs, IDS, 31)
     assert unusable_indexes(cfgs) == [
@@ -263,17 +266,18 @@ def test_a_stand_in_is_usable_and_counted(tmp_path):
     idx = TabLmdb.open(str(old), "c", map_size=2**20)     # an index made before: a directory
     idx.update({"gold": ["300011021", "Material"]})
     idx.close()
-    entry = cfgs.artifacts_cache.stand_in(LABEL, {"aat.reconcile_label.lmdb": str(old / "data.mdb")})
+    entry = cfgs.artifacts_cache.artifact(LABEL).stand_in(
+        {"aat.reconcile_label.lmdb": str(old / "data.mdb")})
     assert entry["files"][0]["rows"] == 1 and entry["stand_in"]
     assert [u[2] for u in unusable_indexes(cfgs)] == [IDS]
     assert read(cfgs.index_path("aat", "reconcile_label")) == {"gold": ["300011021", "Material"]}
     with pytest.raises(ArtifactError, match="is not an LMDB file"):
-        cfgs.artifacts_cache.stand_in(IDS, {"aat.reconcile_id.lmdb": __file__})
+        cfgs.artifacts_cache.artifact(IDS).stand_in({"aat.reconcile_id.lmdb": __file__})
 
 
 def test_skipping_turns_off_only_the_unusable_index(tmp_path):
     cfgs = seeded(tmp_path)
-    cfgs.artifacts_cache.make(IDS)
+    cfgs.artifacts_cache.artifact(IDS).make()
     r = cfgs.external["aat"]["reconciler"]
     assert isinstance(r, LmdbReconciler)
     assert skip_unusable_indexes([r, object()], cfgs) == [("aat", "name", LABEL)]
@@ -283,7 +287,7 @@ def test_skipping_turns_off_only_the_unusable_index(tmp_path):
 
 def test_a_stale_index_is_logged_once_as_it_is_opened(tmp_path, caplog):
     cfgs = seeded(tmp_path)
-    cfgs.artifacts_cache.make(LABEL)
+    cfgs.artifacts_cache.artifact(LABEL).make()
     age(cfgs, LABEL, 100)
     r = LmdbReconciler(dict(cfgs.external["aat"]))
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
@@ -299,7 +303,7 @@ def test_backup_and_restore_keep_the_file_and_its_entry(tmp_path):
     from lux_pipeline.process.backup import Backup
     cfgs = seeded(tmp_path)
     cache = cfgs.artifacts_cache
-    made = cache.make(LABEL)
+    made = cache.artifact(LABEL).make()
     out = tmp_path / "backup"
     backup = Backup.new(str(out))
     entry = backup.add(index_file(cfgs, "aat", "reconcile_label"), "index", "aat",
@@ -309,11 +313,11 @@ def test_backup_and_restore_keep_the_file_and_its_entry(tmp_path):
     manifest = json.loads(Path(cache.manifest_path).read_text())
     del manifest[LABEL]
     Path(cache.manifest_path).write_text(json.dumps(manifest))
-    assert cache.stale(LABEL) == ("error", "never made")
+    assert cache.artifact(LABEL).stale() == ("error", "never made")
     target = index_file(cfgs, "aat", "reconcile_label")
     assert len(target) == 0
     assert backup.restore(target, entry) == 3
-    assert cache.entry(LABEL) == made and cache.stale(LABEL) is None
+    assert cache.artifact(LABEL).entry == made and cache.artifact(LABEL).stale() is None
     assert cache.check(LABEL) == []
 
 
@@ -322,7 +326,7 @@ def test_targets_counts_and_clear_use_the_index_artifacts(tmp_path):
     from lux_pipeline.cli.clear import CommandHandler as Clear
     from lux_pipeline.cli.counts import count_indexes
     cfgs = seeded(tmp_path)
-    cfgs.artifacts_cache.make(LABEL)
+    cfgs.artifacts_cache.artifact(LABEL).make()
     found = targets.indexes(cfgs, "aat")
     assert found == [("external", "aat", "reconcile_label", cfgs.index_path("aat", "reconcile_label")),
                      ("external", "aat", "reconcile_id", cfgs.index_path("aat", "reconcile_id"))]
@@ -353,7 +357,7 @@ def test_old_index_files_are_listed_with_what_to_do_first(tmp_path):
     (top / "global_diffs.lmdb" / "data.mdb").write_bytes(b"x" * 10)
     (top / "yuid_personname.lmdb").mkdir()                 # still read by the merged mapper
     (top / "label_to_aat.json").write_text("{}")            # not an index
-    cfgs.artifacts_cache.stand_in(LABEL, {"aat.reconcile_label.lmdb":
+    cfgs.artifacts_cache.artifact(LABEL).stand_in({"aat.reconcile_label.lmdb":
                                           str(top / "label_to_aat.lmdb" / "data.mdb")})
 
     found = {Path(f["path"]).name: f for f in old_index_files(cfgs)}
@@ -377,5 +381,5 @@ def test_old_index_files_are_listed_with_what_to_do_first(tmp_path):
             f"{IDS} --from-file {top / 'id_to_aat.lmdb' / 'data.mdb'}") in text
     assert text.endswith("Delete each once its index is made or published")
 
-    cfgs.artifacts_cache.make(IDS)
+    cfgs.artifacts_cache.artifact(IDS).make()
     assert f"{IDS} is made)" in str(pytest.raises(testinstall.Advice, h.check_old_indexes).value)

@@ -360,9 +360,9 @@ def index_unusable(cache, name):
     errorAgeDays) or out of date (past its maxAgeDays, its record or
     generator changed). A stand-in is usable: it is there to be used until
     its generator can make it. The source's datacache is not read."""
-    entry = cache.entry(name) or {}
-    state = cache.stale(name, entry=entry, check_sources=False)
-    if state is None or entry.get("stand_in"):
+    artifact = cache.artifact(name, check_sources=False)
+    state = artifact.stale()
+    if state is None or (artifact.entry or {}).get("stand_in"):
         return None
     return state[1]
 

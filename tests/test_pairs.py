@@ -81,12 +81,12 @@ def made(tmp_path, *records_, files=FILES, members=None):
     cfgs = make_configs(root, sources=SOURCES)
     cache = cfgs.artifacts_cache
     for name in cache.make_order(names):
-        cache.make(name)
+        cache.artifact(name).make()
     return cfgs
 
 
 def read(cfgs):
-    return PairsStore(cfgs.artifacts_cache.path("pairs"))
+    return PairsStore(cfgs.artifacts_cache.artifact("pairs").path())
 
 
 # --- the members --------------------------------------------------------------------------------
@@ -105,21 +105,21 @@ def test_csv_pairs_skips_a_header_and_keeps_later_cells(tmp_path):
 def test_a_pair_file_is_copied_in_and_says_from_where(tmp_path):
     cfgs = made(tmp_path)
     cache = cfgs.artifacts_cache
-    copy = Path(cache.path("recon"))
+    copy = Path(cache.artifact("recon").path())
     assert copy == Path(cfgs.artifacts_dir, SAME)
     assert copy.read_text() == FILES[SAME]
-    entry = cache.entry("recon")
+    entry = cache.artifact("recon").entry
     assert entry["files"][0]["rows"] == 2
     assert entry["from"]["files"][SAME]["path"] == str(Path(cfgs.data_dir, SAME))
     assert entry["from"]["files"][SAME]["md5"] == entry["files"][0]["md5"]
-    assert cache.stale("recon") is None
+    assert cache.artifact("recon").stale() is None
 
 
 def test_a_pair_file_from_elsewhere_with_a_note(tmp_path):
     rec = pair_file("llm", "sameAs", "sameAs/llm.csv", **{"from": {"sameAs/llm.csv": "runs/x.csv"},
                                                           "note": "an LLM run, 2025"})
     cfgs = made(tmp_path, rec, files={"runs/x.csv": f"{AAT}1,{AAT}2\n"})
-    entry = cfgs.artifacts_cache.entry("llm")
+    entry = cfgs.artifacts_cache.artifact("llm").entry
     assert entry["from"]["note"] == "an LLM run, 2025"
     assert entry["from"]["files"]["sameAs/llm.csv"]["path"].endswith("runs/x.csv")
 
@@ -127,7 +127,7 @@ def test_a_pair_file_from_elsewhere_with_a_note(tmp_path):
 def test_a_pair_file_not_there_is_an_error(tmp_path):
     root = install(tmp_path, pair_file("recon", "sameAs", SAME))
     with pytest.raises(ArtifactError, match="does not exist; put the file there"):
-        make_configs(root, sources=SOURCES).artifacts_cache.make("recon")
+        make_configs(root, sources=SOURCES).artifacts_cache.artifact("recon").make()
 
 
 @pytest.mark.parametrize("extra,problem", [
@@ -166,9 +166,10 @@ def test_pairs_are_canonical_both_ways_with_their_origins(tmp_path):
         {"artifact": "getty", "line": 2}]
     meta = s.meta
     assert (meta["equivs"], meta["diffs"], meta["pairs"]) == (2, 1, 3)
-    entry = cfgs.artifacts_cache.entry("pairs")
+    entry = cfgs.artifacts_cache.artifact("pairs").entry
     assert entry["files"][0]["rows"] == 3 and "left_out" not in entry
-    assert Path(cfgs.artifacts_cache.path("pairs")).parent == Path(cfgs.indexes_dir, "artifacts")
+    assert Path(cfgs.artifacts_cache.artifact("pairs").path()).parent == \
+        Path(cfgs.indexes_dir, "artifacts")
 
 
 def test_a_pair_from_two_members_has_both_origins_and_a_file_its_name(tmp_path):
@@ -191,7 +192,7 @@ def test_bad_pairs_are_left_out_and_the_store_made_with_the_rest(tmp_path, caplo
         cfgs = made(tmp_path, files=files)
     s = read(cfgs)
     assert s.partners("equivs", [AAT + "1"]) == {AAT + "1": [AAT + "2"]}
-    entry = cfgs.artifacts_cache.entry("pairs")
+    entry = cfgs.artifacts_cache.artifact("pairs").entry
     assert [(o["origin"], o["problem"]) for o in entry["left_out"]] == [
         ("recon line 2", "'not-a-uri' is not an http(s) URI"),
         ("recon line 3", f"{INTERNAL_URI}person/x is a LUX URI: pairs join or separate the "
@@ -201,7 +202,7 @@ def test_bad_pairs_are_left_out_and_the_store_made_with_the_rest(tmp_path, caplo
     # the same record on both sides once canonical says nothing: counted only
     assert s.meta["members"]["recon"]["itself"] == 2
     assert "3 bad pairs left out, made with the other 2" in caplog.text
-    level, why = cfgs.artifacts_cache.stale("pairs")
+    level, why = cfgs.artifacts_cache.artifact("pairs").stale()
     assert level == "warning" and why.startswith("3 left out when it was made, the first recon "
                                                  "line 2")
 
@@ -210,10 +211,10 @@ def test_many_bad_pairs_keep_the_first_hundred_and_the_count(tmp_path, caplog):
     files = {SAME: f"{AAT}1,{AAT}2\n" + "x,y\n" * 150, DIFF: FILES[DIFF]}
     with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
         cfgs = made(tmp_path, files=files)
-    entry = cfgs.artifacts_cache.entry("pairs")
+    entry = cfgs.artifacts_cache.artifact("pairs").entry
     assert len(entry["left_out"]) == artifact_cache.LEFT_OUT_KEPT
     assert entry["left_out_count"] == 150
-    assert cfgs.artifacts_cache.stale("pairs")[1].startswith("150 left out")
+    assert cfgs.artifacts_cache.artifact("pairs").stale()[1].startswith("150 left out")
     # the first few logged one by one, not all of them
     assert caplog.text.count("left out: ") == pairs.LOGGED_BAD
 
@@ -345,7 +346,7 @@ def test_journey_and_lux_show_list_a_records_pairs(tmp_path):
     Path(cfgs.data_dir, SAME).parent.mkdir(parents=True, exist_ok=True)
     Path(cfgs.data_dir, SAME).write_text(f"{aat_uri},{AAT}2\n")
     for name in ("recon", "pairs"):
-        cfgs.artifacts_cache.make(name)
+        cfgs.artifacts_cache.artifact(name).make()
     cfgs = make_configs(root, instantiate=True)
     j = records.Journey(cfgs, records.resolve(cfgs, aat_uri)).look()
     assert j["pairs"] == [{"relation": "sameAs", "uri": aat_uri, "partner": AAT + "2",
@@ -422,16 +423,17 @@ def test_getty_distinguished_from_pairs_are_asked_for_and_compiled(tmp_path, mon
         f"<{getty.GVP}aat2100_distinguished_from> ; <http://www.cidoc-crm.org/cidoc-crm/P141_assigned> ?to }}")
     cache = cfgs.artifacts_cache
     # sorted, each pair once (both ways round kept: the store makes them one)
-    assert Path(cache.path("getty_differents", GETTY_FILES[0])).read_text().splitlines() == [
+    distinguished = cache.artifact("getty_differents")
+    assert Path(distinguished.path(GETTY_FILES[0])).read_text().splitlines() == [
         "from,to", f"{AAT}300000001,{AAT}300000002", f"{AAT}300000002,{AAT}300000001"]
-    assert [f["rows"] for f in cache.entry("getty_differents")["files"]] == [2, 1]
+    assert [f["rows"] for f in cache.artifact("getty_differents").entry["files"]] == [2, 1]
     s = read(cfgs)
     assert s.partners("diffs", [AAT + "300000001", ULAN + "500000002"]) == {
         AAT + "300000001": [AAT + "300000002"], ULAN + "500000002": [ULAN + "500000001"]}
     assert s.origins("diffs", AAT + "300000001", AAT + "300000002") == [
         {"artifact": "getty_differents", "file": GETTY_FILES[0], "line": 2},
         {"artifact": "getty_differents", "file": GETTY_FILES[0], "line": 3}]
-    assert cache.stale("getty_differents") is None
+    assert cache.artifact("getty_differents").stale() is None
 
 
 def test_a_getty_predicate_with_no_pair_makes_nothing(tmp_path, monkeypatch):
@@ -439,7 +441,7 @@ def test_a_getty_predicate_with_no_pair_makes_nothing(tmp_path, monkeypatch):
     root = install(tmp_path, GETTY_RECORD)
     with pytest.raises(ArtifactError, match="no pair for .*ulan1007_distinguished_from; is the "
                                             "predicate right"):
-        make_configs(root, sources=SOURCES).artifacts_cache.make("getty_differents")
+        make_configs(root, sources=SOURCES).artifacts_cache.artifact("getty_differents").make()
 
 
 def test_a_getty_row_that_is_not_two_uris_makes_nothing(tmp_path, monkeypatch):
@@ -448,7 +450,7 @@ def test_a_getty_row_that_is_not_two_uris_makes_nothing(tmp_path, monkeypatch):
                                 getty.DISTINGUISHED_FROM["ulan"]: ULAN_PAIRS})
     root = install(tmp_path, GETTY_RECORD)
     with pytest.raises(ArtifactError, match="a row that is not two URIs"):
-        make_configs(root, sources=SOURCES).artifacts_cache.make("getty_differents")
+        make_configs(root, sources=SOURCES).artifacts_cache.artifact("getty_differents").make()
 
 
 @pytest.mark.parametrize("predicates,problem", [
@@ -486,10 +488,10 @@ def test_a_pair_file_from_the_codebase(tmp_path):
     cfgs = make_configs(root, sources=SOURCES)
     assert errors_only(ArtifactCheck("yul_wiki_recon", rec, cfgs).own_problems()) \
         == []
-    entry = cfgs.artifacts_cache.make("yul_wiki_recon")
+    entry = cfgs.artifacts_cache.artifact("yul_wiki_recon").make()
     assert entry["files"][0]["rows"] == 11991
     assert entry["from"]["files"]["sameAs/yul-wiki-recon.csv"]["path"] == package_path(YUL)
-    assert cfgs.artifacts_cache.stale("yul_wiki_recon") is None
+    assert cfgs.artifacts_cache.artifact("yul_wiki_recon").stale() is None
 
 
 @pytest.mark.parametrize("spec,problem", [
@@ -507,13 +509,15 @@ def test_a_copied_file_changed_or_gone_makes_it_stale_until_made_again(tmp_path)
     cache = cfgs.artifacts_cache
     src = Path(cfgs.data_dir, SAME)
     src.write_text(FILES[SAME] + f"{AAT}5,{AAT}6\n")
-    assert cache.stale("recon") == ("warning", f"{src} changed since {SAME} was copied from it")
+    assert cache.artifact("recon").stale() == \
+        ("warning", f"{src} changed since {SAME} was copied from it")
     # a worker reading a store does not read its members' inputs
-    assert cache.stale("recon", check_sources=False) is None
-    cache.make("recon")
-    assert cache.stale("recon") is None
+    assert cache.artifact("recon", check_sources=False).stale() is None
+    cache.artifact("recon").make()
+    assert cache.artifact("recon").stale() is None
     src.unlink()
-    assert cache.stale("recon") == ("warning", f"{src}, which {SAME} is copied from, is gone")
+    assert cache.artifact("recon").stale() == \
+        ("warning", f"{src}, which {SAME} is copied from, is gone")
 
 
 # --- pairs a SPARQL endpoint gives (Wikidata's different-from) ---------------------------------
@@ -575,14 +579,15 @@ def test_sparql_pairs_are_asked_for_as_tsv_written_once_each_and_compiled(tmp_pa
     assert asked == [(SPARQL_RECORD["queries"][f], "text/tab-separated-values")
                      for f in SPARQL_FILES]
     cache = cfgs.artifacts_cache
-    assert Path(cache.path("wd_differents", SPARQL_FILES[0])).read_text().splitlines() == [
+    assert Path(cache.artifact("wd_differents").path(SPARQL_FILES[0])).read_text().splitlines() == [
         "from,to", f"{AAT}1,{AAT}2"]
-    assert Path(cache.path("wd_differents", SPARQL_FILES[1])).read_text().splitlines() == [
+    assert Path(cache.artifact("wd_differents").path(SPARQL_FILES[1])).read_text().splitlines() == [
         "from,to", f"{ULAN}1,{ULAN}2"]
     # no TSV left beside them
-    assert sorted(p.name for p in Path(cache.path("wd_differents", SPARQL_FILES[0])).parent.iterdir()
+    written = Path(cache.artifact("wd_differents").path(SPARQL_FILES[0])).parent
+    assert sorted(p.name for p in written.iterdir()
                   if "plain" in p.name or "disamb" in p.name) == ["disambiguations.csv", "plain.csv"]
-    entry = cache.entry("wd_differents")
+    entry = cache.artifact("wd_differents").entry
     assert [f["rows"] for f in entry["files"]] == [1, 1]
     assert entry["from"] == {"endpoint": SPARQL_RECORD["endpoint"], "note": "P1889"}
     s = read(cfgs)
@@ -590,7 +595,7 @@ def test_sparql_pairs_are_asked_for_as_tsv_written_once_each_and_compiled(tmp_pa
                                                             ULAN + "2": [ULAN + "1"]}
     assert s.origins("diffs", ULAN + "1", ULAN + "2") == [
         {"artifact": "wd_differents", "file": SPARQL_FILES[1], "line": 2}]
-    assert cache.stale("wd_differents") is None
+    assert cache.artifact("wd_differents").stale() is None
 
 
 def test_sparql_rows_not_two_iris_are_left_out_with_a_warning(tmp_path, monkeypatch, caplog):
@@ -600,7 +605,7 @@ def test_sparql_rows_not_two_iris_are_left_out_with_a_warning(tmp_path, monkeypa
         "disambiguations": tsv(["from", "to"], (ULAN + "1", ULAN + "2"))})
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         cfgs = made(tmp_path, SPARQL_RECORD)
-    assert Path(cfgs.artifacts_cache.path("wd_differents", SPARQL_FILES[0])).read_text(
+    assert Path(cfgs.artifacts_cache.artifact("wd_differents").path(SPARQL_FILES[0])).read_text(
         ).splitlines() == ["from,to", f"{AAT}1,{AAT}2"]
     assert "3 rows not two IRIs left out" in caplog.text
 
@@ -616,15 +621,15 @@ def test_a_sparql_answer_with_no_pairs_makes_nothing(tmp_path, monkeypatch, answ
     root = install(tmp_path, SPARQL_RECORD)
     cache = make_configs(root, sources=SOURCES).artifacts_cache
     with pytest.raises(ArtifactError, match=error):
-        cache.make("wd_differents")
-    assert cache.entry("wd_differents") is None
+        cache.artifact("wd_differents").make()
+    assert cache.artifact("wd_differents").entry is None
 
 
 def test_a_sparql_error_is_reported(tmp_path, monkeypatch):
     tsv_answers(monkeypatch, {"plain": "syntax error", "disambiguations": ""}, status=400)
     root = install(tmp_path, SPARQL_RECORD)
     with pytest.raises(ArtifactError, match="answered 400: syntax error"):
-        make_configs(root, sources=SOURCES).artifacts_cache.make("wd_differents")
+        make_configs(root, sources=SOURCES).artifacts_cache.artifact("wd_differents").make()
 
 
 @pytest.mark.parametrize("change,problem", [
@@ -670,7 +675,8 @@ def test_source_differents_asks_each_property_and_makes_its_values_uris(tmp_path
     assert [q for q, _ in asked] == ["SELECT ?from ?to WHERE { P1014 }",
                                      "SELECT ?from ?to WHERE { P245 }"]
     cache = cfgs.artifacts_cache
-    assert Path(cache.path("wd_source_differents", WD_FILES[0])).read_text().splitlines() == [
+    differents = cache.artifact("wd_source_differents")
+    assert Path(differents.path(WD_FILES[0])).read_text().splitlines() == [
         "from,to", f"{AAT}300000001,{AAT}300000002"]
     s = read(cfgs)
     assert s.partners("diffs", [AAT + "300000001", ULAN + "500000001"]) == {
@@ -685,8 +691,8 @@ def test_source_differents_makes_lc_values_names_or_subjects(tmp_path, monkeypat
     tsv_answers(monkeypatch, {"P244": '?from\t?to\n"n79021164"\t"sh85000001"\n"x1"\t"n2"\n'})
     root = install(tmp_path, rec)
     cache = make_configs(root, sources=SOURCES).artifacts_cache
-    cache.make("wd_source_differents")
-    assert Path(cache.path("wd_source_differents", "differentFrom/wikidata_lc.csv")
+    cache.artifact("wd_source_differents").make()
+    assert Path(cache.artifact("wd_source_differents").path("differentFrom/wikidata_lc.csv")
                 ).read_text().splitlines() == [
         "from,to", "http://id.loc.gov/authorities/names/n79021164,"
                    "http://id.loc.gov/authorities/subjects/sh85000001"]
@@ -774,7 +780,7 @@ def test_nt_pairs_downloads_and_gives_its_relations_pairs(tmp_path, served, capl
     caplog.set_level(logging.WARNING, logger="lux_pipeline")
     cfgs = made(tmp_path, rec)
     assert ArtifactCheck("dnb_mappings", rec, cfgs).own_problems() == []
-    entry = cfgs.artifacts_cache.entry("dnb_mappings")
+    entry = cfgs.artifacts_cache.artifact("dnb_mappings").entry
     assert entry["generator"] == "lux_pipeline.artifacts.pairs.NtPairs"
     assert entry["files"][0]["rows"] == len(NT_LINES) and entry["from"] == {"note": "DNB"}
     s = read(cfgs)
@@ -785,7 +791,7 @@ def test_nt_pairs_downloads_and_gives_its_relations_pairs(tmp_path, served, capl
     # an IRI with a space: left out here with a warning, not a bad pair
     assert "1 triples with whitespace in an IRI left out (lines 6)" in caplog.text
     # a URI no source has: a bad pair, as for any member
-    assert [b["origin"] for b in cfgs.artifacts_cache.entry("pairs")["left_out"]] == [
+    assert [b["origin"] for b in cfgs.artifacts_cache.artifact("pairs").entry["left_out"]] == [
         "dnb_mappings line 7"]
 
 
@@ -858,7 +864,7 @@ def test_nt_pairs_reads_the_included_members_of_a_tar(tmp_path, served, caplog):
     assert s.origins("equivs", AAT + "4", ULAN + "500000004") == [
         {"artifact": "bnf_links", "member": "dump_c1.nt", "line": 1}]
     assert "no member matches 'dump_gone.nt' (renamed?)" in caplog.text
-    assert not cfgs.artifacts_cache.entry("pairs").get("left_out")
+    assert not cfgs.artifacts_cache.artifact("pairs").entry.get("left_out")
 
 
 def test_a_tar_without_include_reads_every_nt_member(tmp_path):

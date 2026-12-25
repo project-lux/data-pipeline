@@ -77,16 +77,16 @@ N = judged("n", [[AAT + "300000002", {"id": None}]])
 def test_a_store_is_compiled_without_a_disabled_member(tmp_path):
     cache = cache_for(tmp_path, M, {**N, "disabled": True}, store(["m", "n"]))
     assert cache.disabled("n") and not cache.disabled("m")
-    assert cache.members("entity_judgments") == ["m"]
-    assert cache.disabled_members("entity_judgments") == ["n"]
-    cache.make("m")
-    assert cache.cannot_make("entity_judgments") == []
-    entry = cache.make("entity_judgments")
+    assert cache.artifact("entity_judgments").members == ["m"]
+    assert cache.artifact("entity_judgments").disabled_members == ["n"]
+    cache.artifact("m").make()
+    assert cache.artifact("entity_judgments").cannot_make() == []
+    entry = cache.artifact("entity_judgments").make()
     assert set(entry["artifacts"]) == {"m"}
-    found = JudgmentStore(cache.path("entity_judgments"))
+    found = JudgmentStore(cache.artifact("entity_judgments").path())
     assert found.get(AAT + "300000001") is not None
     assert found.get(AAT + "300000002") is None
-    assert cache.stale("entity_judgments") is None
+    assert cache.artifact("entity_judgments").stale() is None
     row = {r["name"]: r for r in cache.status()}["entity_judgments"]
     assert row["artifacts"] == ["m"] and row["level"] is None
     # the tree shows no member that is "not configured"
@@ -98,36 +98,37 @@ def test_a_store_is_compiled_without_a_disabled_member(tmp_path):
 def test_disabling_a_member_makes_its_store_stale_until_compiled_again(tmp_path):
     cache = cache_for(tmp_path, M, N, store(["m", "n"]))
     for name in ("m", "n", "entity_judgments"):
-        cache.make(name)
-    assert cache.stale("entity_judgments") is None
+        cache.artifact(name).make()
+    assert cache.artifact("entity_judgments").stale() is None
 
     cache = again(tmp_path, {**N, "disabled": True})
-    assert cache.stale_step("entity_judgments") == (
+    assert cache.artifact("entity_judgments").stale_step() == (
         "warning", "compiled with n, disabled since", "lux artifact --type entity_judgments")
-    cache.make("entity_judgments")
-    assert cache.stale("entity_judgments") is None
-    assert JudgmentStore(cache.path("entity_judgments")).get(AAT + "300000002") is None
+    cache.artifact("entity_judgments").make()
+    assert cache.artifact("entity_judgments").stale() is None
+    assert JudgmentStore(cache.artifact("entity_judgments").path()).get(AAT + "300000002") is None
 
     # enabled again: compiled without it, so stale until it is in again
     cache = again(tmp_path, N)
-    assert cache.stale("entity_judgments") == ("warning", "n changed since it was compiled")
+    assert cache.artifact("entity_judgments").stale() == \
+        ("warning", "n changed since it was compiled")
 
 
 def test_a_disabled_input_is_an_error_saying_how_to_enable_it(tmp_path):
     cache = cache_for(tmp_path, lines("a"), lines("b", disabled=True), reader(["a", "b"]))
-    cache.make("a")
-    assert cache.inputs("reader") == ["a", "b"]
+    cache.artifact("a").make()
+    assert cache.artifact("reader").inputs == ["a", "b"]
     row = {r["name"]: r for r in cache.status()}["reader"]
     assert row["blocked"] == [{
         "why": "input b is disabled",
         "do": "lux config unset b disabled, or take it out of reader's inputs "
               "(lux config edit reader)",
         "via": None}]
-    assert cache.cannot_make("reader") == [
+    assert cache.artifact("reader").cannot_make() == [
         "input b is disabled: lux config unset b disabled, or take it out of reader's "
         "inputs (lux config edit reader)"]
     with pytest.raises(ArtifactError, match="input b is disabled"):
-        cache.make("reader")
+        cache.artifact("reader").make()
 
 
 def test_config_check_passes_a_disabled_member_and_warns_of_a_disabled_input(tmp_path):

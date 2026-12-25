@@ -60,48 +60,48 @@ def cache_for(tmp_path, *records):
 
 def test_the_generator_reads_its_inputs_files(tmp_path):
     cache = cache_for(tmp_path, lines("a"), lines("b", rows=1), reader(["b", "a"]))
-    cache.make("a")
-    cache.make("b")
-    entry = cache.make("reader")
-    with open(cache.path("reader")) as fh:
+    cache.artifact("a").make()
+    cache.artifact("b").make()
+    entry = cache.artifact("reader").make()
+    with open(cache.artifact("reader").path()) as fh:
         assert fh.read() == "b\nb.txt 0\na\na.txt 0\na.txt 1\n"
     assert entry["files"][0]["rows"] == 3
     # what it read, kept as a store keeps its members
     assert set(entry["inputs"]) == {"a", "b"}
-    assert entry["inputs"]["a"]["md5"] == [cache.entry("a")["files"][0]["md5"]]
+    assert entry["inputs"]["a"]["md5"] == [cache.artifact("a").entry["files"][0]["md5"]]
     assert "artifacts" not in entry
 
 
 def test_it_refuses_an_input_never_made(tmp_path):
     cache = cache_for(tmp_path, lines("a"), lines("b"), reader(["a", "b"]))
-    cache.make("a")
+    cache.artifact("a").make()
     with pytest.raises(ArtifactError, match=r"artifact reader cannot be made: input b: never "
                                             r"made; make its inputs first: lux artifact "
                                             r"--type a,b"):
-        cache.make("reader")
+        cache.artifact("reader").make()
 
 
 def test_an_input_made_again_makes_it_stale(tmp_path):
     cache = cache_for(tmp_path, lines("a"), reader(["a"]))
-    cache.make("a")
-    cache.make("reader")
-    assert cache.stale("reader") is None
+    cache.artifact("a").make()
+    cache.artifact("reader").make()
+    assert cache.artifact("reader").stale() is None
     # the same again: still current
-    cache.make("a")
-    assert cache.stale("reader") is None
+    cache.artifact("a").make()
+    assert cache.artifact("reader").stale() is None
     cache.records["a"]["rows"] = 3
-    cache.make("a")
-    assert cache.stale("reader") == ("warning", "input a made again since it was made")
-    cache.make("reader")
-    assert cache.stale("reader") is None
+    cache.artifact("a").make()
+    assert cache.artifact("reader").stale() == ("warning", "input a made again since it was made")
+    cache.artifact("reader").make()
+    assert cache.artifact("reader").stale() is None
 
 
 def test_an_input_not_configured_is_an_error(tmp_path):
     cache = cache_for(tmp_path, lines("a"), reader(["a"]))
-    cache.make("a")
-    cache.make("reader")
+    cache.artifact("a").make()
+    cache.artifact("reader").make()
     del cache.configs.artifacts["a"]
-    assert cache.stale("reader") == ("error", "input a is not configured")
+    assert cache.artifact("reader").stale() == ("error", "input a is not configured")
     row = {r["name"]: r for r in cache.status()}["reader"]
     assert row["inputs"] == ["a"] and row["artifacts"] == [] and row["level"] == "error"
 
@@ -118,14 +118,14 @@ def test_make_order_puts_inputs_first_and_adds_their_readers(tmp_path):
 def test_cannot_make_follows_an_input(tmp_path):
     cache = cache_for(tmp_path, lines("a", sources=["nonesuch"]), reader(["a"]),
                       reader(["gone"], name="orphan"))
-    assert cache.cannot_make("reader") == [
+    assert cache.artifact("reader").cannot_make() == [
         "input a: source nonesuch is not configured: configure source nonesuch, or take it out "
         "of the artifact's sources (lux config edit a)"]
-    assert cache.cannot_make("orphan") == [
+    assert cache.artifact("orphan").cannot_make() == [
         "input gone is not configured: configure gone, or take it out of orphan's inputs "
         "(lux config edit orphan)"]
     # the same as (why, do): lux artifact shows the step on its own
-    assert cache.cannot_make_steps("orphan") == [
+    assert cache.artifact("orphan").cannot_make_steps() == [
         ("input gone is not configured", "configure gone, or take it out of orphan's inputs "
                                          "(lux config edit orphan)")]
 
