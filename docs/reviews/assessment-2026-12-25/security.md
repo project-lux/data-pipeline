@@ -779,7 +779,7 @@ test), or `extension_roots`.
 
 ### SEC18. Fetch redirects stay on the host; a record has a size limit (priority 2)
 
-> **Approved** (Rob, 2026-12-25), amended, as a requirement of DUP-3.2 (no PR of its own). (a) A redirect is followed when it stays on the same **registrable domain** (public suffix list), not only the same host, for the reason given for SEC6: a site's data may be served from a sibling host (`as.example.co.uk` to `data.example.co.uk`), while a bare suffix (`.co.uk`) never matches. Reuse SEC6's `site_of` (#706, `process/base/harvester.py`), moved beside `HttpClient` if DUP-3.2 needs it there; no second copy. BnF's second URL obeys the same rule. `allowed_hosts` only if the databox_dev check finds a live source that needs it. (b) `MAX_RECORD_BYTES` is **1 MiB** (1,048,576), not 32 MiB. (c) The limit is on fetched **records** only (the `Fetcher`'s `read_response()`), never on `HttpClient` as a whole: downloads (`BaseDownloader`, `HttpTransfer`, rsync, S3) are not limited. Before merge, measure the largest stored record per fetching source on databox_dev; a live source with records over 1 MiB (large Wikidata entities are the likely case) is reported to Rob before merge. State: approved; waits on DUP-3.2 (and SEC6).
+> **Approved** (Rob, 2026-12-25), amended, as a requirement of DUP-3.2 (no PR of its own). (a) A redirect is followed when it stays on the same **registrable domain** (public suffix list), not only the same host, for the reason given for SEC6: a site's data may be served from a sibling host (`as.example.co.uk` to `data.example.co.uk`), while a bare suffix (`.co.uk`) never matches. Reuse SEC6's `site_of` (#706, `process/base/harvester.py`), moved beside `HttpClient` if DUP-3.2 needs it there; no second copy. BnF's second URL obeys the same rule. `allowed_hosts` only if the databox_dev check finds a live source that needs it. (b) `MAX_RECORD_BYTES` is **2 MiB** (2,097,152), not 32 MiB (Rob first said 1 MiB, then 2 MiB for large Wikidata entities). (c) The limit is on fetched **records** only (the `Fetcher`'s `read_response()`), never on `HttpClient` as a whole: downloads (`BaseDownloader`, `HttpTransfer`, rsync, S3) are not limited. Before merge, measure the largest stored record per fetching source on databox_dev; a live source with records over 2 MiB is reported to Rob before merge. State: approved; waits on DUP-3.2 (and SEC6).
 
 Finding SC-3 (L). A **fix**, inside DUP-3.2.
 
@@ -810,6 +810,8 @@ live fetch host on databox_dev before merge).
 if the databox_dev check finds a live source that needs it.
 
 ### SEC19. Every HTTP call has a timeout (priority 2)
+
+> **Approved** (Rob, 2026-12-25), as a requirement of DUP-3.2 (no separate five-line PR): a read timeout of **60 s** for every call that had none, i.e. DUP-3.2's default `(10, 60)` (connect 10 s), with no way to pass none. Calls that set their own keep it (the base `Fetcher`'s 5 s; SEC6's harvester timeouts). VIAF overlap with BUG38 and `get_wikidata_qid` (BUG45 / M27) as written. State: approved; waits on DUP-3.2.
 
 Finding SC-4 (L). A **fix**, inside DUP-3.2 (already listed there
 as a quality item; the security reason is new).

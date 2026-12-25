@@ -141,7 +141,8 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC15** | approved, as written (`SECRET_KEYS` in `config_schema.py`) | approved; not implemented |
 | **SEC16** | approved, with `extension_roots` (outside paths only under a listed root) | approved; not implemented |
 | **SEC17** | approved, the `extension_roots` key (new optional system key); one PR with SEC16 | approved; not implemented |
-| **SEC18** | approved, amended: same registrable domain (SEC6's `site_of`), 1 MiB record limit, records only, never downloads; inside DUP-3.2 | waits on DUP-3.2 |
+| **SEC18** | approved, amended: same registrable domain (SEC6's `site_of`), 2 MiB record limit, records only, never downloads; inside DUP-3.2 | waits on DUP-3.2 |
+| **SEC19** | approved: every call a timeout, read 60 s (DUP-3.2's `(10, 60)`); inside DUP-3.2 | waits on DUP-3.2 |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
