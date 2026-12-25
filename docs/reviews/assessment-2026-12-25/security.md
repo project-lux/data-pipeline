@@ -882,6 +882,8 @@ rule is wanted (recommend yes, after the count).
 
 ### SEC21. A `--file` Wikidata send is checked against the latest plan (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written, as an extra guard beside SEC1's signing: signing proves a plan unchanged since a key holder made it, but a non-canonical machine makes its own key and would pass a `--file` send of its own plan; this check refuses a plan whose `machine` is not the latest pointer's. No `--force`. The first send ever (no latest plan) is settled in the task. State: approved; not implemented.
+
 Finding WD-3 (L). A **fix**.
 
 **Now.** `LuxIdPlans.check_canonical`
@@ -910,6 +912,8 @@ the control. Recommend approve: fifteen lines against a write to Wikidata.
 
 ### SEC22. `Retry-After` has a ceiling (priority 3)
 
+> **Approved** (Rob, 2026-12-25), as written: `MAX_WAIT = 3600` (an hour). State: approved; not implemented.
+
 Finding WD-2 (L). A **fix**.
 
 **Now.** `process/network/wikidata.py:99`: `wait = max(wait, int(asked)) if
@@ -929,6 +933,8 @@ ceiling.
 
 ### SEC23. `BotEdits` reads only Wikidata's API (priority 3)
 
+> **Approved** (Rob, 2026-12-25), the recommended check: `api`, when set, is https on `wikidata.org` or a subdomain (`test.wikidata.org` stays possible); the key is kept. State: approved; not implemented.
+
 Finding WD-4 (L). A **fix**.
 
 **Now.** `artifacts/wikidata.py:133`: `optional_keys = {"api": API,
@@ -947,6 +953,8 @@ set it).
 check: a test Wikibase (`test.wikidata.org`) stays possible.
 
 ### SEC24. `lux upload --dry-run` for Wikidata edits (priority 3)
+
+> **Approved** (Rob, 2026-12-25), wanted: `lux upload --type wikidata_ids --dry-run` is built (WD-5 stays open). State: approved; not implemented.
 
 Finding WD-5 (L). A new option, not a defect.
 
@@ -969,6 +977,8 @@ directory; nothing is posted.
 `maxChange` and SEC1 already bound a bad plan. If not, close WD-5.
 
 ### SEC25. `FileUploader.directory()` checks its path (priority 3)
+
+> **Approved** (Rob, 2026-12-25), as written. Needs SEC2 (`Transfer.path_problem`). State: approved; waits on SEC2.
 
 Finding UP-1 (L). A **fix**.
 

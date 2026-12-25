@@ -828,6 +828,8 @@ Not `process/utils/mapper_utils.get_wikidata_qid`: it has a caller
 
 ## SEC21. A `--file` Wikidata send is checked against the latest plan
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC21). State: approved; not implemented.
+
 **After.** SEC1 and SEC3 merged. May share SEC1's PR if approved together.
 
 **Files and symbols.** `sources/wikidata/uploader.py`:
@@ -853,6 +855,8 @@ summary's `machine` field as `LuxIdPlanner` writes it.
 
 ## SEC22. `Retry-After` has a ceiling
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC22). State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `process/network/wikidata.py`: `WikidataApi` (the
@@ -876,6 +880,8 @@ max(int(asked), 1)`), `LAG_WAIT`.
 **Size.** ~8 lines, 1 file, 30 min. pipeline-configs: no change.
 
 ## SEC23. `BotEdits` reads only Wikidata's API
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC23). State: approved; not implemented.
 
 **After.** None.
 
@@ -901,6 +907,8 @@ max(int(asked), 1)`), `LAG_WAIT`.
 **Size.** ~8 lines, 1 file, 30 min. pipeline-configs: no change.
 
 ## SEC24. `lux upload --dry-run` for Wikidata edits
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC24). State: approved; not implemented.
 
 **After.** SEC1 merged. Only if decision 27 is yes.
 
@@ -930,6 +938,8 @@ VM.
 **Size.** ~40 lines, 3 files, 2 h. pipeline-configs: no change.
 
 ## SEC25. `FileUploader.directory()` checks its path
+
+> Approved by Rob, 2026-12-25 (see `security.md` SEC25). State: approved; waits on SEC2.
 
 **After.** SEC2 merged (it adds `Transfer.path_problem`). May share its PR.
 

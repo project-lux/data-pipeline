@@ -144,6 +144,11 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC18** | approved, amended: same registrable domain (SEC6's `site_of`), 2 MiB record limit, records only, never downloads; inside DUP-3.2 | waits on DUP-3.2 |
 | **SEC19** | approved: every call a timeout, read 60 s (DUP-3.2's `(10, 60)`); inside DUP-3.2 | waits on DUP-3.2 |
 | **SEC20** | approved: User-Agent, retries, non-JSON rule (after the count); with SEC14, SEC18, SEC19 in DUP-3.2 | waits on DUP-3.2 |
+| **SEC21** | approved, an extra guard beside SEC1's signing | approved; not implemented |
+| **SEC22** | approved, `MAX_WAIT` an hour | approved; not implemented |
+| **SEC23** | approved, the check (key kept) | approved; not implemented |
+| **SEC24** | approved, built | approved; not implemented |
+| **SEC25** | approved, after SEC2 | approved; waits on SEC2 |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
