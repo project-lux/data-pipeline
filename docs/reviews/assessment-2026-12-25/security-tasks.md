@@ -629,6 +629,8 @@ the old agent did.
 
 ## SEC15. Secrets are not written to records or shown
 
+> Approved by Rob, 2026-12-25 (see `security.md` SEC15, as written). State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `cli/initialize.py`: `setup_database` (the

@@ -138,6 +138,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC11** | approved, `minConfidence` 0.75 to start | approved; not implemented |
 | **SEC13** | approved, as written (namespace skip after the databox_dev check) | approved; not implemented |
 | **SEC14** | approved, folded into DUP-3.2's PR 2 (delete `WmFetcher`'s browser agent there) | waits on DUP-3.2 |
+| **SEC15** | approved, as written (`SECRET_KEYS` in `config_schema.py`) | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 

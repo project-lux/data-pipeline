@@ -692,6 +692,8 @@ its note goes in the same PR.
 
 ### SEC15. Secrets are not written to records or shown (priority 2)
 
+> **Approved** (Rob, 2026-12-25), as written, with `SECRET_KEYS` in `config_schema.py` (the recommendation). State: approved; not implemented.
+
 Finding CF-1 (L). A **fix**.
 
 **Now.** `cli/initialize.py:350-355`: with no `.env`,
