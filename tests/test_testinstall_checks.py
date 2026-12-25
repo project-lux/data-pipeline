@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline import runtime
 from lux_pipeline.cli import testinstall
+from lux_pipeline.storage.postgres.server import PostgresServer
 from webui_fixtures import make_configs, make_installation, use_installation
 
 SKIPS = Namespace(skip_workers=True, skip_pg_tune=True, workers=0)
@@ -29,7 +30,7 @@ def installed(tmp_path, monkeypatch):
     use_installation(monkeypatch, root)
     monkeypatch.chdir(root)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(testinstall._services, "probe_postgres", lambda settings: "PostgreSQL (stub)")
+    monkeypatch.setattr(PostgresServer, "probe", lambda self: "PostgreSQL (stub)")
     return root
 
 
@@ -63,10 +64,10 @@ def test_every_check_gets_a_row_with_the_servers_configuration(installed, monkey
 
 
 def test_stopping_at_the_first_failure_or_carrying_on(installed, monkeypatch):
-    def down(settings):
+    def down(self):
         raise ConnectionError("no server")
 
-    monkeypatch.setattr(testinstall._services, "probe_postgres", down)
+    monkeypatch.setattr(PostgresServer, "probe", down)
     stopped = handler().run_checks(SKIPS, stop_on_fail=True)
     assert states(stopped)[-1] == ("postgres reachable", "FAIL")
     assert len(stopped) == 5

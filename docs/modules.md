@@ -97,7 +97,7 @@ winning over the system record, which wins over the code's defaults; `base_dir`,
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
 `.env` (`ENV_LAYOUT`), which is `~/.lux/default.env` with `~/.lux/.env` a symlink to it on a
 machine's first install, `~/.lux/<dir name>.env` after, `<dir>/.env` with `--no-home-dotenv`
-(`initialize.choose_env_file`; a rerun reuses its file), each mode 0600 (`environment.py`:
+(`initialize.Installation.choose_env_file`; a rerun reuses its file), each mode 0600 (`environment.py`:
 `EnvFile`, one .env read and changed; `EnvHome`, `~/.lux`) with
 `LUX_GOOGLE_SHEET_ID=` to fill in; tests run with none set and no `.env` but their own
 (`conftest._no_machine_settings`). This machine's changes to records are local overrides
@@ -109,7 +109,7 @@ artifacts, rules) is read but not filed, treated as not there (`Config.disabled`
 `record_origins[key]["disabled"]`, `lux config list` marks it), applied as each record is read
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
-only these (`initialize.change_record`), and `lux config set|unset --local`, `revert`, `show
+only these (`initialize.Installation.change_record`), and `lux config set|unset --local`, `revert`, `show
 --effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (`process/utils/objects.py`; a class by
 its dotted path, with or without the leading `lux_pipeline.`; a path from before the package was
 renamed names no module: nothing rewrites it); `resolve_object` is the same resolution as data,
@@ -266,6 +266,19 @@ web UI item W03: each prints from data a page can show too: `counts.counts_data`
 kind, None when not asked for), `testinstall.CommandHandler.run_checks(args, out, stop_on_fail,
 cfgs)` (`[{label, state, detail, required}]`; without stopping, a check whose prerequisite failed
 says so instead of running), `list.source_rows` / `map_rows` / `index_rows`
+
+testinstall's *postgres reachable* is `PostgresServer.of(cfgs).probe()` (`storage/postgres/server.py`),
+its *configuration directory* `initialize.base_record_path`, the base record initialize reads; its
+`DIR_KEYS` are `config_schema.SETTINGS`' directories less the four the command that first writes
+there makes (`MADE_WHEN_FIRST_WRITTEN`: `backup_dir`, `distribution_dir`, `artifacts_dir`,
+`refgraph_dir`). `lux initialize` (`cli/initialize.py`) is `Installation(root, prompter).run(args)`:
+the installation's state (`basepath`, `base`, `checkout` and its `wiring`, `env`, `env_name`, `local`,
+`cfgs`, `problems`) and a method per step; `record_file` reads the files, local overrides applied
+before the predicate, not `ConfigRecords` (which files the last record of a key, not the first). It
+makes every directory setting the base record or the `.env` sets, and the local override directory
+(`DIR_KEYS`). Its questions go through a `Prompter(assume=None)` (`yes`, `no_by_default`, `name`,
+`at_keyboard`; tests pass one that types). The second `Config` in `setup_database` is built after
+it writes the database's name and the idmap's store, which the idmap must be built from
 
 ## `records.py`, `cli/show.py`
 
@@ -1207,13 +1220,25 @@ every cpu of the host, capped or not
 
 `lux pg-tune` (formerly pg-tune.py): `Tuning.measure` makes a `Tuning` from a `Machine` (detected:
 `process/utils/host.py`)
-and a `Server` (the one the cache defaults point at, read; None when it cannot be); its
+and a `Server` (the one the cache defaults point at, read through `PostgresServer` as the stores
+connect, no time limit; None when it cannot be); its
 recommendations (`Rec`) are a method per group; `report` (the SQL as lines, a `Report`), `pending`
 (what `lux testinstall`'s last step warns about; `--skip-pg-tune`); `--sql DIR` writes the
 statements as three scripts (`scripts()`, a `SqlScripts`: settings, after the restart, the
 pipeline's database; `write`) and prints how to run them on this machine (`instructions`); the
 database is the cache defaults'; `--workers` defaults to `max_workers`,
 `--idmap-table` to the `idmap_name` map's `tableName`, else its name; needs no configuration
+
+## `storage/postgres/server.py`
+
+`PostgresServer(settings)`: the Postgres the stores talk to, `settings` as
+`PostgresStorage.connection_settings` reads them. `from_cache_defaults(rec)` resolves a cache
+defaults record's blanks and the samples' placeholders (`USERNAME`, `PASSWORD`, `DBNAME`) to the
+operating-system user, as libpq would; `of(cfgs)` is that over `PostgresStorage.cache_defaults`.
+`describe()` (`host:port` or `local socket`, database, user: the dashboard's line), `connect(dbname=None,
+timeout=5)` (None: no `connect_timeout`, as `pg_tune.Server.inspect` connects), `version_of(cur)`,
+`probe()` (testinstall, initialize), `database_status(name)` and `create_database(name)` (initialize;
+each tries the configured database, then `postgres`). Nothing here is a store: no table, no pool
 
 ## `storage/lmdb/distribution.py`
 

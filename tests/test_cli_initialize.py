@@ -16,11 +16,30 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import initialize, testinstall
 from lux_pipeline.config import Config
 from lux_pipeline.environment import EnvFile
+from lux_pipeline.storage.postgres.server import PostgresServer
 
 PIPELINE_CONFIGS = ROOT.parent / "pipeline-configs"
 
 
-from lux_pipeline.cli import _services
+class Keyboard(initialize.Prompter):
+    """The `Prompter` the tests pass: nobody at the keyboard (each question
+    takes its default), or with `answers` a person typing them in turn.
+    What was asked is in `asked`; a question past the last answer fails
+    the test."""
+
+    def __init__(self, answers=None):
+        super().__init__()
+        self.answers = None if answers is None else list(answers)
+        self.asked = []
+
+    def at_keyboard(self):
+        return self.answers is not None
+
+    def read(self, prompt):
+        self.asked.append(prompt)
+        if not self.answers:
+            pytest.fail(f"asked: {prompt}")
+        return self.answers.pop(0)
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +53,10 @@ def _no_network(monkeypatch, tmp_path):
             pass
 
     monkeypatch.setattr(initialize.requests, "get", lambda url, **kw: Resp())
-    monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: f"PostgreSQL 16 at {_services.describe_postgres(s)}")
-    # the database offer: not a tty, so nothing is asked or created unless a test says so
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (False, True))
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: f"PostgreSQL 16 at {self.describe()}")
+    # the database offer: nobody at the keyboard (`init`'s Keyboard), so
+    # nothing is asked or created unless a test says so
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (False, True))
     # the machine alias suggested (and, with no one to ask, taken)
     monkeypatch.setattr(initialize.socket, "gethostname", lambda: "Build_Box.example.org")
     # a home whose ~/.lux/.env exists, so the offer to write it is not made
@@ -48,23 +67,28 @@ def _no_network(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(home))
     # a new installation clones pipeline-configs; these tests use the samples
     # unless they say otherwise (REAL_DEFAULT puts the clone back)
-    monkeypatch.setattr(initialize.CommandHandler, "default_configuration",
-                        lambda self, root, out=print: self.install_samples(root, out))
+    monkeypatch.setattr(initialize.Installation, "default_configuration",
+                        lambda self: self.install_samples())
 
 
-REAL_DEFAULT = initialize.CommandHandler.default_configuration
+REAL_DEFAULT = initialize.Installation.default_configuration
 
 
-def init(rest, home=False, alias="build_box"):
-    """`lux initialize` with `rest`; the installation's .env in its
-    directory (--no-home-dotenv) unless `home` or `rest` says otherwise;
-    the machine alias `alias` (None: asked, or the host name's)."""
+def init(rest, home=False, alias="build_box", keyboard=None):
+    """`lux initialize` with `rest`: its options parsed as the command
+    parses them, then an `Installation` asking through `keyboard` (default:
+    nobody at the keyboard); the installation's .env in its directory
+    (--no-home-dotenv) unless `home` or `rest` says otherwise; the machine
+    alias `alias` (None: asked, or the host name's)."""
     rest = list(rest)
     if alias and "--machine-alias" not in rest:
         rest += ["--machine-alias", alias]
     if not home and not {"--home-dotenv", "--no-home-dotenv"} & set(rest):
         rest.append("--no-home-dotenv")
-    return initialize.CommandHandler(None).process(Namespace(command="initialize"), rest)
+    args = Namespace(command="initialize")
+    initialize.CommandHandler(None).parse_args(args, rest)
+    root = Path(args.directory).resolve()
+    return initialize.Installation(root, keyboard if keyboard is not None else Keyboard()).run(args)
 
 
 def local_override(root, key):
@@ -134,7 +158,7 @@ def test_no_schemas_and_fetch_failures(tmp_path, monkeypatch, capsys):
 
 
 def test_unreachable_services_are_reported_not_fatal(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
+    monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
     root = tmp_path / "inst"
     assert init([str(root)]) == root
     out = capsys.readouterr().out
@@ -150,7 +174,8 @@ class RecordingIdmap(dict):
 def db_setup(monkeypatch):
     """Stub the parts that touch Postgres: the create and the idmap build."""
     created = []
-    monkeypatch.setattr(_services, "create_database", lambda s, name, timeout=5: created.append((s["dbname"], name)) or True)
+    monkeypatch.setattr(PostgresServer, "create_database",
+                        lambda self, name, timeout=5: created.append((self.settings["dbname"], name)) or True)
     monkeypatch.setattr(Config, "get_idmap", lambda self: RecordingIdmap())
     return created
 
@@ -172,48 +197,42 @@ def test_create_db_configures_the_database_and_an_empty_idmap(tmp_path, monkeypa
 
 
 def test_prompt_is_asked_at_a_tty_and_a_no_skips(tmp_path, monkeypatch, capsys, db_setup):
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    asked = []
-    answers = iter(["", "n"])
-    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
+    keyboard = Keyboard(["", "n"])
     root = tmp_path / "a"
-    init([str(root)])
-    assert asked == ["Name of the Postgres database for the pipeline [lux]: ",
-                     "Create a Postgres database 'lux' for the pipeline and set up an empty idmap in it? [y/N] "]
+    init([str(root)], keyboard=keyboard)
+    assert keyboard.asked == ["Name of the Postgres database for the pipeline [lux]: ",
+                              "Create a Postgres database 'lux' for the pipeline and set up an empty idmap in it? [y/N] "]
     assert db_setup == [] and json.load(open(root / "config_cache" / "caches.json"))["dbname"] != "lux"
     assert "database: skipped" in capsys.readouterr().out
     # a name typed at the prompt, then yes
-    asked.clear()
-    answers = iter(["mydb", "yes"])
-    init([str(tmp_path / "b")])
-    assert asked[0].endswith("[lux]: ") and "database 'mydb'" in asked[1]
+    keyboard = Keyboard(["mydb", "yes"])
+    init([str(tmp_path / "b")], keyboard=keyboard)
+    assert keyboard.asked[0].endswith("[lux]: ") and "database 'mydb'" in keyboard.asked[1]
     assert db_setup == [(os.getenv("USER"), "mydb")]
     assert json.load(open(tmp_path / "b" / "config_cache" / "caches.json"))["dbname"] == "mydb"
     # --dbname given up front: no name prompt
-    asked.clear()
-    answers = iter(["yes"])
-    init([str(tmp_path / "c"), "--dbname", "luxtest"])
-    assert len(asked) == 1 and "database 'luxtest'" in asked[0]
+    keyboard = Keyboard(["yes"])
+    init([str(tmp_path / "c"), "--dbname", "luxtest"], keyboard=keyboard)
+    assert len(keyboard.asked) == 1 and "database 'luxtest'" in keyboard.asked[0]
     assert db_setup[-1] == (os.getenv("USER"), "luxtest")
     # a rerun on an installation whose database is configured defaults to that name
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (True, True))
-    asked.clear()
-    answers = iter(["", "yes"])
-    init([str(tmp_path / "b")])
-    assert asked == ["Name of the Postgres database for the pipeline [mydb]: "]
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (True, True))
+    keyboard = Keyboard(["", "yes"])
+    init([str(tmp_path / "b")], keyboard=keyboard)
+    assert keyboard.asked == ["Name of the Postgres database for the pipeline [mydb]: "]
     assert "database: 'mydb' already configured" in capsys.readouterr().out
 
 
 def test_existing_database_is_adopted_and_no_create_db_never_asks(tmp_path, monkeypatch, capsys, db_setup):
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (True, False))
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (True, False))
     init([str(tmp_path / "a"), "--create-db"])
     out = capsys.readouterr().out
     assert "database: using existing 'lux'" in out and db_setup == []
     assert json.load(open(tmp_path / "a" / "config_cache" / "caches.json"))["dbname"] == "lux"
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (False, False))
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (False, False))
     init([str(tmp_path / "b"), "--create-db"])
     assert "may not create databases" in capsys.readouterr().out
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (_ for _ in ()).throw(AssertionError("should not be called")))
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (_ for _ in ()).throw(AssertionError("should not be called")))
     init([str(tmp_path / "c"), "--no-create-db"])
     assert "database:" not in capsys.readouterr().out
 
@@ -244,7 +263,7 @@ def test_create_db_in_a_checkout_switches_the_idmap_in_a_local_override(tmp_path
 
 
 def test_database_setup_failure_is_reported_not_fatal(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(_services, "create_database", lambda s, name, timeout=5: (_ for _ in ()).throw(OSError("permission denied")))
+    monkeypatch.setattr(PostgresServer, "create_database", lambda self, name, timeout=5: (_ for _ in ()).throw(OSError("permission denied")))
     root = tmp_path / "inst"
     assert init([str(root), "--create-db"]) == root
     out = capsys.readouterr().out
@@ -279,11 +298,38 @@ def test_no_idmap_name_says_what_to_add_and_creates_nothing(tmp_path, monkeypatc
     assert db_setup == []
 
 
-def test_services_module_settings():
-    s = _services.postgres_settings({"host": "db.example.org", "port": "5433", "user": "USERNAME",
-                                     "password": "PASSWORD", "dbname": "lux"})
-    assert s == {"host": "db.example.org", "port": 5433, "user": os.getenv("USER"), "password": "", "dbname": "lux"}
-    assert _services.describe_postgres(s) == "db.example.org:5433, database lux, user " + os.getenv("USER")
+def test_the_server_of_a_cache_defaults_record():
+    server = PostgresServer.from_cache_defaults({"host": "db.example.org", "port": "5433", "user": "USERNAME",
+                                                 "password": "PASSWORD", "dbname": "lux"})
+    assert server.settings == {"host": "db.example.org", "port": 5433, "user": os.getenv("USER"),
+                               "password": "", "dbname": "lux"}
+    assert server.describe() == "db.example.org:5433, database lux, user " + os.getenv("USER")
+
+def test_directories_are_every_directory_setting_the_base_record_or_dotenv_names(tmp_path, capsys):
+    """initialize makes every directory of config_schema.SETTINGS that is
+    set (artifacts_dir, distribution_dir and refgraph_dir too, since
+    2026-12-25), and the local override directory; testinstall checks them
+    all but the four made by the command that first writes there."""
+    from lux_pipeline.config_schema import SETTINGS
+    directories = [s.key for s in SETTINGS if s.directory]
+    assert initialize.DIR_KEYS == (*directories, "local_config_dir")
+    assert set(testinstall.DIR_KEYS) == set(directories) - {"backup_dir", "distribution_dir",
+                                                            "artifacts_dir", "refgraph_dir"}
+    root = tmp_path / "inst"
+    init([str(root), "--no-create-db", "--no-schemas"])
+    base = root / "config_cache" / "base.json"
+    rec = json.load(open(base))
+    rec.update(artifacts_dir="data/artifacts", refgraph_dir=str(tmp_path / "graph"))
+    json.dump(rec, open(base, "w"))
+    with open(root / ".env", "a") as fh:
+        fh.write("LUX_DISTRIBUTION_DIR=dist\n")
+    capsys.readouterr()
+    init([str(root), "--no-create-db", "--no-schemas"])
+    assert f"directories: 3 created, 6 existing (dist, data/artifacts, {tmp_path / 'graph'})" \
+        in capsys.readouterr().out
+    assert (root / "data" / "artifacts").is_dir() and (root / "dist").is_dir()
+    assert (tmp_path / "graph").is_dir()
+
 
 def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
     root = tmp_path / "inst"
@@ -315,14 +361,14 @@ def test_rerun_keeps_everything_and_reports_it(tmp_path, capsys):
 
 def test_rerun_after_services_were_down_completes_the_database(tmp_path, monkeypatch, capsys, db_setup):
     """The case Rob raised: Postgres was not up the first time."""
-    monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
+    monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
     root = tmp_path / "inst"
     init([str(root), "--create-db"])
     out = capsys.readouterr().out
     assert "postgres: NOT REACHABLE" in out and "run lux initialize" in out and "carries on from here" in out
     assert db_setup == [] and json.load(open(root / "config_cache" / "caches.json"))["dbname"] != "lux"
     # Postgres is up now
-    monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: "PostgreSQL 16")
+    monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: "PostgreSQL 16")
     init([str(root), "--create-db"])
     out = capsys.readouterr().out
     assert "configuration:" in out and "exists, kept" in out
@@ -330,7 +376,7 @@ def test_rerun_after_services_were_down_completes_the_database(tmp_path, monkeyp
     assert json.load(open(root / "config_cache" / "caches.json"))["dbname"] == "lux"
     assert json.load(open(root / "config_cache" / "map_idmap.json"))["storeClass"] == "storage.idmap.postgres.IdMap"
     # and a third run only verifies
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (True, True))
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (True, True))
     init([str(root), "--create-db"])
     out = capsys.readouterr().out
     assert "database: 'lux' already configured" in out and "idmap tables: verified in 'lux'" in out
@@ -341,15 +387,11 @@ def test_rerun_after_services_were_down_completes_the_database(tmp_path, monkeyp
 def test_already_configured_database_asks_nothing(tmp_path, monkeypatch, capsys, db_setup):
     root = tmp_path / "inst"
     init([str(root), "--create-db"])
-    monkeypatch.setattr(_services, "postgres_database_status", lambda s, name, timeout=5: (True, True))
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-
-    def only_the_name(q):
-        assert q.startswith("Name of the Postgres database"), f"asked: {q}"
-        return ""                                   # the default: the configured database
-    monkeypatch.setattr("builtins.input", only_the_name)
+    monkeypatch.setattr(PostgresServer, "database_status", lambda self, name, timeout=5: (True, True))
+    keyboard = Keyboard([""])                       # the default: the configured database
     capsys.readouterr()
-    init([str(root)])
+    init([str(root)], keyboard=keyboard)
+    assert len(keyboard.asked) == 1 and keyboard.asked[0].startswith("Name of the Postgres database")
     assert "database: 'lux' already configured" in capsys.readouterr().out
 
 
@@ -538,7 +580,7 @@ def fake_git(monkeypatch, calls):
         fake_checkout(Path(cmd[-1]))
         return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
     monkeypatch.setattr(initialize.subprocess, "run", fake_run)
-    monkeypatch.setattr(initialize.CommandHandler, "default_configuration", REAL_DEFAULT)
+    monkeypatch.setattr(initialize.Installation, "default_configuration", REAL_DEFAULT)
 
 
 def test_a_new_installation_clones_pipeline_configs(tmp_path, monkeypatch, capsys):
@@ -601,7 +643,7 @@ def test_without_git_the_error_says_how_to_go_on(tmp_path, monkeypatch):
     def no_git(cmd, **kw):
         raise FileNotFoundError("git")
     monkeypatch.setattr(initialize.subprocess, "run", no_git)
-    monkeypatch.setattr(initialize.CommandHandler, "default_configuration", REAL_DEFAULT)
+    monkeypatch.setattr(initialize.Installation, "default_configuration", REAL_DEFAULT)
     root = tmp_path / "inst"
     with pytest.raises(RuntimeError, match=f"git is not installed.*lux initialize {root} --samples"):
         init([str(root)])
@@ -703,7 +745,7 @@ def test_testinstall_reports_postgres_as_the_first_failure_without_one(tmp_path,
     init([str(root)])
     capsys.readouterr()
     monkeypatch.delenv("LUX_BASEPATH", raising=False)
-    monkeypatch.setattr(_services, "probe_postgres", lambda s, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
+    monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: (_ for _ in ()).throw(OSError("connection refused")))
     with pytest.raises(SystemExit):
         run_testinstall(cwd=root, monkeypatch=monkeypatch)
     lines = capsys.readouterr().out.splitlines()
@@ -906,9 +948,7 @@ def test_the_first_install_is_default_env_and_lux_env_links_to_it(tmp_path, monk
     assert from_anywhere(monkeypatch, elsewhere) == str(bp)
     assert EnvFile.named("default").path == default
     # a rerun uses it, and asks nothing
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
-    init([str(root), "--no-create-db"], home=True)
+    init([str(root), "--no-create-db"], home=True, keyboard=Keyboard([]))
     assert "~/.lux/default.env: kept" in capsys.readouterr().out
     assert sorted(p.name for p in lux_dir().iterdir()) == [".env", "default.env", "lux.bash"]
 
@@ -949,37 +989,31 @@ def test_an_existing_plain_home_dotenv_is_kept(tmp_path, capsys):
 
 def test_no_to_home_keeps_it_in_the_installation(tmp_path, monkeypatch, capsys):
     fresh_home()
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    asked = []
-    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or "n")
+    keyboard = Keyboard(["n"])
     root = tmp_path / "a"
-    bp = init([str(root), "--no-create-db"], home=True)
-    assert asked == [f"Keep this installation's settings in {lux_dir()}, so lux works from any "
-                     f"directory? [Y/n] "]
+    bp = init([str(root), "--no-create-db"], home=True, keyboard=keyboard)
+    assert keyboard.asked == [f"Keep this installation's settings in {lux_dir()}, so lux works from any "
+                              f"directory? [Y/n] "]
     assert (root / ".env").read_text() == f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
     assert not lux_dir().exists()
     assert f"cd {root} && lux testinstall" in capsys.readouterr().out
     # a rerun keeps using it, without asking
-    asked.clear()
-    init([str(root), "--no-create-db"], home=True)
-    assert asked == [] and not lux_dir().exists()
+    keyboard = Keyboard([])
+    init([str(root), "--no-create-db"], home=True, keyboard=keyboard)
+    assert keyboard.asked == [] and not lux_dir().exists()
 
 
 def test_home_dotenv_flags(tmp_path, monkeypatch):
     fresh_home()
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
-    init([str(tmp_path / "a"), "--no-create-db", "--no-home-dotenv"])
+    init([str(tmp_path / "a"), "--no-create-db", "--no-home-dotenv"], keyboard=Keyboard([]))
     assert (tmp_path / "a" / ".env").exists() and not lux_dir().exists()
-    bp = init([str(tmp_path / "b"), "--no-create-db", "--home-dotenv"])
+    bp = init([str(tmp_path / "b"), "--no-create-db", "--home-dotenv"], keyboard=Keyboard([]))
     assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={bp}\n")
 
 
 def test_an_answer_at_enter_is_yes(tmp_path, monkeypatch):
     fresh_home()
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr("builtins.input", lambda q: "")
-    init([str(tmp_path / "a"), "--no-create-db"], home=True)
+    init([str(tmp_path / "a"), "--no-create-db"], home=True, keyboard=Keyboard([""]))
     assert (lux_dir() / "default.env").exists()
 
 
@@ -989,7 +1023,8 @@ def test_install_is_initialize(tmp_path, capsys):
     mod, err = entry.resolve_command("install")
     assert mod is initialize and err is None
     root = tmp_path / "inst"
-    assert entry.run(["install", str(root), "--samples", "--no-create-db", "--no-home-dotenv"]) == 0
+    assert entry.run(["install", str(root), "--samples", "--no-create-db", "--no-home-dotenv",
+                      "--machine-alias", "build_box"]) == 0
     assert (root / "config_cache" / "base.json").exists()
     capsys.readouterr()
     entry.run(["help"])
@@ -1073,31 +1108,55 @@ def test_with_no_one_to_ask_the_alias_is_the_host_name(tmp_path, capsys):
 
 
 def test_the_alias_is_asked_for_again_until_it_is_one_and_kept_on_a_rerun(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    answers = iter(["Prod Build!", "prod-build"])
-    asked = []
-    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or next(answers))
+    keyboard = Keyboard(["Prod Build!", "prod-build"])
     root = tmp_path / "inst"
-    init([str(root), "--no-create-db"], alias=None)
-    assert len(asked) == 2 and asked[0].endswith("[build_box]: ")
+    init([str(root), "--no-create-db"], alias=None, keyboard=keyboard)
+    assert len(keyboard.asked) == 2 and keyboard.asked[0].endswith("[build_box]: ")
     assert "machine_alias 'Prod Build!' should be lower-case letters" in capsys.readouterr().out
     assert env_alias(root) == ["prod-build"]
     # a rerun keeps it without asking; --machine-alias replaces it
-    monkeypatch.setattr("builtins.input", lambda q: pytest.fail(f"asked: {q}"))
-    init([str(root), "--no-create-db"], alias=None)
+    init([str(root), "--no-create-db"], alias=None, keyboard=Keyboard([]))
     assert "machine alias: prod-build (kept)" in capsys.readouterr().out
-    init([str(root), "--no-create-db", "--machine-alias", "dev"], alias=None)
+    init([str(root), "--no-create-db", "--machine-alias", "dev"], alias=None, keyboard=Keyboard([]))
     assert env_alias(root) == ["dev"]
 
 
 def test_an_empty_answer_takes_the_suggestion_and_a_bad_flag_stops(tmp_path, monkeypatch):
-    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr("builtins.input", lambda q: "")
     root = tmp_path / "inst"
-    init([str(root), "--no-create-db"], alias=None)
+    init([str(root), "--no-create-db"], alias=None, keyboard=Keyboard([""]))
     assert env_alias(root) == ["build_box"]
     with pytest.raises(ValueError, match="--machine-alias: machine_alias 'A B'"):
-        init([str(tmp_path / "b"), "--no-create-db", "--machine-alias", "A B"], alias=None)
+        init([str(tmp_path / "b"), "--no-create-db", "--machine-alias", "A B"], alias=None,
+             keyboard=Keyboard([]))
+
+
+def test_the_prompter_asks_only_a_person_and_takes_defaults_otherwise(monkeypatch):
+    typed, asked = [], []
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or typed.pop(0))
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: True, raising=False)
+    p = initialize.Prompter()
+    assert p.at_keyboard()
+    typed[:] = ["", "no", "", "Y", "", "mine "]
+    assert p.yes("Go?") is True and p.yes("Go?") is False
+    assert p.no_by_default("Make it?") is False and p.no_by_default("Make it?") is True
+    assert p.name("Name", "lux") == "lux" and p.name("Name", "lux") == "mine"
+    assert asked == ["Go? [Y/n] ", "Go? [Y/n] ", "Make it? [y/N] ", "Make it? [y/N] ",
+                     "Name [lux]: ", "Name [lux]: "]
+    # a question's own answer (its flag) is never asked
+    asked.clear()
+    assert p.yes("Go?", assume=False) is False and p.no_by_default("Make it?", assume=True) is True
+    # a prompter that assumes answers every question no flag settles, and is
+    # at no keyboard: a name is its default
+    sure = initialize.Prompter(assume=False)
+    assert not sure.at_keyboard()
+    assert sure.yes("Go?") is False and sure.no_by_default("Make it?", assume=True) is True
+    assert sure.name("Name", "lux") == "lux"
+    assert asked == []
+    # nobody at the keyboard: each question's default
+    monkeypatch.setattr(initialize.sys.stdin, "isatty", lambda: False, raising=False)
+    assert not p.at_keyboard()
+    assert p.yes("Go?") is True and p.no_by_default("Make it?") is False and p.name("Name", "lux") == "lux"
+    assert asked == []
 
 
 def test_suggest_machine_alias():

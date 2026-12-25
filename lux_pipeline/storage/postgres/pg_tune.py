@@ -54,10 +54,8 @@ import shutil
 import sys
 import time
 
-import psycopg2
-
 from lux_pipeline.process.utils.host import Machine
-from lux_pipeline.storage.postgres.base import PostgresStorage
+from lux_pipeline.storage.postgres.server import PostgresServer
 
 KB = 1024
 MB = KB * 1024
@@ -231,10 +229,12 @@ class Server:
     def inspect(cls, db, idmap_table="idmap"):
         """The server the pipeline itself talks to -- `db` is the
         configuration's cache settings (``Config.caches``) -- so the current
-        settings compared against are the ones that will actually apply.
-        ``(server, None)`` or ``(None, why not)``."""
+        settings compared against are the ones that will actually apply:
+        connected to as the stores connect, with `db` as it is (no
+        placeholder resolved) and no time limit. ``(server, None)`` or
+        ``(None, why not)``."""
         try:
-            conn = psycopg2.connect(**PostgresStorage.connection_settings(db or {}))
+            conn = PostgresServer(db or {}).connect(timeout=None)
         except Exception as e:
             return None, f"could not connect ({str(e).strip().splitlines()[0]})"
         try:
@@ -249,8 +249,7 @@ class Server:
         with conn.cursor() as cur:
             cur.execute("SELECT current_setting('server_version_num')::int")
             version_num = cur.fetchone()[0]
-            cur.execute("SELECT version()")
-            version = cur.fetchone()[0].split(" on ")[0]
+            version = PostgresServer.version_of(cur).split(" on ")[0]
             cur.execute("SELECT name, setting, unit, context, source FROM pg_settings")
             settings = {name: {"setting": setting, "unit": unit, "context": context, "source": source}
                         for name, setting, unit, context, source in cur.fetchall()}
