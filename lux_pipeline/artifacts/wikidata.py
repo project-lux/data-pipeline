@@ -38,7 +38,7 @@ from lux_pipeline.process.network.wikidata import API, WikidataApi, WikidataApiE
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
 
 from .base import USER_AGENT, ArtifactError, ArtifactGenerator, tsv_literal
-from .pairs import SparqlPairs, relation_problems
+from .pairs import SparqlPairs
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -56,7 +56,7 @@ class SourceDifferents(SparqlPairs):
 
     @classmethod
     def record_problems(cls, record):
-        problems = relation_problems(record)
+        problems = cls.relation_problems(record)
         query = record.get("query")
         if query is not None and not (isinstance(query, str) and PROPERTY in query
                                       and "?from" in query and "?to" in query):

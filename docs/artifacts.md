@@ -608,6 +608,16 @@ class ArtifactGenerator:
 `files` is `{relative path: absolute path}` of the artifact's made
 files.
 
+What generators of different bases share as members is a mixin, put
+before the base: `artifacts/copied.py` `GivesTables` (`TableFile`,
+`TableDownload`: each file the table `tables` names), `GivesJudgments`
+(`UriJudgments`, `getty.SparqlUriJudgments`: each URI of a list given the
+record's `judgment`) and `artifacts/pairs.py` `GivesPairs` (`PairFile`,
+`SparqlPairs`, `NtPairs`, `PeriodsByName`: CSVs of pairs of a
+`relation`). Each also has its `lux config check` problems
+(`table_problems`, `judgment_problems`, `relation_problems`), which the
+class's own `record_problems` adds where its order puts them.
+
 The stores are artifacts themselves, and their input is other artifacts.
 A new record key, `artifacts`, lists the members in order, for example
 `"artifacts": ["type_overrides", "google_sheets"]`. It is checked like

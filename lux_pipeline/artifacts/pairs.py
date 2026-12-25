@@ -71,7 +71,41 @@ def count_pairs(path):
     return sum(1 for _ in csv_pairs(path))
 
 
-class PairFile(CopiedFile):
+class GivesPairs:
+    """A member of the ``pairs`` store whose files are CSVs of pairs
+    (`csv_pairs`), each pair of the record's ``relation``: `PairFile`,
+    `SparqlPairs` (and Wikidata's `artifacts.wikidata.SourceDifferents`),
+    and the periods artifact's pairs file. `NtPairs` reads its own files,
+    a relation for each predicate. Its class's `record_problems` adds
+    `relation_problems`."""
+
+    @classmethod
+    def relation_problems(cls, record):
+        rel = record.get("relation")
+        if rel is not None and rel not in RELATIONS:
+            return [f"relation is {rel!r}, not one of {', '.join(RELATIONS)}"]
+        return []
+
+    def which(self, rel=None):
+        """The store's database for relation `rel`, by default the record's
+        ``relation`` (`RELATIONS`)."""
+        if rel is None:
+            rel = self.config.get("relation")
+        if rel not in RELATIONS:
+            raise ArtifactError(f"{self.name}: relation is {rel!r}, not one of {', '.join(RELATIONS)}")
+        return RELATIONS[rel]
+
+    def pairs(self, files, rel=None):
+        """Every pair in the CSVs `files` ({file: path}) as relation `rel`'s
+        database (`which`), its origin its line (and its file, when there
+        are several)."""
+        which = self.which(rel)
+        several = len(files) > 1
+        return ((which, a, b, ({"file": f, "line": n} if several else {"line": n}))
+                for f, path in files.items() for n, a, b, _ in csv_pairs(path))
+
+
+class PairFile(GivesPairs, CopiedFile):
     """A file of pairs made outside the pipeline, copied in from
     ``data_dir`` (module docstring; the copying is `CopiedFile`'s)."""
 
@@ -81,10 +115,7 @@ class PairFile(CopiedFile):
 
     @classmethod
     def record_problems(cls, record):
-        return relation_problems(record) + super().record_problems(record)
-
-    def which(self):
-        return relation_which(self.name, self.config.get("relation"))
+        return cls.relation_problems(record) + super().record_problems(record)
 
     def check(self):
         self.which()
@@ -92,36 +123,8 @@ class PairFile(CopiedFile):
     def rows(self, path):
         return count_pairs(path)
 
-    def pairs(self, files):
-        return file_pairs(self.which(), files)
 
-
-def relation_which(name, rel):
-    """The store's database for a record's ``relation`` (`RELATIONS`)."""
-    if rel not in RELATIONS:
-        raise ArtifactError(f"{name}: relation is {rel!r}, not one of {', '.join(RELATIONS)}")
-    return RELATIONS[rel]
-
-
-def relation_problems(record):
-    rel = record.get("relation")
-    if rel is not None and rel not in RELATIONS:
-        return [f"relation is {rel!r}, not one of {', '.join(RELATIONS)}"]
-    return []
-
-
-def file_pairs(which, files):
-    """Every pair in the CSVs `files` ({file: path}) as `which`, its origin
-    its line (and its file, when there are several)."""
-    several = len(files) > 1
-    for rel, path in files.items():
-        for n, a, b, _ in csv_pairs(path):
-            yield which, a, b, ({"file": rel, "line": n} if several else {"line": n})
-
-
-
-
-class SparqlPairs(ArtifactGenerator):
+class SparqlPairs(GivesPairs, ArtifactGenerator):
     """Pairs a SPARQL endpoint gives, a file per query::
 
         {"name": "wikidata_differents", "type": "artifact",
@@ -147,7 +150,7 @@ class SparqlPairs(ArtifactGenerator):
 
     @classmethod
     def record_problems(cls, record):
-        problems = relation_problems(record)
+        problems = cls.relation_problems(record)
         queries = record.get("queries")
         files = [f for f in record.get("files") or [] if isinstance(f, str)]
         if queries is None:
@@ -171,7 +174,7 @@ class SparqlPairs(ArtifactGenerator):
         problems = self.record_problems(self.config)
         if problems:
             raise ArtifactError(f"{self.name}: {'; '.join(problems)}")
-        relation_which(self.name, self.config.get("relation"))
+        self.which()
         endpoint = self.option("endpoint")
         rows = {}
         for rel in self.config.get("files") or []:
@@ -218,9 +221,6 @@ class SparqlPairs(ArtifactGenerator):
             raise ArtifactError(f"{self.name}: {endpoint} gives no pair for {rel}; is the query "
                                 f"right?")
         return pairs
-
-    def pairs(self, files):
-        return file_pairs(relation_which(self.name, self.config.get("relation")), files)
 
 
 
@@ -283,7 +283,7 @@ def tar_triples(path, include=None, matched=None):
                 yield base, n, s, p, o
 
 
-class NtPairs(Download):
+class NtPairs(GivesPairs, Download):
     """Downloaded N-Triples files whose links are pairs (DNB's subject
     mappings: GND to LCSH and RAMEAU, the old ``macs.nt``, and GND to
     BNE; BnF's links to other authorities)::
@@ -371,7 +371,7 @@ class NtPairs(Download):
         return rows
 
     def pairs(self, files):
-        which = {p: relation_which(self.name, r) for p, r in self.config["relations"].items()}
+        which = {p: self.which(r) for p, r in self.config["relations"].items()}
         rewrite = self.rewriter()
         include = self.option("include")
         several = len(files) > 1

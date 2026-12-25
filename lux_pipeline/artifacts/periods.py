@@ -44,7 +44,7 @@ from lux_pipeline.process.utils.period_spans import name_key, show
 from lux_pipeline.artifacts.rules.periods import period_key
 
 from .base import ArtifactError, ArtifactGenerator
-from .pairs import file_pairs
+from .pairs import GivesPairs
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -93,7 +93,7 @@ def lcsh_periods(data, top_uri):
     return labels, own
 
 
-class PeriodsByName(ArtifactGenerator):
+class PeriodsByName(GivesPairs, ArtifactGenerator):
     """``{"files": ["periods_by_name.json", "sameAs/periods.csv"],
     "sources": ["ils", "lcsh"]}``: the table (the ``.json`` file) and the
     pairs (the ``.csv`` file) from the `library` and `subjects` sources'
@@ -230,6 +230,7 @@ class PeriodsByName(ArtifactGenerator):
             yield self.option("table"), key, value, {"entry": n}
 
     def pairs(self, files):
-        """Every pair as ``equivs``, its origin its line."""
+        """Every pair of the pairs file as ``sameAs`` (``equivs``), its
+        origin its line."""
         _, pairs_rel = self._files()
-        return file_pairs("equivs", {pairs_rel: files[pairs_rel]})
+        return super().pairs({pairs_rel: files[pairs_rel]}, "sameAs")
