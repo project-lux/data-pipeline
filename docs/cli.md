@@ -1643,14 +1643,18 @@ Names are read from the configuration that the command line's `--env` (or
 the usual `.env` lookup) selects, through `lux completion --names KIND`,
 which reads the configuration without connecting to anything. A shell keeps
 the answer for five minutes, so only the first Tab of a kind waits (about
-half a second). With no installation, no names are offered. The script needs
+half a second). With no installation, no names are offered. Only names a
+configuration key may have (letters, digits, `_`, `.`, `-`) are offered, and
+the script matches them itself with globbing off: a name, or an `--env`
+file's name, is never expanded or run by the shell. The script needs
 bash 3.2 or later (macOS's `/bin/bash` will do) and no bash-completion
 package. It does not support zsh.
 
 `lux initialize` writes the script to `~/.lux/lux.bash` when there is none
 and prints the line that sources it. It never replaces one. After an
 upgrade, `lux testinstall` warns when a script in `~/.lux/lux.bash` or
-bash-completion's directory is out of date. To make it again:
+bash-completion's directory is out of date; a script made before 2026-12-25
+expands names it is given, so make it again:
 
 ```
 lux completion > ~/.lux/lux.bash      # then start a new shell
