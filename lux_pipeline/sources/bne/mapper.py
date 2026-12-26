@@ -163,15 +163,16 @@ class BneMapper(Mapper):
             if type(dob) == list and len(dob) ==2:
                 b = dob[0]
                 d = dob[1]
-                begins = make_datetime(b)
             else:
-                begins = make_datetime(dob)
+                b = dob
+            begins = make_datetime(b)
             if begins:
                 ts.begin_of_the_begin = begins[0]
                 ts.end_of_the_end = begins[1]
-            ts.identified_by = vocab.DisplayName(content=dob)
+            if b:
+                ts.identified_by = vocab.DisplayName(content=b)
             if pob:
-                ts.took_place_at = model.Place(label=pob)
+                birth.took_place_at = model.Place(label=pob)
             birth.timespan = ts
             top.born = birth
                 
@@ -188,9 +189,11 @@ class BneMapper(Mapper):
             if ends:
                 ts.begin_of_the_begin = ends[0]
                 ts.end_of_the_end = ends[1]
-            ts.identified_by = vocab.DisplayName(content=dod)
+            shown = dod if dod else d
+            if shown:
+                ts.identified_by = vocab.DisplayName(content=shown)
             if pod:
-                ts.took_place_at = model.Place(label=pod)
+                death.took_place_at = model.Place(label=pod)
             death.timespan = ts
             top.died = death
 

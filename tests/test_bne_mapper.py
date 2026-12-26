@@ -71,3 +71,28 @@ def test_a_group_has_its_name_and_equivalent(bne):
     assert rec["type"] == "Group"
     assert [n["content"] for n in rec["identified_by"]] == ["Biblioteca Nacional"]
     assert equivalents(rec) == [S]
+
+
+# --- BUG17: places on the Birth and Death ---------------------------------------
+
+def test_birth_and_death_places_are_on_the_birth_and_death(bne):
+    rec = transform(bne, person(P5010="1900", P50119="Madrid", P5011="1980", P50118="Roma"))
+    born, died = rec["born"], rec["died"]
+    assert born["took_place_at"][0]["_label"] == "Madrid"
+    assert died["took_place_at"][0]["_label"] == "Roma"
+    assert "took_place_at" not in born["timespan"] and "took_place_at" not in died["timespan"]
+    assert [n["content"] for n in born["timespan"]["identified_by"]] == ["1900"]
+    assert [n["content"] for n in died["timespan"]["identified_by"]] == ["1980"]
+    assert born["timespan"]["begin_of_the_begin"].startswith("1900-01-01")
+
+
+def test_a_two_part_birth_date_gives_two_display_names_of_one_date_each(bne):
+    rec = transform(bne, person(P5010=["1900", "1980"]))
+    assert [n["content"] for n in rec["born"]["timespan"]["identified_by"]] == ["1900"]
+    assert [n["content"] for n in rec["died"]["timespan"]["identified_by"]] == ["1980"]
+    assert rec["died"]["timespan"]["begin_of_the_begin"].startswith("1980-01-01")
+
+
+def test_a_person_without_dates_has_no_birth_or_death(bne):
+    rec = transform(bne, person(P50119="Madrid"))
+    assert "born" not in rec and "died" not in rec
