@@ -687,16 +687,26 @@ class Cleaner(Mapper):
                     curr = [x["id"] for x in data["classified_as"] if "id" in x]
                     for md in self.metatypes[eq["id"]]:
                         # this is after reidentifier, so need to add the mapped YUID
+                        # (cached by the ##qua key: metatypes.json holds plain URIs)
+                        if not self.configs.is_qua(md):
+                            md = self.configs.make_qua(md, "Type")
                         if md in self.metatype_yuid_cache:
                             mdy = self.metatype_yuid_cache[md]
                         else:
-                            if not self.configs.is_qua(md):
-                                md = self.configs.make_qua(md, "Type")
                             mdy = self.idmap[md]
                             self.metatype_yuid_cache[md] = mdy
-                        if not mdy in curr:
-                            # Find the AAT equivalent
-                            aat = self.configs.split_qua(md)[0]
+                            if not mdy:
+                                # never a referenced record in this build: it
+                                # belongs in the baseline (#246)
+                                event("maps", f"Metatype {md} has no YUID; its URI is used",
+                                      failure="metatype_unidentified", value=md)
+                        # Find the AAT equivalent
+                        aat = self.configs.split_qua(md)[0]
+                        if not mdy:
+                            if aat not in curr:
+                                data["classified_as"].append(
+                                    {"id": aat, "type": "Type", "_label": "Metatype"})
+                        elif not mdy in curr:
                             data["classified_as"].append(
                                 {
                                     "id": mdy,
