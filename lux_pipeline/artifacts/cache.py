@@ -344,11 +344,13 @@ class ArtifactCache:
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
         lists, and no row count down by more than its ``maxShrink``, nor up
-        by more than its ``maxGrowth`` when it has one, unless `force`), move each into place and update the artifact's manifest
-        entry. A store's `members` (`Artifact.member_versions`) go into the
-        entry as ``artifacts``, and the `inputs` it read
-        (`Artifact.input_versions`) as
-        ``inputs``; `made_from` (what the generator read, when the run
+        by more than its ``maxGrowth`` when it has one, unless `force`;
+        a file the entry has no row count for is not judged, a file that
+        had 0 rows is judged as from 1), move each into place and update
+        the artifact's manifest entry. A store's `members`
+        (`Artifact.member_versions`) go into the entry as ``artifacts``, and
+        the `inputs` it read (`Artifact.input_versions`) as ``inputs``;
+        `made_from` (what the generator read, when the run
         chose it: the sheet, or a file instead) as ``from``; `left_out`
         (what the generator read and did not use, and why) as ``left_out``
         (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
@@ -384,8 +386,10 @@ class ArtifactCache:
                 raise ShrinkError(
                     f"artifact {name}: {rel} has {rows:,} rows, down from {before:,}, more than "
                     f"its maxShrink of {shrink:.0%}; --force replaces it anyway")
-            if (not force and growth is not None and rows is not None and before
-                    and rows > before * (1 + growth)):
+            # a file published empty is judged as if it had one row, so any
+            # real growth from it needs --force; a file never published is not
+            if (not force and growth is not None and rows is not None and before is not None
+                    and rows > max(before, 1) * (1 + growth)):
                 raise GrowthError(
                     f"artifact {name}: {rel} has {rows:,} rows, up from {before:,}, more than "
                     f"its maxGrowth of {growth:.0%}; --force replaces it anyway")

@@ -124,7 +124,10 @@ class SheetArtifact(ArtifactGenerator):
     def row_set(path):
         """The rows of a file the sheet import writes, each as a string that
         is the same for the same row wherever it is in the sheet: a CSV
-        pair without its row number, a JSON entry without its ``row``."""
+        pair without its row number, a JSON entry without its ``row``. A
+        set: a row entered twice is one (the file's row count, which
+        ``maxGrowth`` judges, counts both), and a pair is ordered, so (b, a)
+        after (a, b) is one added and one removed."""
         if path.endswith(".csv"):
             with open(path, newline="", encoding="utf-8") as fh:
                 return {"\t".join(r[:2]) for r in csv.reader(fh) if r}

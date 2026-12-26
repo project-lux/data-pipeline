@@ -234,6 +234,37 @@ def test_a_first_make_is_not_growth(tmp_path):
     assert make_sheet(cfgs, str(tabs_dir(tmp_path / "t", same_as(50))))["equivs"] == 50
 
 
+def fixes(n):
+    return {**TABS, "Fixes": [["ycba", f"obj/{i}", "HumanMadeObject", "", "/_label", "UPDATE",
+                               "fixed"] for i in range(n)]}
+
+
+def test_a_json_tab_that_grew_past_its_max_growth_is_refused(tmp_path):
+    cfgs = make_configs(install(tmp_path, {**RECORD, "maxGrowth": 0.25}))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "before", fixes(4))))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "five", fixes(5))))
+    with pytest.raises(GrowthError, match="xpath_fixes.json has 7 rows, up from 5"):
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "seven", fixes(7))))
+
+
+@pytest.mark.parametrize("after, refused", [(1, False), (2, True), (500, True)])
+def test_growth_from_an_empty_tab_is_judged_as_from_one_row(tmp_path, after, refused):
+    cfgs = make_configs(install(tmp_path, {**RECORD, "maxGrowth": 0.25}))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "empty", fixes(0))))
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    assert json.loads(Path(sheet.path("xpath_fixes.json")).read_text()) == []
+    assert {f["path"]: f["rows"] for f in sheet.entry["files"]}["xpath_fixes.json"] == 0
+    grown = str(tabs_dir(tmp_path / "grown", fixes(after)))
+    if refused:
+        with pytest.raises(GrowthError, match=f"xpath_fixes.json has {after:,} rows, up from 0"):
+            make_sheet(cfgs, grown)
+        assert json.loads(Path(sheet.path("xpath_fixes.json")).read_text()) == []
+        make_sheet(cfgs, grown, force=True)
+    else:
+        make_sheet(cfgs, grown)
+    assert len(json.loads(Path(sheet.path("xpath_fixes.json")).read_text())) == after
+
+
 def test_each_tab_is_compared_with_the_published_file(tmp_path, caplog):
     cfgs = make_configs(install(tmp_path))
     make_sheet(cfgs, str(tabs_dir(tmp_path / "before", same_as(3))))

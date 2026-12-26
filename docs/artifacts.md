@@ -92,7 +92,7 @@ Keys every artifact has:
 | `maxAgeDays` | optional; older than this is stale, a warning. Absent or `null`: never stale by age |
 | `errorAgeDays` | optional; older than this is an error ("Stale: warnings and errors"). Absent or `null`: never an error by age |
 | `maxShrink` | optional, default `0.5`: refuse to replace a file whose row count drops by more than this fraction (a SPARQL endpoint that answers with nothing) unless `--force` |
-| `maxGrowth` | optional, no default (no limit): refuse to replace a file whose row count grows by more than this share (`0.25`: a quarter more) unless `--force`. For an artifact whose rows change identity in bulk when someone edits its source (the curators' sheet, the AI links) |
+| `maxGrowth` | optional, no default (no limit): refuse to replace a file whose row count grows by more than this share (`0.25`: a quarter more) unless `--force`. A file never published before is not judged; one published with 0 rows is judged as from 1, so any real growth from it needs `--force`. For an artifact whose rows change identity in bulk when someone edits its source (the curators' sheet, the AI links) |
 
 Everything else in the record is the generator's own: an endpoint, a query,
 a sheet id, which properties to keep, or a download's URLs. Every setting a
@@ -1420,7 +1420,12 @@ companion PR.
    * `maxShrink` applies: a sheet or file with far fewer rows is refused;
      `lux sheets --force` replaces it (and, as before, runs during a build).
      So does `maxGrowth`, when the record sets it: a tab with far more rows
-     is refused until `--force`.
+     (after an empty one, judged as from 1 row) is refused until `--force`.
+     It judges a tab's net row count: rows replaced by as many others (a
+     substitution) pass it, and are seen only in the diff below. In a build
+     a refusal is not an error while the published sheet is usable: the
+     build carries on with it and warns, so every tab's edits wait until
+     someone makes it with `--force`.
    * Each tab is compared with the published file: its rows added and
      removed (a pair without its sheet row number, a JSON entry without its
      `row`, so a row moved in the sheet is neither) are logged, a line a

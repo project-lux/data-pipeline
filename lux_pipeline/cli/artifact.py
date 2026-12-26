@@ -34,10 +34,10 @@ was made, failed and left, and what is still stale. Drawn with Rich
 
 Making one refuses while a build runs (mappers read these files as they
 start), and refuses to replace a file whose row count drops by more than
-its ``maxShrink`` (or grows by more than its ``maxGrowth``, when it has one); ``--force``
-overrides both. Listing and checking never
-refuse. A compiled store (``"artifacts": [members]``) is made after its
-members, and making a member makes the stores compiled from it again.
+its ``maxShrink`` (or grows by more than its ``maxGrowth``, when it has
+one); ``--force`` overrides both. Listing and checking never refuse. A
+compiled store (``"artifacts": [members]``) is made after its members,
+and making a member makes the stores compiled from it again.
 Needs no database, except to check the datacaches of the sources an
 artifact names in ``sources``.
 
