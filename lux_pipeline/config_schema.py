@@ -378,6 +378,10 @@ POSTGRES_SETTINGS = (
     Setting("password", "LUX_PG_PASSWORD"),
     Setting("dbname", "LUX_PG_DBNAME"),
 )
+# record keys whose value is a secret: `lux config show` and the diffs it
+# prints give "***" for one (`config_store.ConfigRecords.redact`), and
+# `lux initialize` writes the Postgres password to the .env, never a record
+SECRET_KEYS = ("password",)
 # {variable: Setting} of every variable that says something of the machine
 MACHINE_VARIABLES = {s.variable: s for s in (*SETTINGS, *POSTGRES_SETTINGS)}
 
@@ -527,7 +531,8 @@ CACHES = {
     "host": _k("str", "Postgres host; empty for the local socket."),
     "port": _k("int", "Postgres port."),
     "user": _k("str", "Postgres user; empty for the operating-system user."),
-    "password": _k("str", "Postgres password."),
+    "password": _k("str", "Postgres password; better LUX_PG_PASSWORD in the .env (0600), where "
+                          "lux initialize puts it: lux config show prints it as ***."),
     "dbname": _k("str", "Postgres database; empty for the operating-system user's."),
     "connect": _k("bool", "Not read.", unused=True),
     "overwrite": _k("bool", "Whether a write replaces a record already there."),

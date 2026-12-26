@@ -212,7 +212,11 @@ to `CHECKS`. `ConfigRecords(cfgs)` finds records across the stores: `stores`, `c
 cache the record Config uses is in), `locations`, `rows`, `unknown` (a derived index's name says which source's `indexes` block
 it comes from); `derived_from` / `derived_record` are a source's index as a record (`lux config show
 aat.reconcile_label`, `--effective` from the source as read here; `check` on the name checks the
-source); `Config.subconfig_order` is the reading order. `config_schema` lists every key in use with
+source); `Config.subconfig_order` is the reading order; `redact(text)` shows the value of every key in
+`config_schema.SECRET_KEYS` (`password`) as `"***"`, in `lux config show` and every diff `lux config`
+prints (display only: the file, `edit` and what Config loads keep it); `lux initialize` writes the
+Postgres password to the installation's `.env` (`LUX_PG_PASSWORD`), never to the cache defaults
+record, and takes the samples' `PASSWORD` placeholder out of it. `config_schema` lists every key in use with
 its reader. `lux config list|show|check|set|unset|edit|diff|new|delete`, configuration read not
 instantiated; writes refuse while a build runs (`--force`)
 

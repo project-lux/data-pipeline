@@ -50,6 +50,10 @@ record, ``<key>.json`` (``@<type>.json`` for every record of a type:
 local override changes, ``show`` says so (``--effective`` prints the
 record as lux reads it), and ``check`` checks each one as changed and
 warns of an override that changes nothing.
+
+A secret (``password``: `config_schema.SECRET_KEYS`) is printed as
+``"***"`` by ``show`` and in every diff printed; ``edit`` opens the file
+as it is.
 """
 
 import copy
@@ -160,7 +164,7 @@ class CommandHandler(BaseHandler):
             print("no change")
             return None
         path, warnings = records.find(key).write(key, data)
-        sys.stdout.write(diff)
+        sys.stdout.write(records.redact(diff))
         self.say_written(path, warnings)
         return path
 
@@ -203,6 +207,8 @@ class CommandHandler(BaseHandler):
             text = records.find(key).dumps(data)
         else:
             text = records.find(key).text(key)
+        # a secret (config_schema.SECRET_KEYS) is shown as "***"
+        text = records.redact(text)
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
         if local and not args.effective:
             print(f"# changed here by {', '.join(local)}: --effective shows the record as lux "
@@ -222,7 +228,7 @@ class CommandHandler(BaseHandler):
         if args.only_path:
             print(path)
             return path
-        text = cache.dumps(records.derived_record(key, local=args.effective))
+        text = records.redact(cache.dumps(records.derived_record(key, local=args.effective)))
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
         print(f"# derived from source {source}'s indexes.{index} entry in {path}: change it "
               f"there (lux config set {source} indexes.{index}.maxAgeDays 30)", file=sys.stderr)
@@ -299,7 +305,7 @@ class CommandHandler(BaseHandler):
         path, diff, warnings = records.change_local(key, patch)
         if not diff:
             print("no change to the record as lux reads it")
-        sys.stdout.write(diff)
+        sys.stdout.write(records.redact(diff))
         self.say_written(path, warnings)
         return path
 
@@ -354,7 +360,7 @@ class CommandHandler(BaseHandler):
         (key,) = self.one_key(args, "diff")
         data = self.parse(self.read_input(args))
         diff = records.find(key).diff(key, data)
-        sys.stdout.write(diff or "no change\n")
+        sys.stdout.write(records.redact(diff) or "no change\n")
         for p in records.find(key).validate(key, data):
             print(p if p.startswith("warning:") else f"error: {p}")
         return diff

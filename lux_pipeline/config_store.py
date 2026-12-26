@@ -65,6 +65,11 @@ from lux_pipeline.storage.cache.filesystem import (FsCache, RecordError, errors_
                                                    text_problems, warnings_only)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+# what a secret's value is shown as (`ConfigRecords.redact`)
+REDACTED = "***"
+# a JSON member of a secret key whose value is a non-empty string
+_SECRET_MEMBER = re.compile(r'("(?:%s)"\s*:\s*)"(?:[^"\\]|\\.)+"'
+                            % "|".join(re.escape(k) for k in schema.SECRET_KEYS))
 
 
 class ConfigError(RecordError):
@@ -208,6 +213,15 @@ class ConfigRecords:
 
     def __init__(self, configs):
         self.configs = configs
+
+    @staticmethod
+    def redact(text):
+        """`text` (a record's JSON, or a diff of it) with the value of every
+        key in `config_schema.SECRET_KEYS` shown as ``"***"``: for the
+        screen only, never written back. The rest is left as it is, so a
+        record's file is shown as it is written, and an empty value (no
+        secret) as it is."""
+        return _SECRET_MEMBER.sub(lambda m: f'{m.group(1)}"{REDACTED}"', text)
 
     def stores(self):
         """None (the configuration directory), then every sub-config store, in

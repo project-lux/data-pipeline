@@ -126,7 +126,8 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     user = os.getenv("USER")
     assert f"postgres: OK: PostgreSQL 16 at local socket, database {user}, user {user}" in out
     caches = json.load(open(cc / "caches.json"))
-    assert (caches["user"], caches["password"], caches["dbname"]) == (user, "", user)
+    # the sample's PASSWORD placeholder is taken out: no password in a record
+    assert (caches["user"], caches["dbname"]) == (user, user) and "password" not in caches
     assert "database: skipped (rerun with --create-db to create 'lux')" in out
     assert sorted(p.name for p in (root / base["data_dir"] / "schema").iterdir()) == sorted(
         ["core.json", "digital.json", "group.json", "image.json", "object.json", "person.json",
@@ -1271,3 +1272,26 @@ def test_a_completion_script_that_cannot_be_written_stops_nothing(tmp_path, caps
     assert "  bash completion: not written: PermissionError: read-only" in out
     assert next_steps(out)[-1] == ("  lux completion > ~/.lux/lux.bash   # Tab completion for lux: "
                                    "source it from ~/.bashrc")
+
+
+def test_a_password_goes_to_the_dotenv_never_a_record(tmp_path, capsys, db_setup):
+    """SEC15: setting up the database with a password writes it to the
+    installation's .env (0600), and the cache defaults record keeps none:
+    one an operator put in caches.json is moved there."""
+    root = tmp_path / "inst"
+    init([str(root)])
+    cc = root / "config_cache" / "caches.json"
+    rec = json.load(open(cc))
+    rec["password"] = "s3cret"
+    cc.write_text(json.dumps(rec))
+    capsys.readouterr()
+    init([str(root), "--create-db"])
+    out = capsys.readouterr().out
+    caches = json.load(open(cc))
+    assert caches["dbname"] == "lux" and "password" not in caches
+    env = root / ".env"
+    assert "LUX_PG_PASSWORD=s3cret" in env.read_text().splitlines()
+    assert (env.stat().st_mode & 0o777) == 0o600
+    assert ".env -> LUX_PG_PASSWORD (not in caches.json)" in out and "s3cret" not in out
+    # and lux reads it from there
+    assert Config(basepath=str(root)).defaults["cache"].get("password") == "s3cret"

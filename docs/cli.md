@@ -1314,6 +1314,11 @@ lux config new wd2 --store sources --file wd2.json
 lux config delete wd2                    # asks for the key to be typed; --force does not
 ```
 
+A secret (`password`) is printed as `"***"` by `show` and in every diff
+`lux config` prints; the file keeps it. Better still, keep the Postgres
+password in the `.env` (`LUX_PG_PASSWORD`, 0600), where `lux initialize`
+puts it.
+
 Records are written back to the store they came from (the configuration
 directory or a sub-config store) as normalized JSON (2-space indent).
 Before writing, the record is checked: against the JSON Schema of the

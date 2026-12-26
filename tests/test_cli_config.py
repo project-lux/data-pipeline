@@ -242,3 +242,46 @@ def test_show_a_sources_index_derived_from_its_record(root, capsys, monkeypatch)
     assert "lux config set aat indexes.reconcile_label.<key> <value>" in err
     code, _, err = lux(capsys, "show", "aat.reconcile_labl")
     assert code == 1 and "did you mean aat.reconcile_label" in err
+
+
+# --- a secret is never shown (SEC15) ---------------------------------------------------------
+
+
+@pytest.fixture
+def secret_root(tmp_path, monkeypatch):
+    root = make_installation(tmp_path / "inst", extra={"caches": {"password": "s3cret", "port": 5432}})
+    use_installation(monkeypatch, root)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (root / "local").mkdir()
+    monkeypatch.setenv("LUX_LOCAL_CONFIG", str(root / "local"))
+    return root
+
+
+def test_show_prints_a_secret_as_stars(secret_root, capsys):
+    for argv in (("show", "caches"), ("show", "caches", "--effective")):
+        code, out, err = lux(capsys, *argv)
+        assert code == 0 and "s3cret" not in out + err, argv
+        assert json.loads(out)["password"] == "***"
+    # display only: the file and what lux reads still have it
+    assert json.loads((secret_root / "config_cache" / "caches.json").read_text())["password"] == "s3cret"
+    from lux_pipeline.config import Config
+    assert Config(basepath=str(secret_root)).caches["password"] == "s3cret"
+
+
+def test_the_diffs_printed_show_a_secret_as_stars(secret_root, tmp_path, capsys):
+    path = secret_root / "config_cache" / "caches.json"
+    code, out, err = lux(capsys, "set", "caches", "port", "5433")
+    assert code == 0 and '+  "port": 5433' in out and "s3cret" not in out + err
+    code, out, err = lux(capsys, "set", "caches", "port", "5434", "--local")
+    assert code == 0 and "s3cret" not in out + err
+    data = json.loads(path.read_text())
+    data["password"] = "n3w"
+    new = tmp_path / "caches-new.json"
+    new.write_text(json.dumps(data))
+    code, out, err = lux(capsys, "diff", "caches", "--file", str(new))
+    assert code == 0 and '-  "password": "***",' in out and '+  "password": "***",' in out
+    assert "s3cret" not in out + err and "n3w" not in out + err
+    # a record with no secret: the diff as before
+    code, out, _ = lux(capsys, "set", "caches", "password", "")
+    assert code == 0 and '+  "password": "",' in out
