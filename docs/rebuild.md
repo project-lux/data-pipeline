@@ -120,8 +120,8 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * If we lose the identifier map, we have a big problem: every YUID, and so
   every published URI, is in it and nowhere else.
 * `lux backup --map idmap` copies it (and `lux backup --all` every cache,
-  map and index) to `backup_dir`; `lux restore <dir> --map idmap --force`
-  puts it back. Check the free space first. That copy is on the same
+  map and index) to `backup_dir`; `lux restore <dir> --map idmap --force
+  --allow-unsigned` puts it back (it is not signed: see below). Check the free space first. That copy is on the same
   machine, so it is not enough on its own: see "Backing up the idmap".
 
 #### Backing up the idmap
@@ -153,6 +153,14 @@ through the upload record `idmap_backup` (pipeline-configs
   leaves the backup in `<backup_dir>/offsite/idmap_backup/`, and `lux
   upload --type idmap_backup --file <that directory>` sends it as it is
   rather than making another.
+* **Signed.** Each backup is signed with the upload record's own key,
+  `~/.lux/keys/idmap_backup.key` (made, 0600, by its first backup on the
+  machine): `signature.json`, sent just before the manifest, holds the
+  SHA-256 of every file, the directory's name and the update token, and an
+  HMAC-SHA256 of them. Keep a copy of the key somewhere safe off the
+  machine, but never in the bucket nor on the Wikidata sender: without it a
+  restore can only skip the check. A backup whose key cannot be read is not
+  made; `--file` checks the signature of what it sends.
 * **Before every build.** `lux build` refuses to start (`--force` builds
   anyway) when no upload backs up the idmap, when this machine cannot write
   to the bucket, or when the idmap has changed since its latest backup.
@@ -165,8 +173,12 @@ through the upload record `idmap_backup` (pipeline-configs
   `lux upload --type idmap_backup`.
 * **Restoring from the bucket.** Copy a backup's directory down (for
   example `aws s3 sync s3://yale-lux-data/backup/<alias>/idmap/<backup>/
-  <dir>/`; `latest-idmap.json` names the latest), then
-  `lux restore <dir> --map idmap --force`.
+  <dir>/`; `latest-idmap.json` names the latest), put the key at
+  `~/.lux/keys/idmap_backup.key` (chmod 600), then
+  `lux restore <dir> --map idmap --force`. It checks the signature first
+  and restores nothing if a file has changed or the key is another's; an
+  unsigned backup (one from before backups were signed) needs
+  `--allow-unsigned`.
 * A development machine sharing the configuration backs up under its own
   alias. One that should not back up at all disables the record locally:
   `lux config set idmap_backup disabled true --local` (its builds then need

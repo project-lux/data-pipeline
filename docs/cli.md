@@ -316,7 +316,8 @@ lux config revert aat                     # take the local change out
 ```
 lux upload --type idmap_backup            # back up the idmap and send it to S3
 lux backup --map idmap                    # a local backup, before something risky
-lux restore <backup dir> --map idmap --force
+lux restore <backup dir> --map idmap --force                    # a signed backup from S3
+lux restore <backup dir> --map idmap --force --allow-unsigned   # the local one
 ```
 
 ---
@@ -1141,7 +1142,11 @@ anything is touched. A non-empty store, and the idmap always, need
 `--portable` backups to move between backends). An index restores only from
 a copy of its file: one backed up with `--portable` before 2026-12-22 is
 refused, before anything is touched, and has to be made again (`lux
-artifact`). The update token is not
+artifact`). The idmap is restored only from a backup an idmap backup upload
+signed (`signature.json`, checked with the upload's key in
+`~/.lux/keys/<upload>.key`): one that has changed since, or was signed with
+another key, is always refused; an unsigned one (a `lux backup`, or one made
+before backups were signed) needs `--allow-unsigned`. The update token is not
 touched.
 
 | Option | Meaning |
@@ -1152,6 +1157,7 @@ touched.
 | `--map NAMES` | Maps, or `all`. |
 | `--index SOURCES` | Index artifacts, or `all`. |
 | `--force` | Replace stores that are not empty; required for the idmap. |
+| `--allow-unsigned` | Restore the idmap from a backup no idmap backup upload signed. A wrong signature is refused whatever this says. |
 
 ### lux pg-maintain
 

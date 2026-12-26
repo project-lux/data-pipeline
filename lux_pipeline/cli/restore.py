@@ -14,15 +14,20 @@ checked before anything is touched: a store that is not empty, and the
 idmap whether it is or not, needs ``--force`` (the idmap: a map
 `_targets.idmap_names` names, or any portable idmap entry); an entry copied natively
 restores only into the class that wrote it (back up with ``--portable`` to
-move a store between backends); a subsidiary idmap is refused. Refuses
-while a ``lux`` build is running (``--force``). Restoring the idmap does
-not touch ``idmap_update_token.txt``.
+move a store between backends); a subsidiary idmap is refused. The idmap
+is restored only from a backup an idmap backup upload signed
+(`IdmapBackupUploader.verify_backup`, its key in ``~/.lux/keys``): a wrong
+signature is always refused, and an unsigned backup (one ``lux backup``
+made, or one from before backups were signed) needs ``--allow-unsigned``.
+Refuses while a ``lux`` build is running (``--force``). Restoring the
+idmap does not touch ``idmap_update_token.txt``.
 """
 
 import logging
 import os
 
 from lux_pipeline.process.backup import IDMAP_JSONL, Backup, BackupRefused
+from lux_pipeline.process.base.uploader import IdmapBackupUploader, backup_reminder
 from lux_pipeline.progress import Runs
 
 from . import _targets as targets
@@ -53,6 +58,9 @@ class CommandHandler(BaseHandler):
         add_target_args(ap, "restore")
         ap.add_argument("--force", action="store_true",
                         help="Replace stores that are not empty; required for the idmap")
+        ap.add_argument("--allow-unsigned", action="store_true", dest="allow_unsigned",
+                        help="Restore the idmap from a backup no idmap backup upload signed "
+                             "(a wrong signature is refused whatever this says)")
 
     def select(self, args, entries):
         """The entries the options name (all of them when none is given);
@@ -132,6 +140,13 @@ class CommandHandler(BaseHandler):
                 continue
             is_idmap = entry["kind"] == "map" and (
                 entry["name"] in idmaps or entry.get("format") == IDMAP_JSONL)
+            if is_idmap:
+                try:
+                    IdmapBackupUploader.verify_backup(
+                        self.configs, backup, entry,
+                        allow_unsigned=getattr(args, "allow_unsigned", False))
+                except RuntimeError as e:
+                    problems.append(f"{entry['name']}: {e}")
             if is_idmap and not args.force:
                 problems.append(f"{entry['name']}: refusing to replace the idmap without --force")
             elif not args.force and not store.is_empty():
@@ -140,7 +155,6 @@ class CommandHandler(BaseHandler):
         if problems:
             raise ValueError("nothing restored:\n  " + "\n  ".join(problems))
 
-        from lux_pipeline.process.base.uploader import backup_reminder
         for entry, store in plan:
             n = backup.restore(store, entry)
             print(f"{backup.describe(entry)}: {n:,} rows restored ({entry['format']})")

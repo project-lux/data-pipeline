@@ -4,7 +4,9 @@ uploads it runs after a phase. Postgres and S3 are fakes here; the change
 marker against a real Postgres was checked by hand (PR description)."""
 
 import json
+import logging
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -16,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from lux_pipeline.cli import build
 from lux_pipeline.cli.upload import build_check, check_lines
 from lux_pipeline.config_checks import UploadCheck
+from lux_pipeline.process.backup import Backup
 from lux_pipeline.process.base import uploader as uploader_mod
 from lux_pipeline.process.base.uploader import (IdmapBackupUploader, backup_reminder,
                                                 idmap_backups, make_uploader)
@@ -86,6 +89,16 @@ class Cfgs:
         return {"store": self.idmap}
 
 
+@pytest.fixture(autouse=True)
+def keys(tmp_path, monkeypatch):
+    """This test's own ~/.lux, where the signing key is made: never the
+    real one. The directory the keys go in."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home / ".lux" / "keys"
+
+
 @pytest.fixture
 def s3(monkeypatch):
     fake = FakeS3()
@@ -121,6 +134,123 @@ def test_a_backup_is_made_sent_with_its_manifest_last_and_pointed_at(tmp_path, s
     latest = json.loads(s3.objects["s3://yale-lux-data/backup/prod/idmap/latest-idmap.json"])
     assert latest["url"] == dest and latest["backup"] == label
     assert latest["change_marker"] == cfgs.idmap.marker and latest["token"] == "__20261218__"
+
+
+def test_a_backup_is_signed_with_its_records_key_and_sent_before_the_manifest(tmp_path, s3,
+                                                                              keys):
+    cfgs = Cfgs(tmp_path)
+    assert send(cfgs, "idmap_backup").summary()["failed"] == 0
+    (src, dest, names), = s3.uploads
+    assert names[-2:] == ["signature.json", "manifest.json"]
+    key = keys / "idmap_backup.key"
+    assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(keys).st_mode) == 0o700
+    sig = json.loads(s3.objects[dest + "signature.json"])
+    assert sig["key"] == "idmap_backup" and sig["token"] == "__20261218__"
+    assert sig["directory"] == os.path.basename(src)
+    assert sorted(sig["files"]) == ["idmap.idmap.copy.gz", "manifest.json"]
+    backup = Backup.open(src)
+    assert IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0]) == "idmap_backup"
+
+
+def test_a_key_already_there_is_the_one_used(tmp_path, s3, keys):
+    keys.mkdir(parents=True, mode=0o700)
+    (keys / "idmap_backup.key").write_text("ab" * 32 + "\n")
+    os.chmod(keys / "idmap_backup.key", 0o600)
+    cfgs, backup = signed_backup(tmp_path, s3)
+    assert (keys / "idmap_backup.key").read_text() == "ab" * 32 + "\n"
+    assert IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0]) == "idmap_backup"
+
+
+def test_no_backup_is_made_when_its_key_cannot_be_read(tmp_path, s3, keys):
+    cfgs = Cfgs(tmp_path)
+    cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup it cannot sign")
+    keys.mkdir(parents=True)
+    (keys / "idmap_backup.key").write_text("ab" * 32 + "\n")
+    os.chmod(keys / "idmap_backup.key", 0o644)
+    with pytest.raises(RuntimeError, match="can be read by others: chmod 600"):
+        UploadManager(cfgs, max_workers=1).prepare_single("idmap_backup")
+    assert not os.path.exists(os.path.join(cfgs.backup_dir, "offsite"))
+
+
+def signed_backup(tmp_path, s3):
+    """``(cfgs, the Backup)`` of one backup made and sent."""
+    cfgs = Cfgs(tmp_path)
+    send(cfgs, "idmap_backup")
+    (src, _, _), = s3.uploads
+    return cfgs, Backup.open(src)
+
+
+@pytest.mark.parametrize("spoil, message", [
+    (lambda d, k: (d / "idmap.idmap.copy.gz").write_text("other rows\n"),
+     "idmap.idmap.copy.gz is not the file that was signed"),
+    (lambda d, k: (d / "signature.json").write_text(
+        (d / "signature.json").read_text().replace("__20261218__", "__20990101__")),
+     "the signature is wrong"),
+    (lambda d, k: (k / "idmap_backup.key").write_text("cd" * 32 + "\n"),
+     "the signature is wrong"),
+    (lambda d, k: (k / "idmap_backup.key").unlink(), "no signing key"),
+    (lambda d, k: os.chmod(k / "idmap_backup.key", 0o640), "can be read by others"),
+])
+def test_restore_refuses_a_backup_changed_since_it_was_signed(tmp_path, s3, keys, spoil, message):
+    cfgs, backup = signed_backup(tmp_path, s3)
+    spoil(Path(backup.directory), keys)
+    for allow in (False, True):
+        with pytest.raises(RuntimeError, match=message):
+            IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0],
+                                              allow_unsigned=allow)
+
+
+def test_restore_takes_only_an_idmap_backup_records_signature(tmp_path, s3):
+    cfgs, backup = signed_backup(tmp_path, s3)
+    renamed = dict(cfgs.uploads["idmap_backup"], name="other")
+    cfgs.uploads = {"other": renamed}
+    with pytest.raises(RuntimeError, match="signed with the key 'idmap_backup', not 'other'"):
+        IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0])
+    cfgs.uploads = {"idmap_backup": {"name": "idmap_backup", "type": "upload",
+                                     "uploaderClass": "lux_pipeline.process.base.uploader."
+                                                      "BaseUploader", "dest": DEST}}
+    with pytest.raises(RuntimeError, match="not any expected"):
+        IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0])
+
+
+def test_an_unsigned_backup_restores_only_when_told(tmp_path, s3, caplog):
+    cfgs, backup = signed_backup(tmp_path, s3)
+    os.unlink(os.path.join(backup.directory, "signature.json"))
+    with pytest.raises(RuntimeError, match="is not signed .*--allow-unsigned takes it anyway"):
+        IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0])
+    assert IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0],
+                                             allow_unsigned=True) is None
+    assert "is not signed; going on, as --allow-unsigned says" in caplog.text
+
+
+def test_file_checks_the_signature_of_what_it_sends(tmp_path, monkeypatch, keys):
+    cfgs, made, s3 = failed_then_fixed(tmp_path, monkeypatch)
+    with open(os.path.join(made, "idmap.idmap.copy.gz"), "a") as fh:
+        fh.write("more\n")
+    with pytest.raises(RuntimeError, match="idmap.idmap.copy.gz is not the file that was signed"):
+        send_file(cfgs, made)
+    assert not s3.uploads
+    os.rename(keys / "idmap_backup.key", keys / "other.key")
+    sig = os.path.join(made, "signature.json")
+    with open(sig) as fh:
+        text = fh.read()
+    with open(sig, "w") as fh:
+        fh.write(text.replace('"key": "idmap_backup"', '"key": "other"'))
+    with pytest.raises(RuntimeError, match="signed with the key 'other', not 'idmap_backup'"):
+        send_file(cfgs, made)
+
+
+def test_file_signs_a_backup_made_before_backups_were_signed(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="lux_pipeline")
+    cfgs, made, s3 = failed_then_fixed(tmp_path, monkeypatch)
+    os.unlink(os.path.join(made, "signature.json"))
+    assert send_file(cfgs, made).summary()["failed"] == 0
+    assert "was made before backups were signed: signing it now" in caplog.text
+    (src, dest, names), = s3.uploads
+    assert names[-2:] == ["signature.json", "manifest.json"]
+    backup = Backup.open(made)
+    assert IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0]) == "idmap_backup"
 
 
 def test_stale_until_backed_up_then_again_after_any_write(tmp_path, s3):

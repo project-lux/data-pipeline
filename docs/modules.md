@@ -1003,8 +1003,11 @@ a build runs by hand, `--force`; with `needs_review`, left out of `--all`);
 `change_marker` (postgres `IdMap.change_marker`: `pg_stat_all_tables` ins/upd/del and the tables'
 oid and file node, no cost to writes, errs towards changed), a native backup in
 `<backup_dir>/offsite/<name>/<map>-<UTC>/` with the marker and token in its manifest, sent with
-`manifest.json` last, then `finish` writes `<dest>latest-<map>.json` and prunes to `keep` (2);
-`stale` compares the marker with the pointer's; `idmap_backups`, `backup_reminder` (logged by `lux
+`manifest.json` last and `signature.json` (its record's key, checked first: a backup it cannot sign
+is not made) just before it, then `finish` writes `<dest>latest-<map>.json` and prunes to `keep`
+(2); `--file` checks the signature, or signs a backup made before backups were signed;
+`verify_backup(cfgs, backup, entry, allow_unsigned)` (what `lux restore` asks of an idmap entry:
+signed by any upload record of the class, covering the manifest and the entry's files); `stale` compares the marker with the pointer's; `idmap_backups`, `backup_reminder` (logged by `lux
 restore` of a map and `pg-maintain --expire-yuids`). `UploadSignature(name)`: an upload record's
 key, `~/.lux/keys/<name>.key` (`lux_home_file`; 32 random bytes in hex, 0600 in a 0700 directory,
 made by `sign` the first time, written under a temporary name and linked into place, never
@@ -1015,7 +1018,7 @@ directory's name, the token, the SHA-256 of every file below and an HMAC-SHA256 
 `verify(dir, token, required, keys, allow_unsigned=False, exact=False)` refuses a wrong or
 malformed signature always (a `RuntimeError`), a key not in `keys` (`BaseUploader.record_names`:
 the upload records of a class, disabled ones too), with `exact` a file it does not list, and a
-missing one unless allowed; the files signed keep their formats (the Wikidata plans). `lux upload --type NAME|--all [--list]
+missing one unless allowed; the files signed keep their formats (the Wikidata plans, the idmap backups). `lux upload --type NAME|--all [--list]
 [--check] [--build-check --phases P,..]`; each upload checks it can write before it makes anything
 (`UploadManager.prepare_single`), and `--type NAME --file PATH` sends what a failed upload made
 instead of making it again (`BaseUploader.uploads_from`: the idmap backup's directory, its
@@ -1086,7 +1089,9 @@ resolution `counts`, `clear` and backup share
 
 `lux backup` / `lux restore` (`BaseHandler`s, sequential): `<dest>/<label>/` + `manifest.json`
 written last; `--all`, `--portable`, `--verify`, free-space check; restore resolves and checks
-everything first, needs `--force` for the idmap and non-empty stores; both refuse while building.
+everything first, needs `--force` for the idmap and non-empty stores, and restores the idmap only
+from a backup an idmap backup upload signed (`IdmapBackupUploader.verify_backup`; unsigned with
+`--allow-unsigned`, a wrong signature never); both refuse while building.
 Optional `backup_dir` (falls back to `<data_dir>/backups`)
 
 ## `cli/_steps.py`

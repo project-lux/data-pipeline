@@ -216,9 +216,9 @@ def test_the_idmap_needs_force_even_when_empty(cfgs, tmp_path):
     before = dict(idmap.data)
     idmap.data = {}
     with pytest.raises(ValueError, match="refusing to replace the idmap without --force"):
-        run_restore(cfgs, [str(tmp_path / "backups" / "i")])
+        run_restore(cfgs, [str(tmp_path / "backups" / "i"), "--allow-unsigned"])
     assert idmap.data == {}
-    run_restore(cfgs, [str(tmp_path / "backups" / "i"), "--force"])
+    run_restore(cfgs, [str(tmp_path / "backups" / "i"), "--force", "--allow-unsigned"])
     assert idmap.data == before
 
 
@@ -230,10 +230,52 @@ def test_the_configured_idmap_needs_force_whatever_its_name(cfgs, tmp_path):
     store = cfgs.map_stores["redirects"]["store"]
     store.clear()
     with pytest.raises(ValueError, match="redirects: refusing to replace the idmap without --force"):
-        run_restore(cfgs, [str(tmp_path / "backups" / "r")])
+        run_restore(cfgs, [str(tmp_path / "backups" / "r"), "--allow-unsigned"])
     assert len(store) == 0
-    run_restore(cfgs, [str(tmp_path / "backups" / "r"), "--force"])
+    with pytest.raises(ValueError, match="redirects: the backup .* is not signed"):
+        run_restore(cfgs, [str(tmp_path / "backups" / "r"), "--force"])
+    run_restore(cfgs, [str(tmp_path / "backups" / "r"), "--force", "--allow-unsigned"])
     assert store["http://a"] == "http://b"
+
+
+IDMAP_BACKUP = {"name": "idmap_backup", "type": "upload", "dest": "s3://bucket/{machine}/idmap/",
+                "uploaderClass": "lux_pipeline.process.base.uploader.IdmapBackupUploader"}
+
+
+@pytest.fixture
+def keys(tmp_path, monkeypatch):
+    """This test's own ~/.lux, where the signing key is made."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home / ".lux" / "keys"
+
+
+def test_the_idmap_restores_from_a_signed_backup_and_never_a_spoiled_one(cfgs, tmp_path, keys):
+    """Signed here by hand as `IdmapBackupUploader` signs what it sends;
+    an unsigned backup of anything else needs no --allow-unsigned."""
+    from lux_pipeline.process.base.uploader import UploadSignature
+    run_backup(cfgs, ["--map", "idmap,redirects", "--label", "sg"])
+    out = tmp_path / "backups" / "sg"
+    UploadSignature("idmap_backup").sign(str(out), bk.Backup.open(str(out)).manifest
+                                         .get("update_token"))
+    cfgs.uploads = {"idmap_backup": IDMAP_BACKUP}
+    idmap = cfgs.map_stores["idmap"]["store"]
+    before = dict(idmap.data)
+    idmap.data = {}
+    run_restore(cfgs, [str(out), "--map", "idmap", "--force"])
+    assert idmap.data == before
+    run_restore(cfgs, [str(out), "--map", "redirects", "--force"])
+
+    copy = next(f for f in os.listdir(out) if f.startswith("idmap."))
+    with open(out / copy, "ab") as fh:
+        fh.write(b"\x00")
+    idmap.data = {}
+    for extra in ([], ["--allow-unsigned"]):
+        with pytest.raises(ValueError, match=f"nothing restored:\n  idmap: .*{copy} is not the "
+                                             f"file that was signed"):
+            run_restore(cfgs, [str(out), "--map", "idmap", "--force", *extra])
+    assert idmap.data == {}
 
 
 def test_a_store_that_is_not_empty_needs_force(cfgs, tmp_path):
@@ -269,7 +311,7 @@ def test_an_index_backup_of_another_form_restores_nothing(cfgs, tmp_path, change
     cfgs.map_stores["redirects"]["store"]["http://a"] = "http://changed"
     with pytest.raises(ValueError, match="nothing restored:\n.*make the index again: lux artifact "
                                          "--type aat.reconcile_label"):
-        run_restore(cfgs, [str(tmp_path / "backups" / "n"), "--force"])
+        run_restore(cfgs, [str(tmp_path / "backups" / "n"), "--force", "--allow-unsigned"])
     assert cfgs.map_stores["redirects"]["store"]["http://a"] == "http://changed"
 
 
@@ -291,7 +333,7 @@ def test_round_trip_of_everything(cfgs, tmp_path, capsys):
     path = cfgs.index_path("aat", "reconcile_label")
     os.remove(path)
 
-    run_restore(cfgs, [str(tmp_path / "backups" / "rt"), "--force"])
+    run_restore(cfgs, [str(tmp_path / "backups" / "rt"), "--force", "--allow-unsigned"])
     assert sorted(cfgs.external["aat"]["datacache"].iter_keys()) == snapshot["aat"]
     assert sorted(cfgs.results["merged"]["recordcache"].iter_keys()) == snapshot["merged"]
     assert cfgs.map_stores["idmap"]["store"].data == snapshot["idmap"]
