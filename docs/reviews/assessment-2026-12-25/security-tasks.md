@@ -1610,6 +1610,8 @@ inputs are described.
 
 ## SEC46. One merger event message is shortened
 
+> Not approved by Rob, 2026-12-26 (see `security.md` SEC46). Do not implement. State: not approved.
+
 **After.** None. Rob has confirmed a message-only edit in `merger.py`
 (decision 49).
 
@@ -1634,6 +1636,8 @@ merge {rec[vp]} and {merge[vp]} in {rec['id']}", ...)` call; `_short`.
 **Size.** 2 lines, 1 file, 20 min. pipeline-configs: no change.
 
 ## SEC47. A limit on an inflated dump member: not to be done
+
+> Noted by Rob, 2026-12-26: no change. State: closed.
 
 **After.** Not started: the recommendation is "don't" (decision 50).
 

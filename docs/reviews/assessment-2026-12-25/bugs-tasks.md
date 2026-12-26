@@ -130,6 +130,8 @@ One file at a time, in number order: `getty/mapper.py` (BUG2, 11, 30, 32,
 
 ## BUG1. No null metatype id (#246)
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG1): (a) AAT URI + event; baseline follow-up, **high priority**. State: approved; not implemented.
+
 **After.** The merge comparison. **Waits on.** (a) fallback or (b) skip.
 
 **Files and symbols.** `sources/lux/final/mapper.py`: `Cleaner.check_for_metatypes`
@@ -165,6 +167,8 @@ records).
 
 ## BUG2. Getty `_label` from the English preferred name
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG2): approved, **high priority**. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/getty/mapper.py`: `do_common` (`:170-213`),
@@ -192,6 +196,8 @@ changed, and that every changed line is a `_label`.
 **Size.** 1 line + tests.
 
 ## BUG3. ROR equivalents as URIs
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG3): both equivalents, ISNI as bare URIs, **high priority**. State: approved; not implemented.
 
 **After.** None. **Waits on.** ISNI included or Wikidata only.
 
@@ -228,6 +234,8 @@ before and after, assertion files diffed against the ~30-line noise.
 
 ## BUG4. Wikidata Periods get the Period classification
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG4): full records only. State: approved; not implemented.
+
 **After.** None. **Waits on.** References too, or full records only.
 
 **Files and symbols.** `sources/wikidata/mapper.py`: `WdMapper.process_period`
@@ -259,6 +267,8 @@ recordcache added to the sample (diff: one `classified_as` entry on each).
 **Size.** 3 lines + tests.
 
 ## BUG5. `trust_place_hierarchy` (#394)
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG5): keep both; per-source key; lifts only-parent rule, **high priority**. State: approved; not implemented.
 
 **After.** The merge comparison; BUG1 merged. **Waits on.** Keep both or
 prefer YPM's; the key; the only-parent rule.
@@ -303,6 +313,8 @@ comparison over all YPM Places (diff: `part_of` additions only).
 
 ## BUG6. BNE: `sameAs` only
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG6): drop closeMatch, seeAlso, P5024. State: approved; not implemented.
+
 **After.** BUG7's count. **Waits on.** `P5024`.
 
 **Files and symbols.** `sources/bne/mapper.py`: `handle_common` (`:70-81`),
@@ -328,6 +340,8 @@ assertion diff.
 **Size.** 8 lines + tests.
 
 ## BUG7. BNE: what maps (#187)
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG7): count, then map the dump form, **low priority**. State: approved; not implemented.
 
 **After.** Step 1: none. Step 2: BUG6 merged. **Waits on.** Rob, after the
 count.
@@ -367,6 +381,8 @@ after a remap and the mapping comparison.
 
 ## BUG9. LC: the deathPlace label
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG9): approved; before M6, **high priority**. State: approved; not implemented.
+
 **After.** None; before the structure fragment's `process_rwo` item.
 
 **Files and symbols.** `sources/lc/mapper.py`: `process_rwo`, the birthPlace
@@ -400,6 +416,8 @@ today.
 
 ## BUG10. Wikidata: one image per P18
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG10): approved. State: approved; not implemented.
+
 **After.** BUG4 merged.
 
 **Files and symbols.** `sources/wikidata/mapper.py`: `process_event`
@@ -426,6 +444,8 @@ comparison for wikidata with twenty such Q-ids added (diff: one
 
 ## BUG11. Getty: empty coordinates
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG11): approved, **high priority**. State: approved; not implemented.
+
 **After.** BUG2 merged.
 
 **Files and symbols.** `sources/getty/mapper.py`: `do_common` (`:188-200`).
@@ -451,6 +471,8 @@ mapping comparison for tgn, zero diff on the sample.
 
 ## BUG12. WoF: `mps:latitude`
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG12): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/wof/mapper.py`: the `point` block
@@ -474,6 +496,8 @@ mapping comparison for wof, zero diff on the sample.
 **Size.** 1 line + test.
 
 ## BUG13. WoF: no shape and no point
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG13): keep the record without coordinates. State: approved; not implemented.
 
 **After.** BUG12 merged. **Waits on.** Keep without geometry, or None.
 
@@ -499,6 +523,8 @@ comparison for wof, zero diff on the sample.
 
 ## BUG14. GeoNames: the name fallback
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG14): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/geonames/mapper.py` (`:113-126`).
@@ -523,6 +549,8 @@ comparison for geonames, zero diff on the sample.
 **Size.** 2 lines + tests.
 
 ## BUG15. ORCID: no "None" in a name
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG15): one name part kept, **high priority**. State: approved; not implemented.
 
 **After.** None. **Waits on.** One-part names kept or dropped.
 
@@ -550,6 +578,8 @@ the primary name's `content` on those; "None None" files gone).
 
 ## BUG16. BNE: `handle_group`
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG16): handle Groups. State: approved; not implemented.
+
 **After.** BUG6 merged (and BUG7's step 2b if it happens). **Waits on.**
 Handled or not mapped.
 
@@ -575,6 +605,8 @@ comparison for bne (diff: Groups gain names and equivalents).
 **Size.** 2 lines + test.
 
 ## BUG17. BNE: places on Birth and Death
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG17): approved. State: approved; not implemented.
 
 **After.** BUG16 merged.
 
@@ -605,6 +637,8 @@ level up; display name content a string).
 
 ## BUG18. BnF: no contentless Description
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG18): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/bnf/mapper.py`: `BnfXmlMapper.handle_person`
@@ -630,6 +664,8 @@ removed).
 **Size.** 4 lines + tests.
 
 ## BUG19. `Cleaner.drop_empty` (#170, #247)
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG19): the sweep only, **high priority**. State: approved; not implemented.
 
 **After.** The merge comparison; BUG5 merged. **Waits on.** The sweep only.
 
@@ -664,6 +700,8 @@ QLever export of one slice with the branch, to show it does not raise.
 
 ## BUG20. `merge_place` reads any WKT (#168)
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG20): approved; closes P6. State: approved; not implemented.
+
 **After.** The merge comparison; BUG5 merged.
 
 **Files and symbols.** `process/merger.py`: `merge_place` (`:511-583`).
@@ -693,6 +731,8 @@ rule.
 **Size.** 40 lines + tests.
 
 ## BUG21. WoF keeps a real multipolygon (#168)
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG21): multipolygons kept; five examples in the PR. State: approved; not implemented.
 
 **After.** BUG20 and BUG13 merged. **Waits on.** Rob, after five rendered
 examples from this branch.
@@ -725,6 +765,8 @@ largest new `defined_by`; the frontend's map.
 
 ## BUG22. "Alternate Name"
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG22): approved, **low priority**. State: approved; not implemented.
+
 **After.** The merge comparison; BUG20 merged; before the structure
 fragment's `merge_common` item.
 
@@ -753,6 +795,8 @@ with the alternate-name YUID and `_label` "Sort Name"; merge comparison
 
 ## BUG23. VIAF: the unbound `what`
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG23): approved. State: approved; not implemented.
+
 **After.** None. **Waits on.** Now, or with the VIAF decision.
 
 **Files and symbols.** `sources/oclc/mapper.py`: `transform` (`:233-243`).
@@ -776,6 +820,8 @@ comparison for viaf, zero diff on the sample.
 **Size.** 1 line + test.
 
 ## BUG24. VIAF and the Wikidata datacache
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG24): (b): refuse to load VIAF without Wikidata; closes M23. State: approved; not implemented.
 
 **After.** Rob's VIAF decision. **Waits on.** (a) or (b).
 
@@ -815,6 +861,8 @@ also a reconcile assertion diff for a source that reaches VIAF.
 
 ## BUG25. `merge_activity`: BC dates alike on both sides
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG25): fix. State: approved; not implemented.
+
 **After.** The merge comparison; the structure fragment's `merge_activity`
 extraction merged with its test of today's cases. **Waits on.** Fix or keep.
 
@@ -842,6 +890,8 @@ BC timespans; merge comparison over them and over the fixed sample.
 **Size.** 20 lines + tests.
 
 ## BUG26. `merge_place`: one entry in `shapes` per input
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG26): approved; with BUG20. State: approved; not implemented.
 
 **After.** BUG20 merged.
 
@@ -871,6 +921,8 @@ the recordcaches, by their `type`.
 **Size.** 8 lines + tests.
 
 ## BUG27. Collector refusals: count first
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG27): different-from for 10+ years apart (count reported in the PR). State: approved; not implemented.
 
 **After.** #699 on main. **Waits on.** Step 1 only is a task.
 
@@ -906,6 +958,8 @@ sharing a YUID. That count goes to Rob.
 
 ## BUG28. DNB: the depiction label
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG28): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/dnb/mapper.py` (`:400-412`, `:357-361`).
@@ -933,6 +987,8 @@ comparison for dnb.
 
 ## BUG29. DNB: `periodOfActivity`
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG29): approved. State: approved; not implemented.
+
 **After.** BUG28 merged.
 
 **Files and symbols.** `sources/dnb/mapper.py` (`:68-94`).
@@ -959,6 +1015,8 @@ any record that gains or loses an Active is listed in the PR.
 
 ## BUG30. Getty: `broader` by the class
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG30): approved. State: approved; not implemented.
+
 **After.** BUG11 merged.
 
 **Files and symbols.** `sources/getty/mapper.py`: `AatMapper.transform`
@@ -983,6 +1041,8 @@ any record that gains or loses an Active is listed in the PR.
 **Size.** 1 line + tests.
 
 ## BUG31. Getty fetcher: None for a response it cannot use
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG31): approved. State: approved; not implemented.
 
 **After.** None.
 
@@ -1010,6 +1070,8 @@ method falls to `return {"data": result, ...}` with `result` falsy.
 
 ## BUG32. Getty: Ulan and Tgn honour `do_common`'s None
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG32): drop nameless records. State: approved; not implemented.
+
 **After.** BUG30 merged. **Waits on.** Drop or keep.
 
 **Files and symbols.** `sources/getty/mapper.py`: `UlanMapper.transform`
@@ -1036,6 +1098,8 @@ that vanish (expected none or few), listed.
 
 ## BUG33. YPM: drop nameless names first
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG33): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/yale/ypm/mapper.py` (`:42-59`, `:85-86`).
@@ -1061,6 +1125,8 @@ mapping comparison.
 
 ## BUG34. GBIF: missing rank or name
 
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG34): approved. State: approved; not implemented.
+
 **After.** None.
 
 **Files and symbols.** `sources/gbif/mapper.py`: `transform` (`:31-52`).
@@ -1083,6 +1149,8 @@ mapping comparison.
 **Size.** 3 lines + tests.
 
 ## BUG35. GBIF's fetcher
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG35): (a): configure GBIFFetcher and make its calls work. State: approved; not implemented.
 
 **After.** BUG34 merged. **Waits on.** (a) or (b).
 
@@ -1112,6 +1180,8 @@ twenty mapped records with descriptions for Rob to read.
 **Size.** (b) -70 lines. (a) config + tests.
 
 ## BUG36. Pleiades `guess_type`
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG36): approved. State: approved; not implemented.
 
 **After.** None. Carried from code-problems-2026-12-09 (CP-2 and CP-3 in
 `docs/reviews/outstanding.md`).
@@ -1145,6 +1215,8 @@ datacache against recordcache size.
 
 ## BUG37. The person-name fallback
 
+> Rob, 2026-12-26 (see `bugs.md` BUG37): no change: the AI layer is wired in here later. State: no change.
+
 No task: recommended "leave". If Rob chooses "delete": remove the fallback
 loop in `Cleaner.process_names` (`final/mapper.py:262-273`), test
 `self.llm_person_names is not None` before the lookup, a test that a Person
@@ -1152,6 +1224,8 @@ maps identically with the LMDB absent, merge comparison zero diff, remove
 CP-1 and CA-0.14 from `docs/reviews/outstanding.md`.
 
 ## BUG38. VIAF fetcher: timeout and redirect loop
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG38): approved; in DUP-3.2 with the network items. State: waits on DUP-3.2.
 
 **After.** Rob's VIAF decision. **Waits on.** Here, or inside DUP-3.2.
 
@@ -1179,6 +1253,8 @@ no `timeout`; two recursive calls.
 
 ## BUG39. Wikidata: `transform` does not change its row
 
+> Rob, 2026-12-26 (see `bugs.md` BUG39): to discuss: Rob asked for an explanation. State: awaiting Rob.
+
 **After.** BUG10 merged.
 
 **Files and symbols.** `sources/wikidata/mapper.py`: `process_place`
@@ -1202,6 +1278,8 @@ no `timeout`; two recursive calls.
 **Size.** 1 line + test.
 
 ## BUG40. Wikidata: a class with no handler
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG40): approved. State: approved; not implemented.
 
 **After.** BUG39 merged.
 
@@ -1229,6 +1307,8 @@ List the `process_<class>` methods and the classes in
 **Size.** 4 lines + test.
 
 ## BUG41. Wikidata: one rule for `q123`
+
+> Approved by Rob, 2026-12-26 (see `bugs.md` BUG41): accept them. State: approved; not implemented.
 
 **After.** BUG40 merged. **Waits on.** Accept or refuse.
 

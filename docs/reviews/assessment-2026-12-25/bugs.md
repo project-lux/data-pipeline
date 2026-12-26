@@ -152,6 +152,8 @@ BUG45 is records affected × visibility.
 
 ### BUG1. A metatype with no YUID is written with `"id": null` (#246) (priority 1)
 
+> **Approved** (Rob, 2026-12-26), approved, **high priority**: option **(a)**, the AAT URI as the node's id with an event (the recommendation; IS1's drop-the-node is not taken); the missing metatypes added to the baseline once the event names them (pipeline-configs follow-up). State: approved; not implemented.
+
 **Kept; IS1 (issues fragment) is its duplicate.** IS1 recommends (b), dropping the node; this item recommends (a). Rob chooses once, here.
 
 **Now.** `sources/lux/final/mapper.py:689-712`, `Cleaner.check_for_metatypes`:
@@ -193,6 +195,8 @@ add the missing metatypes to the baseline once the event names them
 
 ### BUG2. Getty `_label` is never the English preferred term (priority 1)
 
+> **Approved** (Rob, 2026-12-26), approved, **high priority**. State: approved; not implemented.
+
 **Now.** `sources/getty/mapper.py:177-183`, `do_common`:
 
 ```python
@@ -221,6 +225,8 @@ mapping samples. The diff must contain `_label` lines only.
 **Decision.** Yes or no.
 
 ### BUG3. ROR's ISNI and Wikidata equivalents never reach a record (priority 1)
+
+> **Approved** (Rob, 2026-12-26), approved, **high priority**, as recommended: yes to both (ROR's Wikidata and ISNI equivalents; ISNI as bare URIs through `other_external_matches` while ISNI is not a configured source). State: approved; not implemented.
 
 **Now.** `sources/ror/mapper.py:89-95`:
 
@@ -259,6 +265,8 @@ to both.
 
 ### BUG4. Wikidata Periods never get the Period classification (priority 1)
 
+> **Approved** (Rob, 2026-12-26), approved, as recommended: full records only (a Period mapped as a reference does not get it). State: approved; not implemented.
+
 **Now.** `sources/wikidata/mapper.py:977-980`:
 
 ```python
@@ -293,6 +301,8 @@ Periods and nothing else.
 only) gets it too. Recommend full records only.
 
 ### BUG5. YPM place hierarchies are dropped (#394) (priority 1)
+
+> **Approved** (Rob, 2026-12-26), approved, **high priority**, as recommended: keep both hierarchies; a key per source; the key also lifts the only-parent rule in `Cleaner`. State: approved; not implemented.
 
 **Kept; IS2 (issues fragment) is its duplicate.**
 
@@ -331,6 +341,8 @@ key. (3) Does the key also lift the only-parent rule? Recommend yes.
 
 ### BUG6. BNE: `closeMatch` and `seeAlso` become equivalents (priority 1, SUSPECTED on data)
 
+> **Approved** (Rob, 2026-12-26), approved, as recommended: drop `closeMatch` and `seeAlso`; drop `P5024` until someone reads its definition. State: approved; not implemented.
+
 **Now.** `sources/bne/mapper.py:76-81`, `handle_common`:
 
 ```python
@@ -362,6 +374,8 @@ dnb). `P5024`: datos.bne.es refused the reviewers' fetches, so its meaning
 is not known; recommend dropping it until someone reads the definition.
 
 ### BUG7. BNE: dump records without `@graph` map to nothing (#187) (priority 1, SUSPECTED)
+
+> **Approved** (Rob, 2026-12-26), approved, **low priority**, as recommended: run the count, then map the dump form. State: approved; not implemented.
 
 **Kept; IS10a and IS10b (issues fragment) are its duplicates.** IS10 speaks of the subject file only; this item suspects every dump-loaded record.
 
@@ -428,6 +442,8 @@ past build logs (expected zero) is worth one look.
 
 ### BUG9. LC: a deathPlace with no label takes the birth place's (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved, **high priority**. Goes before the structure fragment's M6, so M6 stays a byte-identical move. State: approved; not implemented.
+
 **Now.** `sources/lc/mapper.py`, `process_rwo`. The birthPlace block ends its
 label lookup with `else: lbl = ""` (`:647-648`). The deathPlace copy
 (`:711-719`) does not:
@@ -465,6 +481,8 @@ into one method; this goes first so that M6 is a byte-identical move.
 
 ### BUG10. Wikidata Events and Periods get each image twice (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/wikidata/mapper.py`: `process_event` (`:960`) and
 `process_period` (`:978`) call `self.process_imageref(data, top)` and then
 `self.process_activity(data, top)`, which calls it again (`:1022`).
@@ -484,6 +502,8 @@ classes, nothing else.
 **Decision.** Yes or no.
 
 ### BUG11. Getty: empty coordinates drop the Place (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved, **high priority**. State: approved; not implemented.
 
 **Now.** `sources/getty/mapper.py:192-200`:
 
@@ -510,6 +530,8 @@ events for tgn with `UnboundLocalError`.
 
 ### BUG12. WoF: `mps:longitude` is paired with `lbl:latitude` (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/wof/mapper.py:158-159`:
 
 ```python
@@ -531,6 +553,8 @@ Reached only when `lbl:latitude` is absent.
 **Decision.** Yes or no.
 
 ### BUG13. WoF: a record with no shape and no point raises (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved: keep such a record without geometry (the recommendation). State: approved; not implemented.
 
 **Now.** `sources/wof/mapper.py:254-258`:
 
@@ -557,6 +581,8 @@ None on purpose (same output as today, without the exception)?
 
 ### BUG14. GeoNames: the name fallback raises TypeError (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/geonames/mapper.py:119-124`:
 
 ```python
@@ -579,6 +605,8 @@ with `TypeError: 'dict_values'`.
 **Decision.** Yes or no.
 
 ### BUG15. ORCID: a missing name part is written as "None" (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved, **high priority**: a person with one name part is kept under that part (the recommendation). State: approved; not implemented.
 
 **Now.** `sources/orcid/mapper.py:128-134`:
 
@@ -608,6 +636,8 @@ the test below. Visible in LUX, and a wrong name for reconcile.
 
 ### BUG16. BNE: a Group has no handler (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved: handle Groups (the recommendation). State: approved; not implemented.
+
 **Now.** `sources/bne/mapper.py`: `guess_type` returns `model.Group` for
 `C1006` (`:25-27`); `transform` does `fn = getattr(self,
 f"handle_{rectype.lower()}", None)` (`:119-121`) and there is no
@@ -628,6 +658,8 @@ equivalents are `sameAs` only.
 **Decision.** Handle Groups (recommended), or return None for them?
 
 ### BUG17. BNE: birth and death places are put on the TimeSpan (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
 
 **Now.** `sources/bne/mapper.py:182-184` and `:201-203`:
 
@@ -659,6 +691,8 @@ name content becomes a string.
 
 ### BUG18. BnF: a Description with no content (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/bnf/mapper.py:89-93` (`handle_person`) and `:147-153`
 (`handle_group`):
 
@@ -682,6 +716,8 @@ lacking `content`. The diff: that entry removed.
 **Decision.** Yes or no.
 
 ### BUG19. Empty arrays left in records (#170, #247) (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved, **high priority**: the sweep only (the recommendation); a name left with no classification does not get the alternate-name one. State: approved; not implemented.
 
 **Kept; IS6 (issues fragment) is its duplicate, and IS7 (#170) is closed by this item's PR.**
 
@@ -714,6 +750,8 @@ should get the alternate-name one (what #170 expected). Recommend the sweep
 only.
 
 ### BUG20. `merge_place`: a MULTIPOLYGON is "unknown" (#168) (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved. P6 (structure) is therefore closed by it, as the duplicates register says; BUG26 may ride in the same PR. State: approved; not implemented.
 
 **Kept; IS8 (issues fragment) is the duplicate of this item and BUG21 together. P6 (structure fragment) is closed by this item if it is approved.**
 
@@ -750,6 +788,8 @@ rebases.
 
 ### BUG21. WoF: a real multipolygon becomes its bounding box (#168) (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved: a real multipolygon is kept in the export. The five rendered examples still go in the PR body. State: approved; not implemented.
+
 **Kept; with BUG20, IS8 (issues fragment) is its duplicate.**
 
 **Now.** `sources/wof/mapper.py:164-171`:
@@ -785,6 +825,8 @@ Recommend deciding after five rendered examples.
 
 ### BUG22. The alternate-name type is labelled "Sort Name" (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved, **low priority**. State: approved; not implemented.
+
 **Now.** `process/merger.py:1095-1098`, in `merge_common`:
 
 ```python
@@ -813,6 +855,8 @@ dicts; this goes first.
 
 ### BUG23. VIAF: an unknown gender code drops the cluster (priority 2)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/oclc/mapper.py:242-243`:
 
 ```python
@@ -836,6 +880,8 @@ Rob's; this is one line and does not depend on it, but can wait with the
 rest.
 
 ### BUG24. VIAF's load and mapping depend on the Wikidata datacache (priority 2)
+
+> **Approved** (Rob, 2026-12-26), approved, option **(b)** (the recommendation): `lux load --source viaf` refuses when the Wikidata datacache is empty; the network is off during the load; the order is in `docs/rebuild.md`; the Wikidata mapper is looked up on first use. One PR, closing M23. Rob's choice settles this item's part of the VIAF question. State: approved; not implemented.
 
 **Kept; M23 (structure fragment) is its duplicate.**
 
@@ -886,6 +932,8 @@ marked a duplicate of this item, and one PR is made, from this item's task.
 
 ### BUG25. `merge_activity`: a BC timespan from a later member can never win (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved: fix (the recommendation). State: approved; not implemented.
+
 **Now.** `process/merger.py:940-978`. The base record's dates have a leading
 `-` stripped before `strptime` (`:944-951`, setting `rb_bc`/`re_bc`, which
 nothing reads); the merging record's do not (`:964-968`). `mdelta` is then
@@ -908,6 +956,8 @@ pins today's cases.
 **Decision.** Fix (recommended), or keep the asymmetry.
 
 ### BUG26. `merge_place`: JSON that is not a FeatureCollection leaves `shapes` short (priority 3)
+
+> **Approved** (Rob, 2026-12-26), approved; may ride in BUG20's PR. State: approved; not implemented.
 
 **Kept; the structure fragment's P6 names the same fault and keeps it in its move.**
 
@@ -943,6 +993,8 @@ ten lines), but approved separately.
 
 ### BUG27. A collector date refusal does not constrain the cluster (#162's remainder) (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved, step 2 chosen: a collector date refusal (dates 10+ years apart) becomes a **different-from assertion** for the two URIs (`AssertionLog.write_different`, read by `IdentityResolver.load_diff_pairs`), with `reconcile_date_tolerance_years` (default 10) as the optional key. Step 1's event and count are still made, in the same PR, and the count of clusters that split is reported in the PR body before merge (risk H: identify output). State: approved; not implemented.
+
 **Kept; IS9b (issues fragment) is its duplicate.** IS9 recommends "yes for dates" after the measurement; this item gives no recommendation before the count.
 
 **Now.** `process/collector.py:21-60`: `should_process_record` refuses an
@@ -972,6 +1024,8 @@ leave it, or remove the date rule. No recommendation before the count.
 
 ### BUG28. DNB: the depiction label reads `pn` before it is bound (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/dnb/mapper.py:409-410`:
 
 ```python
@@ -996,6 +1050,8 @@ say so.
 **Decision.** Yes or no.
 
 ### BUG29. DNB: `periodOfActivity` works by accident (priority 3)
+
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
 
 **Now.** `sources/dnb/mapper.py:70-80`:
 
@@ -1028,6 +1084,8 @@ gains or loses an Active, list them.
 
 ### BUG30. Getty: `broader` is tested on the incoming `rectype` (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/getty/mapper.py:318-329`:
 
 ```python
@@ -1052,6 +1110,8 @@ the AAT record gets no `broader`. `UlanMapper` and `TgnMapper` test
 
 ### BUG31. Getty fetcher: a 200 that is not a list returns `{"data": None}` (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/getty/fetcher.py:45-62`: after the fallback request, the
 method returns inside `if type(data) == list:`; a dict response falls to
 `return {"data": result, "identifier": identifier, "source": self.name}`
@@ -1070,6 +1130,8 @@ logged as a failed mapping of a record that was never fetched; and a
 **Decision.** Yes or no.
 
 ### BUG32. Getty: Ulan and Tgn mappers emit nameless records (priority 3)
+
+> **Approved** (Rob, 2026-12-26), approved: drop them (the recommendation). State: approved; not implemented.
 
 **Now.** `sources/getty/mapper.py:385` and `:516`: `self.do_common(rec,
 top)` with the result ignored. `do_common` returns None when the record has
@@ -1092,6 +1154,8 @@ comment.
 
 ### BUG33. YPM: a Name's content is read before nameless names are dropped (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/yale/ypm/mapper.py:46-48` reads `n["content"].lower()`
 for a Place's names; `drop_without(data["identified_by"], "content")` is at
 `:85-86`.
@@ -1110,6 +1174,8 @@ ypm `maps` events with `KeyError: 'content'`.
 
 ### BUG34. GBIF: a taxon with no rank or no name raises (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
+
 **Now.** `sources/gbif/mapper.py:37` `rank = data['rank'].lower()`; `:50`
 `top._label = names[0]`.
 
@@ -1125,6 +1191,8 @@ rank classification is meant.
 **Decision.** Yes or no.
 
 ### BUG35. GBIF: the fetcher that adds descriptions is not the configured one (priority 3)
+
+> **Approved** (Rob, 2026-12-26), approved, option **(a)**, not the recommendation: make the extra calls work. `sources.gbif.fetcher.GBIFFetcher` is configured (pipeline-configs PR), the fetcher and the two mapper blocks are tested and fixed until descriptions and alternate ids reach the record; three requests per taxon. State: approved; not implemented.
 
 **Now.** pipeline-configs `gbif.json` names `process.base.fetcher.Fetcher`.
 `sources/gbif/fetcher.py` (`GBIFFetcher`) adds `description` and `altids`
@@ -1145,6 +1213,8 @@ descriptions and alternate ids on its next fetch.
 the frontend does not render the descriptions' attribution.
 
 ### BUG36. Pleiades: `guess_type` returns classes, `transform` compares strings (priority 3; carried from code-problems-2026-12-09, outstanding CP-2 and CP-3)
+
+> **Approved** (Rob, 2026-12-26), approved; the types stay deferred. State: approved; not implemented.
 
 **Now.** `sources/pleiades/mapper.py:10-15` returns `model.Type` or
 `model.Place`; `:204-213`:
@@ -1176,6 +1246,8 @@ recordcache size.
 
 ### BUG37. The person-name label fallback reads an attribute that is never set (priority 3; carried from code-problems-2026-12-09, outstanding CP-1)
 
+> **no change** (Rob): this is where the AI layer is wired in later. `yuid_personname` and its loader stay. State: no change.
+
 **Now.** `sources/lux/final/mapper.py:268-272`:
 
 ```python
@@ -1204,6 +1276,8 @@ and its loader alone (2026-12-22); recommend **leave**. No task is written.
 
 ### BUG38. VIAF fetcher: no timeout, unbounded redirect recursion (priority 3)
 
+> **Approved** (Rob, 2026-12-26), approved. Folded into DUP-3.2's fetcher PR with the other network items (SEC14, SEC18, SEC19, SEC20): the timeout is SEC19's, the redirect loop is fixed there too. State: waits on DUP-3.2.
+
 **Overlap:** the missing timeout at `:17` is also one of SEC19's four sites (security fragment); it is passed once, by whichever is done first. The redirect recursion is this item's alone.
 
 **Now.** `sources/oclc/fetcher.py:17` `self.session.get(url,
@@ -1226,6 +1300,8 @@ set carried through the recursion, None on a repeat.
 
 ### BUG39. Wikidata: `P131` is appended to the row's own `P361` list (priority 3)
 
+> **to discuss** (Rob, 2026-12-26: needs explanation). Not approved yet.
+
 **Now.** `sources/wikidata/mapper.py:631-632`:
 
 ```python
@@ -1246,6 +1322,8 @@ would add `P131` again.
 **Decision.** Yes or no.
 
 ### BUG40. Wikidata: a class with no `process_` method raises (priority 3, SUSPECTED)
+
+> **Approved** (Rob, 2026-12-26), approved. State: approved; not implemented.
 
 **Now.** `sources/wikidata/mapper.py:1056-1058`:
 
@@ -1269,6 +1347,8 @@ failure="no_class_handler")` and `return None`.
 **Decision.** Yes or no.
 
 ### BUG41. Wikidata: `q123` is handled three ways (priority 3)
+
+> **Approved** (Rob, 2026-12-26), approved: accept them (the recommendation). State: approved; not implemented.
 
 **Now.** `WdMapper.fix_identifier` (`wikidata/mapper.py:52-55`) upper-cases;
 `WdFetcher.make_fetch_uri` (`wikidata/fetcher.py:23-26`) upper-cases;

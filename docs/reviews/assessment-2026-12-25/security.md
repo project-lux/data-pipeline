@@ -1516,6 +1516,8 @@ LMDB input is trusted; never load one from outside.
 
 ### SEC46. One merger event message is shortened (priority 3)
 
+> **Not approved** (Rob, 2026-12-26): the full messages are wanted, to trace an event back to its record. State: not approved.
+
 Finding LG-1 (L). A **fix** to a log message only.
 
 **Now.** `process/merger.py:746`: `event("merges", f"Can't merge {rec[vp]}
@@ -1542,6 +1544,8 @@ edit there is acceptable.
 ---
 
 ### SEC47. A compressed member of a dump is inflated whole (priority 3)
+
+> **Noted** (Rob, 2026-12-26): no change, as recommended. State: closed, no change.
 
 Added at assembly (2026-12-25) from "Looked at and not proposed" (and row 6
 of "What a malicious upstream record can do"): it is a finding about the

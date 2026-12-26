@@ -162,7 +162,54 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC41** | approved, as written | approved; not implemented |
 | **SEC42** | approved, after a check that each `http://` template upgrades to https and serves the same record | approved; not implemented |
 | **SEC43** | approved: 43a now (one PR with SEC38); 43b after the databox_dev measurement, value to Rob | approved; not implemented |
+| **SEC46** | **not approved**: full messages are kept, to trace events back | not approved |
+| **SEC47** | noted, no change (as recommended) | closed |
 | **SEC48** | approved (Rob's, in place of SEC39): free space checked before a download; after DUP-3.2 | approved; not implemented |
+
+Bug items decided on 2026-12-26 (each marked at its heading in `bugs.md`):
+
+| Item | Decision | State |
+|---|---|---|
+| **BUG1** | (a) AAT URI + event; baseline follow-up, **high priority** | approved; not implemented |
+| **BUG2** | approved, **high priority** | approved; not implemented |
+| **BUG3** | both equivalents, ISNI as bare URIs, **high priority** | approved; not implemented |
+| **BUG4** | full records only | approved; not implemented |
+| **BUG5** | keep both; per-source key; lifts only-parent rule, **high priority** | approved; not implemented |
+| **BUG6** | drop closeMatch, seeAlso, P5024 | approved; not implemented |
+| **BUG7** | count, then map the dump form, **low priority** | approved; not implemented |
+| **BUG9** | approved; before M6, **high priority** | approved; not implemented |
+| **BUG10** | approved | approved; not implemented |
+| **BUG11** | approved, **high priority** | approved; not implemented |
+| **BUG12** | approved | approved; not implemented |
+| **BUG13** | keep the record without coordinates | approved; not implemented |
+| **BUG14** | approved | approved; not implemented |
+| **BUG15** | one name part kept, **high priority** | approved; not implemented |
+| **BUG16** | handle Groups | approved; not implemented |
+| **BUG17** | approved | approved; not implemented |
+| **BUG18** | approved | approved; not implemented |
+| **BUG19** | the sweep only, **high priority** | approved; not implemented |
+| **BUG20** | approved; closes P6 | approved; not implemented |
+| **BUG21** | multipolygons kept; five examples in the PR | approved; not implemented |
+| **BUG22** | approved, **low priority** | approved; not implemented |
+| **BUG23** | approved | approved; not implemented |
+| **BUG24** | (b): refuse to load VIAF without Wikidata; closes M23 | approved; not implemented |
+| **BUG25** | fix | approved; not implemented |
+| **BUG26** | approved; with BUG20 | approved; not implemented |
+| **BUG27** | different-from for 10+ years apart (count reported in the PR) | approved; not implemented |
+| **BUG28** | approved | approved; not implemented |
+| **BUG29** | approved | approved; not implemented |
+| **BUG30** | approved | approved; not implemented |
+| **BUG31** | approved | approved; not implemented |
+| **BUG32** | drop nameless records | approved; not implemented |
+| **BUG33** | approved | approved; not implemented |
+| **BUG34** | approved | approved; not implemented |
+| **BUG35** | (a): configure GBIFFetcher and make its calls work | approved; not implemented |
+| **BUG36** | approved | approved; not implemented |
+| **BUG37** | no change: the AI layer is wired in here later | no change |
+| **BUG38** | approved; in DUP-3.2 with the network items | waits on DUP-3.2 |
+| **BUG39** | to discuss: Rob asked for an explanation | awaiting Rob |
+| **BUG40** | approved | approved; not implemented |
+| **BUG41** | accept them | approved; not implemented |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
