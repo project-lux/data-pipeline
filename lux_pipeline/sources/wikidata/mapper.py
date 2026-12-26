@@ -957,7 +957,6 @@ class WdMapper(Mapper, WdConfigManager):
         self.process_imageref(data, top)
 
     def process_event(self, data, top):
-        self.process_imageref(data, top)
         self.process_activity(data, top)
 
         participant = data.get("P710", [])
@@ -975,7 +974,6 @@ class WdMapper(Mapper, WdConfigManager):
                 top.part_of = model.Event(ident=self.expand_uri(b))
 
     def process_period(self, data, top):
-        self.process_imageref(data, top)
         self.process_activity(data, top)
         # The Period classification process_period_record gives a unit's
         # record (its timespan-from-the-name rule is not for Wikidata, whose

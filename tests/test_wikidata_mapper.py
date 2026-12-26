@@ -58,3 +58,11 @@ def test_a_period_mapped_as_a_reference_is_not_classified(wd):
 
 def test_an_event_is_not_classified_as_a_period(wd):
     assert PERIOD not in classes(transform(wd, row(), "Event"))
+
+
+# --- BUG10: one representation per image --------------------------------------
+
+@pytest.mark.parametrize("rectype", ["Event", "Period", "Activity"])
+def test_each_image_is_one_representation(wd, rectype):
+    rec = transform(wd, row(P18=["Foo.jpg"]), rectype)
+    assert len(rec["representation"]) == 1
