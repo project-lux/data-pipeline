@@ -176,3 +176,28 @@ def test_the_record():
     assert "users should be a list" in problems(users="YaleLuxBot")
     assert "property should be" in problems(property="LUX")
     assert ".tsv.gz" in problems(files=["x.csv"])
+
+
+@pytest.mark.parametrize("url, ok", [
+    (None, True),
+    ("https://www.wikidata.org/w/api.php", True),
+    ("https://test.wikidata.org/w/api.php", True),
+    ("https://wikidata.org/w/api.php", True),
+    ("http://www.wikidata.org/w/api.php", False),
+    ("https://evil.example/w/api.php", False),
+    ("https://wikidata.org.evil.example/w/api.php", False),
+    ("https://evilwikidata.org/w/api.php", False),
+    ("https://user@www.wikidata.org/w/api.php", False),
+    ("www.wikidata.org/w/api.php", False),
+    (3, False),
+])
+def test_the_edits_come_only_from_wikidata(url, ok):
+    found = " ".join(ArtifactCheck(NAME, {**RECORD, **({} if url is None else {"api": url})})
+                     .own_problems())
+    assert ("api should be Wikidata's API" not in found) is ok
+
+
+def test_a_make_from_another_api_is_refused_before_asking(cfgs, api):
+    with pytest.raises(ArtifactError, match="is not Wikidata's API"):
+        make(cfgs, api="https://evil.example/w/api.php")
+    assert not api.asked

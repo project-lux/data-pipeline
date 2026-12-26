@@ -1308,7 +1308,8 @@ bot uploaded (`read_uploads`, from the `wikidata_lux_id_edits` artifact, require
 date first: `artifacts/wikidata.py` `BotEdits`, a bot's edits to one property, as every account it
 ran as (`users`), from Wikidata's contributions API, `<revision, time, item, action, value>` in a
 `.tsv.gz`; the first make reads all, a later one copies the published file and appends the edits
-since its last row; `perMinute` / `userAgent` keep to Wikidata's limits, `Retry-After` obeyed; its
+since its last row; `perMinute` / `userAgent` keep to Wikidata's limits, `Retry-After` obeyed;
+`api` only https on wikidata.org or a subdomain (`is_wikidata_api`, checked and at make); its
 record is disabled but on production, as no build reads it), the published records' items
 (`read_lux`: `SnapshotIdMap.iter_members("wikidata")`, the snapshot made first when stale, only YUIDs
 in the merged recordcache) and Wikidata's values and merged items (`read_wikidata`,

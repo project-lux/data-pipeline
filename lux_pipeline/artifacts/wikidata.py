@@ -33,6 +33,7 @@ import heapq
 import logging
 import re
 import shutil
+from urllib.parse import urlsplit
 
 from lux_pipeline.process.network.wikidata import API, WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
@@ -127,7 +128,10 @@ class BotEdits(ArtifactGenerator):
 
     Wikidata lets a client that does not say who to contact make 10
     requests a minute (``perMinute``), each 500 edits, and one whose
-    ``userAgent`` has an address or a URL 200."""
+    ``userAgent`` has an address or a URL 200. ``api`` (default
+    Wikidata's) must be https on ``wikidata.org`` or a subdomain
+    (``test.wikidata.org``): the edits decide what a plan replaces and
+    removes."""
 
     required_keys = ("users", "property")
     optional_keys = {"api": API, "userAgent": USER_AGENT,
@@ -152,7 +156,24 @@ class BotEdits(ArtifactGenerator):
         files = record.get("files") or []
         if len(files) != 1 or not str(files[0]).endswith(".tsv.gz"):
             problems.append("files should be one .tsv.gz file")
+        api = record.get("api")
+        if api is not None and not cls.is_wikidata_api(api):
+            problems.append(f"api should be Wikidata's API, https on wikidata.org or a "
+                            f"subdomain (test.wikidata.org), not {api!r}")
         return problems
+
+    @staticmethod
+    def is_wikidata_api(url):
+        """Whether `url` is https on ``wikidata.org`` or a subdomain of it:
+        the edits decide what a plan replaces and removes, so they come
+        from Wikidata alone."""
+        try:
+            parts = urlsplit(url) if isinstance(url, str) else None
+            host = parts.hostname if parts else None
+        except ValueError:
+            return False
+        return bool(parts and parts.scheme == "https" and host and not parts.username
+                    and (host == "wikidata.org" or host.endswith(".wikidata.org")))
 
     @classmethod
     def read(cls, path):
@@ -194,6 +215,9 @@ class BotEdits(ArtifactGenerator):
             more = js.get("continue")
 
     def generate(self, out_dir):
+        if not self.is_wikidata_api(self.option("api")):
+            raise ArtifactError(f"{self.name}: api {self.option('api')!r} is not Wikidata's API "
+                                f"(https on wikidata.org or a subdomain)")
         rel = self.config["files"][0]
         path = self.out_path(out_dir, rel)
         artifact = self.configs.artifacts_cache.artifact(self.name)
