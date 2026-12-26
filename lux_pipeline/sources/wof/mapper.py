@@ -156,7 +156,7 @@ class WofMapper(Mapper):
         if "geom:latitude" in props and not point:
             point = [props["geom:longitude"], props["geom:latitude"]]
         if "mps:latitude" in props and not point:
-            point = [props["mps:longitude"], props["lbl:latitude"]]
+            point = [props["mps:longitude"], props["mps:latitude"]]
 
         geom = rec["geometry"]
         t = geom["type"]
