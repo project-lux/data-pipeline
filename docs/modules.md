@@ -800,7 +800,7 @@ uploader which go where; a transfer is how one moves.
   cut-short export in place of a whole one. The one taken is `chosen`, and
   the downloader's `chosen` reaches the download's `run.json`.
 - `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
-  by its threads, `Retry-After`, `entities`; `login` with a bot password,
+  by its threads, `Retry-After` up to `MAX_WAIT` (an hour) an answer, `entities`; `login` with a bot password,
   `post` asking again only when nothing was done, a `maxlag` answer waited out
   as `Retry-After` says for up to `LAG_WAIT` (six hours) without counting as an
   attempt, said once in `LAG_NOTE`; `edit` with `assert=bot`),

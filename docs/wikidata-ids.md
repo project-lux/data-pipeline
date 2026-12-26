@@ -192,7 +192,8 @@ and `edit` rights.
 * `perMinute` (60) is every request the workers make, reads and edits,
   shared between them: run it with `--max-workers 1`.
 * While Wikidata's servers lag (`maxlag`, often the query service for an
-  hour or more) each edit waits, as long as Wikidata says, and the log says
+  hour or more) each edit waits, as long as Wikidata says (an hour at most
+  for one answer, then it asks again), and the log says
   so once in ten minutes, not at every wait. The lag is only seen by edits
   (POSTs): the items are still read, so a run can go a long time with no
   edit made. An edit is sent with `maxlag=5`, as Wikidata asks of bots.
