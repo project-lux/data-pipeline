@@ -423,3 +423,53 @@ def test_lux_upload_build_check_takes_the_update_phase(installation, caplog):
     with pytest.raises(SystemExit) as e:
         run("--build-check", "--phases", "update")
     assert e.value.code == 1 and "no upload backs up" in caplog.text
+
+
+# --- signing what an upload sends (UploadSignature) ---------------------------
+
+@pytest.fixture
+def signed(tmp_path, monkeypatch):
+    """A directory signed by upload ``up``, its key in this test's own
+    ~/.lux; returns the directory."""
+    from lux_pipeline.process.base.uploader import UploadSignature
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    d = tmp_path / "out-1"
+    (d / "sub").mkdir(parents=True)
+    (d / "a.txt").write_text("a\n")
+    (d / "sub" / "b.txt").write_text("b\n")
+    UploadSignature("up").sign(str(d), "__20261225__")
+    return d
+
+
+def test_a_signed_directory_checks(signed):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    assert UploadSignature.verify(str(signed), "__20261225__", ("a.txt", "sub/b.txt")) == "up"
+    assert UploadSignature.verify(str(signed), "__20261225__", (), keys={"up"}) == "up"
+    with pytest.raises(RuntimeError, match="signed with the key 'up', not 'other'"):
+        UploadSignature.verify(str(signed), "__20261225__", (), keys={"other"})
+    with pytest.raises(RuntimeError, match="signed for token"):
+        UploadSignature.verify(str(signed), "__20270101__", ())
+    with pytest.raises(RuntimeError, match="does not cover c.txt"):
+        UploadSignature.verify(str(signed), "__20261225__", ("c.txt",))
+    (signed / "sub" / "b.txt").write_text("c\n")
+    with pytest.raises(RuntimeError, match="sub/b.txt is not the file that was signed"):
+        UploadSignature.verify(str(signed), "__20261225__", ())
+
+
+def test_a_signed_directory_under_another_name_is_refused(signed):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    moved = signed.with_name("out-2")
+    signed.rename(moved)
+    with pytest.raises(RuntimeError, match="signed as 'out-1', not 'out-2'"):
+        UploadSignature.verify(str(moved), "__20261225__", ())
+
+
+def test_a_key_name_is_a_name(signed):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    for bad in ("../x", "a/b", ".hidden", ""):
+        with pytest.raises(ValueError, match="cannot name a signing key"):
+            UploadSignature(bad)
+    sig = json.loads((signed / "signature.json").read_text())
+    (signed / "signature.json").write_text(json.dumps({**sig, "key": "../../etc/x"}))
+    with pytest.raises(RuntimeError, match="cannot name a signing key"):
+        UploadSignature.verify(str(signed), "__20261225__", ())

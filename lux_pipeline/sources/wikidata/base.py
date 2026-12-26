@@ -2,6 +2,7 @@
 
 
 import logging
+import re
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -9,6 +10,9 @@ logger = logging.getLogger("lux_pipeline")
 # LUX record is given in (sources/wikidata/uploader.py)
 SPARQL_ENDPOINT = "https://query-next.wikidata.org/sparql"
 LUX_ID_PROPERTY = "P13591"
+# a value of it as LuxIdPlanner writes one: ``<slug>/<uuid>``, the record's
+# YUID after the prefix (its slug a record class's, ok_record_types)
+LUX_ID = re.compile(r"[a-z]+/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Wikidata's identifier properties for other authorities, and the key prefix
 # each one's values are indexed under (process_equivs: ``tgn:7000084`` ->

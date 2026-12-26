@@ -20,14 +20,14 @@ from collections import Counter
 
 from lux_pipeline.artifacts.base import ArtifactError, sparql_rows, tsv_iri, tsv_literal
 from lux_pipeline.artifacts.wikidata import PLAN_MARK, BotEdits
-from lux_pipeline.process.base.uploader import BaseUploader, NothingDue
+from lux_pipeline.process.base.uploader import SIGNATURE, BaseUploader, NothingDue, UploadSignature
 from lux_pipeline.process.network.base import transfer_for
-from lux_pipeline.process.network.wikidata import WIKIDATA
+from lux_pipeline.process.network.wikidata import WIKIDATA, WikidataTransfer
 from lux_pipeline.process.update.base import uuid_of
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import md5_file, read_json, write_json
 from lux_pipeline.progress import Run
-from lux_pipeline.sources.wikidata.base import LUX_ID_PROPERTY, SPARQL_ENDPOINT
+from lux_pipeline.sources.wikidata.base import LUX_ID, LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap.snapshot import Codec, IdmapSnapshot, SnapshotIdMap
 
 logger = logging.getLogger("lux_pipeline")
@@ -151,13 +151,17 @@ class WikidataItem:
 
 # the pointer to the latest plan, below the planner's ``dest``
 LATEST_PLAN = "latest-plan.json"
+# a plan's directory, as `LuxIdPlanner.make_plan` names it
+PLAN_DIR = re.compile(r"plan-[0-9]{8}T[0-9]{6}Z")
 
 
 class LuxIdPlans(BaseUploader):
     """What the planner and the sender share: a plan is a directory,
-    ``plan-<UTC time>/``, of ``plan.tsv`` (`PLAN_COLS`), ``review.tsv``
-    and ``plan.json`` (the counts, and ``files``: ``plan.tsv``'s md5,
-    bytes and rows)."""
+    ``plan-<UTC time>/``, of ``plan.tsv`` (`PLAN_COLS`), ``review.tsv``,
+    ``plan.json`` (the counts, and ``files``: ``plan.tsv``'s md5, bytes
+    and rows) and ``signature.json`` (`UploadSignature`: the planner
+    record's key over every file, the directory's name and the idmap's
+    update token)."""
 
     PLAN_COLS = ("item", "action", "old", "new", "reason")
     PLAN = "plan.tsv"
@@ -210,17 +214,51 @@ class LuxIdPlans(BaseUploader):
             raise RuntimeError(f"the plan changes {summary.get('altered_share'):.0%} of the "
                                f"values on Wikidata, more than maxChange: it is not sent")
 
+    # the values a row of each action has: (old, new)
+    ROW_SHAPES = {"add": (False, True), "replace": (True, True), "remove": (True, False)}
+
+    @classmethod
+    def row_problem(cls, row):
+        """Why `row` is not a row of a plan as `LuxIdPlanner` writes one, or
+        None: an item, an action of the transfer's, and the LUX ids
+        (`LUX_ID`) its action has, the others empty."""
+        if len(row) != len(cls.PLAN_COLS):
+            return f"{len(row)} cells, not {len(cls.PLAN_COLS)}"
+        item, action, old, new, _ = row
+        if not QID.fullmatch(item):
+            return f"{item!r} is not an item"
+        if action not in WikidataTransfer.ACTIONS or action not in cls.ROW_SHAPES:
+            return f"{action!r} is not one of {', '.join(WikidataTransfer.ACTIONS)}"
+        for col, value, wanted in zip(("old", "new"), (old, new), cls.ROW_SHAPES[action]):
+            if wanted and not LUX_ID.fullmatch(value):
+                return f"{col} {value!r} is not a LUX id (<slug>/<uuid>)"
+            if not wanted and value:
+                return f"{action} has no {col}, and this one has {value!r}"
+        return None
+
     def read_plan(self, plan):
-        """``plan.tsv``'s rows, grouped by item in its order."""
+        """``plan.tsv``'s rows, grouped by item in its order; ValueError
+        naming the line of the first row that is not one (`row_problem`)."""
         with open(plan, newline="", encoding="utf-8") as fh:
             rows = csv.reader(fh, delimiter="\t", lineterminator="\n")
             if tuple(next(rows, ())) != self.PLAN_COLS:
                 raise ValueError(f"upload {self.name}: {plan} is not a plan "
                                  f"({', '.join(self.PLAN_COLS)})")
             items = {}
-            for row in rows:
+            for line, row in enumerate(rows, 2):
+                problem = self.row_problem(row)
+                if problem:
+                    raise ValueError(f"upload {self.name}: {plan}, line {line}: {problem}: "
+                                     f"nothing is sent")
                 items.setdefault(row[0], []).append(tuple(row))
         return items
+
+    def check_signature(self, here, token, what=None):
+        """Raise unless the plan in `here` is signed, as it is, for `token`
+        (``--allow-unsigned``: an unsigned one passes, at a warning)."""
+        return UploadSignature.verify(here, token, (self.PLAN, self.SUMMARY),
+                                      allow_unsigned=bool(self.params.get("allow_unsigned")),
+                                      what=what or f"upload {self.name}: the plan {here}")
 
     def prune_plans(self, top, keep):
         """Remove all but the newest `keep` plans below `top`."""
@@ -261,7 +299,9 @@ class LuxIdPlanner(LuxIdPlans):
       (`artifacts.wikidata.BotEdits`), brought up to date first.
 
     and writes ``plan.tsv``, ``review.tsv`` and ``plan.json`` to
-    ``<data_dir>/wikidata_ids/plan-<UTC time>/``. The directory goes to
+    ``<data_dir>/wikidata_ids/plan-<UTC time>/``, then signs them
+    (``signature.json``, with ``~/.lux/keys/<this record's name>.key``,
+    made the first time: the sender's machine needs a copy). The directory goes to
     ``<dest>plan-<time>/``, ``plan.json`` last, and `finish` points
     ``<dest>latest-plan.json`` at it, then keeps the newest ``keep`` (7)
     plans here. ``maxChange`` is the share of the values on Wikidata a
@@ -523,6 +563,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         self.write_tsv(os.path.join(out, "review.tsv"), self.REVIEW_COLS, self.review_rows(items))
         s = {**self.summary(items), "files": {self.PLAN: self.plan_file_entry(plan, len(changes))}}
         write_json(os.path.join(out, self.SUMMARY), s, indent=1, newline=True)
+        UploadSignature(self.name).sign(out, s["token"])
         logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
                     f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
                     f"{s['unlinked']:,} unlinked ids "
@@ -539,11 +580,20 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         return [self.upload_of(self.make_plan())]
 
     def uploads_from(self, path):
-        """A plan made here whose upload failed, sent as it is."""
+        """A plan made here whose upload failed, sent as it is: its
+        signature checked, or, for one made before plans were signed,
+        made."""
         self.check_canonical()
         summary, plan = self.plan_files(path)
         self.check_files(summary, plan)
-        return [self.upload_of(os.path.dirname(plan))]
+        here = os.path.dirname(plan)
+        if os.path.exists(os.path.join(here, SIGNATURE)):
+            UploadSignature.verify(here, summary.get("token"), (self.PLAN, self.SUMMARY),
+                                   keys={self.name}, what=f"upload {self.name}: {here}")
+        else:
+            logger.info(f"upload {self.name}: signing {here}, made before plans were signed")
+            UploadSignature(self.name).sign(here, summary.get("token"))
+        return [self.upload_of(here)]
 
     def upload_of(self, out):
         """The upload that sends the plan directory `out`."""
@@ -590,18 +640,23 @@ class LuxIdUploader(LuxIdPlans):
     (its ``latest-plan.json``; `fetch_latest`) and makes its edits. It
     needs no idmap and no Postgres: a small machine of its own can run it,
     the record disabled but there. Only the machine LUX is published from
-    can write below ``plans``, which is what makes a plan its: a plan made
-    from another idmap never lands there. Before each upload it reads the
+    can write below ``plans`` (the bucket's policy), and it signs its
+    plans: the pointer must name a plan directly below ``plans``, every
+    row must be one the planner writes (`read_plan`), and the plan must be
+    signed as it is, for the pointer's token, with a key this machine has
+    a copy of (``~/.lux/keys/<the planner record's name>.key``); an
+    unsigned plan is sent only with ``--allow-unsigned``, a wrongly signed
+    one never. Before each upload it reads the
     pointer again, and when a newer plan is there it stops (`superseded`):
     the next run takes that one, and what was made is ``done`` in it.
 
     ``--file <plan>`` sends a plan on the machine that made it instead
-    (`uploads_from`: this machine, this idmap, its token unchanged). Either
+    (`uploads_from`: this machine, this idmap, its token unchanged, signed). Either
     way its removals are left out but with ``--remove``, ``--limit N``
     sends its first N edits, and ``perMinute`` (60) is every request the
     workers make, shared between them."""
 
-    options = ("remove", "limit")
+    options = ("remove", "limit", "allow_unsigned")
     dest_prefix = WIKIDATA
     optional_keys = {"perMinute": 60, "plans": None}
 
@@ -654,13 +709,27 @@ class LuxIdUploader(LuxIdPlans):
         body = transfer_for(url, self.configs).read_object(url)
         return json.loads(body) if body else None
 
+    def check_pointer(self, latest):
+        """Raise ``ValueError`` unless the pointer names a plan directory
+        (`PLAN_DIR`) directly below ``plans``, before anything is copied."""
+        url = self.plans_url() + LATEST_PLAN
+        plan = latest.get("plan") if isinstance(latest, dict) else None
+        if not (isinstance(plan, str) and PLAN_DIR.fullmatch(plan)):
+            raise ValueError(f"upload {self.name}: {url} names the plan {plan!r}, which is not "
+                             f"a plan's directory (plan-<YYYYMMDD>T<HHMMSS>Z): nothing is sent")
+        if latest.get("url") != f"{self.plans_url()}{plan}/":
+            raise ValueError(f"upload {self.name}: {url} puts the plan at {latest.get('url')!r}, "
+                             f"not below {self.plans_url()}: nothing is sent")
+
     def fetch_latest(self):
-        """``(pointer, plan directory here)``: the latest plan, copied to
-        `local_dir` and checked whole (`check_files`)."""
+        """``(pointer, plan directory here)``: the latest plan, its pointer
+        checked (`check_pointer`), copied to `local_dir` and checked whole
+        (`check_files`), the pointer's and `check_signature`."""
         latest = self.latest()
         if not latest:
             raise FileNotFoundError(f"upload {self.name}: no plan in {self.plans_url()} yet "
                                     f"(the planner's latest-plan.json)")
+        self.check_pointer(latest)
         fetched = os.path.join(self.local_dir(), "fetched")
         here = os.path.join(fetched, latest["plan"])
         transfer_for(latest["url"], self.configs).download(
@@ -672,6 +741,8 @@ class LuxIdUploader(LuxIdPlans):
             raise RuntimeError(f"upload {self.name}: {latest['url']} is not the plan "
                                f"{LATEST_PLAN} names (token {summary.get('token')}, not "
                                f"{latest.get('token')})")
+        self.check_signature(here, latest.get("token"),
+                             f"upload {self.name}: the plan {latest['url']}")
         return latest, here
 
     def superseded(self, plan):
@@ -740,11 +811,12 @@ class LuxIdUploader(LuxIdPlans):
 
     def uploads_from(self, path):
         """A plan on the machine that made it (`check_plan`), whole
-        (`check_files`)."""
+        (`check_files`) and signed (`check_signature`)."""
         self.check_canonical()
         summary, plan = self.plan_files(path)
         self.check_plan(summary)
         self.check_files(summary, plan)
+        self.check_signature(os.path.dirname(plan), summary.get("token"))
         return self.uploads_of(plan)
 
     def uploads_of(self, plan, published=None):
