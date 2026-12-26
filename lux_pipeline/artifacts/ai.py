@@ -497,7 +497,9 @@ class AiResults(ArtifactGenerator):
         self.left_out = stats.pop("left_out_rows")
         self.made_from = {"chai": None if dump else self.setting, "task": self.task,
                           "versions": self.versions, "why_full": why_full, **stats}
-        return {rel: stats["subjects"]}
+        # its rows: the values (for links, one pair each), not the records
+        # they are of, so maxGrowth and maxShrink judge what a pull adds
+        return {rel: stats["values"]}
 
     def full_pull(self, path, source, dump=None):
         """Write every current row of the task `source` (a `ChaiSource`, or
@@ -837,6 +839,8 @@ def min_confidence_problems(record):
     floor = record.get("minConfidence")
     if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float))):
         return [f"minConfidence {floor!r}: a number"]
+    if floor is not None and not 0 <= floor <= 1:
+        return [f"minConfidence {floor!r}: a share, 0 to 1"]
     return []
 
 

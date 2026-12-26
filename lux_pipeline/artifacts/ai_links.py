@@ -16,12 +16,14 @@ store checks both URIs and makes them canonical, and a curator's
 different-from beats an AI same-as there as for any member.
 
 The record's optional ``minConfidence`` leaves out a value whose
-``confidence`` is below it; a value with no ``confidence`` is kept. The same
-relation to the same record twice for one subject gives one pair.
+``confidence`` is below it; a value with no ``confidence`` is kept. Both
+are shares, 0 to 1: a value's outside that is left out as ``schema``. The
+same relation to the same record twice for one subject gives one pair.
 
 A ``sameAs`` whose ``other`` is not a canonical URI of a configured source
 (`value_problem`) is left out when it is pulled, counted as
-``other_not_a_record`` (no configured namespace, or a LUX URI) or
+``other_not_a_record`` (no configured source's namespace, though
+``canonicalize`` keeps an ``other_external_matches`` URI; or a LUX URI) or
 ``other_not_canonical``: it would merge two records, so a malformed one is
 not made canonical on the way.
 """
@@ -42,7 +44,8 @@ class Links(AiProcessor):
         "properties": {
             "relation": {"enum": sorted(RELATIONS)},
             "other": {"type": "string", "pattern": "^https?://"},
-            "confidence": {"type": "number"},
+            # a share: one on another scale (0-100) is left out as schema
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         },
     }
 
@@ -63,6 +66,9 @@ class Links(AiProcessor):
     def value_problem(self, value):
         """A ``sameAs`` names a canonical record of a configured source as
         ``other``: ``(reason, why)`` otherwise."""
+        if not isinstance(value, dict):
+            # a record's own valueSchema may allow it; a link is an object
+            return ("schema", f"{type(value).__name__}, not an object")
         if value.get("relation") != "sameAs":
             return None
         other = value.get("other")
@@ -71,9 +77,11 @@ class Links(AiProcessor):
         internal = getattr(self.configs, "internal_uri", None)
         if internal and other.startswith(internal):
             return ("other_not_a_record", f"{other} is a LUX URI, not a source record's")
-        canon = self.configs.canonicalize(other)
-        if canon is None:
+        # a source, not canonicalize's None: that keeps a URI with any
+        # other_external_matches fragment in it (orcid.org, viaf.org/viaf/)
+        if self.configs.split_uri(self.configs.rewrite_uri(other)) is None:
             return ("other_not_a_record", f"{other} is in no configured source's namespace")
+        canon = self.configs.canonicalize(other)
         if canon != other:
             return ("other_not_canonical", f"{other} is not canonical: {canon}")
         return None

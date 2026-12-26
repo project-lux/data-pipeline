@@ -1072,9 +1072,11 @@ out at pull, its reason one of `REASONS`) is what the values do:
 `AiResults.judgments` / `fix_rows` / `table_rows` / `pairs` hand its entries to the stores.
 `ai_links.Links` (pipeline-configs `ai_links`, a `pairs` member in place of `llm_matches`):
 `{relation: sameAs|differentFrom, other, confidence?}` values as `equivs` / `diffs` pairs, origin
-`{artifact, id}`, optional `minConfidence`, each relation to each record once; a `sameAs` whose
-`other` is not a canonical record of a configured source is left out at pull (`value_problem`:
-`other_not_a_record`, `other_not_canonical`).
+`{artifact, id}`, optional `minConfidence` (0 to 1, as is a value's `confidence`), each relation to
+each record once; a `sameAs` whose `other` is not a canonical record of a configured source
+(`split_uri` finds one: `canonicalize` alone keeps `other_external_matches` URIs) is left out at
+pull (`value_problem`: `other_not_a_record`, `other_not_canonical`). An `AiResults` file's row count
+is its values, not its subjects (what `maxShrink` / `maxGrowth` judge).
 `ai_classes.ClassOverride` (task `class_override`; no pipeline-configs record until chai has the
 task): `{class, was, confidence?}` values, both in `RECORD_CLASSES` (checked by its `value_schema`
 as pulled), as `entity_judgments` judgments `{type, replaces: was}`, the newest at or above
