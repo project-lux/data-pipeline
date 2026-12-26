@@ -171,3 +171,11 @@ def test_the_assertions_file_gets_no_line_nobody_wrote(tmp_path, caplog):
 
 def test_control_chars():
     assert CONTROL_CHARS.search("a\tb") and not CONTROL_CHARS.search("http://x.org/a bé")
+
+
+def test_the_collector_has_no_bare_except():
+    # a bare except swallows KeyboardInterrupt and SystemExit: Ctrl-C
+    # during a crawl was carried on from (SEC38; the harvester and the
+    # fetchers follow)
+    text = (ROOT / "process" / "collector.py").read_text()
+    assert not re.findall(r"^\s*except:\s*$", text, flags=re.M)

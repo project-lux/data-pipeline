@@ -32,7 +32,7 @@ class Collector(object):
                 if self.debug:
                     logger.debug(f"Failed as years are too far apart: {botbr} vs {botbx}")
                 return False
-        except:
+        except Exception:
             pass
         return True
 
@@ -127,7 +127,7 @@ class Collector(object):
 
         try:
             cls = rec["type"]
-        except:
+        except Exception:
             logger.warning(f"Record without a type: {record}")
             raise
 
@@ -177,7 +177,7 @@ class Collector(object):
                 xrec = xrecord["data"]
                 try:
                     okay = self.should_process_record(rec, xrec, equiv_recs)
-                except:
+                except Exception:
                     logger.error(f"Collect failed to decide if should process {identifier}...")
                     continue
                 if not okay:
@@ -189,7 +189,7 @@ class Collector(object):
                     # Good to add this one
                     try:
                         xrid = xrec["id"]
-                    except:
+                    except Exception:
                         logger.warning(f"In collect, record has no id?! {xrec}")
                         continue
                     xrlbl = xrec.get("_label", lbl)
@@ -208,7 +208,7 @@ class Collector(object):
                         xpfx = xeq["id"].rsplit("/", 1)[0]  ### FIXME: Should this be split_uri ?
                         try:
                             xpfxs[xpfx] += 1
-                        except:
+                        except Exception:
                             xpfxs[xpfx] = 1
 
                     for eq in xrec["equivalent"]:
@@ -271,7 +271,7 @@ class Collector(object):
                                 if self.debug:
                                     try:
                                         self.debug_graph[xrec["id"]].append((eqid, "eq"))
-                                    except:
+                                    except Exception:
                                         self.debug_graph[xrec["id"]] = [(eqid, "eq")]
                             else:
                                 if self.debug:
