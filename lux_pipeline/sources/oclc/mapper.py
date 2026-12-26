@@ -240,7 +240,7 @@ class ViafMapper(Mapper):
                     elif g == "b":
                         rec.classified_as = vocab.instances["male"]
                     elif not g in ["u", "x"]:
-                        logger.debug(f"Unknown gender: {g} in {what}")
+                        logger.debug(f"Unknown gender: {g} in {record['identifier']}")
 
                 nat_list = top.xpath("./viaf:nationalityOfEntity/viaf:data/viaf:text/text()", namespaces=nss)
                 for nat in nat_list:
