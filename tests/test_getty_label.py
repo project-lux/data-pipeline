@@ -55,3 +55,22 @@ def test_an_english_name_that_is_not_preferred_is_not_the_label():
     data = {"type": "Person",
             "identified_by": [name("Rembrandt van Rijn", "nl"), name("Rembrandt", "en", pref=False)]}
     assert mapped(UlanMapper, "ulan", data, "Person")["_label"] == "Rembrandt van Rijn"
+
+
+# --- coordinates --------------------------------------------------------------
+
+
+def place(coords):
+    return {"type": "Place", "identified_by": [
+        name("Oxford", "en"), {"type": "crm:E47_Spatial_Coordinates", "value": coords}]}
+
+
+def test_empty_coordinates_keep_the_place():
+    rec = mapped(TgnMapper, "tgn", place("  "), "Place")
+    assert rec["_label"] == "Oxford"
+    assert "defined_by" not in rec
+
+
+def test_coordinates_are_a_point():
+    rec = mapped(TgnMapper, "tgn", place("[-1.5,52.0]"), "Place")
+    assert rec["defined_by"] == "POINT ( -1.5 52.0 )"

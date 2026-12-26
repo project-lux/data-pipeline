@@ -197,7 +197,7 @@ class GettyMapper(Mapper):
                             if coords[-1] == "]":
                                 coords = coords[:-1]
                             lng, lat = coords.split(",")
-                        top.defined_by = f"POINT ( {lng} {lat} )"
+                            top.defined_by = f"POINT ( {lng} {lat} )"
 
             if hasattr(top, "identified_by"):
                 if not hasattr(top, "_label"):
