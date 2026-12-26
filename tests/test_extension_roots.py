@@ -4,6 +4,7 @@ packages outside lux_pipeline whose classes a ``*Class`` value may name.
 only inside lux_pipeline or under a listed root, and reports any other
 path as an error without importing it."""
 
+import ast
 import sys
 from pathlib import Path
 
@@ -191,24 +192,94 @@ def test_without_the_root_listed_each_reader_refuses(tmp_path, parts):
     assert parts not in sys.modules
 
 
+# what reads a class path and the number of arguments a call passes with
+# the roots among them (a rootless call refuses every listed root, and for
+# load_fed and processor_class says None without a word)
+RESOLVERS = {"resolve_object": 2, "importObject": 2}
+# module-level functions, called by name (``self.load_fed()`` is the
+# IndexArtifact method, which passes them itself)
+ROOT_FUNCTIONS = {"rule_class": 2, "uploader_class": 2, "source_loader_class": 2, "load_fed": 3,
+                  "loader_class": 2}
+# AiResults' static/class methods, called as ``cls.`` or ``AiResults.``
+ROOT_METHODS = {"processor_class": 2, "extra_keys": 2}
+# what an ArtifactRecord made without roots may be asked: what does not
+# resolve its generator (generator_class and sources do)
+ROOTLESS_RECORD_READS = {"data", "generator", "members", "inputs", "needed", "files", "is_index",
+                         "sha256"}
+
+
+def rootless_calls(tree):
+    """``(line, name)`` of each call in `tree` that reads a class path
+    without the extension roots: too few arguments, or the roots given as
+    an empty literal (``()``, ``[]``, None)."""
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name):
+            name = func.id
+            wants = RESOLVERS.get(name) or ROOT_FUNCTIONS.get(name)
+        elif isinstance(func, ast.Attribute):
+            name = func.attr
+            wants = RESOLVERS.get(name) or ROOT_METHODS.get(name)
+        else:
+            continue
+        given = len(node.args) + len(node.keywords)
+        if name == "ArtifactRecord":
+            parent = parents.get(node)
+            if given < 2 and not (isinstance(parent, ast.Attribute) and parent.value is node
+                                  and parent.attr in ROOTLESS_RECORD_READS):
+                found.append((node.lineno, name))
+            continue
+        if wants is None:
+            continue
+        roots = next((k.value for k in node.keywords if k.arg == "roots"), None)
+        if roots is None and len(node.args) >= wants:
+            roots = node.args[wants - 1]
+        empty = (isinstance(roots, (ast.Tuple, ast.List)) and not roots.elts) or \
+            (isinstance(roots, ast.Constant) and roots.value is None)
+        if given < wants or empty:
+            found.append((node.lineno, name))
+    return found
+
+
 def test_every_class_path_read_in_the_package_passes_the_roots():
-    """Each call of resolve_object / importObject in lux_pipeline passes the
-    extension roots (a second argument): one without them refuses every
-    listed root. web/ is left out (being rethought); objects.py defines
-    them."""
-    import ast
+    """Each call in lux_pipeline that reads a class path passes the
+    extension roots: resolve_object / importObject, the helpers over them
+    (rule_class, uploader_class, source_loader_class, load_fed,
+    loader_class, AiResults.processor_class / extra_keys), and an
+    ArtifactRecord whose generator_class or sources is read. One without
+    them (or with ``()``) refuses every listed root. web/ is left out
+    (being rethought); objects.py defines the resolvers."""
     pkg = Path(__file__).parent.parent / "lux_pipeline"
     rootless = []
     for path in sorted(pkg.rglob("*.py")):
         rel = path.relative_to(pkg).as_posix()
         if rel.startswith("web/") or rel == "process/utils/objects.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call):
-                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-                if name in ("resolve_object", "importObject") and len(node.args) + len(node.keywords) < 2:
-                    rootless.append(f"{rel}:{node.lineno}")
+        rootless += [f"{rel}:{line} {name}" for line, name in rootless_calls(ast.parse(path.read_text()))]
     assert rootless == []
+
+
+@pytest.mark.parametrize("code", [
+    "resolve_object(path)", "importObject(path, ())", "resolve_object(path, roots=[])",
+    "rule_class(rec)", "uploader_class(rec, None)", "source_loader_class(cfg)",
+    "load_fed(cfg, 'reconcile_id')", "loader_class(cfg)", "AiResults.processor_class(rec)",
+    "cls.extra_keys(rec, ())", "ArtifactRecord(rec).generator_class", "ArtifactRecord(rec).sources",
+    "r = ArtifactRecord(rec)"])
+def test_the_package_scan_finds_a_rootless_call(code):
+    assert rootless_calls(ast.parse(code)) != []
+
+
+@pytest.mark.parametrize("code", [
+    "resolve_object(path, roots)", "importObject(path, roots_of(cfgs))", "rule_class(rec, roots)",
+    "load_fed(cfg, index, roots)", "self.load_fed()", "cls.processor_class(rec, roots)",
+    "ArtifactRecord(rec).members", "ArtifactRecord(rec).needed", "ArtifactRecord(rec).generator",
+    "ArtifactRecord(rec, roots).generator_class", "ArtifactRecord(rec, roots=r).sources"])
+def test_the_package_scan_passes_a_call_with_roots(code):
+    assert rootless_calls(ast.parse(code)) == []
 
 
 def test_extension_roots_given_as_a_string_is_no_root(tmp_path):
