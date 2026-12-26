@@ -74,6 +74,9 @@ class BneMapper(Mapper):
             top.equivalent = topcls(ident=same)
 
 
+    def handle_group(self, rec, top, topcls):
+        self.handle_common(rec, top, topcls)
+
     def handle_place(self, rec, top, topcls):
         self.handle_common(rec, top, topcls)
         broader = rec.get('broader',[])

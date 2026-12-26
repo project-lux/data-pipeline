@@ -53,7 +53,7 @@ def person(**kw):
 
 # --- BUG6: sameAs only ---------------------------------------------------------
 
-@pytest.mark.parametrize("make", [concept, place])
+@pytest.mark.parametrize("make", [concept, place, group])
 def test_close_matches_are_not_equivalents(bne, make):
     rec = transform(bne, make(sameAs=S, closeMatch=[C]))
     assert equivalents(rec) == [S]
@@ -61,4 +61,13 @@ def test_close_matches_are_not_equivalents(bne, make):
 
 def test_a_persons_see_also_and_p5024_are_not_equivalents(bne):
     rec = transform(bne, person(sameAs=[S], seeAlso=A, P5024=P))
+    assert equivalents(rec) == [S]
+
+
+# --- BUG16: a Group is mapped ---------------------------------------------------
+
+def test_a_group_has_its_name_and_equivalent(bne):
+    rec = transform(bne, group(sameAs=S))
+    assert rec["type"] == "Group"
+    assert [n["content"] for n in rec["identified_by"]] == ["Biblioteca Nacional"]
     assert equivalents(rec) == [S]
