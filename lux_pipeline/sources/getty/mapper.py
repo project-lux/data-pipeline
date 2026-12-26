@@ -178,7 +178,7 @@ class GettyMapper(Mapper):
                             not hasattr(top, "_label")
                             and isinstance(nm, vocab.PrimaryName)
                             and hasattr(nm, "language")
-                            and nm.language[0].id == self.process_langs["en"]
+                            and nm.language[0].id == self.process_langs["en"].id
                         ):
                             top._label = nm.content
 
