@@ -788,6 +788,25 @@ class Cleaner(Mapper):
         except Exception:
             return None
 
+    def drop_empty(self, node):
+        """Delete, at every depth of `node`, a key whose value is ``[]`` or
+        ``{}`` (once its own empty values are gone), and such an entry of a
+        list; ``""``, ``0`` and ``False`` stay (#247, #170). The rules above
+        remove entries and leave their lists behind."""
+        if isinstance(node, dict):
+            for k in list(node):
+                v = node[k]
+                if isinstance(v, (dict, list)):
+                    self.drop_empty(v)
+                    if not v:
+                        del node[k]
+        elif isinstance(node, list):
+            for v in node:
+                if isinstance(v, (dict, list)):
+                    self.drop_empty(v)
+            if any(isinstance(v, (dict, list)) and not v for v in node):
+                node[:] = [v for v in node if not (isinstance(v, (dict, list)) and not v)]
+
     @about_record(lambda self, rec, *a, **kw: (
         "merged", rec.get("yuid") or rec["data"]["id"].rsplit("/", 1)[-1]))
     def transform(self, rec, rectype=None, reference=False):
@@ -893,6 +912,9 @@ class Cleaner(Mapper):
                     data["part_of"].remove(parent)
         elif data['type'] in ['Type', 'Language', 'Currency', 'MeasurementUnit', 'Material'] and "broader" in data:
             pass
+
+        # no key left with an empty list or dict, before the fixes see it
+        self.drop_empty(data)
 
         # the record fixes for merged (and *), by the YUID or an equivalent
         rec = self.apply_record_fixes(rec)
