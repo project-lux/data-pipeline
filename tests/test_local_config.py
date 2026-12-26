@@ -303,3 +303,31 @@ def test_the_installation_records_cannot_be_disabled(root):
     patch(root, "base", {"disabled": True})
     with pytest.raises(ValueError, match="base record, which cannot be disabled"):
         configs(root)
+
+
+# --- a local override's key is checked (SEC27) ------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["@../x", "@../../x", "@nosuchtype", "../x", "@", "a/b"])
+def test_change_local_refuses_a_key_that_is_not_a_record_or_a_type(root, tmp_path, key):
+    from lux_pipeline.config_store import ConfigError
+    store = ConfigRecords(configs(root))
+    before = sorted(p for p in tmp_path.rglob("*.json"))
+    with pytest.raises(ConfigError):
+        store.change_local(key, {"k": "v"})
+    assert sorted(p for p in tmp_path.rglob("*.json")) == before
+
+
+def test_change_local_still_takes_a_real_type(root):
+    store = ConfigRecords(configs(root))
+    path, _, _ = store.change_local("@external", {"merge_order": 4})
+    assert Path(path) == root / "local" / "@external.json"
+
+
+@pytest.mark.parametrize("key", ["a/b", "../x", "@../x", "a\\b"])
+def test_local_overrides_write_refuses_a_path_separator(tmp_path, key):
+    (tmp_path / "local").mkdir()
+    local = LocalOverrides(str(tmp_path / "local"))
+    with pytest.raises(ValueError, match="path separator"):
+        local.write(key, {"a": 1})
+    assert list(tmp_path.rglob("*.json")) == []
