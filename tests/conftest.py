@@ -100,3 +100,29 @@ def _uploads_ready(monkeypatch):
     monkeypatch.setattr(build.CommandHandler, "run_check", lambda self, argv: 0)
     # lux update runs the same check before its first step
     monkeypatch.setattr(update.CommandHandler, "run_check", lambda self, argv: 0)
+
+
+# The modules here whose classes test records name by path, as stand-ins
+# (artifact_fixtures.Lines, ...). A *Class path outside lux_pipeline is
+# imported only under one of the system record's extension_roots
+# (process/utils/objects.py); these are every test's, whatever its
+# configuration lists. tests/test_import_object.py tests the roots
+# themselves, without them.
+TEST_CLASS_ROOTS = ("artifact_fixtures", "test_index_rows", "test_index_artifacts", "test_rules")
+
+
+@pytest.fixture(autouse=True)
+def _test_class_roots(monkeypatch, request):
+    if request.node.get_closest_marker("no_test_class_roots"):
+        return
+    from lux_pipeline.process.utils import objects
+    resolve, outside = objects._resolve, objects.outside_root
+    monkeypatch.setattr(objects, "_resolve",
+                        lambda path, roots=(): resolve(path, (*roots, *TEST_CLASS_ROOTS)))
+    monkeypatch.setattr(objects, "outside_root",
+                        lambda path, roots=(): outside(path, (*roots, *TEST_CLASS_ROOTS)))
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "no_test_class_roots: resolve *Class paths without "
+                                       "conftest's TEST_CLASS_ROOTS")

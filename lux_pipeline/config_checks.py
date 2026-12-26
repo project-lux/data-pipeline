@@ -20,7 +20,7 @@ needs the other records of the stores (a key or a name already used).
 from lux_pipeline import config as _config
 from lux_pipeline import config_schema as schema
 from lux_pipeline.artifacts.record import ArtifactRecord
-from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object, roots_of
 
 WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
 
@@ -44,15 +44,20 @@ class RecordCheck:
         return []
 
     def class_problems(self):
-        """Each ``*Class`` value has to import."""
+        """Each ``*Class`` value has to import. A path outside
+        ``lux_pipeline`` is imported to see only under one of the system
+        record's ``extension_roots``; any other is an error (lux refuses to
+        import it), found without importing it: a check has no side
+        effects."""
         problems = []
+        roots = roots_of(self.cfgs)
         for k, value in self.data.items():
             if not k.endswith("Class") or not isinstance(value, str):
                 continue
             if not value:
                 problems.append(f"{k} is empty (null switches the component off)")
                 continue
-            _, error = resolve_object(value)
+            _, error = resolve_object(value, roots)
             if error:
                 problems.append(f"{k}: {error}")
         return problems
@@ -128,7 +133,16 @@ class SystemCheck(RecordCheck):
             problem = schema.SETTING["machine_alias"].problem(self.data["machine_alias"])
             if problem:
                 problems.append(problem)
-        return problems + self.directory_problems()
+        return problems + self.extension_root_problems() + self.directory_problems()
+
+    def extension_root_problems(self):
+        """``extension_roots`` lists bare top-level package names."""
+        roots = self.data.get("extension_roots")
+        if not isinstance(roots, list):
+            return []       # absent, or not a list (the schema's)
+        return [f"extension_roots: {r!r} is not a top-level package name (a bare name, as "
+                f"mypackage)" for r in roots
+                if not (isinstance(r, str) and r.isidentifier() and r != "lux_pipeline")]
 
     def directory_problems(self):
         """Every directory ``path_types`` names is set: here, by default,
@@ -204,7 +218,7 @@ class SourceCheck(RecordCheck):
         path = self.data.get("mapperClass")
         if not isinstance(path, str) or not path:
             return False
-        cls, error = resolve_object(path)
+        cls, error = resolve_object(path, roots_of(self.cfgs))
         if error or cls is None:
             return False
         from lux_pipeline.process.base.mapper import Mapper
@@ -391,7 +405,7 @@ class ArtifactCheck(RecordCheck):
         download with more to it (`artifacts.pairs.NtPairs`), whose download
         keys are used."""
         from lux_pipeline.artifacts.download import Download
-        cls, error = resolve_object(self.data.get("generatorClass"))
+        cls, error = resolve_object(self.data.get("generatorClass"), roots_of(self.cfgs))
         return not error and isinstance(cls, type) and issubclass(cls, Download)
 
     def member_problems(self, cls):

@@ -493,6 +493,10 @@ BASE = {
                                          "a public configuration."),
     "internal_uri": _k("url", "The namespace of LUX's own records; YUIDs are minted under it."),
     "validatorClass": _k("class", "The record validator (reads <data_dir>/schema)."),
+    "extension_roots": _k("list", "Top-level packages outside lux_pipeline whose classes a "
+                                  "*Class value may name (a deployment's own code), each a bare "
+                                  "name. Default none: a *Class path outside lux_pipeline is "
+                                  "refused, and lux config check does not import it."),
     "validate_allow_underscore_properties": _k("bool", "Whether properties starting with _ pass "
                                                        "validation."),
     "allow_network": _k("bool", "Whether fetchers and harvesters may go to the network."),

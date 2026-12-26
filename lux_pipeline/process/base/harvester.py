@@ -62,7 +62,7 @@ import requests
 import ujson as json
 from lux_pipeline.process.utils import safe_xml
 
-from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.process.utils.objects import importObject, roots_of
 from lux_pipeline.process.change_log import ChangeLog
 from lux_pipeline.process.utils.io import count_lines
 from lux_pipeline.progress import Sliced, null_progress
@@ -557,7 +557,8 @@ class ASHarvester(Sliced):
         return self.protocol_class
 
     def make_protocol(self):
-        cls = importObject(self.config.get("harvestProtocolClass")) or self.default_protocol_class()
+        cls = (importObject(self.config.get("harvestProtocolClass"), roots_of(self.configs))
+               or self.default_protocol_class())
         protocol = cls(self.config)
         protocol.progress = self.progress
         return protocol

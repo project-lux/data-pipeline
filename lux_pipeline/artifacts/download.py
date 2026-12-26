@@ -35,7 +35,7 @@ are refused until an artifact needs them.
 import logging
 import os
 
-from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.process.utils.objects import importObject, roots_of
 from lux_pipeline.config_schema import COMPONENT
 
 from .base import ArtifactError, ArtifactGenerator, file_rows
@@ -106,7 +106,7 @@ class Download(ArtifactGenerator):
         # a downloaded artifact is downloaded as a source is
         path = self.config.get("downloaderClass") or COMPONENT["downloader"].default
         try:
-            cls = importObject(path)
+            cls = importObject(path, roots_of(self.configs))
         except Exception as e:
             raise ArtifactError(f"{self.name}: downloaderClass {path}: {type(e).__name__}: {e}")
         cfg = {k: v for k, v in self.config.items() if k != "dumps_dir"}

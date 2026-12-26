@@ -58,7 +58,7 @@ import collections
 import json
 import logging
 
-from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.process.utils.objects import importObject, roots_of
 from lux_pipeline.process.reference_manager import INTERNAL, REFS
 from lux_pipeline.process.update.base import UpdateStep, uuid_of
 
@@ -288,7 +288,7 @@ class CascadeStep(UpdateStep):
         if not path:
             return None
         try:
-            return importObject(path)
+            return importObject(path, roots_of(self.cfgs))
         except Exception as e:
             logger.warning(f"cascade: the marklogic mapper class {path} cannot be imported "
                            f"({type(e).__name__}: {e}): its excluded records are not protected")

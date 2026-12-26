@@ -725,8 +725,8 @@ class AiResults(ArtifactGenerator):
         if not path:
             return None
         if self._processor is None:
-            from lux_pipeline.process.utils.objects import importObject
-            self._processor = importObject(path)(self.config, self.configs)
+            from lux_pipeline.process.utils.objects import importObject, roots_of
+            self._processor = importObject(path, roots_of(self.configs))(self.config, self.configs)
         return self._processor
 
     def _from_processor(self, method, files):
