@@ -691,7 +691,9 @@ class AiResults(ArtifactGenerator):
         files = [files] if isinstance(files, str) else files
         if len(files) != 1 or not str(files[0]).endswith(".lmdb"):
             problems.append("files: one .lmdb file")
-        return problems
+        # a processor inside lux_pipeline; ArtifactCheck adds one under the
+        # extension roots (part_problems with them)
+        return problems + cls.part_problems(record)
 
     @classmethod
     def part_problems(cls, record, roots=()):

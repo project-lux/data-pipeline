@@ -76,7 +76,6 @@ import socket
 
 from lux_pipeline.process.network.base import transfer_for
 from lux_pipeline.process.utils.io import wanted
-from lux_pipeline.process.utils.objects import roots_of
 from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -156,6 +155,7 @@ def make_uploader(cfgs, name, params=None):
             raise ValueError(f"upload {name} is disabled")
         known = ", ".join(sorted(uploads)) or "none is configured"
         raise ValueError(f"no upload record {name} ({known})")
+    from lux_pipeline.process.utils.objects import roots_of
     cls, error = uploader_class(uploads[name], roots_of(cfgs))
     if cls is None:
         raise ValueError(f"upload {name}: uploaderClass: {error}")
@@ -662,6 +662,7 @@ class IdmapBackupUploader(BaseUploader):
 def idmap_backups(cfgs, map_name=None):
     """The upload records backing up `map_name` (default the machine's
     ``idmap_name``) with an `IdmapBackupUploader`, by name."""
+    from lux_pipeline.process.utils.objects import roots_of
     map_name = map_name or getattr(cfgs, "idmap_name", None)
     out = []
     for name, rec in sorted((getattr(cfgs, "uploads", None) or {}).items()):

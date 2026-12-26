@@ -118,7 +118,8 @@ and import one outside it only when its top-level name is in `roots`, the system
 `extension_roots` (`roots_of(cfgs)`, `Config.extension_roots`; default none), refusing it otherwise
 without importing it (a list; a string gives none): `Config`, the classes holding a configuration
 and the record helpers (`rule_class`, `uploader_class`, `indexes.source_loader_class` / `load_fed` /
-`loader_class`, `AiResults.processor_class`, `ArtifactRecord(data, roots)`) all take them, so a
+`loader_class`, `AiResults.processor_class`, `extra_keys` and `part_problems`, the processor's checks
+`ArtifactCheck` runs with them, `ArtifactRecord(data, roots)`) all take them, so a
 listed root works wherever a `*Class` path is read (a test checks every call passes them); only the
 web (being rethought) resolves inside the package only;
 `Config` reading `system`/`base` and `default` records; `max_workers`, `temp_dir`, `indexes_dir`;
@@ -1074,8 +1075,7 @@ chai (5 s, silent when it cannot), `blocker_steps` when the setting is unset. `-
 `\copy`): the frozen final dump, or a machine with no chai; one made from a dump is made again from
 that file (`meta.dump`, `from.file`), never chai, until `--full`, and is stale when the dump is gone
 or changed. `AiProcessor` (`combine`, `items`, `origin`, the member methods; `required_keys` /
-`optional_keys` / `record_problems`, through `AiResults.extra_keys` and `part_problems`, which
-`lux config check` calls with the extension roots;
+`optional_keys` / `record_problems`, through `AiResults.extra_keys` for `lux config check`;
 `value_schema`, used when the record has no `valueSchema`) is what the values do:
 `AiResults.judgments` / `fix_rows` / `table_rows` / `pairs` hand its entries to the stores.
 `ai_links.Links` (pipeline-configs `ai_links`, a `pairs` member in place of `llm_matches`):

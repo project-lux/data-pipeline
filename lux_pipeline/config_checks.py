@@ -330,11 +330,12 @@ class ArtifactCheck(RecordCheck):
         if callable(own):
             problems.extend(own(self.data))
         # a part the record names (an AI processor), resolved with the
-        # extension roots: what it finds wrong, and the keys it reads
+        # extension roots: what it finds wrong (record_problems has those of
+        # one inside lux_pipeline already), and the keys it reads
         roots = roots_of(self.cfgs)
         parts = getattr(cls, "part_problems", None)
         if callable(parts):
-            problems.extend(parts(self.data, roots))
+            problems.extend(p for p in parts(self.data, roots) if p not in problems)
         extra = getattr(cls, "extra_keys", None)
         return problems + self.unknown_key_problems(cls, schema.ARTIFACT, "artifact",
                                                     extra(self.data, roots) if callable(extra) else ())
