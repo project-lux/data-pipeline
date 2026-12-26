@@ -738,7 +738,13 @@ class IdmapBackupUploader(BaseUploader):
     and leaves the newest ``keep`` local copies. `stale` compares the
     idmap's marker now with the pointer's: anything written to either
     table since (a counter, a TRUNCATE, a restore) makes it stale, and so
-    does no pointer at all."""
+    does no pointer at all.
+
+    Each backup is signed (`UploadSignature`, with this record's key,
+    ``~/.lux/keys/<name>.key``, made the first time): ``signature.json``
+    beside the manifest covers every file and the update token, and
+    ``lux restore`` checks it (`verify_backup`) before it replaces the
+    idmap. The key never goes where the backups do."""
 
     optional_keys = {"map": None, "keep": 2}
 
@@ -789,6 +795,9 @@ class IdmapBackupUploader(BaseUploader):
         why = Backup.refused(idmap)
         if why:
             raise ValueError(f"upload {self.name}: {why}")
+        # the key first: a backup it cannot sign is not made
+        signer = UploadSignature(self.name)
+        signer.key(make=True)
         marker = idmap.change_marker()
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         out = os.path.join(self.local_dir(), f"{name}-{stamp}")
@@ -804,6 +813,7 @@ class IdmapBackupUploader(BaseUploader):
             backup.add(idmap, "map", name)
             backup.finish(change_marker=marker, update_token=idmap.update_token,
                           machine=getattr(self.configs, "machine_alias", None))
+            signer.sign(out, backup.manifest.get("update_token"))
         except BaseException:
             shutil.rmtree(out, ignore_errors=True)
             raise
@@ -823,8 +833,10 @@ class IdmapBackupUploader(BaseUploader):
         """A backup `get_uploads` made whose upload failed, sent as it is:
         a directory with this map's ``manifest.json``. One made before
         the idmap last changed is still sent, and the pointer records its
-        marker, so ``--check`` still finds the idmap's backup behind."""
-        from lux_pipeline.process.backup import Backup
+        marker, so ``--check`` still finds the idmap's backup behind. Its
+        signature must be this record's and right; one made before
+        backups were signed is signed now."""
+        from lux_pipeline.process.backup import MANIFEST, Backup
         out = os.path.abspath(os.path.expanduser(path))
         name = self.map_name()
         try:
@@ -835,6 +847,14 @@ class IdmapBackupUploader(BaseUploader):
         if not entries or "change_marker" not in backup.manifest:
             raise ValueError(f"upload {self.name}: {out} is not a backup of {name} made by "
                              f"this upload (no entry for it, or no change marker)")
+        token = backup.manifest.get("update_token")
+        if os.path.exists(os.path.join(out, SIGNATURE)):
+            UploadSignature.verify(out, token, (MANIFEST, *entries[0].get("files", ())),
+                                   keys={self.name}, what=f"upload {self.name}: {out}")
+        else:
+            logger.info(f"upload {self.name}: {out} was made before backups were signed: "
+                        f"signing it now")
+            UploadSignature(self.name).sign(out, token)
         now = json.loads(json.dumps(self.open_idmap().change_marker()))
         if now != backup.manifest["change_marker"]:
             logger.warning(f"upload {self.name}: {name} has changed since {os.path.basename(out)} "
@@ -897,6 +917,24 @@ class IdmapBackupUploader(BaseUploader):
                     f"lux upload --type {self.name}")
         self.unchanged_since = latest
         return None
+
+    @classmethod
+    def verify_backup(cls, cfgs, backup, entry, allow_unsigned=False):
+        """Raise ``RuntimeError`` unless `backup` (a `Backup`) is signed,
+        as it is, by an upload record of this class with its key here,
+        its signature covering the manifest and `entry`'s files; an
+        unsigned one passes, at a warning, only with `allow_unsigned`.
+        What ``lux restore`` asks before it replaces the idmap."""
+        from lux_pipeline.process.backup import MANIFEST
+        keys = set()
+        for name, rec in (getattr(cfgs, "uploads", None) or {}).items():
+            klass, _ = uploader_class(rec)
+            if klass is not None and issubclass(klass, cls):
+                keys.add(name)
+        return UploadSignature.verify(
+            backup.directory, backup.manifest.get("update_token"),
+            (MANIFEST, *entry.get("files", ())), keys=keys, allow_unsigned=allow_unsigned,
+            what=f"the backup {backup.directory}")
 
     def current(self):
         latest = self.unchanged_since
