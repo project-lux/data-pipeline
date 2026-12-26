@@ -69,14 +69,13 @@ class DnbMapper(Mapper):
         active = None
         if "periodOfActivity" in rec:
             doa = rec["periodOfActivity"]
-            if "-" in doa[1:]:
-                # can split into range. Otherwise, what to do with '1800'?
-                try:
-                    bs, es = doa.split("-")
-                except:
-                    # multiple -s??
-                    # print(doa)
-                    pass
+            if type(doa) == list:
+                doa = doa[0] if doa else ""
+            parts = doa.split("-") if type(doa) == str and "-" in doa[1:] else []
+            if len(parts) == 2:
+                # a range: begin and end. Otherwise ('1800', or several
+                # -s), what to do?
+                bs, es = parts
                 try:
                     b, be = make_datetime(bs)
                 except:
