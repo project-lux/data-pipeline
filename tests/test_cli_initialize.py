@@ -559,7 +559,7 @@ def test_clone_runs_git_and_wires_the_result(tmp_path, monkeypatch):
     monkeypatch.setattr(initialize.subprocess, "run", fake_run)
     root = tmp_path / "inst"
     bp = init([str(root), "--clone"])
-    assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
+    assert calls == [["git", "clone", "--", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
     assert bp == root / "pipeline-configs" / "system"
     assert wired_to_subs(root, bp)
     # a rerun does not clone again
@@ -572,6 +572,20 @@ def test_clone_failure_is_reported(tmp_path, monkeypatch):
                         lambda cmd, **kw: type("R", (), {"returncode": 128, "stderr": "fatal: nope", "stdout": ""})())
     with pytest.raises(RuntimeError, match="git clone .* failed: fatal: nope"):
         init([str(tmp_path / "inst"), "--clone", "https://example.org/x.git"])
+
+
+def test_a_url_that_looks_like_an_option_is_still_the_url(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return type("R", (), {"returncode": 128, "stderr": "fatal: not a repository", "stdout": ""})()
+
+    monkeypatch.setattr(initialize.subprocess, "run", fake_run)
+    root = tmp_path / "inst"
+    with pytest.raises(RuntimeError, match="git clone"):
+        init([str(root), "--clone=--upload-pack=touch x"])
+    assert calls == [["git", "clone", "--", "--upload-pack=touch x", str(root / "pipeline-configs")]]
 
 
 def fake_git(monkeypatch, calls):
@@ -588,7 +602,7 @@ def test_a_new_installation_clones_pipeline_configs(tmp_path, monkeypatch, capsy
     fake_git(monkeypatch, calls)
     root = tmp_path / "inst"
     bp = init([str(root)])
-    assert calls == [["git", "clone", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
+    assert calls == [["git", "clone", "--", initialize.PIPELINE_CONFIGS_URL, str(root / "pipeline-configs")]]
     assert bp == root / "pipeline-configs" / "system"
     assert not (root / "config_cache").exists()
     assert (root / ".env").read_text().startswith(f"LUX_BASEPATH={bp}\nLUX_GOOGLE_SHEET_ID=\nLUX_BASE_DIR={root}\n")
