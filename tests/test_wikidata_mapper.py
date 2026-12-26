@@ -1,0 +1,60 @@
+"""WdMapper.transform (sources/wikidata/mapper.py) over rows as the
+datacache holds them (WdFetcher.post_process's shape): one row in, the
+record out. No network and no Postgres: no reference is looked up."""
+
+import copy
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from lux_pipeline.sources.wikidata.mapper import WdMapper
+
+PERIOD = "http://vocab.getty.edu/aat/300081446"
+
+
+@pytest.fixture
+def wd():
+    cfgs = SimpleNamespace(globals={}, internal={}, external={}, results={"merged": {}})
+    return WdMapper({"all_configs": cfgs, "namespace": "http://www.wikidata.org/entity/",
+                     "name": "wikidata", "acquirer": None})
+
+
+def row(label="Edo period", **claims):
+    return {"id": "Q9", "prefLabel": {"en": label}, "altLabel": {}, "description": {}, **claims}
+
+
+def transform(wd, data, rectype, **kw):
+    return wd.transform({"identifier": data["id"], "data": data}, rectype, **kw)["data"]
+
+
+def classes(rec):
+    return [c["id"] for c in rec.get("classified_as", [])]
+
+
+# --- BUG4: a Period is classified as one --------------------------------------
+
+def test_a_period_is_classified_as_a_period_and_its_row_is_not_changed(wd):
+    data = row()
+    before = copy.deepcopy(data)
+    rec = transform(wd, data, "Period")
+    assert classes(rec) == [PERIOD]
+    assert data == before
+
+
+def test_a_periods_classification_invents_no_timespan(wd):
+    """process_period_record's date-from-the-name branch is the units'
+    rule; Wikidata's dates are P580 and P582, so a Period named like a date
+    is classified and nothing more."""
+    rec = transform(wd, row("19th century"), "Period")
+    assert classes(rec) == [PERIOD]
+    assert "timespan" not in rec
+
+
+def test_a_period_mapped_as_a_reference_is_not_classified(wd):
+    rec = transform(wd, row(), "Period", reference=True)
+    assert "classified_as" not in rec
+
+
+def test_an_event_is_not_classified_as_a_period(wd):
+    assert PERIOD not in classes(transform(wd, row(), "Event"))
