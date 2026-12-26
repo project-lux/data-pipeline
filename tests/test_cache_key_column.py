@@ -85,6 +85,20 @@ def test_any_other_column_is_refused_before_a_statement(call, bad):
     assert [q for q, _ in c.conn.queries if "information_schema" not in q] == []
 
 
+@pytest.mark.parametrize("call", sorted(CALLS))
+def test_a_refused_column_does_not_land_the_buffered_rows(call):
+    """The column is checked before the read barrier too: a refused call
+    leaves the buffered upserts where they were."""
+    c = cache()
+    c.conn.rows_all, c.conn.autocommit = [], True
+    landed = []
+    c._batch = {"pending": object()}
+    c._emit_batch = lambda: landed.append(True)
+    with pytest.raises(ValueError, match="not a key column"):
+        CALLS[call](c, ID, "x")
+    assert landed == []
+
+
 def test_none_is_the_caches_own_key_column():
     assert statements("get", YUID, None) == [f"SELECT * FROM {T} WHERE yuid = %s"]
     c = cache()

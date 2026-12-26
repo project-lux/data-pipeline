@@ -1026,8 +1026,8 @@ class PooledCache(AbstractCache, PostgresStorage):
             self.pools.commit_all()
 
     def has_item(self, key, _key_type=None, timestamp=None):
-        self._read_barrier()
         _key_type = self._key_column(_key_type)
+        self._read_barrier()
         if timestamp is None:
             qry = f"SELECT 1 FROM {self.name} WHERE {_key_type} = %s LIMIT 1"
             params = (key,)
