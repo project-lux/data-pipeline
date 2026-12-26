@@ -3,6 +3,13 @@ from cromulent import model, vocab
 
 
 class RorMapper(Mapper):
+    # the external ids that are equivalents: ISNI is not a configured
+    # source, so its URIs are kept through other_external_matches
+    EXTERNAL_ID_NAMESPACES = {
+        "isni": "http://isni.org/isni/",
+        "wikidata": "http://www.wikidata.org/entity/",
+    }
+
     def __init__(self, config):
         Mapper.__init__(self, config)
 
@@ -86,13 +93,14 @@ class RorMapper(Mapper):
                     lo.digitally_carried_by = do
                     top.subject_of = lo
 
-        known_typs = {"ISNI": "isni", "Wikidata": "wd"}
         if "external_ids" in rec and rec["external_ids"]:
             for ext in rec["external_ids"]:
-                typ = ext["type"]
-                if typ in known_typs:
+                # the dump (v2) writes the types in lower case, v1 "ISNI"
+                ns = self.EXTERNAL_ID_NAMESPACES.get(ext["type"].lower())
+                if ns:
                     for a in ext["all"]:
-                        top.equivalent = model.Group(ident=f"{known_typs[typ]}{a}")
+                        # ISNIs without their spaces, as the VIAF mapper writes them
+                        top.equivalent = model.Group(ident=f"{ns}{a.replace(' ', '')}")
 
         # Relationships
         if "relationships" in rec and rec["relationships"]:
