@@ -269,17 +269,21 @@ def test_google_as_a_service_account(tmp_path, monkeypatch, caplog):
     assert not Path(cfgs.data_dir, "token.json").exists()
 
 
-def test_a_service_account_key_under_data_dir_readable_by_others(tmp_path, monkeypatch, caplog):
+def test_a_service_account_key_readable_by_others_is_refused(tmp_path, monkeypatch):
     cfgs = Cfgs(tmp_path)
-    Path(cfgs.data_dir, "sa.json").write_text("{}")
-    Path(cfgs.data_dir, "sa.json").chmod(0o644)
+    key = Path(cfgs.data_dir, "sa.json")
+    key.write_text("{}")
+    key.chmod(0o644)
     cfgs.google_service_account = "sa.json"
-    assert sheets.service_account_path(cfgs) == os.path.join(cfgs.data_dir, "sa.json")
+    assert sheets.service_account_path(cfgs) == str(key)
     seen = []
     fake_google(monkeypatch, Sheet(TABS), seen)
+    with pytest.raises(RuntimeError, match=f"{key} can be read by others: chmod 600 {key}"):
+        sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
+    assert seen == []
+    key.chmod(0o600)
     sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
-    assert seen[0][0] == os.path.join(cfgs.data_dir, "sa.json")
-    assert "can be read by other users: chmod 600" in caplog.text
+    assert seen[0][0] == str(key)
 
 
 def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monkeypatch):
@@ -300,6 +304,7 @@ def test_a_missing_key_file_or_an_unshared_sheet_says_what_to_do(tmp_path, monke
 
     key = tmp_path / "key.json"
     key.write_text("{}")
+    key.chmod(0o600)
     cfgs.google_service_account = str(key)
     fake_google(monkeypatch, Unshared(TABS), [])
     with pytest.raises(RuntimeError, match=r"share the sheet with lux-sheets@project\.iam\."
@@ -322,29 +327,26 @@ def lux_home(tmp_path, monkeypatch):
     return home / ".lux"
 
 
-def test_a_persons_google_files_are_looked_for_in_lux_home_first(tmp_path, lux_home, caplog):
-    data = tmp_path / "d"
-    data.mkdir()
+def test_a_persons_google_files_are_in_lux_home_only(tmp_path, lux_home, monkeypatch):
+    """The old token.json / credentials.json in data_dir are not read (SEC36)."""
     home_token, home_creds = str(lux_home / sheets.TOKEN), str(lux_home / sheets.CREDENTIALS)
-    # none anywhere: ~/.lux, where they are to go
-    assert sheets.oauth_paths(str(data)) == (home_token, home_creds)
-    # the old names in data_dir: read, with a warning once to move them
-    (data / "token.json").write_text("{}")
-    (data / "credentials.json").write_text("{}")
-    assert sheets.oauth_paths(str(data)) == (str(data / "token.json"), str(data / "credentials.json"))
-    sheets.oauth_paths(str(data))
-    assert caplog.text.count("Google credentials belong in ~/.lux") == 2
-    assert f"mv {data / 'token.json'} {home_token}" in caplog.text
-    # ~/.lux wins
-    lux_home.mkdir()
-    Path(home_token).write_text("{}")
-    assert sheets.oauth_paths(str(data)) == (home_token, str(data / "credentials.json"))
+    assert sheets.oauth_paths() == (home_token, home_creds)
+    cfgs = Cfgs(tmp_path)
+    Path(cfgs.data_dir, "token.json").write_text("{}")
+    Path(cfgs.data_dir, "credentials.json").write_text("{}")
+    assert sheets.oauth_paths() == (home_token, home_creds)
+    oauth = []
+    fake_google(monkeypatch, Sheet(TABS), [], oauth)
+    with pytest.raises(RuntimeError, match="no valid Google token and no OAuth client"):
+        sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
+    assert oauth == []
 
 
 def test_a_new_token_is_written_to_lux_home_privately(tmp_path, lux_home, monkeypatch):
     cfgs = Cfgs(tmp_path)
     lux_home.mkdir(mode=0o700)
     (lux_home / sheets.CREDENTIALS).write_text("{}")
+    (lux_home / sheets.CREDENTIALS).chmod(0o600)
     oauth = []
     fake_google(monkeypatch, Sheet(TABS), [], oauth)
     sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
@@ -357,16 +359,24 @@ def test_a_new_token_is_written_to_lux_home_privately(tmp_path, lux_home, monkey
     assert oauth == [("token", str(token))]
 
 
-def test_an_old_token_in_data_dir_is_used_and_a_minted_one_goes_to_lux_home(tmp_path, lux_home,
-                                                                           monkeypatch):
+@pytest.mark.parametrize("name", [sheets.TOKEN, sheets.CREDENTIALS])
+def test_a_token_or_client_file_others_can_read_is_refused(tmp_path, lux_home, monkeypatch, name):
     cfgs = Cfgs(tmp_path)
-    Path(cfgs.data_dir, "credentials.json").write_text("{}")
+    lux_home.mkdir(mode=0o700)
+    (lux_home / sheets.CREDENTIALS).write_text("{}")
+    (lux_home / sheets.CREDENTIALS).chmod(0o600)
+    if name == sheets.TOKEN:
+        (lux_home / sheets.TOKEN).write_text("{}")
+    path = lux_home / name
+    path.chmod(0o644)
     oauth = []
     fake_google(monkeypatch, Sheet(TABS), [], oauth)
+    with pytest.raises(RuntimeError, match=f"{path} can be read by others: chmod 600 {path}"):
+        sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
+    assert oauth == []
+    path.chmod(0o600)
     sheets.GoogleSheetImport(cfgs).fetch(cfgs.data_dir)
-    assert oauth == [("flow", os.path.join(cfgs.data_dir, "credentials.json"))]
-    assert (lux_home / sheets.TOKEN).exists() and lux_home.stat().st_mode & 0o777 == 0o700
-    assert not Path(cfgs.data_dir, "token.json").exists()
+    assert oauth and oauth[0][1] == str(path)
 
 
 def test_no_google_credentials_says_where_to_put_them(tmp_path, lux_home, monkeypatch):

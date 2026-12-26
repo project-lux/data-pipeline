@@ -1430,7 +1430,8 @@ companion PR.
    * The sheet's id is a machine setting, `LUX_GOOGLE_SHEET_ID` in the
      `.env` (`Config.google_sheet_id`), not the record's `sheet` as planned:
      pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
-     without it, with a warning to move it.
+     without it, with a warning to move it. The credentials are in `~/.lux`
+     only (2026-12-26), each file its owner's alone.
    * No `google_sheets` record means no sheet (Rob, 2026-12-02): nothing is
      fetched, `--file` (now `lux artifact --read`) refuses, no sheet file is read (no fixes; a
      `google.csv` in `data_dir` is not loaded), and the other CSVs still

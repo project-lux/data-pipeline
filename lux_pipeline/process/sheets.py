@@ -53,8 +53,7 @@ import logging
 import os
 import shutil
 
-from lux_pipeline.log import warn_once
-from lux_pipeline.process.utils.io import lux_home_file, md5_file, write_private
+from lux_pipeline.process.utils.io import check_private, lux_home_file, md5_file, write_private
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -350,9 +349,9 @@ class GoogleSheetImport(SheetImport):
     email, as a viewer): nothing is minted, stored or refreshed, and no
     browser is needed, so it suits a build machine. Otherwise as a person:
     the OAuth client is ``~/.lux/google-credentials.json`` and the token
-    minted from it is kept in ``~/.lux/google-token.json`` (`oauth_paths`;
-    the old ``credentials.json`` / ``token.json`` in ``data_dir`` are read
-    when ``~/.lux`` has none, with a warning to move them)."""
+    minted from it is kept in ``~/.lux/google-token.json`` (`oauth_paths`).
+    Each of these files must be its owner's alone (`check_private`): one
+    others can read stops the read, saying the ``chmod 600`` to run."""
 
     SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
     PAGE = 500
@@ -400,9 +399,11 @@ class GoogleSheetImport(SheetImport):
         if key:
             return build("sheets", "v4", credentials=self.service_account(key)).spreadsheets()
 
-        tokfn, credfn = oauth_paths(self.data_dir)
-        creds = (Credentials.from_authorized_user_file(tokfn, self.SCOPES)
-                 if os.path.exists(tokfn) else None)
+        tokfn, credfn = oauth_paths()
+        creds = None
+        if os.path.exists(tokfn):
+            check_private(tokfn)
+            creds = Credentials.from_authorized_user_file(tokfn, self.SCOPES)
         if not creds or not creds.valid:
             if creds and creds.expired and creds.refresh_token:
                 creds.refresh(Request())
@@ -412,21 +413,20 @@ class GoogleSheetImport(SheetImport):
                         f"no valid Google token and no OAuth client to authorise with: put the "
                         f"client's JSON in {lux_home_file(CREDENTIALS)} (or set "
                         f"LUX_GOOGLE_SERVICE_ACCOUNT to a service account's key file)")
+                check_private(credfn)
                 creds = InstalledAppFlow.from_client_secrets_file(
                     credfn, self.SCOPES).run_local_server(port=0)
-            # always kept in ~/.lux, the token's own, never data_dir
+            # always kept in ~/.lux, its owner's alone
             write_secret(lux_home_file(TOKEN), creds.to_json())
         return build("sheets", "v4", credentials=creds).spreadsheets()
 
     def service_account(self, key):
-        """Credentials for the service account whose key file is `key`. A
-        key file other users can read is a warning (chmod 600)."""
+        """Credentials for the service account whose key file is `key`,
+        which must be its owner's alone (`check_private`)."""
         from google.oauth2 import service_account
         if not os.path.isfile(key):
             raise RuntimeError(f"LUX_GOOGLE_SERVICE_ACCOUNT names {key}, which is not a file")
-        if os.stat(key).st_mode & 0o077:
-            logger.warning(f"{key}, a service account's private key, can be read by other "
-                           f"users: chmod 600 {key}")
+        check_private(key)
         creds = service_account.Credentials.from_service_account_file(key, scopes=self.SCOPES)
         self.account = creds.service_account_email
         logger.info(f"reading the sheet as service account {self.account}")
@@ -455,27 +455,14 @@ class GoogleSheetImport(SheetImport):
             start += self.PAGE
 
 
-# the OAuth client and the token minted from it, in ~/.lux (`oauth_paths`),
-# and their old names in data_dir
+# the OAuth client and the token minted from it, in ~/.lux (`oauth_paths`)
 TOKEN, CREDENTIALS = "google-token.json", "google-credentials.json"
-OLD_NAMES = {TOKEN: "token.json", CREDENTIALS: "credentials.json"}
 
 
-def oauth_paths(data_dir):
-    """``(token, credentials)``: each the file in ``~/.lux`` (`TOKEN`,
-    `CREDENTIALS`) when it is there, else its old name in `data_dir` when
-    that is there (a warning, once, to move it), else the ``~/.lux`` one."""
-    out = []
-    for name in (TOKEN, CREDENTIALS):
-        home = lux_home_file(name)
-        old = os.path.join(data_dir, OLD_NAMES[name])
-        if not os.path.exists(home) and os.path.exists(old):
-            warn_once(f"{old}: Google credentials belong in ~/.lux, not data_dir: "
-                      f"mv {old} {home} && chmod 600 {home}", key=("credentials", old))
-            out.append(old)
-        else:
-            out.append(home)
-    return tuple(out)
+def oauth_paths():
+    """``(token, credentials)``: the files in ``~/.lux`` (`TOKEN`,
+    `CREDENTIALS`), there or not."""
+    return lux_home_file(TOKEN), lux_home_file(CREDENTIALS)
 
 
 def write_secret(path, text):

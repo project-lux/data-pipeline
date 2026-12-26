@@ -1162,9 +1162,10 @@ a machine setting in `config_schema.SETTINGS`, never in the public configuration
 `<data_dir>/google_sheet_id.txt` with a warning; read as the service account whose key file
 `LUX_GOOGLE_SERVICE_ACCOUNT` names (`sheets.service_account_path`: `~` expanded, relative under
 `data_dir`; the sheet shared with its email; a 403/404 says so), else as a person with
-`~/.lux/google-token.json` / `google-credentials.json` (`sheets.oauth_paths`; the old `token.json` /
-`credentials.json` in `data_dir` read only when `~/.lux` has none, a warning; a new token always
-written to `~/.lux`, 0600: `write_secret`); no `google_sheets` record means no sheet: nothing
+`~/.lux/google-token.json` / `google-credentials.json` (`sheets.oauth_paths`; nothing in `data_dir`
+is read; a new token always written to `~/.lux`, 0600: `write_secret`); the key file, the token and
+the client file must each be their owner's alone, else the read stops with the `chmod 600` to run
+(`process/utils/io.check_private`, beside `write_private`; the Wikidata bot's credentials use it too); no `google_sheets` record means no sheet: nothing
 fetched (`--read` has no artifact to make), nothing made, and `lux build` does not ask for it
 (`build.sheet_configured`); `lux artifact --type google_sheets` makes it, then the stores it is a
 member of (`record_fixes`, `pairs`, `entity_judgments`, `rule_tables`: `make_order`), `--read PATH`

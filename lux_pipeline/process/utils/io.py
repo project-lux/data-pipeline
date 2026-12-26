@@ -286,6 +286,15 @@ def write_private(path, text, mode=0o600):
         fh.write(text)
 
 
+def check_private(path):
+    """RuntimeError, with the ``chmod`` to run, when the file at `path`
+    (one holding a secret: a key, a token, a password) can be read or
+    written by anyone but its owner; `write_private` writes such a file.
+    FileNotFoundError when there is none."""
+    if os.stat(path).st_mode & 0o077:
+        raise RuntimeError(f"{path} can be read by others: chmod 600 {path}")
+
+
 def last_lines(path, n=1, limit=4096):
     """The last `n` non-empty lines of a file (from its last `limit`
     bytes), for a failed run's error; ``[]`` when there are none."""
