@@ -107,7 +107,7 @@ def parents(trust, equivalent=(), srcs=None, parent_members=(f"{ILS_NS}p##quaPla
     if srcs is not None:
         rec["sources"] = srcs
     out = cleaner(trust, list(parent_members)).transform(rec, "Place")
-    return [p["id"] for p in out["data"]["part_of"]]
+    return [p["id"] for p in out["data"].get("part_of", [])]
 
 
 @pytest.mark.parametrize("equivalent,srcs", [
