@@ -109,3 +109,11 @@ def test_a_polygon_in_integers_is_a_polygon(wof):
     ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
     assert defined_by(wof, feature({"type": "Polygon", "coordinates": [ring]})) == \
         "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_a_part_with_two_points_is_dropped_not_the_record(wof):
+    # Polygon() refuses fewer than three points: such a part is no ring
+    feat = feature({"type": "MultiPolygon",
+                    "coordinates": [[square(0, 0)], [square(5, 5)], [[[9.0, 9.0], [9.5, 9.5]]]]})
+    got = wkt.loads(defined_by(wof, feat))
+    assert got.geom_type == "MultiPolygon" and len(got.geoms) == 2

@@ -201,11 +201,12 @@ class WofMapper(Mapper):
         coords = geom["coordinates"]
         parts = []
         if t == "MultiPolygon" and len(coords) > 1:
-            # A real multipolygon: each part's outline (its holes left out,
-            # as a polygon's are), those too small to be more than a point
-            # dropped
+            # A real multipolygon: each part's outer ring (its holes left
+            # out), those too small to be more than a point, and any with
+            # fewer than three points (no ring at all), dropped. A polygon
+            # with holes is still its bounding box, as before.
             for poly in coords:
-                if poly and poly[0] and is_ring(poly[0]):
+                if poly and poly[0] and is_ring(poly[0]) and len(poly[0]) >= 3:
                     ring = self.simplify_ring(poly[0])
                     if ring:
                         parts.append(ring)
