@@ -38,6 +38,10 @@ class YpmMapper(UnitMapper):
                         cxn["id"] = "https://www.wikidata.org/entity/Q7432"
                         break
 
+        # names with no content go first: the Place check below reads it
+        if "identified_by" in data:
+            self.drop_without(data["identified_by"], "content")
+
         if rectype_in_data == "Place" and "identified_by" in data:
             # check for 'no locality data' as primary name and something else as alternate
             # then make alternate into primary and delete NLD
@@ -81,9 +85,6 @@ class YpmMapper(UnitMapper):
         if "equivalent" in data:
             for eq in data["equivalent"]:
                 eq["type"] = rectype_in_data
-
-        if "identified_by" in data:
-            self.drop_without(data["identified_by"], "content")
 
         # YPM's valid geometries are WKT POLYGON or POINT; anything else is
         # dropped
