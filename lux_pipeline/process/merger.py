@@ -1,7 +1,7 @@
 import collections
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import ujson as json
 from shapely import wkt
@@ -885,19 +885,32 @@ class RecordMerger(object):
                     rec["dimension"].append(dm)
 
     TIMESTAMP = "%Y-%m-%dT%H:%M:%S"
+    # the width, in seconds, of a record's timespan without both ends or
+    # with an end that does not parse: 100,000 days
+    UNMEASURED_WIDTH = 100000 * 86400
 
     def _timespan_width(self, begin, end):
-        """``end - begin`` as a timedelta, None if either does not parse. A
-        BC timestamp (``-0500-01-01T00:00:00``) counts its year back from
-        year 1 in average years of 365.2425 days, the rest of the date read
-        in a leap year; two AD timestamps are subtracted exactly."""
+        """``end - begin`` in seconds (a number, so deep time is measured:
+        a timedelta stops at 999,999,999 days), or None if either does not
+        parse (a number, year 0000, a five-digit AD year).
+
+        Two AD timestamps are subtracted exactly, as before: a reversed AD
+        span has a negative width, as it had. When either end is BC
+        (``-0500-01-01T00:00:00``) its year counts back from year 1 in
+        average years of 365.2425 days, the rest of the date read in a leap
+        year, so a BC and an AD span of the same nominal length differ by
+        hours; ``-0001`` is the year before ``0001`` (no year zero, so a
+        span across the era is a year short). Such a span that is reversed
+        is None: it is never narrower than another."""
         try:
             b, e = begin.removesuffix("Z"), end.removesuffix("Z")
             if not b.startswith("-") and not e.startswith("-"):
-                return datetime.strptime(e, self.TIMESTAMP) - datetime.strptime(b, self.TIMESTAMP)
-            return timedelta(seconds=self._signed_seconds(e) - self._signed_seconds(b))
+                return (datetime.strptime(e, self.TIMESTAMP)
+                        - datetime.strptime(b, self.TIMESTAMP)).total_seconds()
+            width = self._signed_seconds(e) - self._signed_seconds(b)
         except Exception:
             return None
+        return width if width >= 0 else None
 
     def _signed_seconds(self, value):
         """Seconds from 0001-01-01T00:00:00 to `value`, negative for BC."""
@@ -954,10 +967,10 @@ class RecordMerger(object):
                 if rb and re:
                     rdelta = self._timespan_width(rb, re)
                     if rdelta is None:
-                        rdelta = timedelta(100000)
+                        rdelta = self.UNMEASURED_WIDTH
                 else:
                     logger.warning(f"Record's timespan: {rts}")
-                    rdelta = timedelta(100000)
+                    rdelta = self.UNMEASURED_WIDTH
 
                 if mb and me:
                     mdelta = self._timespan_width(mb, me)
