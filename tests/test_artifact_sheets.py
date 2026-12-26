@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.config_store import ConfigRecords, errors_only
 from lux_pipeline.artifacts.artifact import Artifact
-from lux_pipeline.artifacts.base import ArtifactError
+from lux_pipeline.artifacts.base import ArtifactError, GrowthError
 from lux_pipeline.cli import build as build_cli
 from lux_pipeline.cli import _entry as entry
 from lux_pipeline.process import sheets
@@ -55,6 +55,11 @@ def tabs_dir(where, tabs=TABS):
         with open(where / f"{name}.csv", "w", newline="") as fh:
             csv.writer(fh).writerows([["A", "B"], *rows])
     return where
+
+
+def sheet_of(entry):
+    """The manifest entry's ``from`` but its per-tab ``diff``: where the rows came from."""
+    return {k: v for k, v in entry["from"].items() if k != "diff"}
 
 
 def read_csv(path):
@@ -103,7 +108,7 @@ def test_made_from_the_google_sheet_the_env_names(tmp_path, monkeypatch):
     fixes = json.loads(Path(cache.artifact("google_sheets").path("xpath_fixes.json")).read_text())
     assert fixes[0]["operation"] == "UPDATE" and fixes[0]["argument"] == "fixed"
     entry = cache.artifact("google_sheets").entry
-    assert entry["from"] == {"sheet": "SHEET-ID"}
+    assert sheet_of(entry) == {"sheet": "SHEET-ID"}
     assert entry["generator"] == RECORD["generatorClass"]
     # nothing in data_dir
     assert not Path(cfgs.data_dir, "sameAs", "google.csv").exists()
@@ -116,7 +121,7 @@ def test_the_env_wins_over_an_id_file_left_in_data_dir(tmp_path, monkeypatch):
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("OLD\n")
     assert cfgs.google_sheet_id == "SHEET-ID"
     make_sheet(cfgs)
-    assert cfgs.artifacts_cache.artifact("google_sheets").entry["from"] == {"sheet": "SHEET-ID"}
+    assert sheet_of(cfgs.artifacts_cache.artifact("google_sheets").entry) == {"sheet": "SHEET-ID"}
 
 
 def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatch, caplog):
@@ -125,7 +130,7 @@ def test_without_the_env_the_id_file_is_read_with_a_warning(tmp_path, monkeypatc
     Path(cfgs.data_dir, "google_sheet_id.txt").write_text("FROM-FILE\n")
     with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
         make_sheet(cfgs)
-    assert cfgs.artifacts_cache.artifact("google_sheets").entry["from"] == {"sheet": "FROM-FILE"}
+    assert sheet_of(cfgs.artifacts_cache.artifact("google_sheets").entry) == {"sheet": "FROM-FILE"}
     assert "put it in the .env as LUX_GOOGLE_SHEET_ID" in caplog.text
 
 
@@ -147,7 +152,7 @@ def test_a_file_makes_the_same_artifact_and_says_so(tmp_path, monkeypatch):
     google(monkeypatch, {**TABS, "Same As": [[AAT + "9", OTHER + "9"]] * 2})
     make_sheet(cfgs)
     entry = cfgs.artifacts_cache.artifact("google_sheets").entry
-    assert entry["from"] == {"sheet": "SHEET-ID"}
+    assert sheet_of(entry) == {"sheet": "SHEET-ID"}
     sheet = cfgs.artifacts_cache.artifact("google_sheets")
     assert read_csv(sheet.path("sameAs/google.csv"))[0][:2] == \
         [AAT + "9", OTHER + "9"]
@@ -196,6 +201,55 @@ def test_a_sheet_that_shrank_is_refused_without_force(tmp_path):
     assert len(read_csv(sheet.path("sameAs/google.csv"))) == 10
     make_sheet(cfgs, str(tabs_dir(tmp_path / "few")), force=True)
     assert len(read_csv(sheet.path("sameAs/google.csv"))) == 2
+
+
+def same_as(n, start=0):
+    return {**TABS, "Same As": [[AAT + str(i), OTHER + str(i)] for i in range(start, start + n)]}
+
+
+@pytest.mark.parametrize("after, refused", [(151, True), (150, False)])
+def test_a_sheet_that_grew_past_its_max_growth_is_refused_without_force(tmp_path, after, refused):
+    cfgs = make_configs(install(tmp_path, {**RECORD, "maxGrowth": 0.5}))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "before", same_as(100))))
+    sheet = cfgs.artifacts_cache.artifact("google_sheets")
+    if refused:
+        with pytest.raises(GrowthError, match="151 rows, up from 100, more than its maxGrowth "
+                                              "of 50%; --force"):
+            make_sheet(cfgs, str(tabs_dir(tmp_path / "after", same_as(after))))
+        assert len(read_csv(sheet.path("sameAs/google.csv"))) == 100
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "after", same_as(after))), force=True)
+    else:
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "after", same_as(after))))
+    assert len(read_csv(sheet.path("sameAs/google.csv"))) == after
+
+
+def test_without_max_growth_a_sheet_may_grow_as_it_likes(tmp_path):
+    cfgs = make_configs(install(tmp_path))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "before", same_as(100))))
+    assert make_sheet(cfgs, str(tabs_dir(tmp_path / "after", same_as(10000))))["equivs"] == 10000
+
+
+def test_a_first_make_is_not_growth(tmp_path):
+    cfgs = make_configs(install(tmp_path, {**RECORD, "maxGrowth": 0}))
+    assert make_sheet(cfgs, str(tabs_dir(tmp_path / "t", same_as(50))))["equivs"] == 50
+
+
+def test_each_tab_is_compared_with_the_published_file(tmp_path, caplog):
+    cfgs = make_configs(install(tmp_path))
+    make_sheet(cfgs, str(tabs_dir(tmp_path / "before", same_as(3))))
+    first = cfgs.artifacts_cache.artifact("google_sheets").entry["from"]["diff"]
+    assert first["sameAs/google.csv"] == {"added": 3, "removed": 0}
+    # rows 1 and 2 kept, in other rows of the sheet; 0 gone; 3 and 4 new
+    tabs = {**TABS, "Same As": [[AAT + "4", OTHER + "4"], [AAT + "3", OTHER + "3"],
+                                [AAT + "2", OTHER + "2"], [AAT + "1", OTHER + "1"]]}
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        make_sheet(cfgs, str(tabs_dir(tmp_path / "after", tabs)))
+    diff = cfgs.artifacts_cache.artifact("google_sheets").entry["from"]["diff"]
+    assert diff["sameAs/google.csv"] == {"added": 2, "removed": 1}
+    assert diff["differentFrom/google.csv"] == {"added": 0, "removed": 0}
+    assert diff["xpath_fixes.json"] == {"added": 0, "removed": 0}
+    assert "google_sheets: Same As (sameAs/google.csv): 2 added, 1 removed" in caplog.text
+    assert "Different From (" not in caplog.text
 
 
 def test_the_record_lists_only_files_the_sheet_writes(tmp_path):

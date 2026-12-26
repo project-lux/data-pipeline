@@ -187,7 +187,7 @@ class Index:
     # an entry's keys, with their defaults (mapExponent: the source's
     # mapSizeExponent, else 30)
     ENTRY_KEYS = {"maxAgeDays": 90, "errorAgeDays": None, "maxShrink": None,
-                  "mapExponent": None}
+                  "maxGrowth": None, "mapExponent": None}
     # the source's keys that decide what its index holds: a change to one
     # makes the index stale (the derived record's SHA-256 changes)
     BASIS_KEYS = ("indexLoaderClass", "reconcilerClass", "mapperClass", "namespace")
@@ -231,7 +231,7 @@ class Index:
                # what decides the index's contents, so the record's SHA-256
                # changes with any of them
                "basis": {"index": entry, **{k: cfg.get(k) for k in self.BASIS_KEYS}}}
-        for key in ("maxAgeDays", "errorAgeDays", "maxShrink"):
+        for key in ("maxAgeDays", "errorAgeDays", "maxShrink", "maxGrowth"):
             value = entry.get(key, self.ENTRY_KEYS[key])
             if value is not None:
                 rec[key] = value
@@ -607,6 +607,9 @@ ARTIFACT = {
                               "or null: never by age.", nullable=True),
     "maxShrink": _k("any", "lux artifact refuses to replace a file whose row count drops by more "
                            "than this fraction (default 0.5) unless --force."),
+    "maxGrowth": _k("any", "lux artifact refuses to replace a file whose row count grows by more "
+                           "than this share (0.25: a quarter more) unless --force; absent or "
+                           "null: no limit.", nullable=True),
     "input_files": _k("dict", "A downloaded artifact's files: {type: [{url, path, checksum}]}, "
                               "each path one of files (relative to artifacts_dir)."),
     "remoteDumpFile": _k("url", "A downloaded artifact's one URL, saved to dumpFilePath."),
@@ -716,7 +719,8 @@ SOURCE = {
                                           "are exported); a source must have one."),
     "indexes": _k("dict", "The source's reconcile indexes, each an artifact <source>.<index> "
                           "(reconcile_label, reconcile_id) -> {maxAgeDays (default 90), "
-                          "errorAgeDays, maxShrink, mapExponent}; made by lux artifact."),
+                          "errorAgeDays, maxShrink, maxGrowth, mapExponent}; made by lux "
+                          "artifact."),
     "mapSizeExponent": _k("int", "LMDB map size of the source's indexes, as a power of two "
                                  "(default 30)."),
     "download_connections": _k("int", "Connections to fetch each big file over (default 1), where "

@@ -344,13 +344,19 @@ class ArtifactCheck(RecordCheck):
         return problems
 
     def limit_problems(self):
-        """``maxShrink`` is a fraction; ``maxAgeDays`` and ``errorAgeDays``
-        are not negative, and the warning comes before the error."""
+        """``maxShrink`` is a fraction, ``maxGrowth`` a share not below 0;
+        ``maxAgeDays`` and ``errorAgeDays`` are not negative, and the
+        warning comes before the error."""
         problems = []
         shrink = self.data.get("maxShrink")
         if shrink is not None and (isinstance(shrink, bool) or not isinstance(shrink, (int, float))
                                    or not 0 <= shrink <= 1):
             problems.append(f"maxShrink should be a fraction from 0 to 1, not {shrink!r}")
+        growth = self.data.get("maxGrowth")
+        if growth is not None and (isinstance(growth, bool) or not isinstance(growth, (int, float))
+                                   or growth < 0):
+            problems.append(f"maxGrowth should be a share, 0 or more (0.25: a quarter more), "
+                            f"not {growth!r}")
         ages = {}
         for k in ("maxAgeDays", "errorAgeDays"):
             age = self.data.get(k)

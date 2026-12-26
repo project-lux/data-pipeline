@@ -92,6 +92,7 @@ Keys every artifact has:
 | `maxAgeDays` | optional; older than this is stale, a warning. Absent or `null`: never stale by age |
 | `errorAgeDays` | optional; older than this is an error ("Stale: warnings and errors"). Absent or `null`: never an error by age |
 | `maxShrink` | optional, default `0.5`: refuse to replace a file whose row count drops by more than this fraction (a SPARQL endpoint that answers with nothing) unless `--force` |
+| `maxGrowth` | optional, no default (no limit): refuse to replace a file whose row count grows by more than this share (`0.25`: a quarter more) unless `--force`. For an artifact whose rows change identity in bulk when someone edits its source (the curators' sheet, the AI links) |
 
 Everything else in the record is the generator's own: an endpoint, a query,
 a sheet id, which properties to keep, or a download's URLs. Every setting a
@@ -1418,6 +1419,13 @@ companion PR.
      there is none), as `fetch` kept `data_dir`'s before.
    * `maxShrink` applies: a sheet or file with far fewer rows is refused;
      `lux sheets --force` replaces it (and, as before, runs during a build).
+     So does `maxGrowth`, when the record sets it: a tab with far more rows
+     is refused until `--force`.
+   * Each tab is compared with the published file: its rows added and
+     removed (a pair without its sheet row number, a JSON entry without its
+     `row`, so a row moved in the sheet is neither) are logged, a line a
+     tab with a change, and kept in the entry's `from` as `diff`
+     (`{file: {"added": n, "removed": m}}`).
    * Readers: every mapper's fixes and `lux sheets`'s load go through
      `process/sheets.sheet_file` (`Config.artifact_path`: the made files,
      else `data_dir`'s with a warning). Once the artifact is made, a

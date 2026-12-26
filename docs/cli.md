@@ -228,7 +228,8 @@ build is dead.
 
 **`--force` means more on some commands**, as described under each: it
 lets `load` read a source that is being downloaded, `clear` delete the idmap, `restore` replace non-empty stores,
-`artifact` replace a file that shrank by more than its `maxShrink`, and
+`artifact` replace a file that shrank by more than its `maxShrink` (or grew by more than its
+`maxGrowth`), and
 `build` start despite an unusable artifact.
 
 **Confirmations.** `lux clear` asks before clearing more than one source
@@ -927,7 +928,8 @@ artifact from an `.xlsx` export or a directory of `<tab name>.csv`
 files. Unlike `--from-file`, the artifact is properly made.
 
 Making refuses while a build runs, and refuses to replace a file whose
-row count drops by more than its `maxShrink`; `--force` overrides both.
+row count drops by more than its `maxShrink`, or grows by more than its
+`maxGrowth` when it has one; `--force` overrides both.
 Listing and checking never refuse. A compiled store is made after its
 members, and making a member makes its stores again.
 

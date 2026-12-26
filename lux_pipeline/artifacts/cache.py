@@ -38,7 +38,7 @@ from lux_pipeline.process.utils.checkout import code_version
 from lux_pipeline.process.utils.io import Replacing, md5_file, write_json
 
 from .artifact import ERROR, WARNING, Artifact, now_utc
-from .base import ArtifactError, ShrinkError
+from .base import ArtifactError, GrowthError, ShrinkError
 from .record import ArtifactRecord
 
 logger = logging.getLogger("lux_pipeline")
@@ -343,8 +343,8 @@ class ArtifactCache:
             made_from=None, left_out=None, stand_in=False, md5s=None, inputs=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
-        lists, and no row count down by more than its ``maxShrink`` unless
-        `force`), move each into place and update the artifact's manifest
+        lists, and no row count down by more than its ``maxShrink``, nor up
+        by more than its ``maxGrowth`` when it has one, unless `force`), move each into place and update the artifact's manifest
         entry. A store's `members` (`Artifact.member_versions`) go into the
         entry as ``artifacts``, and the `inputs` it read
         (`Artifact.input_versions`) as
@@ -375,6 +375,8 @@ class ArtifactCache:
         old = {f.get("path"): f for f in (self.entries().get(name) or {}).get("files", [])}
         shrink = rec.get("maxShrink")
         shrink = DEFAULT_MAX_SHRINK if shrink is None else shrink
+        # no default: a file may grow as it likes unless its record says
+        growth = rec.get("maxGrowth")
         for rel in want:
             rows = files[rel][1]
             before = old.get(rel, {}).get("rows")
@@ -382,6 +384,11 @@ class ArtifactCache:
                 raise ShrinkError(
                     f"artifact {name}: {rel} has {rows:,} rows, down from {before:,}, more than "
                     f"its maxShrink of {shrink:.0%}; --force replaces it anyway")
+            if (not force and growth is not None and rows is not None and before
+                    and rows > before * (1 + growth)):
+                raise GrowthError(
+                    f"artifact {name}: {rel} has {rows:,} rows, up from {before:,}, more than "
+                    f"its maxGrowth of {growth:.0%}; --force replaces it anyway")
 
         md5s = md5s or {}
         described = [{"path": rel, "size": os.path.getsize(files[rel][0]),

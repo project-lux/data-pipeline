@@ -48,6 +48,7 @@ store (`table_rows`: the Parenthetical Places tab's rows as the
 ``parenthetical_places`` table), its bad rows in ``left_out`` too.
 """
 
+import csv
 import json
 import logging
 import os
@@ -60,6 +61,10 @@ logger = logging.getLogger("lux_pipeline")
 
 # the tabs whose rows the import may leave out, and their file (SHEET_FILES)
 TAB_FILES = {sheets.REPLACEMENTS_SHEET: "judgments", sheets.PLACES_SHEET: "places"}
+# each file's tab (SHEET_FILES), for the per-tab diff
+TAB_NAMES = {"equivs": sheets.SAME_SHEET, "diffs": sheets.DIFFERENT_SHEET,
+             "fixes": sheets.FIXES_SHEET, "judgments": sheets.REPLACEMENTS_SHEET,
+             "places": sheets.PLACES_SHEET}
 
 
 class SheetArtifact(ArtifactGenerator):
@@ -105,12 +110,55 @@ class SheetArtifact(ArtifactGenerator):
         importer = self.importer()
         counts = importer.fetch(out_dir, keep=self.previous())
         self.made_from = importer.made_from()
+        diff = self.diff(out_dir, files)
+        if diff:
+            self.made_from["diff"] = diff
         self.left_out = [{"origin": f"{tab} row {n}", "problem": why}
                          for tab, n, why in getattr(importer, "bad", None) or []
                          if sheets.SHEET_FILES[TAB_FILES[tab]] in files]
         logger.info(f"{self.name}: from {importer.describe()}: "
                     + ", ".join(f"{k} {'no tab' if v is None else v}" for k, v in counts.items()))
         return {rel: file_rows(os.path.join(out_dir, rel)) for rel in files}
+
+    @staticmethod
+    def row_set(path):
+        """The rows of a file the sheet import writes, each as a string that
+        is the same for the same row wherever it is in the sheet: a CSV
+        pair without its row number, a JSON entry without its ``row``."""
+        if path.endswith(".csv"):
+            with open(path, newline="", encoding="utf-8") as fh:
+                return {"\t".join(r[:2]) for r in csv.reader(fh) if r}
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        entries = data.items() if isinstance(data, dict) else data if isinstance(data, list) else ()
+        return {json.dumps({k: v for k, v in e.items() if k != "row"} if isinstance(e, dict)
+                           else e, sort_keys=True) for e in entries}
+
+    def diff(self, out_dir, files):
+        """``{file: {"added": n, "removed": m}}``: each tab's rows against
+        the artifact's published file (none published: all added), logged a
+        line a tab with a change; for the manifest entry's ``from``, so a
+        change to identity made in the sheet can be read after."""
+        cache = self.configs.artifacts_cache
+        out = {}
+        for which, rel in sheets.SHEET_FILES.items():
+            new = os.path.join(out_dir, rel)
+            if rel not in files or not os.path.isfile(new):
+                continue
+            published = cache.artifact(self.name).path(rel)
+            try:
+                before = self.row_set(published) if published else set()
+                after = self.row_set(new)
+            except (OSError, ValueError) as e:
+                logger.warning(f"{self.name}: {rel} not compared with the published file: "
+                               f"{type(e).__name__}: {e}")
+                continue
+            added, removed = len(after - before), len(before - after)
+            out[rel] = {"added": added, "removed": removed}
+            if added or removed:
+                logger.info(f"{self.name}: {TAB_NAMES[which]} ({rel}): {added:,} added, "
+                            f"{removed:,} removed")
+        return out
 
     def pairs(self, files):
         """The Same As (``equivs``) and Different From (``diffs``) tabs'

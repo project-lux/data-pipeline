@@ -58,6 +58,11 @@ class ShrinkError(ArtifactError):
     (`ArtifactCache.set`): ``--force`` replaces it anyway."""
 
 
+class GrowthError(ArtifactError):
+    """An artifact's new file has more rows than its ``maxGrowth`` allows
+    (`ArtifactCache.set`): ``--force`` replaces it anyway."""
+
+
 def said(why, do=None):
     """A reason and the step that mends it as one line of text: ``why: do``,
     or `why` alone (`Artifact.cannot_make`, `source_problems`)."""
