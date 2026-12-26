@@ -104,7 +104,7 @@ class Artifact:
         self.configs = cache.configs
         self.name = name
         self.record = record
-        self.artifact_record = ArtifactRecord(record)
+        self.artifact_record = ArtifactRecord(record, roots_of(self.configs))
         self.check_sources = check_sources
         self.now = now
         self._entry = entry

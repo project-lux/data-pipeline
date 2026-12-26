@@ -36,6 +36,7 @@ from multiprocessing import get_context
 from lux_pipeline.artifacts.base import ArtifactError
 from lux_pipeline.artifacts.indexes import (latest_load_rows, load_fed, loader_class, runs_dir,
                                             source_loader, write_slice)
+from lux_pipeline.process.utils.objects import roots_of
 from lux_pipeline.storage.lmdb.index import merge_index
 from ._task_manager import TaskManager, WorkerFailed
 
@@ -77,12 +78,13 @@ class IndexManager(TaskManager):
                 rec = artifact.record
                 source = rec["derived_from"]
                 cfg = self.configs.source_config(source)
-                if load_fed(cfg, rec["index"]):
+                roots = roots_of(self.configs)
+                if load_fed(cfg, rec["index"], roots):
                     rows = latest_load_rows(self.configs, source, rec["index"])
                     if rows is None:
                         raise ArtifactError(gen.blockers()[0])
                 else:
-                    loader_class(cfg)     # refused here, before any worker, when there is none
+                    loader_class(cfg, roots)    # refused here, before any worker, when there is none
             except (ArtifactError, KeyError, TypeError) as e:
                 self.fail(name, e)
                 continue

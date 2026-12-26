@@ -523,7 +523,10 @@ def test_links_record_checks(tmp_path, chai):
     cfgs = install(tmp_path, links_record(minConfidence=0.7))
     assert ArtifactCheck("ai_links", cfgs.artifacts["ai_links"], cfgs).own_problems() == []
     assert Links.record_problems({"minConfidence": "high"}) == ["minConfidence 'high': a number"]
-    assert AiResults.record_problems(links_record(minConfidence=True)) == [
+    # the processor's own problems: part_problems, which lux config check
+    # calls with the configuration's extension roots
+    assert AiResults.record_problems(links_record(minConfidence=True)) == []
+    assert AiResults.part_problems(links_record(minConfidence=True)) == [
         "minConfidence True: a number"]
     # without a processor naming it, minConfidence is a typo
     rec = record(minConfidence=0.7)

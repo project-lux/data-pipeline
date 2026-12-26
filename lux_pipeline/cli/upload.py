@@ -41,6 +41,7 @@ import os
 from lux_pipeline.process.base.uploader import (BUILD_PHASES, UPLOAD_AFTER, idmap_backups,
                                                  make_uploader, uploader_class)
 from lux_pipeline.process.tasks.upload_task import UploadManager
+from lux_pipeline.process.utils.objects import roots_of
 from lux_pipeline.progress import Runs
 
 from ._handler import BaseHandler, CommandHandler as CH
@@ -51,7 +52,7 @@ logger = logging.getLogger("lux_pipeline")
 def reads_build(cfgs, name):
     """Whether upload `name` reads what a build writes, or what it makes is
     checked first: either refuses while a build runs."""
-    cls = uploader_class(cfgs.uploads[name])[0]
+    cls = uploader_class(cfgs.uploads[name], roots_of(cfgs))[0]
     return getattr(cls, "needs_review", False) or getattr(cls, "reads_build", False)
 
 

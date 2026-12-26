@@ -22,6 +22,8 @@ def roots_of(cfgs):
     ``extension_roots``): a tuple, empty when it has none or there is no
     configuration."""
     roots = getattr(cfgs, "extension_roots", None) or ()
+    if not isinstance(roots, (list, tuple)):
+        return ()       # a string is not a list of names (lux config check says so)
     return tuple(r for r in roots if isinstance(r, str) and r)
 
 
@@ -32,8 +34,8 @@ def outside_root(path, roots=()):
     if not isinstance(path, str) or "." not in path or path.startswith(PACKAGE + "."):
         return None
     top = path.split(".", 1)[0]
-    if top in roots:
-        return None
+    if not top or top in roots:
+        return None     # a leading dot: the plain "no module" says it
     try:
         inside = importlib.util.find_spec(f"{PACKAGE}.{top}") is not None
     except (ImportError, ValueError):

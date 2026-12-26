@@ -116,9 +116,11 @@ renamed names no module: nothing rewrites it); `resolve_object` is the same reso
 `(object, error)`, no logging or raising, for checks; both look a path up inside the package first,
 and import one outside it only when its top-level name is in `roots`, the system record's optional
 `extension_roots` (`roots_of(cfgs)`, `Config.extension_roots`; default none), refusing it otherwise
-without importing it: `Config` and the classes holding a configuration pass them, while the
-record-only helpers (`rule_class`, `uploader_class`, the index loader and AI processor lookups,
-`ArtifactRecord.generator_class`) and the web resolve inside the package only;
+without importing it (a list; a string gives none): `Config`, the classes holding a configuration
+and the record helpers (`rule_class`, `uploader_class`, `indexes.source_loader_class` / `load_fed` /
+`loader_class`, `AiResults.processor_class`, `ArtifactRecord(data, roots)`) all take them, so a
+listed root works wherever a `*Class` path is read (a test checks every call passes them); only the
+web (being rethought) resolves inside the package only;
 `Config` reading `system`/`base` and `default` records; `max_workers`, `temp_dir`, `indexes_dir`;
 optional `nt_dir`, `distribution_dir` (both fall back to `exports_dir`), `backup_dir`;
 `record_origins` (each record's file and sub-config store) and `base_record_key`; a source's or
@@ -204,7 +206,7 @@ own checks and what the other records say: a map or store name another record ha
 in every store, a record shadowing one in an earlier store (warning). The checks a schema cannot
 make are `config_checks.py`: `check_for(key, data, cfgs).problems()` is a `RecordCheck` (every
 `*Class` importable, under `cfgs`' `extension_roots`: a path outside the package and those roots is
-an error found without importing it; `SystemCheck` wants each root a bare package name) or its subclass for the type: `SourceCheck` (name
+an error found without importing it; `SystemCheck` wants each root a bare package name, and a list) or its subclass for the type: `SourceCheck` (name
 = key, indexes resolve, `wikidata_property` agreeing with the wikidata source's lists
 (`wikidata_problems`, warnings: `sources/wikidata/base.py` `PREF_MAP`, its inverse
 `NAMESPACE_PREFIXES` the reconciler looks equivalents up by, `EQUIVALENT_URIS` / `property_uri` the
@@ -1072,7 +1074,8 @@ chai (5 s, silent when it cannot), `blocker_steps` when the setting is unset. `-
 `\copy`): the frozen final dump, or a machine with no chai; one made from a dump is made again from
 that file (`meta.dump`, `from.file`), never chai, until `--full`, and is stale when the dump is gone
 or changed. `AiProcessor` (`combine`, `items`, `origin`, the member methods; `required_keys` /
-`optional_keys` / `record_problems`, through `AiResults.extra_keys` for `lux config check`;
+`optional_keys` / `record_problems`, through `AiResults.extra_keys` and `part_problems`, which
+`lux config check` calls with the extension roots;
 `value_schema`, used when the record has no `valueSchema`) is what the values do:
 `AiResults.judgments` / `fix_rows` / `table_rows` / `pairs` hand its entries to the stores.
 `ai_links.Links` (pipeline-configs `ai_links`, a `pairs` member in place of `llm_matches`):

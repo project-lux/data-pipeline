@@ -76,6 +76,7 @@ import socket
 
 from lux_pipeline.process.network.base import transfer_for
 from lux_pipeline.process.utils.io import wanted
+from lux_pipeline.process.utils.objects import roots_of
 from lux_pipeline.progress import PARENT_RUN_ENV, Sliced
 
 logger = logging.getLogger("lux_pipeline")
@@ -132,12 +133,12 @@ def placeholder_problem(dest):
     return None
 
 
-def uploader_class(record):
+def uploader_class(record, roots=()):
     """``(class, None)`` for an upload record's uploader, or ``(None, why
-    not)``."""
+    not)``. `roots`: the extension roots (`roots_of`)."""
     from lux_pipeline.process.utils.objects import resolve_object
     path = record.get("uploaderClass") or DEFAULT_UPLOADER
-    cls, error = resolve_object(path)
+    cls, error = resolve_object(path, roots)
     if cls is None:
         return None, error or f"cannot import {path}"
     if not (isinstance(cls, type) and issubclass(cls, BaseUploader)):
@@ -155,7 +156,7 @@ def make_uploader(cfgs, name, params=None):
             raise ValueError(f"upload {name} is disabled")
         known = ", ".join(sorted(uploads)) or "none is configured"
         raise ValueError(f"no upload record {name} ({known})")
-    cls, error = uploader_class(uploads[name])
+    cls, error = uploader_class(uploads[name], roots_of(cfgs))
     if cls is None:
         raise ValueError(f"upload {name}: uploaderClass: {error}")
     params = {k: v for k, v in (params or {}).items() if v}
@@ -664,7 +665,7 @@ def idmap_backups(cfgs, map_name=None):
     map_name = map_name or getattr(cfgs, "idmap_name", None)
     out = []
     for name, rec in sorted((getattr(cfgs, "uploads", None) or {}).items()):
-        cls, _ = uploader_class(rec)
+        cls, _ = uploader_class(rec, roots_of(cfgs))
         if cls is not None and issubclass(cls, IdmapBackupUploader) \
                 and (rec.get("map") or getattr(cfgs, "idmap_name", None)) == map_name:
             out.append(name)

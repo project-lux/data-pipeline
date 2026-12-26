@@ -12,6 +12,7 @@ import os
 import sys
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -272,11 +273,18 @@ def test_lux_artifact_makes_it(tmp_path, monkeypatch):
 def test_a_load_fed_index_needs_no_index_loader(tmp_path):
     rec = {"name": "ulan", "loaderClass": f"{__name__}.RowsLoader",
            "indexes": {"reconcile_id": {}}}
-    assert SourceCheck(None, rec).index_problems() == []
-    assert SourceCheck(None, dict(rec, indexLoaderClass="x.Y")).index_problems() == [
+    # the loader is outside lux_pipeline: found under the configuration's roots
+    cfgs = SimpleNamespace(extension_roots=[__name__])
+    assert SourceCheck(None, rec, cfgs).index_problems() == []
+    # with none listed it is not imported, so it writes no rows
+    assert SourceCheck(None, rec).index_problems() == [
+        "indexes: no indexLoaderClass to make reconcile_id (the loader does not write its rows "
+        "as it loads)"]
+    assert SourceCheck(None, dict(rec, indexLoaderClass="x.Y"), cfgs).index_problems() == [
         "warning: indexLoaderClass is not used: the loader writes every index's rows as it "
         "loads"]
-    assert SourceCheck(None, dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}})).index_problems() == [
+    assert SourceCheck(None, dict(rec, indexes={"reconcile_id": {}, "reconcile_label": {}}),
+                       cfgs).index_problems() == [
         "indexes: no indexLoaderClass to make reconcile_label (the loader does not write its "
         "rows as it loads)"]
 

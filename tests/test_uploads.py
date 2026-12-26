@@ -164,7 +164,7 @@ def test_manager_spreads_uploads_counts_failures_and_finishes_only_whole_ones(tm
     import lux_pipeline.process.utils.objects as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
-                        lambda p: (Finishing, None) if p == path else real(p))
+                        lambda p, roots=(): (Finishing, None) if p == path else real(p, roots))
     sent = []
     bad = os.path.join(cfgs.exports_dir, "export_merged_2.jsonl.gz")
     monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer(sent, fail=(bad,)))
@@ -198,7 +198,7 @@ def test_the_summary_adds_up_each_uploaders_tally(tmp_path, monkeypatch):
     import lux_pipeline.process.utils.objects as config_mod
     real = config_mod.resolve_object
     monkeypatch.setattr(config_mod, "resolve_object",
-                        lambda p: (Tallying, None) if p == path else real(p))
+                        lambda p, roots=(): (Tallying, None) if p == path else real(p, roots))
     monkeypatch.setattr(uploader_mod, "transfer_for", lambda dest, cfgs=None: FakeTransfer([]))
     m = UploadManager(cfgs, max_workers=2)
     m.prepare_single("a")
