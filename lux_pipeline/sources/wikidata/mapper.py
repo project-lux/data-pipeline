@@ -628,8 +628,7 @@ class WdMapper(Mapper, WdConfigManager):
                 break
 
         # Part of + located in the administrative territorial entity
-        broader = data.get("P361", [])
-        broader.extend(data.get("P131", []))
+        broader = list(data.get("P361", [])) + list(data.get("P131", []))
         # otherwise country
         if not broader:
             broader = data.get("P17", [])

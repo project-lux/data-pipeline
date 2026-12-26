@@ -66,3 +66,13 @@ def test_an_event_is_not_classified_as_a_period(wd):
 def test_each_image_is_one_representation(wd, rectype):
     rec = transform(wd, row(P18=["Foo.jpg"]), rectype)
     assert len(rec["representation"]) == 1
+
+
+# --- BUG39: transform does not change its row ----------------------------------
+
+def test_a_place_transformed_twice_is_the_same_and_its_row_is_unchanged(wd):
+    data = row("Somewhere", P361=["Q1"], P131=["Q2"])
+    first = transform(wd, data, "Place")
+    second = transform(wd, data, "Place")
+    assert first == second
+    assert data["P361"] == ["Q1"] and data["P131"] == ["Q2"]
