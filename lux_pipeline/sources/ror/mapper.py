@@ -1,3 +1,5 @@
+import re
+
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 
@@ -8,6 +10,12 @@ class RorMapper(Mapper):
     EXTERNAL_ID_NAMESPACES = {
         "isni": "http://isni.org/isni/",
         "wikidata": "http://www.wikidata.org/entity/",
+    }
+    # what such an id must be (an ISNI once its spaces are removed): anything
+    # else would become a URI that joins unrelated records into a cluster
+    EXTERNAL_ID_FORMATS = {
+        "isni": re.compile(r"[0-9]{15}[0-9X]"),
+        "wikidata": re.compile(r"Q[1-9][0-9]*"),
     }
 
     def __init__(self, config):
@@ -93,14 +101,14 @@ class RorMapper(Mapper):
                     lo.digitally_carried_by = do
                     top.subject_of = lo
 
-        if "external_ids" in rec and rec["external_ids"]:
-            for ext in rec["external_ids"]:
-                # the dump (v2) writes the types in lower case, v1 "ISNI"
-                ns = self.EXTERNAL_ID_NAMESPACES.get(ext["type"].lower())
-                if ns:
-                    for a in ext["all"]:
-                        # ISNIs without their spaces, as the VIAF mapper writes them
-                        top.equivalent = model.Group(ident=f"{ns}{a.replace(' ', '')}")
+        exts = rec.get("external_ids")
+        if isinstance(exts, dict):
+            # v1: keyed by type ("ISNI": {"preferred": ..., "all": [...]})
+            exts = [dict(v, type=k) for k, v in exts.items() if isinstance(v, dict)]
+        for ext in exts if isinstance(exts, list) else []:
+            ident = self.external_id(ext)
+            if ident:
+                top.equivalent = model.Group(ident=ident)
 
         # Relationships
         if "relationships" in rec and rec["relationships"]:
@@ -111,3 +119,27 @@ class RorMapper(Mapper):
         data = model.factory.toJSON(top)
         recid = record["identifier"]
         return {"identifier": recid, "data": data, "source": "ror"}
+
+    def external_id(self, ext):
+        """The URI of an ISNI or Wikidata entry of ``external_ids`` (the
+        dump, v2, writes the types in lower case; v1 "ISNI"), or None: its
+        ``preferred`` value, else its ``all`` value when there is exactly
+        one, and only when it has the id's format. ROR lists several
+        Wikidata ids or ISNIs for some organisations, and each would join
+        another record into the cluster."""
+        if not isinstance(ext, dict) or not isinstance(ext.get("type"), str):
+            return None
+        typ = ext["type"].lower()
+        if typ not in self.EXTERNAL_ID_NAMESPACES:
+            return None
+        value = ext.get("preferred")
+        if not value:
+            alls = ext.get("all")
+            value = alls[0] if isinstance(alls, list) and len(alls) == 1 else None
+        if not isinstance(value, str):
+            return None
+        # ISNIs without their spaces, as the VIAF mapper writes them
+        value = value.replace(" ", "") if typ == "isni" else value.strip()
+        if not self.EXTERNAL_ID_FORMATS[typ].fullmatch(value):
+            return None
+        return f"{self.EXTERNAL_ID_NAMESPACES[typ]}{value}"
