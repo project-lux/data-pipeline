@@ -633,6 +633,7 @@ class LcnafMapper(LcMapper):
                 birth = dated
 
         if "madsrdf:birthPlace" in rwo:
+            bpid = ""
             bp = rwo["madsrdf:birthPlace"]
             if type(bp) == list:
                 bp = bp[0]
@@ -701,6 +702,9 @@ class LcnafMapper(LcMapper):
                 death = dated
 
         if "madsrdf:deathPlace" in rwo:
+            # not the birth place's label and id left in these locals
+            lbl = ""
+            dpid = ""
             bp = rwo["madsrdf:deathPlace"]
             if type(bp) == list:
                 bp = bp[0]
