@@ -1337,7 +1337,9 @@ item, removals only with `--remove`, the first `--limit` edits as whole items, i
 names a newer plan (`superseded`), else gives them to the transfer with `SUMMARIES` (each ends
 `artifacts.wikidata.PLAN_MARK`), the worker's share of `perMinute` and `Run.edits_path`
 (`BaseUploader.run_prefix`). `read_uploads`: a removal a plan made (`BotEdits.planned`) takes the
-value out of what the bot gave, so it can be put back; one by hand stays.
+value out of what the bot gave, so it can be put back; one by hand stays. `check_plan` ends with
+`check_published_machine`: the plan's `machine` must be the latest published pointer's (`latest`),
+and with nothing published, or no `plans`, a `--file` send is refused; no `--force`.
 
 ## `sources/wikidata/harvester.py`
 

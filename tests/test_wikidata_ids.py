@@ -767,10 +767,14 @@ def test_lux_upload_with_nothing_due_succeeds(machine, monkeypatch, caplog):
     assert "upload wikidata_ids: nothing to send: the latest plan, plan-1" in caplog.text
 
 
-def sending(cfgs, idmap, **params):
-    """The sender, on the machine that made the plan (``--file``)."""
+def sending(cfgs, idmap, latest=None, **params):
+    """The sender, on the machine that made the plan (``--file``), the
+    latest plan published (`latest`: the pointer) made there too."""
     cfgs.get_idmap = lambda: idmap
-    return sender(cfgs, **params)
+    u = sender(cfgs, **params)
+    u.latest = lambda: {"plan": "plan-20261225T000000Z", "machine": "prod"} \
+        if latest is None else latest
+    return u
 
 
 def test_a_plan_is_sent_without_its_removals_unless_told(cfgs, idmap, monkeypatch, caplog):
@@ -825,6 +829,26 @@ def test_only_a_plan_and_only_here(cfgs, idmap, tmp_path):
     cfgs.settings_from_env = {}
     with pytest.raises(RuntimeError, match="LUX_CANONICAL_IDMAP"):
         sending(cfgs, idmap).uploads_from(str(tmp_path))
+
+
+@pytest.mark.parametrize("latest, refusal", [
+    ({"plan": "plan-20261225T000000Z", "machine": "dev"},
+     "made on 'prod', and the latest plan published in s3://yale-lux-data/wikidata/prod/ on 'dev'"),
+    ({}, "no plan has been published to compare with"),
+])
+def test_a_plan_sent_with_file_is_from_the_machine_whose_plans_are_published(
+        cfgs, idmap, monkeypatch, latest, refusal):
+    out = a_plan(cfgs, idmap, monkeypatch)
+    assert sending(cfgs, idmap).uploads_from(str(out))           # prod's, like the latest
+    with pytest.raises(RuntimeError, match=refusal):
+        sending(cfgs, idmap, latest=latest).uploads_from(str(out))
+
+
+def test_a_file_send_needs_plans_to_compare_with(cfgs, idmap, monkeypatch):
+    out = a_plan(cfgs, idmap, monkeypatch)
+    cfgs.get_idmap = lambda: idmap
+    with pytest.raises(RuntimeError, match="the record needs plans"):
+        sender(cfgs, {"plans": None}).uploads_from(str(out))
 
 
 def test_nothing_left_to_send_is_an_error(cfgs, idmap, monkeypatch):
