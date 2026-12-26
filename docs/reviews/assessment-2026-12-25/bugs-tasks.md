@@ -1253,7 +1253,7 @@ no `timeout`; two recursive calls.
 
 ## BUG39. Wikidata: `transform` does not change its row
 
-> Rob, 2026-12-26 (see `bugs.md` BUG39): to discuss: Rob asked for an explanation. State: awaiting Rob.
+> Rob, 2026-12-26 (see `bugs.md` BUG39): approved after the explanation. State: approved; not implemented.
 
 **After.** BUG10 merged.
 

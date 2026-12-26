@@ -1558,6 +1558,8 @@ event; their count is the measure of the change.
 
 ## SEC44. The `activitystreams` source's bare template is explained
 
+> Approved by Rob, 2026-12-26 as a bug (see `security.md` SEC44): remove the fetcher requirement, then the bare template and sentinels. State: approved; not implemented.
+
 **After.** Decision 47 (describe, or `fetch: null`).
 
 **Files and symbols.** pipeline-configs

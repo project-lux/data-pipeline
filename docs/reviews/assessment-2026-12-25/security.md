@@ -1472,6 +1472,8 @@ and P3 finds it done.
 
 ### SEC44. The `activitystreams` source's bare template is explained (priority 3)
 
+> **Approved as a bug** (Rob, 2026-12-26): not a description, a fix. Whatever in the code makes a source need a `fetch` template (and the sentinel `namespace`/`matches`) when it has nothing to fetch is the bug: remove that requirement, then drop the bare `"fetch": "{identifier}"` and the sentinel values from pipeline-configs `activitystreams.json` (companion PR). What forces them is found first. State: approved; not implemented.
+
 Finding SC-9 (L; a note, not a defect).
 
 **Now.** pipeline-configs `subs/sources_cache/activitystreams.json`:

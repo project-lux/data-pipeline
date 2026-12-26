@@ -1300,7 +1300,7 @@ set carried through the recursion, None on a repeat.
 
 ### BUG39. Wikidata: `P131` is appended to the row's own `P361` list (priority 3)
 
-> **to discuss** (Rob, 2026-12-26: needs explanation). Not approved yet.
+> **Approved** (Rob, 2026-12-26), after the explanation: "not terrible, but should be fixed". State: approved; not implemented.
 
 **Now.** `sources/wikidata/mapper.py:631-632`:
 

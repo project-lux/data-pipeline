@@ -162,6 +162,7 @@ Security items approved on 2026-12-25 (each marked at its heading in `security.m
 | **SEC41** | approved, as written | approved; not implemented |
 | **SEC42** | approved, after a check that each `http://` template upgrades to https and serves the same record | approved; not implemented |
 | **SEC43** | approved: 43a now (one PR with SEC38); 43b after the databox_dev measurement, value to Rob | approved; not implemented |
+| **SEC44** | approved as a bug: remove the fetcher requirement, then the bare template and sentinels | approved; not implemented |
 | **SEC46** | **not approved**: full messages are kept, to trace events back | not approved |
 | **SEC47** | noted, no change (as recommended) | closed |
 | **SEC48** | approved (Rob's, in place of SEC39): free space checked before a download; after DUP-3.2 | approved; not implemented |
@@ -207,7 +208,7 @@ Bug items decided on 2026-12-26 (each marked at its heading in `bugs.md`):
 | **BUG36** | approved | approved; not implemented |
 | **BUG37** | no change: the AI layer is wired in here later | no change |
 | **BUG38** | approved; in DUP-3.2 with the network items | waits on DUP-3.2 |
-| **BUG39** | to discuss: Rob asked for an explanation | awaiting Rob |
+| **BUG39** | approved, after the explanation | approved; not implemented |
 | **BUG40** | approved | approved; not implemented |
 | **BUG41** | accept them | approved; not implemented |
 
