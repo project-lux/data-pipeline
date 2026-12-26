@@ -118,10 +118,10 @@ class GnMapper(Mapper):
                 name = pnames['']
             elif pnames:
                 # random pname
-                name = pnames.values()[0]
+                name = next(iter(pnames.values()))
             elif anames:    
                 # random aname
-                name = anames.values()[0][0]
+                name = next(iter(anames.values()))[0]
             else:
                 logger.debug(f"No name found for {ident}")
 
