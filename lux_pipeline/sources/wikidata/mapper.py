@@ -1,4 +1,5 @@
 import logging
+from lux_pipeline.log import event
 from .base import EQUIVALENT_URIS, WdConfigManager, property_uri
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
@@ -1054,7 +1055,11 @@ class WdMapper(Mapper, WdConfigManager):
             self.process_equivalents(data, top)
             self.process_website(data, top)
             typ = rectype.lower()
-            fn = getattr(self, f"process_{typ}")
+            fn = getattr(self, f"process_{typ}", None)
+            if fn is None:
+                event("maps", f"wikidata {record['identifier']}: no handler for class {rectype}",
+                      failure="no_class_handler", rectype=rectype)
+                return None
             fn(data, top)
 
         data = model.factory.toJSON(top)

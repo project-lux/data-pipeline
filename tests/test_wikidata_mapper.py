@@ -76,3 +76,16 @@ def test_a_place_transformed_twice_is_the_same_and_its_row_is_unchanged(wd):
     second = transform(wd, data, "Place")
     assert first == second
     assert data["P361"] == ["Q1"] and data["P131"] == ["Q2"]
+
+
+# --- BUG40: a class with no process_ method ------------------------------------
+
+def test_a_class_with_no_handler_is_an_event_and_no_record(wd, caplog):
+    # Every class in ok_record_types has a process_ method: Acquisition is a
+    # Linked Art class that has none.
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        out = wd.transform({"identifier": "Q9", "data": row()}, "Acquisition")
+    assert out is None
+    [rec] = [r for r in caplog.records if r.name == "lux_pipeline.maps"]
+    assert rec.lux_event["failure"] == "no_class_handler"
+    assert rec.lux_event["rectype"] == "Acquisition"
