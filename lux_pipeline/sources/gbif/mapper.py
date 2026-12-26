@@ -34,7 +34,7 @@ class GbifMapper(Mapper):
 
         uri = f"{self.namespace}{data['key']}"
         top = model.Type(ident=uri)
-        rank = data['rank'].lower()
+        rank = (data.get('rank') or '').lower()
 
         names = []
 
@@ -47,6 +47,8 @@ class GbifMapper(Mapper):
         if not names and rank and rank in data and data[rank]:
             names.append(data[rank])
 
+        if not names:
+            return None
         top._label = names[0]
         top.identified_by = vocab.PrimaryName(content=names[0])
         for n in names[1:]:
