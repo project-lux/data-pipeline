@@ -400,14 +400,15 @@ class DnbMapper(Mapper):
             dep = rec["depiction"]
             if type(dep) != list:
                 dep = [dep]
+            name = getattr(top, "_label", "")
             for d in dep:
                 # Image is actually in @id
                 jpg = d["@id"]
                 jpg = jpg.replace(" ", "_")
                 if "%20" in jpg:
                     jpg = jpg.replace("%20", "_")
-                do = vocab.DigitalImage(label=f"Digital Image of {pn}")
-                vi = model.VisualItem(label=f"Appearance of {pn}")
+                do = vocab.DigitalImage(label=f"Digital Image of {name}")
+                vi = model.VisualItem(label=f"Appearance of {name}")
                 do.access_point = model.DigitalObject(ident=jpg)
                 vi.digitally_shown_by = do
                 top.representation = vi
