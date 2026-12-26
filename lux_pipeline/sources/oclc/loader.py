@@ -35,7 +35,8 @@ class ViafLoader(Loader):
 
     A cluster's Wikidata (WKP) link is indexed only when the item, read
     from the wikidata datacache, has the cluster's class: Wikidata is
-    loaded first (`check` refuses a load while its datacache is empty),
+    loaded first (`check` refuses a load while its datacache is empty,
+    and one that loads wikidata in the same run),
     and the wikidata fetcher is off while VIAF loads, so an item not
     there is a miss and never a request (docs/rebuild.md, 1.2)."""
 
@@ -49,12 +50,22 @@ class ViafLoader(Loader):
             self.total = 14000000
 
     def wikidata(self):
-        """The wikidata source's configuration, or None."""
-        return self.config["all_configs"].external.get("wikidata")
+        """The wikidata source's configuration, or None (the mapper's)."""
+        return self.config["mapper"].wikidata_config
 
-    def check(self, load_type):
+    def check(self, load_type, sources=(), clear=False):
         if load_type != "records":
             return
+        if "wikidata" in sources:
+            # its workers would read wikidata while this run clears or
+            # reloads it: links lost with no error
+            rest = [s for s in sources if s != "wikidata"]
+            emptied = " (--clear empties it first)" if clear else ""
+            raise ValueError(
+                f"{self.name}: wikidata is loaded in the same run{emptied}, and VIAF's load "
+                f"reads each Wikidata link's class from the wikidata datacache. Load wikidata "
+                f"first, in a run of its own (lux load --source wikidata), then viaf: "
+                f"lux load --source {','.join(rest)} (docs/rebuild.md, 1.2)")
         wikidata = self.wikidata()
         cache = wikidata.get("datacache") if wikidata else None
         if cache is None or cache.is_empty():
@@ -65,7 +76,9 @@ class ViafLoader(Loader):
                 f"wikidata; docs/rebuild.md, 1.2)")
 
     def process(self, overwrite=True):
-        # the WKP links' items are read from the wikidata datacache only
+        # the WKP links' items are read from the wikidata datacache only:
+        # index_entries relies on the fetcher being off here, so a caller
+        # of it outside a load would have to turn it off too
         wikidata = self.wikidata()
         fetcher = wikidata.get("fetcher") if wikidata else None
         enabled = getattr(fetcher, "enabled", None)

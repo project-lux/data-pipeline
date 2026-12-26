@@ -15,7 +15,8 @@ What a worker calls (decided per source in `_distributed`):
 ``--clear`` empties each source's datacache in the driver before any worker
 starts, which is what `manage-data.py --load` did for the simple sources.
 Before that, each selected loader's `Loader.check` may refuse the load
-(VIAF's while the wikidata datacache is empty).
+(VIAF's while the wikidata datacache is empty, or when wikidata is loaded
+in the same run).
 
 ``--file`` (and ``--file-type``) replace the one selected source's
 configured file for the run; `Loader.override_file` says how each kind of
@@ -92,11 +93,14 @@ class LoadManager(TaskManager):
         return cleared
 
     def check(self):
-        """Each selected loader's `Loader.check`: a source that cannot be
-        loaded yet is refused here, in the driver, before anything is
-        cleared."""
+        """Each selected loader's `Loader.check`, given the run's source
+        names and whether ``--clear`` is set: a source that cannot be
+        loaded in this run is refused here, in the driver, before anything
+        is cleared."""
+        names = tuple(src for _, src in self.sources)
         for which, src in self.sources:
-            getattr(self.configs, which)[src]["loader"].check(self.load_type)
+            getattr(self.configs, which)[src]["loader"].check(
+                self.load_type, sources=names, clear=self.clear)
 
     def process(self, engine="mp", prefix=None, view=None):
         if self.file and len(self.sources) != 1:

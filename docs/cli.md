@@ -252,10 +252,16 @@ lux pg-tune --sql ~/pg-tune      # Postgres settings for this machine; run the S
 
 ```
 lux download --source all --max-workers 10      # dump files
-lux load --source all --max-workers 24          # dumps into the datacaches
+lux load --source wikidata --max-workers 24     # wikidata first, in a run of its own
+lux load --source <the others> --max-workers 24 # the rest of the dumps, named
 lux harvest --source internal --two-phase --max-workers 12   # Yale's change feeds
 lux artifact --stale                            # indexes and other artifacts
 ```
+
+`lux load --source all` (and `external`) is refused while it includes
+both wikidata and viaf: VIAF's load reads wikidata's datacache, so
+wikidata is loaded in a run before it. The refusal names the second
+command to run (every source the first selected, wikidata left out).
 
 **A whole build.**
 
@@ -460,10 +466,13 @@ A source that a `lux download` running on this machine is downloading is
 refused: the load's workers could read two versions of its dump. Another
 source loads beside the download.
 
-A source's loader may refuse a load it cannot do yet, before `--clear`
-empties anything: viaf's while the wikidata datacache is empty (its load
-reads each Wikidata link's class from there, with the network off; load
-wikidata first, [rebuild.md](rebuild.md) 1.2).
+A source's loader may refuse a load it cannot do in this run, before
+`--clear` empties anything (`Loader.check`, told the run's sources and
+whether `--clear` is set): viaf's while the wikidata datacache is empty,
+and when wikidata is in the same run (`--source wikidata,viaf`, `--source
+all`). Its load reads each Wikidata link's class from that datacache,
+with the network off: load wikidata first, in a run of its own, then
+viaf ([rebuild.md](rebuild.md) 1.2).
 
 | Option | Meaning |
 |---|---|

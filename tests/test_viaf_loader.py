@@ -165,3 +165,21 @@ def test_the_wikidata_items_are_read_with_the_fetcher_off_and_it_is_on_again_aft
 def test_a_wikidata_item_of_another_class_or_not_held_is_not_indexed(tmp_path, wd):
     _, _, rows = load(tmp_path, wd)
     assert [k for k, _ in rows if k.startswith("wikidata:")] == []
+
+
+@pytest.mark.parametrize("clear", [True, False])
+def test_a_load_with_wikidata_in_the_same_run_is_refused(tmp_path, clear):
+    # its datacache is loaded, but this run would clear or reload it while
+    # VIAF's workers read it (--source wikidata,viaf --clear, --source all)
+    loader = make_loader(tmp_path, {"wikidata": wikidata()})
+    with pytest.raises(ValueError) as err:
+        loader.check("records", sources=("ror", "wikidata", "viaf"), clear=clear)
+    msg = str(err.value)
+    assert "wikidata is loaded in the same run" in msg
+    assert ("--clear empties it first" in msg) is clear
+    assert "lux load --source wikidata" in msg and "lux load --source ror,viaf" in msg
+
+
+def test_a_load_without_wikidata_in_the_run_and_its_datacache_loaded_passes(tmp_path):
+    make_loader(tmp_path, {"wikidata": wikidata()}).check(
+        "records", sources=("ror", "viaf"), clear=True)

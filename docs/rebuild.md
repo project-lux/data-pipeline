@@ -38,7 +38,10 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   equivalent) only when the item in the wikidata datacache has the
   cluster's class; the wikidata fetcher is off while VIAF loads, so an item
   not there is a miss, never a request. `lux load --source viaf` refuses
-  while the wikidata datacache is empty.
+  while the wikidata datacache is empty, and refuses a run that loads
+  wikidata too (`--source wikidata,viaf`, `--source all`): run `lux load
+  --source wikidata --max-workers 24` first, then the other sources (the
+  refusal names them).
 * When it finishes, check the number of records with `lux counts --source <name>`.
 * If it hasn't loaded, check for any errors, and whether the file is in
   the right place with the right name (`lux guess-dump-type --source

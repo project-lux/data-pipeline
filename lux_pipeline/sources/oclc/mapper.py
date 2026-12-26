@@ -82,12 +82,17 @@ class ViafMapper(Mapper):
         }
 
     @property
+    def wikidata_config(self):
+        """The wikidata source's configuration, or None. Looked up when
+        asked for, so the mapper is built in a configuration without one."""
+        return self.configs.external.get("wikidata")
+
+    @property
     def wikidata_mapper(self):
         """The wikidata source's mapper, which says the class of the item
         a cluster's WKP link names; None without a wikidata source, and a
-        WKP link is then not taken. Looked up when asked for, so the
-        mapper is built in a configuration without one."""
-        wikidata = self.configs.external.get("wikidata")
+        WKP link is then not taken."""
+        wikidata = self.wikidata_config
         return wikidata.get("mapper") if wikidata else None
 
     def guess_type(self, rec, nameType=None):
