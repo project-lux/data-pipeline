@@ -852,8 +852,9 @@ class IdmapBackupUploader(BaseUploader):
             UploadSignature.verify(out, token, (MANIFEST, *entries[0].get("files", ())),
                                    keys={self.name}, what=f"upload {self.name}: {out}")
         else:
-            logger.info(f"upload {self.name}: {out} was made before backups were signed: "
-                        f"signing it now")
+            logger.warning(f"upload {self.name}: {out} was made before backups were signed: "
+                           f"signing it now (a backup is signed only so: check it is one this "
+                           f"machine made)")
             UploadSignature(self.name).sign(out, token)
         now = json.loads(json.dumps(self.open_idmap().change_marker()))
         if now != backup.manifest["change_marker"]:
@@ -921,20 +922,16 @@ class IdmapBackupUploader(BaseUploader):
     @classmethod
     def verify_backup(cls, cfgs, backup, entry, allow_unsigned=False):
         """Raise ``RuntimeError`` unless `backup` (a `Backup`) is signed,
-        as it is, by an upload record of this class with its key here,
-        its signature covering the manifest and `entry`'s files; an
-        unsigned one passes, at a warning, only with `allow_unsigned`.
+        as it is, by an upload record of this class (`record_names`: one
+        disabled here too, as on a machine that does not back up) with its
+        key here, its signature covering the manifest and `entry`'s files;
+        an unsigned one passes, at a warning, only with `allow_unsigned`.
         What ``lux restore`` asks before it replaces the idmap."""
         from lux_pipeline.process.backup import MANIFEST
-        keys = set()
-        for name, rec in (getattr(cfgs, "uploads", None) or {}).items():
-            klass, _ = uploader_class(rec)
-            if klass is not None and issubclass(klass, cls):
-                keys.add(name)
         return UploadSignature.verify(
             backup.directory, backup.manifest.get("update_token"),
-            (MANIFEST, *entry.get("files", ())), keys=keys, allow_unsigned=allow_unsigned,
-            what=f"the backup {backup.directory}")
+            (MANIFEST, *entry.get("files", ())), keys=cls.record_names(cfgs),
+            allow_unsigned=allow_unsigned, what=f"the backup {backup.directory}")
 
     def current(self):
         latest = self.unchanged_since

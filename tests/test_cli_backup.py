@@ -278,6 +278,62 @@ def test_the_idmap_restores_from_a_signed_backup_and_never_a_spoiled_one(cfgs, t
     assert idmap.data == {}
 
 
+def signed_idmap_backup(cfgs, tmp_path, label="sg"):
+    """A backup of the idmap signed as `IdmapBackupUploader` signs one; its
+    directory."""
+    from lux_pipeline.process.base.uploader import UploadSignature
+    run_backup(cfgs, ["--map", "idmap", "--label", label])
+    out = tmp_path / "backups" / label
+    UploadSignature("idmap_backup").sign(str(out), bk.Backup.open(str(out)).manifest
+                                         .get("update_token"))
+    cfgs.uploads = {"idmap_backup": IDMAP_BACKUP}
+    return out
+
+
+def test_a_signed_backup_restores_only_under_its_own_name(cfgs, tmp_path, keys):
+    """As docs/rebuild.md says: copy it down into a directory of the
+    backup's own name."""
+    out = signed_idmap_backup(cfgs, tmp_path)
+    moved = out.with_name("restore")
+    out.rename(moved)
+    idmap = cfgs.map_stores["idmap"]["store"]
+    before = dict(idmap.data)
+    idmap.data = {}
+    with pytest.raises(ValueError, match="nothing restored:\n  idmap: .*signed as the directory "
+                                         "'sg', and this one is 'restore': a signed directory "
+                                         "keeps the name it was signed under"):
+        run_restore(cfgs, [str(moved), "--map", "idmap", "--force"])
+    assert idmap.data == {}
+    moved.rename(out)
+    run_restore(cfgs, [str(out), "--map", "idmap", "--force"])
+    assert idmap.data == before
+
+
+@pytest.mark.parametrize("sig", [
+    "[]", '{"version": 1, "key": ["idmap_backup"], "files": {}, "hmac": ""}',
+    '{"version": 1, "key": "idmap_backup", "files": {}, "hmac": "\\u00e9"}',
+    '{"version": 1, "key": "idmap_backup", "files": [], "hmac": "00"}', "not json",
+])
+def test_a_malformed_signature_restores_nothing(cfgs, tmp_path, keys, sig):
+    out = signed_idmap_backup(cfgs, tmp_path)
+    (out / "signature.json").write_text(sig)
+    for extra in ([], ["--allow-unsigned"]):
+        with pytest.raises(ValueError, match="nothing restored:\n  idmap: .*(not a signature|"
+                                             "signature is wrong)"):
+            run_restore(cfgs, [str(out), "--map", "idmap", "--force", *extra])
+
+
+def test_a_backup_record_disabled_here_still_names_the_key(cfgs, tmp_path, keys, monkeypatch):
+    """A machine that does not back up has the record disabled locally."""
+    from lux_pipeline import config_store
+    out = signed_idmap_backup(cfgs, tmp_path)
+    cfgs.uploads = {}
+    cfgs.disabled = {"idmap_backup": "upload"}
+    monkeypatch.setattr(config_store.ConfigRecords, "effective",
+                        lambda self, key: {**IDMAP_BACKUP, "disabled": True})
+    run_restore(cfgs, [str(out), "--map", "idmap", "--force"])
+
+
 def test_a_store_that_is_not_empty_needs_force(cfgs, tmp_path):
     run_backup(cfgs, ["--cache", "datacache", "--label", "c"], source="aat")
     dc = cfgs.external["aat"]["datacache"]

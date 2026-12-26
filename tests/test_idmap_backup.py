@@ -165,7 +165,7 @@ def test_a_key_already_there_is_the_one_used(tmp_path, s3, keys):
 def test_no_backup_is_made_when_its_key_cannot_be_read(tmp_path, s3, keys):
     cfgs = Cfgs(tmp_path)
     cfgs.idmap.backup = lambda *a, **kw: pytest.fail("no backup it cannot sign")
-    keys.mkdir(parents=True)
+    keys.mkdir(parents=True, mode=0o700)
     (keys / "idmap_backup.key").write_text("ab" * 32 + "\n")
     os.chmod(keys / "idmap_backup.key", 0o644)
     with pytest.raises(RuntimeError, match="can be read by others: chmod 600"):
@@ -205,12 +205,13 @@ def test_restore_takes_only_an_idmap_backup_records_signature(tmp_path, s3):
     cfgs, backup = signed_backup(tmp_path, s3)
     renamed = dict(cfgs.uploads["idmap_backup"], name="other")
     cfgs.uploads = {"other": renamed}
-    with pytest.raises(RuntimeError, match="signed with the key 'idmap_backup', not 'other'"):
+    with pytest.raises(RuntimeError, match="signed with the key 'idmap_backup', and only "
+                                           "'other' is accepted here"):
         IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0])
     cfgs.uploads = {"idmap_backup": {"name": "idmap_backup", "type": "upload",
                                      "uploaderClass": "lux_pipeline.process.base.uploader."
                                                       "BaseUploader", "dest": DEST}}
-    with pytest.raises(RuntimeError, match="not any expected"):
+    with pytest.raises(RuntimeError, match="no upload record here signs"):
         IdmapBackupUploader.verify_backup(cfgs, backup, backup.entries[0])
 
 
@@ -237,7 +238,8 @@ def test_file_checks_the_signature_of_what_it_sends(tmp_path, monkeypatch, keys)
         text = fh.read()
     with open(sig, "w") as fh:
         fh.write(text.replace('"key": "idmap_backup"', '"key": "other"'))
-    with pytest.raises(RuntimeError, match="signed with the key 'other', not 'idmap_backup'"):
+    with pytest.raises(RuntimeError, match="signed with the key 'other', and only "
+                                           "'idmap_backup' is accepted here"):
         send_file(cfgs, made)
 
 
