@@ -499,6 +499,10 @@ class RecordMerger(object):
                     rec["broader"].append(i)
                     ids.add(i["id"])
 
+    # GeoJSON geometry types `shape` reads from a bare geometry
+    GEOJSON_GEOMETRIES = ("Point", "MultiPoint", "LineString", "MultiLineString",
+                          "Polygon", "MultiPolygon", "GeometryCollection")
+
     def _parse_shapes(self, rec, a, b):
         """`a` and `b` (two `defined_by` values) as shapely geometries, one
         entry each: None for a value that does not parse."""
@@ -516,6 +520,10 @@ class RecordMerger(object):
                     logger.warning(f"Found multiple features: {ftrs}")
                     ftr = ftrs[0]
                 return shape(ftr["geometry"])
+            if geo.get("type") == "Feature" and geo.get("geometry"):
+                return shape(geo["geometry"])
+            if geo.get("type") in self.GEOJSON_GEOMETRIES:
+                return shape(geo)
         elif x.startswith(("POINT", "POLYGON", "MULTIPOLYGON")):
             try:
                 return wkt.loads(x)

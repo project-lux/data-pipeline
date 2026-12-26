@@ -119,3 +119,19 @@ def test_no_geometry_to_merge_leaves_the_record_alone():
 ])
 def test_a_multipolygon_is_an_area(a, b, expected):
     assert merged(a, b) == expected
+
+
+@pytest.mark.parametrize("a,b,expected", [
+    ("feature", "point", "feature"),    # was IndexError
+    ("point", "feature", FEATURE),
+    ("bare", "point", "bare"),
+    ("point", "bare", BARE),
+    ("feature", "bare", "feature"),     # 5 vertices each, the same precision: kept, as for polygons
+    ("nogeom", "point", POINT),         # treated as absent
+    ("point", "nogeom", POINT),
+])
+def test_a_geojson_feature_or_geometry_is_read(a, b, expected, caplog):
+    caplog.set_level(logging.WARNING, logger="lux_pipeline")
+    assert merged(a, b) == expected
+    if "nogeom" in (a, b):
+        assert "Unknown place.defined_by value" in caplog.text
