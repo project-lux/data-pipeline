@@ -73,13 +73,6 @@ class BneMapper(Mapper):
         for same in sameAs:
             top.equivalent = topcls(ident=same)
 
-        close = rec.get('closeMatch',[])
-        if type(close) != list:
-            close = [close]
-        for c in close:
-            if c:
-                top.equivalent = topcls(ident=c)
-
 
     def handle_place(self, rec, top, topcls):
         self.handle_common(rec, top, topcls)
@@ -146,18 +139,12 @@ class BneMapper(Mapper):
                 dupes[alt] = 1
                 top.identified_by = vocab.AlternateName(content=alt)
 
-        p5024 = rec.get("P5024",[])
-        seeAlso = rec.get("seeAlso","")
+        # sameAs only: closeMatch and seeAlso are not sameAs, and P5024's
+        # meaning is not known (2026-12-26)
         sameAs = rec.get('sameAs',[])
-        if type(p5024) != list:
-            p5024 = [p5024]
         if type(sameAs) != list:
             sameAs = [sameAs]
-        sames = [x for x in p5024 if x not in sameAs] + sameAs
-        if type(seeAlso) != list:
-            seeAlso = [seeAlso]
-        sames = [x for x in sames if x not in seeAlso] + seeAlso
-        for same in sames:
+        for same in sameAs:
             if same:
                 if type(same) in [dict, list]:
                     logger.debug(f"Expected string in BNE person same as, got {same}")
