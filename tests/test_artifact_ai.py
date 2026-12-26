@@ -518,6 +518,46 @@ def test_links_combine_by_confidence_and_once_per_relation_and_record():
     assert [v["id"] for v in Links({"name": "x"}, None).combine("s", values)] == ["1", "2", "3", "5"]
 
 
+def test_a_same_as_to_no_canonical_record_is_left_out_where_it_is_pulled(tmp_path, chai):
+    a = ILS + "a"
+    kept = chai.add(a, link(NAF + "n1"), 1)
+    chai.add(a, link("https://id.loc.gov/authorities/names/n2"), 2)        # not canonical
+    chai.add(a, link("http://example.org/x"), 3)                           # no source's
+    chai.add(a, link("https://lux.collections.yale.edu/data/person/x"), 4)  # LUX's own
+    unchecked = chai.add(a, link("http://example.org/y", "differentFrom"), 5)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record()))
+
+    entry = cache.artifact("ai_links").make()
+
+    assert entry["from"]["left_out"] == {"other_not_canonical": 1, "other_not_a_record": 2}
+    problems = [r["problem"] for r in entry["left_out"]]
+    assert ("other_not_canonical: https://id.loc.gov/authorities/names/n2 is not canonical: "
+            "http://id.loc.gov/authorities/names/n2") in problems
+    assert held(cache) == {a: [kept, unchecked]}
+    # an update leaves one out the same way
+    chai.add(a, link(NAF + "n3.html"), 20)
+    chai.clock = at(30)
+    entry = cache.artifact("ai_links").make()
+    assert entry["from"]["left_out"]["other_not_canonical"] == 2 and held(cache) == {a: [kept, unchecked]}
+
+
+def test_canonical_links_give_the_same_pairs_and_the_floor_still_applies(tmp_path, chai):
+    a, b = ILS + "a", ILS + "b"
+    one = chai.add(a, {**link(NAF + "n1"), "confidence": 0.9}, 1)
+    low = chai.add(a, {**link(NAF + "n2"), "confidence": 0.7}, 2)
+    unsure = chai.add(b, link(NAF + "n3"), 3)
+    diff = chai.add(b, link(ILS + "c", "differentFrom"), 4)
+    chai.clock = at(10)
+    for floor, want in ((None, [one, low, unsure, diff]), (0.8, [one, unsure, diff])):
+        cache = ArtifactCache(install(tmp_path / str(floor), links_record(minConfidence=floor)))
+        entry = cache.artifact("ai_links").make()
+        assert not entry["from"]["left_out"]
+        gen = cache.artifact("ai_links").build_generator()
+        pairs = list(gen.pairs({"ai_links.lmdb": cache.artifact("ai_links").path()}))
+        assert [p[3]["id"] for p in pairs] == want
+
+
 def test_links_record_checks(tmp_path, chai):
     from lux_pipeline.artifacts.ai_links import Links
     cfgs = install(tmp_path, links_record(minConfidence=0.7))

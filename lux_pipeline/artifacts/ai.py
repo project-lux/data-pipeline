@@ -79,7 +79,9 @@ IDS_DB = b"ids"
 LEFT_OUT_KEPT = 1000
 # why a row is left out (docs/ai-artifacts.md, "Rows LUX leaves out")
 REASONS = ("subject_is_yuid", "subject_not_a_record", "subject_not_canonical", "version",
-           "empty", "schema")
+           "empty", "schema",
+           # a processor's own (`AiProcessor.value_problem`: the links' sameAs ``other``)
+           "other_not_a_record", "other_not_canonical")
 # rows written to the file in one transaction
 BATCH = 20000
 # how long `changed` waits for chai before saying nothing
@@ -441,6 +443,9 @@ class AiResults(ArtifactGenerator):
                 e = errors[0]
                 at = "/".join(str(p) for p in e.absolute_path)
                 return ("schema", f"{at + ': ' if at else ''}{e.message[:200]}")
+        proc = self.processor()
+        if proc is not None:
+            return proc.value_problem(value)
         return None
 
     def _leave_out(self, state, row, reason, why):
@@ -780,6 +785,13 @@ class AiProcessor:
     def record_problems(cls, record):
         """What ``lux config check`` should say of the processor's own keys."""
         return []
+
+    def value_problem(self, value):
+        """``(reason, why)`` when one value, valid by the schema, is still
+        not to be used: the row is left out where it is pulled
+        (`AiResults.problem`), counted under `reason` (one of `REASONS`),
+        not dropped later when a store is compiled. Default: None."""
+        return None
 
     def combine(self, subject, values):
         """What to use for `subject` from its current values (``[{"id",

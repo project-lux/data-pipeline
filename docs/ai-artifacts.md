@@ -501,6 +501,8 @@ several times larger. The embedding model is in the task's name (C2):
 | `"version": 2` when the artifact takes `[1]` | `version` |
 | `"value": "first_name: Brinsley\nlast_name: Ford"` (unparsed YAML) | `schema` |
 | `"was_successful": true, "value": null` with no `previous_id` | `empty` |
+| a processor's own check of a valid value (`AiProcessor.value_problem`): for `links`, a `sameAs` whose `other` is in no configured source's namespace, or a LUX URI | `other_not_a_record` |
+| the same, an `other` that is not canonical (`https://id.loc.gov/...` for `http://...`) | `other_not_canonical` |
 
 Error rows (`was_successful: false`), replaced rows and rejected rows
 are not left out: they are simply not current, and not counted.
@@ -537,7 +539,18 @@ One PR each:
      the record has no `valueSchema` of its own.
    * `minConfidence` (optional, a key of the record) leaves out a value
      less sure than it; one with no `confidence` is kept. The same
-     relation to the same record twice gives one pair.
+     relation to the same record twice gives one pair. pipeline-configs
+     sets 0.75 to start, to be raised later (read as a share, 0 to 1; on
+     2026-12-26 no current `links` row in chai carried a `confidence`,
+     so it leaves nothing out yet), and `maxGrowth` 0.5, so a burst of
+     new pairs from one pull stops until `--force`.
+   * A `sameAs` must name a canonical record of a configured source as
+     `other` (`value_problem`): one that does not is left out where it is
+     pulled, counted as `other_not_a_record` or `other_not_canonical`,
+     not made canonical later by the pairs store. A `differentFrom` is
+     not checked: the pairs store makes it canonical, as before. An
+     update leaves new rows out so; rows already in the file stay until
+     a full pull (`--full`).
    * Each pair's origin is `{artifact, id}` (the chai id), so `lux show`
      says which result made it.
    * A processor's keys are its `required_keys` / `optional_keys` and

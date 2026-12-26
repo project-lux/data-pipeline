@@ -18,6 +18,12 @@ different-from beats an AI same-as there as for any member.
 The record's optional ``minConfidence`` leaves out a value whose
 ``confidence`` is below it; a value with no ``confidence`` is kept. The same
 relation to the same record twice for one subject gives one pair.
+
+A ``sameAs`` whose ``other`` is not a canonical URI of a configured source
+(`value_problem`) is left out when it is pulled, counted as
+``other_not_a_record`` (no configured namespace, or a LUX URI) or
+``other_not_canonical``: it would merge two records, so a malformed one is
+not made canonical on the way.
 """
 
 from .ai import AiProcessor, at_confidence, min_confidence_problems
@@ -53,6 +59,24 @@ class Links(AiProcessor):
             seen.add(key)
             out.append(v)
         return out
+
+    def value_problem(self, value):
+        """A ``sameAs`` names a canonical record of a configured source as
+        ``other``: ``(reason, why)`` otherwise."""
+        if value.get("relation") != "sameAs":
+            return None
+        other = value.get("other")
+        if not isinstance(other, str):
+            return ("other_not_a_record", f"{other!r} is not a URI")
+        internal = getattr(self.configs, "internal_uri", None)
+        if internal and other.startswith(internal):
+            return ("other_not_a_record", f"{other} is a LUX URI, not a source record's")
+        canon = self.configs.canonicalize(other)
+        if canon is None:
+            return ("other_not_a_record", f"{other} is in no configured source's namespace")
+        if canon != other:
+            return ("other_not_canonical", f"{other} is not canonical: {canon}")
+        return None
 
     def pairs(self, store):
         for subject, values in self.items(store):
