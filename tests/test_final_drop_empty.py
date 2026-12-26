@@ -3,6 +3,7 @@ and used to leave the emptied list behind ("classified_as": []); the merged
 record now has no key with an empty list or dict."""
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,6 +43,9 @@ class Idmap:
 def cleaner():
     m = object.__new__(Cleaner)
     m.globals = G
+    # no internal source configured (a rule that reads the sources' records
+    # finds none)
+    m.configs = SimpleNamespace(internal={})
     m.idmap = Idmap()
     m.llm_person_names = None
     m.process_images = lambda data: None

@@ -792,7 +792,8 @@ class Cleaner(Mapper):
         """Delete, at every depth of `node`, a key whose value is ``[]`` or
         ``{}`` (once its own empty values are gone), and such an entry of a
         list; ``""``, ``0`` and ``False`` stay (#247, #170). The rules above
-        remove entries and leave their lists behind."""
+        remove entries and leave their lists behind; an empty list or dict a
+        source wrote goes too."""
         if isinstance(node, dict):
             for k in list(node):
                 v = node[k]
