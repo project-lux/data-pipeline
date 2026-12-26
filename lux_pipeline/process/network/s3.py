@@ -284,7 +284,9 @@ class S3Transfer(Transfer):
     @classmethod
     def listing(cls, client, source):
         """``[(rel, key, size, mtime)]`` of the objects `source` names, by
-        `rel`: a key's path below the prefix (one object: its name)."""
+        `rel`: a key's path below the prefix (one object: its name).
+        ValueError for a key whose `rel` could name a file outside the
+        directory it is copied to (`Transfer.path_problem`)."""
         bucket, prefix = cls.split_source(source)
         objects = cls._list(client, bucket, prefix)
         exact = [o for o in objects if o["Key"] == prefix]
@@ -300,6 +302,12 @@ class S3Transfer(Transfer):
             rel = o["Key"][len(base):]
             if not rel or rel.endswith("/"):
                 continue
+            problem = cls.path_problem(rel)
+            if problem:
+                # raised, not skipped: a prefix holding such a key has been tampered with
+                raise ValueError(f"{source}: the key {o['Key']!r} below {base!r} would be "
+                                 f"written outside the download's directory ({problem}): "
+                                 f"nothing is copied")
             out.append((rel, o["Key"], o["Size"], o["LastModified"].timestamp()))
         return sorted(out)
 

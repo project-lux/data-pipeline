@@ -79,6 +79,26 @@ class Transfer:
         """Raise ValueError when entry `item` of source `name` cannot be
         used; nothing more to check by default."""
 
+    @classmethod
+    def path_problem(cls, rel):
+        """Why `rel`, a path a listing or a record names below a directory,
+        could name a file outside it, or None: absolute, a ``..`` or empty
+        segment, a backslash or a NUL. Pure: nothing is looked at."""
+        if not isinstance(rel, str) or not rel:
+            return f"{rel!r} is not a path"
+        if "\0" in rel:
+            return f"{rel!r} has a NUL in it"
+        if "\\" in rel:
+            return f"{rel!r} has a backslash in it"
+        if rel.startswith("/"):
+            return f"{rel!r} is absolute"
+        parts = rel.split("/")
+        if ".." in parts:
+            return f"{rel!r} goes up a directory (..)"
+        if "" in parts:
+            return f"{rel!r} has an empty segment (//)"
+        return None
+
     def download(self, *args, **kw):
         """Bring the destination up to date; ``(files, bytes)`` fetched.
         A transfer that chose where to copy from (the newest of a pattern)

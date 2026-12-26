@@ -781,7 +781,10 @@ uploader which go where; a transfer is how one moves.
 - `base.py`: `Transfer`, the base of the three (a source key naming its
   entries, `specs` to read and check them, `download`, `upload`,
   `for_configs` for the machine's settings, `newest_first` for an entry that
-  names the newest of a set of dated directories); `transfer_for(dest, cfgs)`, the
+  names the newest of a set of dated directories, `path_problem(rel)`: why a
+  path a listing or a record names below a directory could name a file
+  outside it (absolute, a `..` or empty segment, a backslash, a NUL), or
+  None; `S3Transfer.listing` raises on one); `transfer_for(dest, cfgs)`, the
   transfer that can write to a URL (`s3://`, `https://www.wikidata.org/`); `entry_transfers()`, the
   transfers a source names entries for, in the downloader's order. The last
   two import their classes when called, since `rsync.py` and `s3.py` import
@@ -798,7 +801,9 @@ uploader which go where; a transfer is how one moves.
   (60) is still arriving and passed over; one with more than `maxShrink`
   (0.5) fewer files than the one before is refused, so `delete` never puts a
   cut-short export in place of a whole one. The one taken is `chosen`, and
-  the downloader's `chosen` reaches the download's `run.json`.
+  the downloader's `chosen` reaches the download's `run.json`. A key whose
+  path below the prefix fails `path_problem` stops the listing, so the
+  download, with a ValueError naming it: nothing is copied.
 - `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
   by its threads, `Retry-After`, `entities`; `login` with a bot password,
   `post` asking again only when nothing was done, a `maxlag` answer waited out
