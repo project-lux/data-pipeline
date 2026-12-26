@@ -712,6 +712,25 @@ class Cleaner(Mapper):
                                 }
                             )
 
+    def trusts_place_hierarchy(self, rec):
+        """Whether the merged record `rec` has a member from a source whose
+        record sets ``trust_place_hierarchy``: by the sources the merge
+        recorded, or by the source of an `equivalent` URI."""
+        trusting = getattr(self, "_trusting_sources", None)
+        if trusting is None:
+            trusting = self._trusting_sources = {
+                name for name, cfg in self.configs.internal.items()
+                if cfg.get("trust_place_hierarchy")}
+        if not trusting:
+            return False
+        if trusting.intersection(rec.get("sources", [])):
+            return True
+        for eq in rec["data"].get("equivalent", []):
+            hit = self.configs.split_uri(eq.get("id", ""))
+            if hit and hit[0]["name"] in trusting:
+                return True
+        return False
+
     def normalize_url(self, url):
         parsed_url = urlparse(url)
         scheme = parsed_url.scheme or "http"
@@ -862,10 +881,12 @@ class Cleaner(Mapper):
                     data[p].remove(k)
 
         # A Place's only parent is dropped unless that parent has an external
-        # authority equivalent (WOF, GeoNames, Wikidata, Getty, LoC, VIAF); no
-        # cycle check here
+        # authority equivalent (WOF, GeoNames, Wikidata, Getty, LoC, VIAF), or
+        # the place has a member from a source with trust_place_hierarchy
+        # (YPM, #394); no cycle check here
         if data["type"] == "Place" and "part_of" in data:
             my_equivs = data["equivalent"] if "equivalent" in data else []
+            trusted = self.trusts_place_hierarchy(rec)
 
             for parent in data["part_of"].copy():
                 try:
@@ -876,7 +897,7 @@ class Cleaner(Mapper):
                     continue
                 okay = True
 
-                if okay and len(data["part_of"]) == 1:
+                if okay and not trusted and len(data["part_of"]) == 1:
                     okay = False
                     for eq in equivs:
                         if (

@@ -282,7 +282,9 @@ class MergeHandler(object):
         return len(data) if isinstance(data, str) else len(json.dumps(data))
 
     def pre_merge_fixes(self, record, to_do):
-        # Trash part_of from internal places if there's a part_of from an external
+        # Trash part_of from internal places if there's a part_of from an
+        # external, except from a source with trust_place_hierarchy (YPM,
+        # #394): its hierarchy is kept beside the external one
 
         if record["data"]["type"] == "Place":
             # does any external have part_of?
@@ -292,10 +294,13 @@ class MergeHandler(object):
                     trash = True
                     break
             if trash:
-                if record["source"] in self.config.internal and "part_of" in record["data"]:
+                own = self.config.internal.get(record["source"])
+                if own is not None and not own.get("trust_place_hierarchy") \
+                        and "part_of" in record["data"]:
                     del record["data"]["part_of"]
                 for s, r in to_do:
-                    if s["type"] == "internal" and "part_of" in r["data"]:
+                    if s["type"] == "internal" and not s.get("trust_place_hierarchy") \
+                            and "part_of" in r["data"]:
                         del r["data"]["part_of"]
 
         return to_do
