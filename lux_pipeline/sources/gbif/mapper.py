@@ -68,29 +68,34 @@ class GbifMapper(Mapper):
                     continue
                 lo = vocab.Description(content=desc)
                 #front end doesn't render AAs here--do something else with this info?
-                if 'source' in d:
+                if d.get('source'):
                     source = d['source']
                     aa = model.AttributeAssignment()
                     aa.referred_to_by = model.LinguisticObject(content=source)
                     lo.assigned_by = aa
+                # no language is no language: process_langs has an entry
+                # for "" (Serbo-Croatian's notation), and GBIF gives ""
+                # for most descriptions
                 dlang = d.get('language') or ''
                 if len(dlang) == 3:
                     dlang = self.lang_three_to_two.get(dlang, None)
-                lang = self.process_langs.get(dlang, None)
+                lang = self.process_langs.get(dlang, None) if dlang else None
                 if lang is not None:
                     lo.language = lang
                 top.referred_to_by = lo
 
         if "altids" in data and data['altids']:
+            seen = set()
             for a in data['altids']:
                 altid = a.get('sourceTaxonKey')
-                if altid is None:
+                if altid is None or (str(altid), a.get('source')) in seen:
                     continue
+                seen.add((str(altid), a.get('source')))
                 # the taxon's key in another checklist: an identifier, not a name
                 ident = model.Identifier(content=str(altid))
                 #same as descriptions: AAs not handled here. 
                 #would be better to add classifications, but...not all in wikidata     
-                if 'source' in a:
+                if a.get('source'):
                     source = a['source']
                     if source in self.altid_types:
                         ident.classified_as = model.Type(ident=self.altid_types[source])

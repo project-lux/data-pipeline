@@ -135,3 +135,82 @@ def test_the_fetched_record_maps_with_descriptions_and_alternate_ids(gbif):
     assert ids[1]["assigned_by"][0]["referred_to_by"][0]["content"] == "Some Checklist"
     # the names are as before
     assert [n["content"] for n in rec["identified_by"] if n["type"] == "Name"] == ["Panthera leo", "lion"]
+
+
+# --- review fixes: no language, failed extra calls, empty sources, duplicates ---
+
+def described(*descs):
+    return taxon(description=[dict(d, description=d.get("description", "Text.")) for d in descs])
+
+
+@pytest.mark.parametrize("lang", [{"language": ""}, {"language": None}, {}],
+                         ids=["empty", "null", "absent"])
+def test_a_description_with_no_language_has_no_language(gbif, lang):
+    # process_langs has an entry for "" (Serbo-Croatian's notation): GBIF
+    # gives "" for most descriptions, which must not become Serbo-Croatian
+    assert "" in gbif.process_langs
+    rec = transform(gbif, described(lang))
+    assert "language" not in rec["referred_to_by"][0]
+
+
+def test_an_unknown_three_letter_language_has_no_language(gbif):
+    rec = transform(gbif, described({"language": "zzz"}))
+    assert "language" not in rec["referred_to_by"][0]
+
+
+def test_a_description_with_an_empty_source_has_no_attribution(gbif):
+    rec = transform(gbif, described({"language": "eng", "source": ""}, {"source": None}))
+    assert all("assigned_by" not in d for d in rec["referred_to_by"])
+
+
+def test_the_same_alternate_id_twice_is_one_identifier(gbif):
+    prof = {"source": "The Paleobiology Database", "sourceTaxonKey": 137373083}
+    rec = transform(gbif, taxon(altids=[prof, dict(prof), {"source": "", "sourceTaxonKey": 5}]))
+    ids = [i for i in rec["identified_by"] if i["type"] == "Identifier"]
+    assert [i["content"] for i in ids] == ["137373083", "5"]
+    assert "assigned_by" not in ids[1] and "classified_as" not in ids[1]
+
+
+class Raising(Session):
+    """As Session, but the listed URLs raise (a timeout, a refused connection)."""
+
+    def __init__(self, answers, raising):
+        super().__init__(answers)
+        self.raising = raising
+
+    def get(self, url, **kw):
+        if url in self.raising:
+            self.asked.append(url)
+            raise OSError("timed out")
+        return super().get(url, **kw)
+
+
+def extra_events(caplog):
+    return [r.lux_event for r in caplog.records
+            if getattr(r, "lux_event", {}).get("failure") == "gbif_extra"]
+
+
+def test_a_failed_extra_call_keeps_the_taxon_and_is_an_event(caplog):
+    f = fetcher({f"{API}5219404": taxon(), f"{API}5219404/speciesProfiles": PROFILES})
+    f.session = Raising(f.session.answers, {f"{API}5219404/descriptions"})
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        rec = f.fetch("5219404")
+    assert rec["data"]["canonicalName"] == "Panthera leo"
+    assert "description" not in rec["data"] and len(rec["data"]["altids"]) == 2
+    assert [(e["taxon"], e["call"]) for e in extra_events(caplog)] == [("5219404", "descriptions")]
+
+
+def test_a_404_on_both_extra_calls_is_two_events(caplog):
+    f = fetcher({f"{API}5219404": taxon()})
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        assert f.fetch("5219404")["data"] == taxon()
+    assert sorted(e["call"] for e in extra_events(caplog)) == ["descriptions", "speciesProfiles"]
+
+
+def test_an_empty_page_is_no_event(caplog):
+    empty = {"offset": 0, "limit": 20, "endOfRecords": True, "results": []}
+    f = fetcher({f"{API}5219404": taxon(), f"{API}5219404/descriptions": empty,
+                 f"{API}5219404/speciesProfiles": empty})
+    with caplog.at_level("WARNING", logger="lux_pipeline"):
+        assert f.fetch("5219404")["data"] == taxon()
+    assert extra_events(caplog) == []
