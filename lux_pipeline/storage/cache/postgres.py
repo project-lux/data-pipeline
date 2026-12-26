@@ -179,6 +179,10 @@ class PooledCache(AbstractCache, PostgresStorage):
     # in a load's input), and replaying it whole again would only collide again.
     DEFERRED_REPLAYS = 2
 
+    # the columns a record is looked up by (`_key_column`): `_key_type` goes
+    # into the SQL as a column name, so it is one of these and never data
+    KEY_COLUMNS = ("identifier", "yuid")
+
     # Rows buffered for the next multi-row upsert, {key: (column names,
     # values)}. Keyed by primary key, so a record written twice before the
     # batch lands folds to its last version rather than reaching postgres as
@@ -366,8 +370,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         return res["count"]
 
     def metadata(self, key, field="insert_time", _key_type=None):
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if _key_type == "yuid" and len(key) != 36:
             logger.warning(f"{self.name} has UUIDs as keys")
             return None
@@ -384,8 +387,7 @@ class PooledCache(AbstractCache, PostgresStorage):
     def metadata_multi(self, keys, field="insert_time", _key_type=None):
         """One metadata field of several records in one query, as get_multi
         reads the records: {key: value}, missing keys left out."""
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if field not in METADATA_FIELDS:
             raise ValueError(f"Unknown metadata field in cache: {field}")
         keys = [k for k in keys if not (_key_type == "yuid" and len(k) != 36)]
@@ -399,8 +401,7 @@ class PooledCache(AbstractCache, PostgresStorage):
             return {str(row[_key_type]): row[field] for row in cursor.fetchall()}
 
     def set_metadata(self, key, field, value, _key_type=None):
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if _key_type == "yuid" and len(key) != 36:
             logger.warning(f"{self.name} has UUIDs as keys")
             return None
@@ -536,6 +537,17 @@ class PooledCache(AbstractCache, PostgresStorage):
             raise ValueError(f"Could not read columns of {self.name} for a raw select")
         return ", ".join("data::text AS data" if c == "data" else c for c in self._cols)
 
+    def _key_column(self, key_type):
+        """The column to look a record up by: `key_type` (a method's
+        ``_key_type``; None, this cache's own key column) if it is one of
+        `KEY_COLUMNS`. ValueError for anything else, before a statement is
+        built: the value is a column name in the SQL."""
+        column = self.key if key_type is None else key_type
+        if column not in self.KEY_COLUMNS:
+            raise ValueError(f"{self.name}: {column!r} is not a key column "
+                             f"(one of {', '.join(self.KEY_COLUMNS)})")
+        return column
+
     def _array_cast(self, column):
         """`::uuid[]` when `column` is a uuid, `''` when it is text.
 
@@ -571,8 +583,7 @@ class PooledCache(AbstractCache, PostgresStorage):
 
     def get(self, key, _key_type=None, raw=False):
         # Get a record either by YUID or internal identifier,
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if _key_type == "yuid" and len(key) != 36:
             logger.warning(f"{self.name} has UUIDs as keys")
             return None
@@ -591,8 +602,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         """Fetch several records in one query. {key: row} with missing keys
         left out. Saves a round trip wherever a caller probes more than one
         form of an identifier."""
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         keys = [k for k in keys if not (_key_type == "yuid" and len(k) != 36)]
         if not keys:
             return {}
@@ -620,8 +630,7 @@ class PooledCache(AbstractCache, PostgresStorage):
 
         Pair with raw=True to write a cached document straight out without
         parsing it."""
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if _key_type == "yuid" and len(key) != 36:
             logger.warning(f"{self.name} has UUIDs as keys")
             return None
@@ -996,8 +1005,7 @@ class PooledCache(AbstractCache, PostgresStorage):
                 raise
 
     def delete(self, key, _key_type=None):
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         # ahead of the DELETE, or a buffered write of this key would land
         # after it and resurrect the row
         self._read_barrier()
@@ -1019,8 +1027,7 @@ class PooledCache(AbstractCache, PostgresStorage):
 
     def has_item(self, key, _key_type=None, timestamp=None):
         self._read_barrier()
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         if timestamp is None:
             qry = f"SELECT 1 FROM {self.name} WHERE {_key_type} = %s LIMIT 1"
             params = (key,)
@@ -1042,8 +1049,7 @@ class PooledCache(AbstractCache, PostgresStorage):
         per candidate for it. Missing keys are simply absent from the result,
         as in get_multi(), and no row is returned, so this stays cheap on a
         cluster whose members are large records."""
-        if _key_type is None:
-            _key_type = self.key
+        _key_type = self._key_column(_key_type)
         keys = [k for k in keys if not (_key_type == "yuid" and len(k) != 36)]
         if not keys:
             return set()

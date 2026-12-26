@@ -1414,7 +1414,9 @@ iterators, `iter_keys_with_type` (`PooledCache`: two columns, the record never r
 `PooledCache.sample` also rolls back its `iterating_conn`, which `end_read` does not touch, or the
 connection stays idle in transaction holding the read lock), commit hooks, `close` (nothing), dict
 methods) have defaults; `PooledCache` and `FsCache` inherit it, and callers call them without
-probing (a test's stand-in is an `AbstractCache`: `tests/cache_doubles.py`). Backend-only
+probing (a test's stand-in is an `AbstractCache`: `tests/cache_doubles.py`). A method's `_key_type`
+(None: the cache's own key) is a column name in `PooledCache`'s SQL, so `_key_column` allows only
+`PooledCache.KEY_COLUMNS` (`identifier`, `yuid`) and raises `ValueError` before a statement. Backend-only
 capabilities stay out: native `backup`/`restore`/`backup_size`, which `process/backup.py` finds
 with `getattr`, and Postgres maintenance, which `pg_maintain` asks of a `PostgresStorage`. `FsCache`
 keeps times as file mtimes and `refresh_time`/`valid`/`change` in `<key>.json.meta`
