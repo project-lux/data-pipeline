@@ -30,6 +30,7 @@ from contextlib import closing, contextmanager
 import psycopg2
 import psycopg2.errors
 import psycopg2.extensions
+from psycopg2 import sql
 
 from lux_pipeline.process.utils.io import BACKUP_GZIP_LEVEL, count_file_lines
 from lux_pipeline.progress import null_progress
@@ -581,14 +582,20 @@ class PostgresStorage:
                     (table,))
         indexes = cur.fetchall()
         for name, _ in indexes:
-            cur.execute(f'DROP INDEX "{name}"')
+            cur.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(name)))
         for name, _ in constraints:
-            cur.execute(f'ALTER TABLE {table} DROP CONSTRAINT "{name}"')
+            cur.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                sql.SQL(table), sql.Identifier(name)))
         return table, constraints, indexes
 
     @staticmethod
     def _recreate_indexes(cur, table, constraints, indexes):
+        # a constraint's or an index's name, read from the catalogue, is
+        # composed as an identifier (quoted, an inner " doubled); the table is
+        # the store's own name (a StoreName), unquoted as in the TRUNCATE and
+        # COPY beside it, and a definition is Postgres's own text
         for name, defn in constraints:
-            cur.execute(f'ALTER TABLE {table} ADD CONSTRAINT "{name}" {defn}')
+            cur.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                sql.SQL(table), sql.Identifier(name), sql.SQL(defn)))
         for _name, defn in indexes:
             cur.execute(defn)

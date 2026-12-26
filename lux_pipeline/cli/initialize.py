@@ -98,7 +98,7 @@ import requests
 
 from lux_pipeline.config import Config, LocalOverrides
 from lux_pipeline.process.utils.merge_patch import patch_between
-from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING, SETTINGS
+from lux_pipeline.config_schema import MACHINE_VARIABLES, SETTING, SETTINGS, StoreName
 from lux_pipeline.environment import DEFAULT_ENV, HOME_ENV, EnvFile, EnvHome
 from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.validator import SCHEMA_BASE_URL, missing_schema_files, schema_file_names
@@ -237,6 +237,15 @@ class Prompter:
             return default
         answer = self.read(f"{question} [{default}]: ").strip()
         return answer or default
+
+
+def check_database_name(name, what="the database name"):
+    """ValueError when `name` is not a plain Postgres name (`StoreName`:
+    lower case letters, digits and _), before anything connects; the
+    statement that creates it composes it as an identifier too."""
+    problem = StoreName.problem(name, what)
+    if problem:
+        raise ValueError(problem)
 
 
 class Installation:
@@ -688,6 +697,7 @@ class Installation:
             default = configured or DEFAULT_DBNAME
             name = default if assume is not None else \
                 self.prompter.name("Name of the Postgres database for the pipeline", default)
+        check_database_name(name)
         exists, can_create = server.database_status(name)
 
         todo = []
@@ -888,4 +898,6 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
+        if args.dbname is not None:
+            check_database_name(args.dbname, "--dbname")
         return Installation(Path(args.directory).resolve(), Prompter()).run(args)

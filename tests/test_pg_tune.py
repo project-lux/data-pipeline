@@ -304,6 +304,22 @@ def test_command_options_override(monkeypatch, capsys, no_server):
     assert "Sized for --workers 40" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("table", ["x; drop table y", "Idmap", "a b"])
+def test_command_refuses_an_idmap_table_that_is_no_plain_name(monkeypatch, capsys, no_server, table):
+    cfgs = Namespace(caches={}, max_workers=15, map_stores={})
+    assert run_cmd(monkeypatch, cfgs, "--idmap-table", table) == 1
+    out = capsys.readouterr()
+    assert "--idmap-table" in out.err and "cannot name a Postgres table" in out.err
+    assert not no_server and "REINDEX" not in out.out
+
+
+def test_command_takes_a_plain_idmap_table(monkeypatch, capsys, no_server):
+    cfgs = Namespace(caches={}, max_workers=15, map_stores={})
+    assert run_cmd(monkeypatch, cfgs, "--idmap-table", "idmap_sam") == 0
+    assert no_server["idmap_table"] == "idmap_sam"
+    assert "REINDEX (VERBOSE) TABLE CONCURRENTLY idmap_sam;" in capsys.readouterr().out
+
+
 def test_command_without_a_configuration_sizes_the_machine(monkeypatch, capsys, no_server):
     assert run_cmd(monkeypatch, RuntimeError("LUX_BASEPATH is not set")) == 0
     out = capsys.readouterr().out
@@ -420,6 +436,19 @@ def test_instructions_on_linux_run_as_postgres_and_remote_servers_get_the_connec
                                             "port": 5433, "user": "admin"}, platform_name="linux")
     assert f"psql -h db.example.org -p 5433 -U admin -v ON_ERROR_STOP=1 -d lux -f /x/{pg.DATABASE_SQL}" in remote
     assert "sudo" not in remote and "-U must be a superuser" in remote
+
+
+def test_instructions_quote_the_database():
+    for plat, db in (("linux", {"dbname": "my db"}), ("darwin", {"dbname": "my db"}),
+                     ("linux", {"dbname": "my db", "host": "db.example.org"})):
+        lines = instructions(all_paths(), ["shared_buffers"], db, platform_name=plat)
+        assert "-d 'my db'" in lines and "-d my db" not in lines
+
+
+def test_instructions_for_a_plain_database_are_unchanged():
+    lines = instructions(all_paths(), ["shared_buffers"], {"dbname": "lux"}, platform_name="linux")
+    assert f"sudo -u postgres psql -v ON_ERROR_STOP=1 -d lux < /x/{pg.DATABASE_SQL}" in lines
+    assert "sudo -u postgres psql -d postgres -c 'SHOW shared_preload_libraries;'" in lines
 
 
 def test_command_sql_writes_the_files_and_says_how_to_run_them(monkeypatch, capsys, no_server, tmp_path):

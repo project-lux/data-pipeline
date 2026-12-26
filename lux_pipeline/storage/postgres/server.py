@@ -11,6 +11,7 @@ import getpass
 import os
 
 import psycopg2
+from psycopg2 import sql
 
 from lux_pipeline.storage.postgres.base import PostgresStorage
 
@@ -112,12 +113,13 @@ class PostgresServer:
 
     def create_database(self, name, timeout=5):
         """``CREATE DATABASE name`` through the configured or the ``postgres``
-        database (autocommit, as Postgres requires)."""
+        database (autocommit, as Postgres requires). The name is composed as
+        an identifier, never spliced (`lux initialize` checks it first)."""
         conn = self._connect_somewhere(timeout)
         try:
             conn.autocommit = True
             with conn.cursor() as cur:
-                cur.execute(f'CREATE DATABASE "{name}"')
+                cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
             return True
         finally:
             conn.close()

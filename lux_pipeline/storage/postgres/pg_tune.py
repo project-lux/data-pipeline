@@ -1047,17 +1047,18 @@ class SqlScripts:
             conn += f" -U {shlex.quote(db['user'])}" if db.get("user") else ""
 
         def run(database, path):
-            q = shlex.quote(path)
+            q, d = shlex.quote(path), shlex.quote(database)
             if plat == "linux" and not remote:
                 # as the postgres superuser, the file read by the shell (whose
                 # user can read it) rather than by psql
-                return f"sudo -u postgres psql -v ON_ERROR_STOP=1 -d {database} < {q}"
-            return f"{psql}{conn} -v ON_ERROR_STOP=1 -d {database} -f {q}"
+                return f"sudo -u postgres psql -v ON_ERROR_STOP=1 -d {d} < {q}"
+            return f"{psql}{conn} -v ON_ERROR_STOP=1 -d {d} -f {q}"
 
         def show(database, sql):
+            d = shlex.quote(database)
             if plat == "linux" and not remote:
-                return f"sudo -u postgres psql -d {database} -c {shlex.quote(sql)}"
-            return f"{psql}{conn} -d {database} -c {shlex.quote(sql)}"
+                return f"sudo -u postgres psql -d {d} -c {shlex.quote(sql)}"
+            return f"{psql}{conn} -d {d} -c {shlex.quote(sql)}"
 
         out = ["", "=" * 78, "the SQL files -- run them in this order", "=" * 78]
         step = 0

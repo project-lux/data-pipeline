@@ -29,6 +29,7 @@ machine alone is sized.
 
 import sys
 
+from lux_pipeline.config_schema import StoreName
 from lux_pipeline.storage.postgres.pg_tune import Tuning
 
 from ._handler import BaseHandler
@@ -78,6 +79,11 @@ class CommandHandler(BaseHandler):
 
     def process(self, args, rest):
         super().process(args, rest)
+        if args.idmap_table is not None:
+            # the name goes into the SQL printed for a superuser to run
+            problem = StoreName.problem(args.idmap_table, "--idmap-table")
+            if problem:
+                raise ValueError(problem)
         db, workers, table, unreadable = None, DEFAULT_WORKERS, "idmap", None
         try:
             cfgs = self.read_configs()
