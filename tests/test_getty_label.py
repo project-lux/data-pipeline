@@ -74,3 +74,20 @@ def test_empty_coordinates_keep_the_place():
 def test_coordinates_are_a_point():
     rec = mapped(TgnMapper, "tgn", place("[-1.5,52.0]"), "Place")
     assert rec["defined_by"] == "POINT ( -1.5 52.0 )"
+
+
+# --- AAT's broader ------------------------------------------------------------
+
+BROADER = "http://vocab.getty.edu/aat/300037680"
+
+
+def term():
+    return {"type": "Type", "identified_by": [name("chair", "en")],
+            "part_of": [{"id": BROADER, "_label": "seating furniture"}]}
+
+
+@pytest.mark.parametrize("rectype", [None, "Type"])
+def test_broader_does_not_depend_on_the_rectype(rectype):
+    rec = mapped(AatMapper, "aat", term(), rectype)
+    assert rec["type"] == "Type"
+    assert rec["broader"] == [{"id": BROADER, "type": "Type", "_label": "seating furniture"}]

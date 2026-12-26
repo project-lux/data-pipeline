@@ -326,7 +326,7 @@ class AatMapper(GettyMapper):
             return None
 
         # broader only for real types
-        if rectype in ["Type", "Material", "Language", "Currency", "MeasurementUnit"]:
+        if topcls.__name__ in ["Type", "Material", "Language", "Currency", "MeasurementUnit"]:
             brdrs = rec.get("part_of", [])
             if type(brdrs) != list:
                 brdrs = [brdrs]
