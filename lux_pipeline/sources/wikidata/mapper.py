@@ -1,13 +1,13 @@
 import logging
 from lux_pipeline.log import event
 from .base import EQUIVALENT_URIS, WdConfigManager, property_uri
+from .fetcher import WdFetcher
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
 from shapely.geometry import Polygon
 import datetime
 import math
-import re
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -53,7 +53,7 @@ class WdMapper(Mapper, WdConfigManager):
     def fix_identifier(self, identifier):
         """``q123``, as some records write it, is item Q123: no fetch,
         index or other record's link finds it in lower case."""
-        return identifier.upper() if re.fullmatch("q[0-9]+", identifier) else identifier
+        return WdFetcher.canonical_identifier(identifier)
 
     def clean_date(self, date):
         if type(date) == list:

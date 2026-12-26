@@ -89,3 +89,35 @@ def test_a_class_with_no_handler_is_an_event_and_no_record(wd, caplog):
     [rec] = [r for r in caplog.records if r.name == "lux_pipeline.maps"]
     assert rec.lux_event["failure"] == "no_class_handler"
     assert rec.lux_event["rectype"] == "Acquisition"
+
+
+# --- BUG41: one rule for q123 --------------------------------------------------
+
+@pytest.fixture
+def fetcher():
+    from lux_pipeline.sources.wikidata.fetcher import WdFetcher
+    return WdFetcher({"name": "wikidata", "fetch": "https://www.wikidata.org/wiki/Special:EntityData/{identifier}.json",
+                      "all_configs": SimpleNamespace(allow_network=False)})
+
+
+@pytest.mark.parametrize("ident, valid, uri_id, fixed", [
+    ("q42", True, "Q42", "Q42"),     # accepted, as Q42, everywhere
+    ("Q42", True, "Q42", "Q42"),
+    ("P31", False, None, "P31"),
+    ("Qx", False, None, "Qx"),
+    ("qx", False, None, "qx"),
+])
+def test_an_id_has_one_answer_in_the_fetcher_and_the_mapper(fetcher, wd, ident, valid, uri_id, fixed):
+    assert fetcher.validate_identifier(ident) is valid
+    uri = fetcher.make_fetch_uri(ident)
+    assert (uri is None) if uri_id is None else uri.endswith(f"/{uri_id}.json")
+    assert wd.fix_identifier(ident) == fixed
+
+
+def test_a_lower_case_id_is_fetched_and_kept_as_the_item(fetcher, monkeypatch):
+    from lux_pipeline.process.base.fetcher import Fetcher
+    asked = []
+    monkeypatch.setattr(Fetcher, "fetch", lambda self, ident: asked.append(ident) or
+                        {"data": {}, "source": self.name, "identifier": ident})
+    assert fetcher.fetch("q42")["identifier"] == "Q42"
+    assert asked == ["Q42"]
