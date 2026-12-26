@@ -254,7 +254,7 @@ class WofMapper(Mapper):
         if coords:
             p = Polygon(coords[0])
             top.defined_by = p.wkt
-        else:
+        elif point:
             top.defined_by = f"POINT ({point[0]} {point[1]} )"
 
         data = model.factory.toJSON(top)
