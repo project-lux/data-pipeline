@@ -841,7 +841,8 @@ oid and file node, no cost to writes, errs towards changed), a native backup in
 restore` of a map and `pg-maintain --expire-yuids`). `UploadSignature(name)`: an upload record's
 key, `~/.lux/keys/<name>.key` (`lux_home_file`; 32 random bytes in hex, 0600 in a 0700 directory,
 made by `sign` the first time, written under a temporary name and linked into place, never
-replaced; `key()` refuses one that is another user's or open to others, or in such a directory),
+replaced, and on a filesystem without hard links a `RuntimeError` saying so, with no fallback;
+`key()` refuses one that is another user's or open to others, or in such a directory),
 `sign(dir, token)` writes `signature.json` there (`SIGNATURE`: the version, the key's name, the
 directory's name, the token, the SHA-256 of every file below and an HMAC-SHA256 of all of them),
 `verify(dir, token, required, keys, allow_unsigned=False, exact=False)` refuses a wrong or
@@ -1342,16 +1343,19 @@ machine's own environment sets `LUX_CANONICAL_IDMAP` to the idmap in use (the pr
 development build's YUIDs must never reach Wikidata). `LuxIdUploader` (`wikidata_ids`, `dest`
 `https://www.wikidata.org/`, `plans` the planner's filled-in `dest`): no idmap, no Postgres;
 `fetch_latest` reads the pointer and checks it before anything is copied (`check_pointer`: `plan`
-a `PLAN_DIR`, `url` exactly `<plans><plan>/`; not older than `state`'s plan, the newest this
-machine has checked, in `<data_dir>/wikidata_ids/sender.json`, `STATE`), copies the plan to
-`incoming/<plan>/` and checks it there, the signature first (`check_signature`: the key of a
+a `PLAN_DIR`, `url` exactly `<plans><plan>/`; not older than `state`'s `newest`, the newest
+signed plan this machine has checked, in `<data_dir>/wikidata_ids/sender.json`, `STATE`: an
+unsigned one taken with `--allow-unsigned` is `plan` but never `newest`); `NothingDue`, nothing
+copied, when that `plan` is marked `sent`; otherwise copies the plan to
+`incoming/<pid>/<plan>/` (`incoming_dir`; those of runs gone are removed) and checks it there,
+the signature first (`check_signature`: the key of a
 `LuxIdPlanner` record, `BaseUploader.record_names`, disabled ones too; `exact`, no file it does not
 list; for the pointer's token; unsigned only with `--allow-unsigned`, the `allow_unsigned`
 option), then `check_files` and the pointer's token; one that fails is removed, one that passes is
 moved to `fetched/<plan>/` and pruned to `KEEP_FETCHED` (2, never the one just fetched:
-`prune_plans(current=)`); `NothingDue` when `sent` (the mark `finish` puts in `sender.json`: every
-upload arrived, no `--limit`, still the latest; `--remove` needs a mark made with it; never a file
-in the plan's directory). `--file` (`uploads_from`, the planning machine): `check_plan` (this
+`prune_plans(current=)`); `sent` is the mark `finish` puts in `sender.json` (every upload arrived,
+no `--limit`, still the latest; `--remove` needs a mark made with it; never a file in the plan's
+directory). `--file` (`uploads_from`, the planning machine): `check_plan` (this
 machine, this idmap, the idmap's update token unchanged), `check_files` and `check_signature`. `uploads_of`: the rows by
 item, removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
 `ITEMS_PER_UPLOAD` items, each naming its published plan; `process` sends nothing once the pointer

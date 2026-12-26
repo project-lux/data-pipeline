@@ -533,6 +533,23 @@ def test_a_key_is_made_once_whole_and_never_again(tmp_path, monkeypatch):
     assert sig.key() == bytes.fromhex(first.strip())
 
 
+def test_a_key_needs_hard_links_and_says_so(tmp_path, monkeypatch):
+    """No fallback to a plain create: the link is what makes two processes
+    agree on one key. The error names the remedy; no temporary file is left."""
+    from lux_pipeline.process.base.uploader import UploadSignature
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    sig = UploadSignature("up")
+
+    def no_links(src, dst, *a, **kw):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(os, "link", no_links)
+    with pytest.raises(RuntimeError, match="cannot make the signing key .* without hard links"):
+        sig.make_key()
+    assert os.listdir(os.path.dirname(sig.path)) == []
+    with pytest.raises(RuntimeError, match="without hard links"):
+        sig.key(make=True)
+
+
 def test_a_key_or_its_directory_open_to_others_is_refused(tmp_path, monkeypatch):
     from lux_pipeline.process.base.uploader import UploadSignature
     monkeypatch.setenv("HOME", str(tmp_path / "home"))

@@ -226,6 +226,13 @@ class UploadSignature:
                 os.link(tmp, self.path)
             except FileExistsError:
                 return False
+            except OSError as e:
+                # the link is what makes two processes agree on one key: no fallback
+                raise RuntimeError(
+                    f"upload {self.name}: cannot make the signing key {self.path}: linking it "
+                    f"into place failed ({e.strerror or e}), as it does on a filesystem without "
+                    f"hard links; keep {keys} (mode 700) on one that has them, or write 64 "
+                    f"random hex digits to {self.path} by hand (chmod 600)") from None
         finally:
             os.unlink(tmp)
         logger.warning(f"upload {self.name}: made the signing key {self.path}: copy it to the "

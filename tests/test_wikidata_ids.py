@@ -22,6 +22,7 @@ from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as base_uploader
 from lux_pipeline.process.base.uploader import NothingDue
+from lux_pipeline.process.network.base import Transfer
 from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.sources.wikidata import uploader as wd_uploader
 from lux_pipeline.sources.wikidata.uploader import LuxIdPlanner, LuxIdUploader, WikidataItem
@@ -1133,6 +1134,130 @@ def test_a_file_put_in_a_plan_that_it_was_not_signed_with_stops_it(cfgs, idmap, 
         sender(cfgs).get_uploads()
     bucket.path(f"{PLANS}{up['plan']}/sent.json").unlink()
     assert sender(cfgs).get_uploads()
+
+
+def test_a_plan_sent_already_is_neither_copied_nor_checked_again(cfgs, idmap, monkeypatch,
+                                                                bucket, elsewhere):
+    """The sender's own mark, of a name it checked, is enough: an hourly run
+    with nothing new reads the pointer and nothing else."""
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    u = sender(cfgs)
+    u.finish(u.get_uploads())
+    monkeypatch.setattr(bucket, "download", lambda *a, **kw: pytest.fail("copied"))
+    monkeypatch.setattr(base_uploader.UploadSignature, "verify",
+                        classmethod(lambda cls, *a, **kw: pytest.fail("checked")))
+    with pytest.raises(NothingDue, match=f"the latest plan, {up['plan']}, was sent"):
+        sender(cfgs).get_uploads()
+
+
+def test_an_unsigned_plan_taken_when_told_never_moves_the_freshness_mark(
+        cfgs, idmap, monkeypatch, bucket, keys):
+    """An unsigned plan under a forged future name, sent once with
+    --allow-unsigned (what the flag allows), does not keep out the real plans
+    after it."""
+    real = published_at(cfgs, idmap, monkeypatch, bucket, "20261201T000000Z")
+    get_idmap = cfgs.get_idmap
+    cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
+    u = sender(cfgs)
+    u.finish(u.get_uploads())
+    forged = "plan-99991231T235959Z"
+    shutil.copytree(bucket.path(f"{PLANS}{real}"), bucket.path(f"{PLANS}{forged}"))
+    bucket.path(f"{PLANS}{forged}/signature.json").unlink()
+    point_at(bucket, forged)
+    u = sender(cfgs, allow_unsigned=True)
+    u.finish(u.get_uploads())
+    state = sender(cfgs).state()
+    assert (state["newest"], state["plan"]) == (real, forged) and state["sent"]
+    cfgs.get_idmap = get_idmap
+    later = published_at(cfgs, idmap, monkeypatch, bucket, "20261208T000000Z")
+    cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
+    assert sender(cfgs).get_uploads()
+    state = sender(cfgs).state()
+    assert (state["newest"], state["plan"], state["sent"]) == (later, later, None)
+
+
+def test_a_sender_record_that_is_not_json_says_remove_it(cfgs, bucket, elsewhere):
+    elsewhere()
+    state = Path(cfgs.data_dir) / "wikidata_ids" / "sender.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text('{"plan": "plan-2026')
+    with pytest.raises(RuntimeError, match="is not the sender's record: remove it"):
+        sender(cfgs).state()
+
+
+def test_each_run_copies_into_its_own_incoming_directory(cfgs, idmap, monkeypatch, bucket,
+                                                         elsewhere):
+    """A second run started beside the first never swaps in what the first is
+    still copying; what a killed run left is removed by the next."""
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    incoming = Path(cfgs.data_dir) / "wikidata_ids" / "incoming"
+    for pid in ("111", "222", "plan-20261201T000000Z"):
+        (incoming / pid / up["plan"]).mkdir(parents=True)
+    monkeypatch.setattr(wd_uploader, "pid_alive", lambda pid: pid == "222")
+    copied = []
+    download = bucket.download
+
+    def watched(spec, dest, *a, **kw):
+        copied.append(Path(dest).relative_to(incoming).parts)
+        return download(spec, dest, *a, **kw)
+    monkeypatch.setattr(bucket, "download", watched)
+    assert sender(cfgs).get_uploads()
+    assert copied == [(str(os.getpid()), up["plan"])]
+    assert sorted(os.listdir(incoming)) == ["222"]      # a run still running: left alone
+
+
+@pytest.mark.skipif(not hasattr(Transfer, "path_problem"),
+                    reason="needs Transfer.path_problem, from PR #712 (SEC2)")
+@pytest.mark.parametrize("bad", ["../../sender.json", "/ABSOLUTE"])
+def test_an_s3_key_outside_the_plan_writes_nothing(cfgs, idmap, monkeypatch, bucket, elsewhere,
+                                                   tmp_path, bad):
+    """The real S3 download, under a stub client: a key below the plan that
+    names a file outside it (the sender's record, an absolute path) is
+    refused before anything is written."""
+    from lux_pipeline.process.network.s3 import S3Transfer
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    outside = tmp_path / "outside.txt"
+    bad = bad.replace("/ABSOLUTE", "/" + str(outside).lstrip("/"))
+    prefix = f"{PLANS}{up['plan']}/".removeprefix("s3://").split("/", 1)[1]
+    planted = {prefix + bad: b'{"plan": "plan-20200101T000000Z", "sent": null}\n'}
+    root = bucket.path(f"{PLANS}{up['plan']}")
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    class Client:
+        def objects(self):
+            real = {prefix + p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
+            return {**real, **planted}
+
+        def get_paginator(self, n):
+            client = self
+
+            class Pages:
+                def paginate(self, Bucket, Prefix):
+                    return [{"Contents": [{"Key": k, "Size": len(v), "LastModified": now}
+                                          for k, v in client.objects().items()
+                                          if k.startswith(Prefix)]}]
+            return Pages()
+
+        def download_file(self, bucket_name, key, part, Callback=None):
+            with open(part, "wb") as fh:
+                fh.write(self.objects()[key])
+
+    class Stubbed(S3Transfer):
+        read_object = staticmethod(bucket.read_object)
+    s3 = Stubbed(client=Client())
+    monkeypatch.setattr(wd_uploader, "transfer_for", lambda url, cfgs=None: s3)
+    state = Path(cfgs.data_dir) / "wikidata_ids" / "sender.json"
+    with pytest.raises(ValueError, match="would be written outside the download's directory"):
+        sender(cfgs).get_uploads()
+    assert not state.exists() and not outside.exists()
+    assert not os.listdir(Path(cfgs.data_dir) / "wikidata_ids" / "incoming")
+    # the planted key gone, the same plan is copied and checked by the real download
+    planted.clear()
+    (one,) = sender(cfgs).get_uploads()
+    assert one["plan"] == up["plan"] and sender(cfgs).state()["plan"] == up["plan"]
 
 
 def test_the_sender_takes_only_the_planners_key(cfgs, idmap, monkeypatch, bucket, elsewhere,

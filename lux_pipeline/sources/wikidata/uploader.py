@@ -26,7 +26,7 @@ from lux_pipeline.process.network.wikidata import WIKIDATA, WikidataTransfer
 from lux_pipeline.process.update.base import uuid_of
 from lux_pipeline.process.utils.batches import in_batches
 from lux_pipeline.process.utils.io import md5_file, read_json, write_json
-from lux_pipeline.progress import Run
+from lux_pipeline.progress import Run, pid_alive
 from lux_pipeline.sources.wikidata.base import LUX_ID, LUX_ID_PROPERTY, SPARQL_ENDPOINT
 from lux_pipeline.storage.idmap.snapshot import Codec, IdmapSnapshot, SnapshotIdMap
 
@@ -657,7 +657,8 @@ class LuxIdUploader(LuxIdPlans):
     the record disabled but there. Only the machine LUX is published from
     can write below ``plans`` (the bucket's policy), and it signs its
     plans: the pointer must name a plan directly below ``plans``, not one
-    older than the newest this machine has checked (`state`), every row
+    older than the newest signed one this machine has checked (`state`); a
+    plan it has sent all of already is not copied again; every row
     must be one the planner writes (`read_plan`), and the plan must be
     signed as it is, for the pointer's token, with the planner record's
     key (``~/.lux/keys/<the planner record's name>.key``, a copy here),
@@ -689,11 +690,14 @@ class LuxIdUploader(LuxIdPlans):
     ITEMS_PER_UPLOAD = 500
     # the published plans kept here, in <data_dir>/wikidata_ids/fetched/
     KEEP_FETCHED = 2
-    # where a plan is copied to and checked before it goes in fetched/
+    # where a plan is copied to and checked before it goes in fetched/:
+    # incoming/<pid>/<plan>, one directory a run, so a second run never
+    # swaps in what the first is still copying
     INCOMING = "incoming"
     # the sender's own record, in <data_dir>/wikidata_ids/, never below a
     # plan's directory (whatever is there came from the bucket): the newest
-    # plan it has checked, and whether it has all been sent (`finish`)
+    # signed plan it has checked, the plan it took last and whether that has
+    # all been sent (`finish`)
     STATE = "sender.json"
 
     def __init__(self, record, cfgs):
@@ -744,14 +748,22 @@ class LuxIdUploader(LuxIdPlans):
                              f"not below {self.plans_url()}: nothing is sent")
 
     def state(self):
-        """The sender's record (`STATE`): ``{"plan": the newest plan it has
-        checked, "checked_at", "sent": what `finish` wrote, or None}``, or
-        ``{}`` before its first plan."""
+        """The sender's record (`STATE`): ``{"newest": the newest signed
+        plan it has checked, "plan": the plan it took last, "checked_at",
+        "sent": what `finish` wrote of "plan", or None}``, or ``{}`` before
+        its first plan. ``newest`` is only ever a plan whose signature
+        passed: an unsigned one taken with ``--allow-unsigned`` is "plan"
+        but never "newest", so a forged name cannot push out the real
+        plans after it."""
         path = os.path.join(self.local_dir(), self.STATE)
         if not os.path.isfile(path):
             return {}
-        state = read_json(path)
-        if not (isinstance(state, dict) and isinstance(state.get("plan"), str)):
+        try:
+            state = read_json(path)
+        except ValueError:
+            state = None
+        if not (isinstance(state, dict) and isinstance(state.get("plan"), str)
+                and isinstance(state.get("newest", ""), str)):
             raise RuntimeError(f"upload {self.name}: {path} is not the sender's record: remove "
                                f"it, and the next run takes the latest plan as new")
         return state
@@ -762,9 +774,11 @@ class LuxIdUploader(LuxIdPlans):
 
     def fetch_latest(self):
         """``(pointer, plan directory here)``: the latest plan, its pointer
-        checked (`check_pointer`) and not older than the newest plan this
-        machine has checked (`state`: an old plan put back is never sent
-        again), copied to ``incoming/`` and checked there, its signature
+        checked (`check_pointer`) and not older than the newest signed plan
+        this machine has checked (`state`: an old plan put back is never
+        sent again); `NothingDue`, with nothing copied, when it is the plan
+        this machine took last and that was all sent (`sent`). Otherwise
+        copied to ``incoming/<pid>/`` and checked there, its signature
         first (`check_signature`), then whole (`check_files`) and the
         pointer's, and only then moved to ``fetched/``. A plan that fails
         is removed: it never counts as one of the plans kept."""
@@ -775,18 +789,23 @@ class LuxIdUploader(LuxIdPlans):
         self.check_pointer(latest)
         name = latest["plan"]
         state = self.state()
-        newest = state.get("plan")
+        newest = state.get("newest")
         if newest and name < newest:
             raise RuntimeError(f"upload {self.name}: {self.plans_url()}{LATEST_PLAN} names "
                                f"{name}, older than {newest}, which this machine has checked "
                                f"already: an old plan is not sent again (nothing is sent)")
-        incoming = os.path.join(self.local_dir(), self.INCOMING, name)
-        shutil.rmtree(incoming, ignore_errors=True)
+        # the sender's own mark, of a name it checked: nothing from the bucket is read
+        sent = self.sent(name)
+        if sent:
+            raise NothingDue(f"the latest plan, {name}, was sent by the run of "
+                             f"{sent.get('sent_at')}")
+        work = self.incoming_dir()
+        incoming = os.path.join(work, name)
         try:
             transfer_for(latest["url"], self.configs).download(
                 {"source": latest["url"]}, incoming, self.progress, f"{self.name}/{name}")
-            self.check_signature(incoming, latest.get("token"),
-                                 f"upload {self.name}: the plan {latest['url']}")
+            signer = self.check_signature(incoming, latest.get("token"),
+                                          f"upload {self.name}: the plan {latest['url']}")
             summary, plan = self.plan_files(incoming)
             self.check_files(summary, plan)
             if summary.get("token") != latest.get("token"):
@@ -794,18 +813,37 @@ class LuxIdUploader(LuxIdPlans):
                                    f"{LATEST_PLAN} names (token {summary.get('token')}, not "
                                    f"{latest.get('token')})")
         except BaseException:
-            shutil.rmtree(incoming, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
             raise
         fetched = os.path.join(self.local_dir(), "fetched")
         here = os.path.join(fetched, name)
         shutil.rmtree(here, ignore_errors=True)
         os.makedirs(fetched, exist_ok=True)
         os.replace(incoming, here)
-        if name != newest:
-            self.write_state({"plan": name, "checked_at": datetime.datetime.now(
-                datetime.timezone.utc).isoformat(timespec="seconds"), "sent": None})
+        shutil.rmtree(work, ignore_errors=True)
+        kept = dict(state)
+        if name != state.get("plan"):
+            kept = {**({"newest": newest} if newest else {}), "plan": name,
+                    "checked_at": datetime.datetime.now(
+                        datetime.timezone.utc).isoformat(timespec="seconds"), "sent": None}
+        if signer:
+            # only a signed plan moves the freshness mark
+            kept["newest"] = name
+        if kept != state:
+            self.write_state(kept)
         self.prune_plans(fetched, self.KEEP_FETCHED, current=name)
         return latest, here
+
+    def incoming_dir(self):
+        """This run's directory below ``incoming/`` (`INCOMING`), empty:
+        ``incoming/<pid>``. Those of runs no longer running (killed half
+        way) are removed."""
+        top = os.path.join(self.local_dir(), self.INCOMING)
+        mine = str(os.getpid())
+        for entry in os.listdir(top) if os.path.isdir(top) else ():
+            if entry == mine or not (entry.isdigit() and pid_alive(entry)):
+                shutil.rmtree(os.path.join(top, entry), ignore_errors=True)
+        return os.path.join(top, mine)
 
     def superseded(self, plan):
         """Whether a newer plan than `plan` has been published."""
@@ -816,13 +854,10 @@ class LuxIdUploader(LuxIdPlans):
 
     def get_uploads(self):
         """The latest plan's edits; `NothingDue` once it has all been
-        sent (`finish`), so a timer that runs this often reads only the
-        pointer: sending it again would read every item again."""
+        sent (`finish`, `fetch_latest`), so a timer that runs this often
+        reads only the pointer: sending it again would read every item
+        again."""
         latest, here = self.fetch_latest()
-        sent = self.sent(latest["plan"])
-        if sent:
-            raise NothingDue(f"the latest plan, {latest['plan']}, was sent by the run of "
-                             f"{sent.get('sent_at')}")
         logger.info(f"upload {self.name}: the latest plan is {latest['plan']} "
                     f"({latest.get('rows', 0):,} edit(s), made {latest.get('made_at')})")
         self.fetched = here

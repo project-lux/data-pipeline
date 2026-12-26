@@ -172,7 +172,8 @@ lux upload --type wikidata_ids --limit 30
 ```
 
 reads `latest-plan.json` in `plans`, copies that plan to
-`<data_dir>/wikidata_ids/incoming/<plan>/`, checks it there and only then
+`<data_dir>/wikidata_ids/incoming/<pid>/<plan>/` (one directory a run),
+checks it there and only then
 moves it to `<data_dir>/wikidata_ids/fetched/<plan>/` (the last two are
 kept; a plan that fails a check is removed, and never counts as one of
 them), and sends it only whole: `plan.tsv` must be the file `plan.json`
@@ -181,9 +182,13 @@ describes, the pointer's token the plan's, and the plan not over
 
 * the pointer must name a plan directory (`plan-<YYYYMMDD>T<HHMMSS>Z`)
   directly below `plans`, and nothing is copied otherwise;
-* the plan must not be older than the newest one this machine has checked
-  (kept in `<data_dir>/wikidata_ids/sender.json`): a pointer turned back
-  to an old plan is refused, so an old plan is never sent again;
+* the plan must not be older than the newest signed one this machine has
+  checked (kept in `<data_dir>/wikidata_ids/sender.json`): a pointer turned
+  back to an old plan is refused, so an old plan is never sent again. An
+  unsigned plan sent with `--allow-unsigned` never becomes that mark, so
+  a forged name cannot keep the real plans after it out. Do not delete
+  `sender.json` to clear an error without looking at what the pointer
+  names: without it the latest plan is taken as new, whatever it is;
 * every row of `plan.tsv` must be one the planner writes: five cells, an
   item (`Q123`), `add`, `replace` or `remove`, and LUX IDs
   (`<slug>/<uuid>`) where the action has them, empty where it has none;
@@ -203,7 +208,8 @@ stops: the next run takes that one, and what this one made is `done` in it.
 A plan all sent (every upload arrived, without `--limit`) is marked so in
 `sender.json` (never in the plan's directory: whatever is there came from
 the bucket), and a run that finds the latest plan sent says so and does
-nothing more; with `--remove` it sends one whose removals were left out.
+nothing more, copying nothing; with `--remove` it sends one whose removals
+were left out.
 
 The bot logs in with a bot password (Special:BotPasswords, the "Edit
 existing pages" grant), kept in `~/.lux/wikidata-bot.json` and readable by
