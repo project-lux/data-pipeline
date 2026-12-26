@@ -4,6 +4,7 @@ viaf datacache holds it, in; the Linked Art record out."""
 from types import SimpleNamespace
 
 import pytest
+from cromulent import model
 
 from lux_pipeline.sources.oclc.mapper import ViafMapper
 
@@ -25,7 +26,7 @@ def cluster(gender=None, wkp="Q5879"):
 def wikidata(cls="Person"):
     """The wikidata source, its mapper's get_reference answering `cls`."""
     def get_reference(q):
-        return SimpleNamespace(type=cls, id=f"http://www.wikidata.org/entity/{q}")
+        return getattr(model, cls)(ident=f"http://www.wikidata.org/entity/{q}")
     return {"name": "wikidata", "mapper": SimpleNamespace(get_reference=get_reference)}
 
 
@@ -53,3 +54,27 @@ def test_an_unknown_gender_code_maps_with_no_gender():
 @pytest.mark.parametrize("code, gender", [("a", FEMALE), ("b", MALE)])
 def test_a_known_gender_code_as_before(code, gender):
     assert gender in classes(transform(viaf({"wikidata": wikidata()}), cluster(gender=code)))
+
+
+# --- BUG24: the wikidata mapper, looked up on first use -------------------------
+
+def equivalents(rec):
+    return [e["id"] for e in rec.get("equivalent", [])]
+
+
+def test_the_mapper_is_built_without_a_wikidata_source():
+    mapper = viaf({})
+    rec = transform(mapper, cluster())
+    # no class to check the WKP link against: not taken, as a miss is
+    assert not any("wikidata" in e for e in equivalents(rec))
+
+
+def test_a_wikidata_link_of_the_clusters_class_is_an_equivalent_as_before():
+    mapper = viaf({})
+    mapper.configs.external["wikidata"] = wikidata("Person")    # configured after the mapper
+    assert "http://www.wikidata.org/entity/Q5879" in equivalents(transform(mapper, cluster()))
+
+
+def test_a_wikidata_link_of_another_class_is_not_as_before():
+    assert not any("wikidata" in e for e in equivalents(transform(viaf({"wikidata": wikidata("Group")}),
+                                                                   cluster())))

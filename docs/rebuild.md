@@ -33,6 +33,12 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * `lux load --source <name> --clear` empties the source's datacache and
   loads the downloaded dump file into it; big dumps take `--max-workers 24`
   (each worker loads one slice).
+* Load **wikidata before viaf**, in a run of its own. VIAF's load keeps a
+  cluster's Wikidata link (its identifier index row and, when mapped, its
+  equivalent) only when the item in the wikidata datacache has the
+  cluster's class; the wikidata fetcher is off while VIAF loads, so an item
+  not there is a miss, never a request. `lux load --source viaf` refuses
+  while the wikidata datacache is empty.
 * When it finishes, check the number of records with `lux counts --source <name>`.
 * If it hasn't loaded, check for any errors, and whether the file is in
   the right place with the right name (`lux guess-dump-type --source

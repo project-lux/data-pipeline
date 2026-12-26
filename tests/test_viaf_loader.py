@@ -11,6 +11,8 @@ work cluster linked to Wikidata crashed it too.
 
 import gzip
 import os
+
+import pytest
 from types import SimpleNamespace
 
 from lux_pipeline.artifacts.indexes import load_rows
@@ -38,31 +40,52 @@ class Cache(DictCache):
     def commit(self):
         pass
 
+    def iter_keys(self):
+        return iter(list(self))
 
-def mapper():
+
+def wikidata(cls="Person", held=("Q5879",)):
+    """The wikidata source: its datacache holding `held`, its mapper's
+    get_reference answering `cls` for an item held (as the acquirer, with
+    the fetcher off, answers None for one that is not), its fetcher on."""
+    cache = Cache({q: {} for q in held})
+    fetcher = SimpleNamespace(enabled=True, asked=[])
+
+    def get_reference(q):
+        fetcher.asked.append((q, fetcher.enabled))
+        return SimpleNamespace(type=cls) if q in cache else None
+    return {"name": "wikidata", "datacache": cache, "fetcher": fetcher,
+            "mapper": SimpleNamespace(get_reference=get_reference)}
+
+
+def mapper(external):
     m = object.__new__(ViafMapper)
     m.nss = {"viaf": "http://viaf.org/viaf/terms#"}
     m.nameTypeMap = {"Personal": SimpleNamespace(__name__="Person")}
     m.viaf_prefixes = {"WKP": "", "LC": "", "LCSH": "", "DNB": "", "FAST": ""}
-    wdm = SimpleNamespace(get_reference=lambda q: SimpleNamespace(type="Person"))
-    m.wikidata_config = {"mapper": wdm}
+    m.configs = SimpleNamespace(external=external)
     return m
 
 
-def load(tmp_path):
+def make_loader(tmp_path, external):
     dump = tmp_path / "viaf-clusters.xml.gz"
     with gzip.open(dump, "wt") as fh:
         for what, xml in [("102333412", PERSON), ("999", REDIRECT), ("777", WORK)]:
             fh.write(f"{what}\t{xml}\n")
-    cfgs = SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path),
+    cfgs = SimpleNamespace(dumps_dir=str(tmp_path), temp_dir=str(tmp_path), external=external,
                            artifacts_cache=SimpleNamespace(lmdb_directory=str(tmp_path / "idx")))
-    loader = ViafLoader({"mapper": mapper(), "name": "viaf", "all_configs": cfgs, "datacache": Cache(),
-                         "dumpFilePath": str(dump), "dumpFileType": "lines.gz/tabtext",
-                         "indexes": {"reconcile_id": {}}})
+    return ViafLoader({"mapper": mapper(external), "name": "viaf", "all_configs": cfgs,
+                       "datacache": Cache(), "dumpFilePath": str(dump),
+                       "dumpFileType": "lines.gz/tabtext", "indexes": {"reconcile_id": {}}})
+
+
+def load(tmp_path, wd=None):
+    loader = make_loader(tmp_path, {"wikidata": wd or wikidata()})
+    loader.check("records")
     loader.prepare(0, 1)
     assert loader.total == 14000000
     loader.process()
-    found = load_rows(cfgs, "viaf", "reconcile_id").latest()
+    found = load_rows(loader.config["all_configs"], "viaf", "reconcile_id").latest()
     rows = [(k.decode(), r.decode()) for name in sorted(os.listdir(found.directory))
             if name.endswith(".run") for k, r, _t in found.runs.read(os.path.join(found.directory, name))]
     return loader, found, rows
@@ -109,6 +132,36 @@ def test_the_index_has_dnb_and_bnf_keys_the_reconciler_finds(tmp_path, monkeypat
 
 
 def test_the_mapper_reads_the_same_nsid_links():
-    m = mapper()
+    m = mapper({})
     assert m.nsid_equivalents(m.parse_xml(PERSON)) == [
         "http://d-nb.info/gnd/118540238", "https://data.bnf.fr/ark:/12148/cb11904052q"]
+
+
+# --- the wikidata datacache is an input of the load (BUG24, option b) --------
+
+def test_a_load_is_refused_while_the_wikidata_datacache_is_empty(tmp_path):
+    loader = make_loader(tmp_path, {"wikidata": wikidata(held=())})
+    with pytest.raises(ValueError, match=r"wikidata datacache is empty.*lux load --source wikidata"):
+        loader.check("records")
+
+
+def test_a_load_is_refused_without_a_wikidata_source(tmp_path):
+    with pytest.raises(ValueError, match="no wikidata source"):
+        make_loader(tmp_path, {}).check("records")
+
+
+def test_an_export_load_is_not_refused(tmp_path):
+    make_loader(tmp_path, {"wikidata": wikidata(held=())}).check("export")
+
+
+def test_the_wikidata_items_are_read_with_the_fetcher_off_and_it_is_on_again_after(tmp_path):
+    wd = wikidata()
+    load(tmp_path, wd)
+    assert wd["fetcher"].asked == [("Q5879", False), ("Q1", False)]
+    assert wd["fetcher"].enabled is True
+
+
+@pytest.mark.parametrize("wd", [wikidata(cls="Group"), wikidata(held=("Q42",))])
+def test_a_wikidata_item_of_another_class_or_not_held_is_not_indexed(tmp_path, wd):
+    _, _, rows = load(tmp_path, wd)
+    assert [k for k, _ in rows if k.startswith("wikidata:")] == []

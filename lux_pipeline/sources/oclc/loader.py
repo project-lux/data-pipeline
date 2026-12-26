@@ -31,7 +31,13 @@ def index_key(which, ident):
 
 class ViafLoader(Loader):
     """The cluster dump: a line is ``<cluster id><TAB><its XML>``
-    (``lines.gz/tabtext``, the source's ``dumpFileType``)."""
+    (``lines.gz/tabtext``, the source's ``dumpFileType``).
+
+    A cluster's Wikidata (WKP) link is indexed only when the item, read
+    from the wikidata datacache, has the cluster's class: Wikidata is
+    loaded first (`check` refuses a load while its datacache is empty),
+    and the wikidata fetcher is off while VIAF loads, so an item not
+    there is a miss and never a request (docs/rebuild.md, 1.2)."""
 
     # the identifier index (a source's identifier -> its VIAF cluster) is
     # written as the dump is loaded
@@ -41,6 +47,35 @@ class ViafLoader(Loader):
         Loader.__init__(self, config)
         if self.total <= 0:
             self.total = 14000000
+
+    def wikidata(self):
+        """The wikidata source's configuration, or None."""
+        return self.config["all_configs"].external.get("wikidata")
+
+    def check(self, load_type):
+        if load_type != "records":
+            return
+        wikidata = self.wikidata()
+        cache = wikidata.get("datacache") if wikidata else None
+        if cache is None or cache.is_empty():
+            raise ValueError(
+                f"{self.name}: the wikidata datacache is empty (or there is no wikidata "
+                f"source): VIAF's load keeps a cluster's Wikidata link only when the item "
+                f"there has the cluster's class. Load wikidata first (lux load --source "
+                f"wikidata; docs/rebuild.md, 1.2)")
+
+    def process(self, overwrite=True):
+        # the WKP links' items are read from the wikidata datacache only
+        wikidata = self.wikidata()
+        fetcher = wikidata.get("fetcher") if wikidata else None
+        enabled = getattr(fetcher, "enabled", None)
+        if fetcher is not None:
+            fetcher.enabled = False
+        try:
+            return Loader.process(self, overwrite)
+        finally:
+            if fetcher is not None:
+                fetcher.enabled = enabled
 
     def post_process_other(self, text, identifier):
         # the line's end is part of what the datacache has always held
@@ -52,7 +87,7 @@ class ViafLoader(Loader):
         source VIAF links it to. A redirect has none."""
         what = record["identifier"]
         mapper = self.config["mapper"]
-        wdm = mapper.wikidata_config["mapper"]
+        wdm = mapper.wikidata_mapper
         nss = mapper.nss
         keys = []
 
@@ -86,7 +121,7 @@ class ViafLoader(Loader):
                 val = val.replace(" ", "")  # eg sometimes LC is "n  123456" and should be n123456
                 # Only include Wikidata references from VIAF if they guess to the right class
                 if which == "WKP":
-                    wdeq = wdm.get_reference(val)
+                    wdeq = wdm.get_reference(val) if wdm is not None else None
                     nameType = top.xpath("./viaf:nameType/text()", namespaces=nss)[0]
                     topCls = mapper.nameTypeMap.get(nameType, None)
 

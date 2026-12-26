@@ -964,6 +964,12 @@ class Loader(Sliced):
         as the record's ``record_time``. None is the time of loading."""
         return record.get("record_time")
 
+    def check(self, load_type):
+        """Raise ValueError, saying why, when this source cannot be loaded
+        (`load_type`) yet: the load manager asks every selected loader in
+        the driver, before ``--clear`` empties anything and before any
+        worker starts. Nothing stops a load by default."""
+
     def index_entries(self, record):
         """``(index, key, value)`` for each row a stored record gives the
         indexes the class writes as it loads (`index_rows`); none by

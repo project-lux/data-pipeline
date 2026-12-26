@@ -460,6 +460,11 @@ A source that a `lux download` running on this machine is downloading is
 refused: the load's workers could read two versions of its dump. Another
 source loads beside the download.
 
+A source's loader may refuse a load it cannot do yet, before `--clear`
+empties anything: viaf's while the wikidata datacache is empty (its load
+reads each Wikidata link's class from there, with the network off; load
+wikidata first, [rebuild.md](rebuild.md) 1.2).
+
 | Option | Meaning |
 |---|---|
 | `--type T` | `records` (default): the source's dump; `export`: a LUX export; `lmdb`: an LMDB distribution store (`lux export --format lmdb`). A source with no records files loads its export. |

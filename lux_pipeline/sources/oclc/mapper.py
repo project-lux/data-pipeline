@@ -81,7 +81,14 @@ class ViafMapper(Mapper):
             "fi": "300111181",
         }
 
-        self.wikidata_config = config["all_configs"].external["wikidata"]
+    @property
+    def wikidata_mapper(self):
+        """The wikidata source's mapper, which says the class of the item
+        a cluster's WKP link names; None without a wikidata source, and a
+        WKP link is then not taken. Looked up when asked for, so the
+        mapper is built in a configuration without one."""
+        wikidata = self.configs.external.get("wikidata")
+        return wikidata.get("mapper") if wikidata else None
 
     def guess_type(self, rec, nameType=None):
         if nameType is None:
@@ -166,7 +173,7 @@ class ViafMapper(Mapper):
             rec.equivalent = topCls(ident=eq, label=rec._label)
 
         equivs = [self.to_plain_string(eq) for eq in top.xpath("./viaf:sources/viaf:source/text()", namespaces=nss)]
-        wdm = self.wikidata_config["mapper"]
+        wdm = self.wikidata_mapper
         for eq in equivs:
             (which, val) = eq.split("|")
             if which == "LC" and val[0] == "s":
@@ -181,7 +188,7 @@ class ViafMapper(Mapper):
 
                 # Only include Wikidata references from VIAF if they guess to the right class
                 if which == "WKP":
-                    wdeq = wdm.get_reference(val)
+                    wdeq = wdm.get_reference(val) if wdm is not None else None
                     if wdeq is not None and wdeq.type == rec.type:
                         rec.equivalent = wdeq
                 else:
