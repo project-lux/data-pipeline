@@ -60,17 +60,20 @@ class GbifMapper(Mapper):
         if rank in self.rank_types:
             top.classified_as = model.Type(ident=self.rank_types[rank])
 
+        # descriptions and species profiles: added by GBIFFetcher
         if "description" in data and data['description']:
             for d in data['description']:
-                desc = d['description']
-                lo = model.LinguisticObject(content=desc)
+                desc = d.get('description')
+                if not desc:
+                    continue
+                lo = vocab.Description(content=desc)
                 #front end doesn't render AAs here--do something else with this info?
                 if 'source' in d:
                     source = d['source']
                     aa = model.AttributeAssignment()
                     aa.referred_to_by = model.LinguisticObject(content=source)
                     lo.assigned_by = aa
-                dlang = d.get('language', '')
+                dlang = d.get('language') or ''
                 if len(dlang) == 3:
                     dlang = self.lang_three_to_two.get(dlang, None)
                 lang = self.process_langs.get(dlang, None)
@@ -80,19 +83,22 @@ class GbifMapper(Mapper):
 
         if "altids" in data and data['altids']:
             for a in data['altids']:
-                altid = a['sourceTaxonKey']
-                altname = vocab.AlternateName(content=altid)
+                altid = a.get('sourceTaxonKey')
+                if altid is None:
+                    continue
+                # the taxon's key in another checklist: an identifier, not a name
+                ident = model.Identifier(content=str(altid))
                 #same as descriptions: AAs not handled here. 
                 #would be better to add classifications, but...not all in wikidata     
                 if 'source' in a:
                     source = a['source']
                     if source in self.altid_types:
-                        altname.classified_as = model.Type(ident=self.altid_types[source])
+                        ident.classified_as = model.Type(ident=self.altid_types[source])
                     else:
                         aa = model.AttributeAssignment()
                         aa.referred_to_by = model.LinguisticObject(content=source)
-                        altname.assigned_by = aa
-                top.identified_by = altname
+                        ident.assigned_by = aa
+                top.identified_by = ident
 
         data = model.factory.toJSON(top)
         return {'data': data, 'identifier': record['identifier'], 'source': 'gbif'}
