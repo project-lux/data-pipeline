@@ -9,6 +9,7 @@
                                                 # send a backup whose upload failed, as it is
     lux upload --type wikidata_ids_plan         # plan Wikidata's LUX ids, send the plan to S3
     lux upload --type wikidata_ids --limit 30   # make the latest plan's first 30 edits
+    lux upload --type wikidata_ids --dry-run    # the edits it would make, nothing posted
 
 An upload record (``"type": "upload"``) names an uploader, which decides
 which files go, and a ``dest`` (``s3://bucket/prefix/``) they go below; see
@@ -217,6 +218,10 @@ class CommandHandler(CH):
         ap.add_argument("--allow-unsigned", dest="allow_unsigned", action="store_true",
                         help="With --type wikidata_ids: send a plan that is not signed (one "
                              "made before plans were signed); a wrongly signed one is never sent")
+        ap.add_argument("--dry-run", dest="dry_run", action="store_true",
+                        help="With --type wikidata_ids: read each item and decide as a send "
+                             "would, but post nothing; the edits it would make are the rows "
+                             "marked 'would' in the run's w<n>.edits")
         ap.add_argument("--remove-unlinked", dest="remove_unlinked", action="store_true",
                         help="With --type wikidata_ids_plan: also remove the ids whose record LUX "
                              "still has but no longer links to any Wikidata item (otherwise "

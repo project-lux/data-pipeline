@@ -1288,3 +1288,52 @@ def test_the_planner_reads_its_key_before_anything(cfgs, idmap, monkeypatch, key
     u.open_stores = lambda: pytest.fail("read before the key")
     with pytest.raises(RuntimeError, match="can be read by others"):
         u.make_plan()
+
+
+# --- a dry run ------------------------------------------------------------------
+
+def test_dry_run_goes_to_the_sender_only_and_logs_in_to_nothing(machine, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(wd_uploader.WikidataTransfer, "check_writable",
+                        lambda *a, **kw: pytest.fail("a dry run logs in to nothing"))
+    monkeypatch.setattr(LuxIdUploader, "get_uploads", lambda self: asked.append(self.params) or [])
+    run("--type", "wikidata_ids", "--dry-run")
+    assert asked == [{"dry_run": True}]
+    assert run("--type", "wikidata_ids_plan", "--dry-run") == 1
+    assert "--dry-run does not go with upload wikidata_ids_plan" in capsys.readouterr().err
+
+
+class Rehearsal:
+    """The Wikidata transfer, recording what `process` asks of it."""
+
+    def __init__(self):
+        self.asked = []
+
+    def upload(self, src, dest, progress, label, **kw):
+        self.asked.append(kw)
+        return 0, 0
+
+
+def test_a_dry_run_rehearses_the_latest_plan_and_does_not_mark_it_sent(
+        cfgs, idmap, monkeypatch, bucket, elsewhere, caplog):
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    u = sender(cfgs, dry_run=True)
+    assert u.check_writable() is None
+    rehearsal = Rehearsal()
+    u.transfer = lambda: rehearsal
+    uploads = u.get_uploads()
+    assert [u.process(one) for one in uploads] == [(0, 0)]
+    (kw,) = rehearsal.asked
+    assert kw["dry_run"] is True and kw["rows"] == uploads[0]["rows"]
+    with caplog.at_level(logging.INFO, "lux_pipeline"):
+        u.finish(uploads)
+    assert "a dry run: nothing was sent" in caplog.text
+    assert not u.sent(up["plan"])
+    # a send after it sends the whole plan, as if there had been no dry run
+    assert sender(cfgs).get_uploads()
+    rehearsal.asked.clear()
+    plain = sender(cfgs)
+    plain.transfer = lambda: rehearsal
+    plain.process(uploads[0])
+    assert rehearsal.asked[0]["dry_run"] is False

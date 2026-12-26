@@ -245,6 +245,10 @@ class WikidataTransfer(Transfer):
     For an ``add``, a value of the same kind (`kind`) on the item, other
     than one its rows take away, is a change. Each row is a line of the
     file `log_path` names: the row, then the revision made or why not.
+
+    With ``dry_run`` it reads the items as it would and decides the same,
+    but logs in to nothing and posts nothing: an edit it would make is
+    ``would`` in the log, with the statement it would change.
     """
 
     CREDENTIALS = "wikidata-bot.json"
@@ -254,6 +258,9 @@ class WikidataTransfer(Transfer):
     # lux upload's summary
     TALLY = {"made": "edits made", "done": "edits done already", "skipped": "rows skipped",
              "failed": "edits failed"}
+    # a dry run's
+    DRY_TALLY = {"would": "edits it would make", "done": "edits done already",
+                 "skipped": "rows skipped"}
 
     def __init__(self, credentials=None, url=API, user_agent=USER_AGENT):
         self.credentials_path = credentials or lux_home_file(self.CREDENTIALS)
@@ -288,6 +295,15 @@ class WikidataTransfer(Transfer):
         if self.api is None:
             api = WikidataApi(self.url, self.user_agent, per_minute or WikidataApi.PER_MINUTE)
             self.api = api.login(*self.credentials())
+        elif per_minute:
+            self.api.pause = 60 / per_minute
+        return self.api
+
+    def reader(self, per_minute=None):
+        """A client that only reads, logged in to nothing, asking at most
+        `per_minute` a minute (a dry run)."""
+        if self.api is None:
+            self.api = WikidataApi(self.url, self.user_agent, per_minute or WikidataApi.PER_MINUTE)
         elif per_minute:
             self.api.pause = 60 / per_minute
         return self.api
@@ -371,21 +387,26 @@ class WikidataTransfer(Transfer):
         return self.api.edit(params)
 
     def upload(self, src, dest, progress, label, *, rows=(), prop=None, summaries=None,
-               kind=None, per_minute=WikidataApi.PER_MINUTE, log_path=None, tally=None, **kw):
+               kind=None, per_minute=WikidataApi.PER_MINUTE, log_path=None, tally=None,
+               dry_run=False, **kw):
         """Make what `rows` still want (the class docstring); ``(edits
         made, 0)``. RuntimeError at the end when any edit failed, and at
         once when the login or the account will not do (`STOP`). The
-        rows' outcomes are added to `tally` (`TALLY`), when one is given,
-        whether or not it raises."""
+        rows' outcomes are added to `tally` (`TALLY`; `DRY_TALLY` for a
+        `dry_run`, which makes nothing), when one is given, whether or not
+        it raises."""
         unknown = sorted({r[1] for r in rows} - set(self.ACTIONS))
         if unknown:
             raise ValueError(f"{label}: rows with actions {', '.join(unknown)}")
         kind = kind or (lambda value: "")
-        self.connect(per_minute)
+        if dry_run:
+            self.reader(per_minute)
+        else:
+            self.connect(per_minute)
         by_item = {}
         for row in rows:
             by_item.setdefault(row[0], []).append(row)
-        counts = dict.fromkeys(("made", "done", "skipped", "failed"), 0)
+        counts = dict.fromkeys(("made", "would", "done", "skipped", "failed"), 0)
         progress(total=len(rows), completed=0, description=label)
         log = open(log_path, "a", encoding="utf-8") if log_path else None
         try:
@@ -393,14 +414,19 @@ class WikidataTransfer(Transfer):
             for start in range(0, len(items), self.BATCH):
                 batch = items[start:start + self.BATCH]
                 for item, state in self.statements(batch, prop).items():
-                    self.apply(by_item[item], state, prop, summaries, kind, counts, log)
+                    self.apply(by_item[item], state, prop, summaries, kind, counts, log,
+                               dry_run=dry_run)
                     progress(advance=len(by_item[item]))
         finally:
             if log:
                 log.close()
             if tally is not None:
-                for what, name in self.TALLY.items():
+                for what, name in (self.DRY_TALLY if dry_run else self.TALLY).items():
                     tally[name] = tally.get(name, 0) + counts[what]
+        if dry_run:
+            logger.info(f"{label}: a dry run, nothing made: {counts['would']:,} edit(s) it would "
+                        f"make, {counts['done']:,} done already, {counts['skipped']:,} skipped")
+            return 0, 0
         logger.info(f"{label}: {counts['made']:,} edit(s) made, {counts['done']:,} done already, "
                     f"{counts['skipped']:,} skipped, {counts['failed']:,} failed")
         if counts["failed"]:
@@ -408,8 +434,11 @@ class WikidataTransfer(Transfer):
                                + (f"; each is a line of {log_path}" if log_path else ""))
         return counts["made"], 0
 
-    def apply(self, rows, state, prop, summaries, kind, counts, log):
-        """One item's rows, against its `state` (`statements`)."""
+    def apply(self, rows, state, prop, summaries, kind, counts, log, dry_run=False):
+        """One item's rows, against its `state` (`statements`); with
+        `dry_run`, an edit is noted ``would`` and its item's values change
+        as the edit would change them, so its next rows are decided as
+        they would be."""
         def note(row, what, outcome):
             counts[what] += 1
             if log:
@@ -428,6 +457,14 @@ class WikidataTransfer(Transfer):
             if what != "edit":
                 note(row, "done" if what == "done" else "skipped", found)
                 continue
+            _, action, old, new = row[:4]
+            if dry_run:
+                if action != "add":
+                    values.pop(old, None)
+                if action != "remove":
+                    values[new] = (found, "normal")
+                note(row, "would", found or "")
+                continue
             try:
                 answer = self.make(row, found, prop, revision, summaries)
             except WikidataApiError as e:
@@ -442,7 +479,6 @@ class WikidataTransfer(Transfer):
                 note(row, "failed", e)
                 continue
             revision = (answer.get("pageinfo") or {}).get("lastrevid") or revision
-            _, action, old, new = row[:4]
             if action != "add":
                 values.pop(old, None)
             if action != "remove":
