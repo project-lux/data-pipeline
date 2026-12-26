@@ -133,7 +133,7 @@ class Collector(object):
 
         lbl = rec.get("_label", "")
         base = equiv[:]
-        done = []
+        done = set()
         yuid = rec.get("id", None)
         equiv_recs = {}
 
@@ -161,7 +161,7 @@ class Collector(object):
                 if self.debug:
                     logger.debug(f"couldn't split {uri} to a known source")
                 if not uri in base:
-                    done.append(uri)
+                    done.add(uri)
                 continue
 
             canon = f"{source['namespace']}{identifier}"
@@ -276,6 +276,6 @@ class Collector(object):
                             else:
                                 if self.debug:
                                     logger.debug(f"--> NOT adding {eqid} from {xrec['id']}")
-            done.append(uri)
+            done.add(uri)
 
         return record
