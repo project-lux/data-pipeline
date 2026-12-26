@@ -884,6 +884,29 @@ class RecordMerger(object):
                     # NameError on an empty list) instead of the record's list
                     rec["dimension"].append(dm)
 
+    TIMESTAMP = "%Y-%m-%dT%H:%M:%S"
+
+    def _timespan_width(self, begin, end):
+        """``end - begin`` as a timedelta, None if either does not parse. A
+        BC timestamp (``-0500-01-01T00:00:00``) counts its year back from
+        year 1 in average years of 365.2425 days, the rest of the date read
+        in a leap year; two AD timestamps are subtracted exactly."""
+        try:
+            b, e = begin.removesuffix("Z"), end.removesuffix("Z")
+            if not b.startswith("-") and not e.startswith("-"):
+                return datetime.strptime(e, self.TIMESTAMP) - datetime.strptime(b, self.TIMESTAMP)
+            return timedelta(seconds=self._signed_seconds(e) - self._signed_seconds(b))
+        except Exception:
+            return None
+
+    def _signed_seconds(self, value):
+        """Seconds from 0001-01-01T00:00:00 to `value`, negative for BC."""
+        if not value.startswith("-"):
+            return (datetime.strptime(value, self.TIMESTAMP) - datetime(1, 1, 1)).total_seconds()
+        year, rest = value[1:].split("-", 1)
+        within = datetime.strptime(f"0004-{rest}", self.TIMESTAMP) - datetime(4, 1, 1)
+        return -int(year) * 365.2425 * 86400 + within.total_seconds()
+
     def merge_activity(self, rec, merge, msource, skip):
         # part_of, timespan, took_place_at, caused_by, influenced_by, carried_out_by,
         # used_specific_object, part
@@ -926,43 +949,18 @@ class RecordMerger(object):
                         done = True
                         break
             if not done:
-                # Use most specific dates
-                # FIXME:  Convert to AD dates and then recalculate the distance?
-
+                # Use most specific dates: each side's width, from signed
+                # years, so a BC timespan is measured as an AD one is
                 if rb and re:
-                    if rb[-1] == "Z":
-                        rb = rb[:-1]
-                    if rb[0] == "-":
-                        rb = rb[1:]
-                        rb_bc = True
-                    if re[-1] == "Z":
-                        re = re[:-1]
-                    if re[0] == "-":
-                        re = re[1:]
-                        re_bc = True
-                    try:
-                        rbt = datetime.strptime(rb, "%Y-%m-%dT%H:%M:%S")
-                        if re[-1] == "Z":
-                            re = re[:-1]
-                        ret = datetime.strptime(re, "%Y-%m-%dT%H:%M:%S")
-                        rdelta = ret - rbt
-                    except Exception:
+                    rdelta = self._timespan_width(rb, re)
+                    if rdelta is None:
                         rdelta = timedelta(100000)
                 else:
                     logger.warning(f"Record's timespan: {rts}")
                     rdelta = timedelta(100000)
 
                 if mb and me:
-                    if mb[-1] == "Z":
-                        mb = mb[:-1]
-                    if me[-1] == "Z":
-                        me = me[:-1]
-                    try:
-                        mbt = datetime.strptime(mb, "%Y-%m-%dT%H:%M:%S")
-                        met = datetime.strptime(me, "%Y-%m-%dT%H:%M:%S")
-                        mdelta = met - mbt
-                    except Exception:
-                        mdelta = None
+                    mdelta = self._timespan_width(mb, me)
                 else:
                     mdelta = None
 
