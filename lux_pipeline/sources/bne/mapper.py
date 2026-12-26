@@ -1,4 +1,5 @@
 import logging
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from cromulent import model, vocab
@@ -97,8 +98,9 @@ class BneMapper(Mapper):
     def transform(self, record, rectype="", reference=False):
         try:
             rec = record['data']['@graph'][0]
-        except:
-            logger.debug(f"BNE record {record['identifier']} doesn't have @graph")
+        except (KeyError, IndexError, TypeError):
+            event("maps", f"BNE record {record['identifier']} doesn't have @graph",
+                  failure="no_graph")
             return None
         if rectype:
             topcls = getattr(model, rectype)

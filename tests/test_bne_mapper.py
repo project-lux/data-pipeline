@@ -96,3 +96,13 @@ def test_a_two_part_birth_date_gives_two_display_names_of_one_date_each(bne):
 def test_a_person_without_dates_has_no_birth_or_death(bne):
     rec = transform(bne, person(P50119="Madrid"))
     assert "born" not in rec and "died" not in rec
+
+
+# --- BUG7: a record with no @graph ----------------------------------------------
+
+def test_a_record_with_no_graph_is_an_event_and_no_record(bne, caplog):
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        out = bne.transform({"identifier": "XX5", "data": {"idBNE": "XX5"}}, "")
+    assert out is None
+    [ev] = [r for r in caplog.records if r.name == "lux_pipeline.maps"]
+    assert ev.lux_event["failure"] == "no_graph"
