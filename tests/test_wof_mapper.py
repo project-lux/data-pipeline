@@ -51,3 +51,61 @@ def test_a_feature_with_no_shape_and_no_point_is_kept_without_geometry(wof):
     rec = wof.transform({"identifier": "85632773", "data": feature(POINT_GEOM)}, "Place")
     assert rec["data"]["_label"] == "Somewhere"
     assert "defined_by" not in rec["data"]
+
+
+# --- BUG21: a real multipolygon -----------------------------------------------------
+
+def test_a_polygon_is_a_polygon_as_before(wof):
+    feat = feature({"type": "Polygon", "coordinates": [square(0, 0)]})
+    assert defined_by(wof, feat) == "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_a_multipolygon_of_one_ring_is_a_polygon_as_before(wof):
+    feat = feature({"type": "MultiPolygon", "coordinates": [[square(0, 0)]]})
+    assert defined_by(wof, feat) == "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_a_real_multipolygon_is_a_multipolygon_of_its_rounded_parts(wof):
+    one = square(0.123456789, 0.0)
+    feat = feature({"type": "MultiPolygon", "coordinates": [[one], [square(5, 5)]]},
+                   **{"geom:bbox": "0.123456789,0,6,6"})
+    got = wkt.loads(defined_by(wof, feat))
+    assert got.geom_type == "MultiPolygon"
+    assert [list(p.exterior.coords) for p in got.geoms] == [
+        [(0.12346, 0.0), (1.12346, 0.0), (1.12346, 1.0), (0.12346, 1.0), (0.12346, 0.0)],
+        [(5.0, 5.0), (6.0, 5.0), (6.0, 6.0), (5.0, 6.0), (5.0, 5.0)]]
+
+
+def test_a_part_too_small_to_be_more_than_a_point_is_dropped(wof):
+    tiny = square(9, 9, 0.001)
+    feat = feature({"type": "MultiPolygon", "coordinates": [[square(0, 0)], [square(5, 5)], [tiny]]})
+    got = wkt.loads(defined_by(wof, feat))
+    assert got.geom_type == "MultiPolygon" and len(got.geoms) == 2
+
+
+def test_one_part_left_is_a_polygon(wof):
+    feat = feature({"type": "MultiPolygon", "coordinates": [[square(0, 0)], [square(9, 9, 0.001)]]})
+    assert defined_by(wof, feat) == "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_when_every_part_is_too_small_the_bounding_box_as_before(wof):
+    feat = feature({"type": "MultiPolygon", "coordinates": [[square(0, 0, 0.001)], [square(9, 9, 0.001)]]},
+                   **{"geom:bbox": "0,0,9.001,9.001"})
+    assert defined_by(wof, feat) == "POLYGON ((0 0, 9.001 0, 9.001 9.001, 0 9.001, 0 0))"
+
+
+def test_a_part_with_many_points_is_simplified(wof):
+    import math
+    ring = [[round(10 * math.cos(2 * math.pi * i / 2000), 6), round(10 * math.sin(2 * math.pi * i / 2000), 6)]
+            for i in range(2000)]
+    ring.append(ring[0])
+    feat = feature({"type": "MultiPolygon", "coordinates": [[ring], [square(50, 50)]]})
+    got = wkt.loads(defined_by(wof, feat))
+    assert got.geom_type == "MultiPolygon"
+    assert 100 <= len(got.geoms[0].exterior.coords) <= 600
+
+
+def test_a_polygon_in_integers_is_a_polygon(wof):
+    ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+    assert defined_by(wof, feature({"type": "Polygon", "coordinates": [ring]})) == \
+        "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
