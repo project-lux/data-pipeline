@@ -4,7 +4,7 @@
     "namespace": "http://id.ndl.go.jp/auth/ndlsh/",
     "matches": ["id.ndl.go.jp/auth/ndlsh/"],
     "uniquePerRecord": true,
-    "fetch": "http://id.ndl.go.jp/auth/ndlsh/{identifier}.json",
+    "fetch": "https://id.ndl.go.jp/auth/ndlsh/{identifier}.json",
     "wikidata_property": ["P349"],
     "merge_order": 36,
     

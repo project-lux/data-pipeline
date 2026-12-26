@@ -3,7 +3,7 @@
     "type": "external",
     "namespace": "http://id.loc.gov/authorities/names/",
     "matches": ["id.loc.gov/authorities/names/"],
-    "fetch": "http://id.loc.gov/authorities/names/{identifier}.json",
+    "fetch": "https://id.loc.gov/authorities/names/{identifier}.json",
     "wikidata_property": ["P244"],
     "merge_order": 22,
     

@@ -5,7 +5,7 @@
     "matches": [
         "wikipedia.org/wiki/"
     ],
-    "fetch": "http://en.wikipedia.org/wiki/{identifier}",
+    "fetch": "https://en.wikipedia.org/wiki/{identifier}",
     "merge_order": 99999,
     "mapperClass": "sources.wikipedia.mapper.WpMapper",
     "loaderClass": "sources.wikipedia.loader.WpLoader",
