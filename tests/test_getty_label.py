@@ -91,3 +91,25 @@ def test_broader_does_not_depend_on_the_rectype(rectype):
     rec = mapped(AatMapper, "aat", term(), rectype)
     assert rec["type"] == "Type"
     assert rec["broader"] == [{"id": BROADER, "type": "Type", "_label": "seating furniture"}]
+
+
+# --- no name, no record -------------------------------------------------------
+
+
+@pytest.mark.parametrize("cls,name_,data,rectype", [
+    (UlanMapper, "ulan", {"type": "Person"}, "Person"),
+    (UlanMapper, "ulan", {"type": "Person", "identified_by": [
+        {"type": "Identifier", "content": "500011051"}]}, "Person"),
+    (TgnMapper, "tgn", {"type": "Place", "identified_by": [
+        {"type": "Identifier", "content": "7011931"}]}, "Place"),
+    (AatMapper, "aat", {"type": "Type"}, "Type"),
+])
+def test_a_record_with_no_name_maps_to_nothing(cls, name_, data, rectype):
+    assert mapped(cls, name_, data, rectype) is None
+
+
+@pytest.mark.parametrize("cls,name_,rectype", [
+    (UlanMapper, "ulan", "Person"), (TgnMapper, "tgn", "Place")])
+def test_a_record_with_a_name_maps(cls, name_, rectype):
+    rec = mapped(cls, name_, {"type": rectype, "identified_by": [name("Oxford", "en")]}, rectype)
+    assert rec["_label"] == "Oxford"

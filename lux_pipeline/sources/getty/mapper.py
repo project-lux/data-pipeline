@@ -382,7 +382,9 @@ class UlanMapper(GettyMapper):
             return None
         top = topcls(ident=myid)
 
-        self.do_common(rec, top)
+        if not self.do_common(rec, top):
+            # no name: as AatMapper
+            return None
 
         if "classified_as" in rec:
             # gender, profession, nationality
@@ -513,7 +515,9 @@ class TgnMapper(GettyMapper):
             topcls = getattr(model, rectype)
         top = topcls(ident=myid)
 
-        self.do_common(rec, top)
+        if not self.do_common(rec, top):
+            # no name: as AatMapper
+            return None
         if "classified_as" in rec:
             for cx in rec["classified_as"]:
                 cxid = cx.get("id", "")
