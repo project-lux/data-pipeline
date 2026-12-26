@@ -171,18 +171,21 @@ through the upload record `idmap_backup` (pipeline-configs
   crash). So after `lux restore ... --map idmap` or
   `lux pg-maintain --expire-yuids`, both of which say so, run
   `lux upload --type idmap_backup`.
-* **Restoring from the bucket.** Copy a backup's directory down (for
+* **Restoring from the bucket.** Copy a backup's directory down into a
+  directory of the backup's own name (`<map>-<UTC time>`, which
+  `latest-idmap.json` names for the latest): the signature covers the
+  directory's name, so under any other name the restore is refused. For
   example `aws s3 sync s3://yale-lux-data/backup/<alias>/idmap/<backup>/
-  <dir>/`; `latest-idmap.json` names the latest), put the key at
-  `~/.lux/keys/idmap_backup.key` (chmod 600), then
-  `lux restore <dir> --map idmap --force`. It checks the signature first
-  and restores nothing if a file has changed or the key is another's; an
-  unsigned backup (one from before backups were signed) needs
-  `--allow-unsigned`.
+  /restore/<backup>/`. Put the key at `~/.lux/keys/idmap_backup.key`
+  (chmod 600, in `~/.lux/keys/`, chmod 700), then
+  `lux restore /restore/<backup> --map idmap --force`. It checks the
+  signature first and restores nothing if a file has changed or the key is
+  another's; an unsigned backup (one from before backups were signed)
+  needs `--allow-unsigned`.
 * A development machine sharing the configuration backs up under its own
   alias. One that should not back up at all disables the record locally:
   `lux config set idmap_backup disabled true --local` (its builds then need
-  `--force`).
+  `--force`; it still restores a signed backup, with the key copied there).
 
 ### 1.6. Regenerate sameAs / differentFrom tables as needed
 

@@ -1007,7 +1007,8 @@ oid and file node, no cost to writes, errs towards changed), a native backup in
 is not made) just before it, then `finish` writes `<dest>latest-<map>.json` and prunes to `keep`
 (2); `--file` checks the signature, or signs a backup made before backups were signed;
 `verify_backup(cfgs, backup, entry, allow_unsigned)` (what `lux restore` asks of an idmap entry:
-signed by any upload record of the class, covering the manifest and the entry's files); `stale` compares the marker with the pointer's; `idmap_backups`, `backup_reminder` (logged by `lux
+signed by any upload record of the class, `record_names`, one disabled here too, covering the
+manifest and the entry's files); `stale` compares the marker with the pointer's; `idmap_backups`, `backup_reminder` (logged by `lux
 restore` of a map and `pg-maintain --expire-yuids`). `UploadSignature(name)`: an upload record's
 key, `~/.lux/keys/<name>.key` (`lux_home_file`; 32 random bytes in hex, 0600 in a 0700 directory,
 made by `sign` the first time, written under a temporary name and linked into place, never
