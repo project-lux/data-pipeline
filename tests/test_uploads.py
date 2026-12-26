@@ -443,25 +443,38 @@ def signed(tmp_path, monkeypatch):
 
 def test_a_signed_directory_checks(signed):
     from lux_pipeline.process.base.uploader import UploadSignature
-    assert UploadSignature.verify(str(signed), "__20261225__", ("a.txt", "sub/b.txt")) == "up"
-    assert UploadSignature.verify(str(signed), "__20261225__", (), keys={"up"}) == "up"
-    with pytest.raises(RuntimeError, match="signed with the key 'up', not 'other'"):
-        UploadSignature.verify(str(signed), "__20261225__", (), keys={"other"})
+    up = {"up"}
+    assert UploadSignature.verify(str(signed), "__20261225__", ("a.txt", "sub/b.txt"),
+                                  up) == "up"
+    with pytest.raises(RuntimeError, match="signed with the key 'up', and only 'other' is "
+                                           "accepted here"):
+        UploadSignature.verify(str(signed), "__20261225__", (), {"other"})
+    with pytest.raises(RuntimeError, match="no upload record here signs"):
+        UploadSignature.verify(str(signed), "__20261225__", (), set())
     with pytest.raises(RuntimeError, match="signed for token"):
-        UploadSignature.verify(str(signed), "__20270101__", ())
+        UploadSignature.verify(str(signed), "__20270101__", (), up)
     with pytest.raises(RuntimeError, match="does not cover c.txt"):
-        UploadSignature.verify(str(signed), "__20261225__", ("c.txt",))
+        UploadSignature.verify(str(signed), "__20261225__", ("c.txt",), up)
     (signed / "sub" / "b.txt").write_text("c\n")
     with pytest.raises(RuntimeError, match="sub/b.txt is not the file that was signed"):
-        UploadSignature.verify(str(signed), "__20261225__", ())
+        UploadSignature.verify(str(signed), "__20261225__", (), up)
+
+
+def test_a_file_the_signature_does_not_list_is_refused_when_exact(signed):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    (signed / "sent.json").write_text("{}")
+    assert UploadSignature.verify(str(signed), "__20261225__", (), {"up"}) == "up"
+    with pytest.raises(RuntimeError, match="sent.json is there and was not signed"):
+        UploadSignature.verify(str(signed), "__20261225__", (), {"up"}, exact=True)
 
 
 def test_a_signed_directory_under_another_name_is_refused(signed):
     from lux_pipeline.process.base.uploader import UploadSignature
     moved = signed.with_name("out-2")
     signed.rename(moved)
-    with pytest.raises(RuntimeError, match="signed as 'out-1', not 'out-2'"):
-        UploadSignature.verify(str(moved), "__20261225__", ())
+    with pytest.raises(RuntimeError, match="signed as the directory 'out-1', and this one is "
+                                           "'out-2': a signed directory keeps the name"):
+        UploadSignature.verify(str(moved), "__20261225__", (), {"up"})
 
 
 def test_a_key_name_is_a_name(signed):
@@ -472,4 +485,92 @@ def test_a_key_name_is_a_name(signed):
     sig = json.loads((signed / "signature.json").read_text())
     (signed / "signature.json").write_text(json.dumps({**sig, "key": "../../etc/x"}))
     with pytest.raises(RuntimeError, match="cannot name a signing key"):
-        UploadSignature.verify(str(signed), "__20261225__", ())
+        UploadSignature.verify(str(signed), "__20261225__", (), {"../../etc/x"})
+
+
+def test_the_version_and_the_key_name_are_signed(signed):
+    """Neither can be changed in signature.json: the key copied under
+    another name signs nothing for that name."""
+    import shutil
+    from lux_pipeline.process.base.uploader import UploadSignature
+    path = signed / "signature.json"
+    sig = json.loads(path.read_text())
+    keys = signed.parent / "home" / ".lux" / "keys"
+    shutil.copy(keys / "up.key", keys / "other.key")
+    path.write_text(json.dumps({**sig, "key": "other"}))
+    with pytest.raises(RuntimeError, match="the signature is wrong"):
+        UploadSignature.verify(str(signed), "__20261225__", (), {"up", "other"})
+    path.write_text(json.dumps({**sig, "version": 2}))
+    with pytest.raises(RuntimeError, match="not a signature this code reads"):
+        UploadSignature.verify(str(signed), "__20261225__", (), {"up"})
+
+
+@pytest.mark.parametrize("change", [
+    lambda sig: [sig], lambda sig: "text", lambda sig: {**sig, "key": ["up"]},
+    lambda sig: {**sig, "key": {"up": 1}}, lambda sig: {**sig, "hmac": "é" * 64},
+    lambda sig: {**sig, "hmac": 7}, lambda sig: {**sig, "files": ["a.txt"]},
+    lambda sig: {**sig, "files": {"a.txt": 1}}, lambda sig: {k: v for k, v in sig.items()
+                                                             if k != "hmac"},
+])
+def test_a_malformed_signature_is_a_refusal(signed, change):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    path = signed / "signature.json"
+    path.write_text(json.dumps(change(json.loads(path.read_text()))))
+    with pytest.raises(RuntimeError, match="not a signature|signature is wrong"):
+        UploadSignature.verify(str(signed), "__20261225__", (), {"up"})
+
+
+def test_a_key_is_made_once_whole_and_never_again(tmp_path, monkeypatch):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    sig = UploadSignature("up")
+    assert sig.make_key() is True
+    first = open(sig.path).read()
+    # one made by another process first: this one's is thrown away
+    assert sig.make_key() is False
+    assert open(sig.path).read() == first
+    assert os.listdir(os.path.dirname(sig.path)) == ["up.key"]      # no half-made key left
+    assert sig.key() == bytes.fromhex(first.strip())
+
+
+def test_a_key_or_its_directory_open_to_others_is_refused(tmp_path, monkeypatch):
+    from lux_pipeline.process.base.uploader import UploadSignature
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    sig = UploadSignature("up")
+    sig.key(make=True)
+    keys = os.path.dirname(sig.path)
+    os.chmod(keys, 0o755)
+    with pytest.raises(RuntimeError, match=f"{re.escape(keys)} can be read by others: chmod 700"):
+        sig.key()
+    os.chmod(keys, 0o700)
+    real = os.stat
+
+    def another_owner(path, *a, **kw):
+        st = real(path, *a, **kw)
+        if os.fspath(path) == sig.path:
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                   st.st_uid + 1, *tuple(st)[5:]))
+        return st
+    monkeypatch.setattr(os, "stat", another_owner)
+    with pytest.raises(RuntimeError, match="belongs to another user"):
+        sig.key()
+
+
+def test_the_records_of_a_class_include_those_disabled(installation):
+    """What a signature may be made with: a machine that only checks has
+    the record that signs disabled."""
+    from lux_pipeline import runtime
+    from lux_pipeline.process.base.uploader import IdmapBackupUploader
+    from lux_pipeline.sources.wikidata.uploader import LuxIdPlanner
+    plan = {"name": "wd_plan", "type": "upload", "dest": "s3://b/wd/", "disabled": True,
+            "uploaderClass": "lux_pipeline.sources.wikidata.uploader.LuxIdPlanner"}
+    backup = {"name": "bk", "type": "upload", "dest": "s3://b/bk/",
+              "uploaderClass": "lux_pipeline.process.base.uploader.IdmapBackupUploader"}
+    for rec in (plan, backup):
+        (installation / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec))
+    runtime.reset_configs()
+    cfgs = runtime.get_configs()
+    assert "wd_plan" in cfgs.disabled and "wd_plan" not in cfgs.uploads
+    assert LuxIdPlanner.record_names(cfgs) == {"wd_plan"}
+    assert IdmapBackupUploader.record_names(cfgs) == {"bk"}
+    assert BaseUploader.record_names(cfgs) == {"wd_plan", "bk", "ml"}

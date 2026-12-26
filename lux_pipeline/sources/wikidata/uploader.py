@@ -35,6 +35,8 @@ logger = logging.getLogger("lux_pipeline")
 NONE = frozenset()
 # an item's id; records reach a few hundred by ``q123``, which is the same item
 QID = re.compile(r"[Qq]([1-9][0-9]*)")
+# an item in a row of a plan: the planner writes ``Q123`` only
+PLAN_ITEM = re.compile(r"Q[1-9][0-9]*")
 
 
 class WikidataItem:
@@ -225,8 +227,8 @@ class LuxIdPlans(BaseUploader):
         if len(row) != len(cls.PLAN_COLS):
             return f"{len(row)} cells, not {len(cls.PLAN_COLS)}"
         item, action, old, new, _ = row
-        if not QID.fullmatch(item):
-            return f"{item!r} is not an item"
+        if not PLAN_ITEM.fullmatch(item):
+            return f"{item!r} is not an item (Q123)"
         if action not in WikidataTransfer.ACTIONS or action not in cls.ROW_SHAPES:
             return f"{action!r} is not one of {', '.join(WikidataTransfer.ACTIONS)}"
         for col, value, wanted in zip(("old", "new"), (old, new), cls.ROW_SHAPES[action]):
@@ -253,20 +255,29 @@ class LuxIdPlans(BaseUploader):
                 items.setdefault(row[0], []).append(tuple(row))
         return items
 
-    def check_signature(self, here, token, what=None):
-        """Raise unless the plan in `here` is signed, as it is, for `token`
+    def check_signature(self, here, token, what=None, keys=None, allow_unsigned=None):
+        """Raise unless the plan in `here` is signed, as it is, for `token`,
+        with the key of a planner record (`LuxIdPlanner`; `keys` names
+        others), nothing in it that the signature does not list
         (``--allow-unsigned``: an unsigned one passes, at a warning)."""
-        return UploadSignature.verify(here, token, (self.PLAN, self.SUMMARY),
-                                      allow_unsigned=bool(self.params.get("allow_unsigned")),
-                                      what=what or f"upload {self.name}: the plan {here}")
+        if allow_unsigned is None:
+            allow_unsigned = bool(self.params.get("allow_unsigned"))
+        return UploadSignature.verify(
+            here, token, (self.PLAN, self.SUMMARY),
+            keys=LuxIdPlanner.record_names(self.configs) if keys is None else keys,
+            allow_unsigned=allow_unsigned, exact=True,
+            what=what or f"upload {self.name}: the plan {here}")
 
-    def prune_plans(self, top, keep):
-        """Remove all but the newest `keep` plans below `top`."""
+    def prune_plans(self, top, keep, current=None):
+        """Remove all but the newest `keep` plans below `top`; never
+        `current` (a plan's name), which is one of the `keep`."""
         if not os.path.isdir(top):
             return []
-        made = sorted(d for d in os.listdir(top) if d.startswith("plan-")
+        made = sorted(d for d in os.listdir(top) if d.startswith("plan-") and d != current
                       and os.path.isfile(os.path.join(top, d, self.SUMMARY)))
-        gone = made[:-keep]
+        if current is not None:
+            keep -= 1
+        gone = made[:-keep] if keep > 0 else made
         for d in gone:
             shutil.rmtree(os.path.join(top, d), ignore_errors=True)
             logger.info(f"upload {self.name}: removed the local plan {d}")
@@ -539,6 +550,9 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         """Write a plan (the class docstring); its directory. Raises, having
         written it, when it is over ``maxChange``."""
         self.check_canonical()
+        # the key first: a plan that cannot be signed is not worth the reading
+        signer = UploadSignature(self.name)
+        signer.key(make=True)
         self.open_stores()
         self.items = {}
         self.read_uploads()
@@ -563,7 +577,7 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         self.write_tsv(os.path.join(out, "review.tsv"), self.REVIEW_COLS, self.review_rows(items))
         s = {**self.summary(items), "files": {self.PLAN: self.plan_file_entry(plan, len(changes))}}
         write_json(os.path.join(out, self.SUMMARY), s, indent=1, newline=True)
-        UploadSignature(self.name).sign(out, s["token"])
+        signer.sign(out, s["token"])
         logger.info(f"upload {self.name}: {s['items_to_edit']:,} items to edit "
                     f"({self.counts(s['changes'])}), {s['items_unchanged']:,} need nothing; "
                     f"{s['unlinked']:,} unlinked ids "
@@ -588,10 +602,11 @@ SELECT DISTINCT ?from ?to WHERE {{ ?from owl:sameAs ?to . ?to p:{LUX_ID_PROPERTY
         self.check_files(summary, plan)
         here = os.path.dirname(plan)
         if os.path.exists(os.path.join(here, SIGNATURE)):
-            UploadSignature.verify(here, summary.get("token"), (self.PLAN, self.SUMMARY),
-                                   keys={self.name}, what=f"upload {self.name}: {here}")
+            self.check_signature(here, summary.get("token"), f"upload {self.name}: {here}",
+                                 keys={self.name}, allow_unsigned=False)
         else:
-            logger.info(f"upload {self.name}: signing {here}, made before plans were signed")
+            logger.warning(f"upload {self.name}: signing {here}, made before plans were signed "
+                           f"(a plan is signed only so: check it is one this machine made)")
             UploadSignature(self.name).sign(here, summary.get("token"))
         return [self.upload_of(here)]
 
@@ -641,12 +656,15 @@ class LuxIdUploader(LuxIdPlans):
     needs no idmap and no Postgres: a small machine of its own can run it,
     the record disabled but there. Only the machine LUX is published from
     can write below ``plans`` (the bucket's policy), and it signs its
-    plans: the pointer must name a plan directly below ``plans``, every
-    row must be one the planner writes (`read_plan`), and the plan must be
-    signed as it is, for the pointer's token, with a key this machine has
-    a copy of (``~/.lux/keys/<the planner record's name>.key``); an
-    unsigned plan is sent only with ``--allow-unsigned``, a wrongly signed
-    one never. Before each upload it reads the
+    plans: the pointer must name a plan directly below ``plans``, not one
+    older than the newest this machine has checked (`state`), every row
+    must be one the planner writes (`read_plan`), and the plan must be
+    signed as it is, for the pointer's token, with the planner record's
+    key (``~/.lux/keys/<the planner record's name>.key``, a copy here),
+    nothing in it the signature does not list; an unsigned plan is sent
+    only with ``--allow-unsigned``, a wrongly signed one never. What the
+    sender keeps of its own (`STATE`) is never below a plan's directory.
+    Before each upload it reads the
     pointer again, and when a newer plan is there it stops (`superseded`):
     the next run takes that one, and what was made is ``done`` in it.
 
@@ -671,8 +689,12 @@ class LuxIdUploader(LuxIdPlans):
     ITEMS_PER_UPLOAD = 500
     # the published plans kept here, in <data_dir>/wikidata_ids/fetched/
     KEEP_FETCHED = 2
-    # beside a fetched plan once all of it has been sent (`finish`)
-    SENT = "sent.json"
+    # where a plan is copied to and checked before it goes in fetched/
+    INCOMING = "incoming"
+    # the sender's own record, in <data_dir>/wikidata_ids/, never below a
+    # plan's directory (whatever is there came from the bucket): the newest
+    # plan it has checked, and whether it has all been sent (`finish`)
+    STATE = "sender.json"
 
     def __init__(self, record, cfgs):
         super().__init__(record, cfgs)
@@ -721,28 +743,68 @@ class LuxIdUploader(LuxIdPlans):
             raise ValueError(f"upload {self.name}: {url} puts the plan at {latest.get('url')!r}, "
                              f"not below {self.plans_url()}: nothing is sent")
 
+    def state(self):
+        """The sender's record (`STATE`): ``{"plan": the newest plan it has
+        checked, "checked_at", "sent": what `finish` wrote, or None}``, or
+        ``{}`` before its first plan."""
+        path = os.path.join(self.local_dir(), self.STATE)
+        if not os.path.isfile(path):
+            return {}
+        state = read_json(path)
+        if not (isinstance(state, dict) and isinstance(state.get("plan"), str)):
+            raise RuntimeError(f"upload {self.name}: {path} is not the sender's record: remove "
+                               f"it, and the next run takes the latest plan as new")
+        return state
+
+    def write_state(self, state):
+        os.makedirs(self.local_dir(), exist_ok=True)
+        write_json(os.path.join(self.local_dir(), self.STATE), state, indent=1, newline=True)
+
     def fetch_latest(self):
         """``(pointer, plan directory here)``: the latest plan, its pointer
-        checked (`check_pointer`), copied to `local_dir` and checked whole
-        (`check_files`), the pointer's and `check_signature`."""
+        checked (`check_pointer`) and not older than the newest plan this
+        machine has checked (`state`: an old plan put back is never sent
+        again), copied to ``incoming/`` and checked there, its signature
+        first (`check_signature`), then whole (`check_files`) and the
+        pointer's, and only then moved to ``fetched/``. A plan that fails
+        is removed: it never counts as one of the plans kept."""
         latest = self.latest()
         if not latest:
             raise FileNotFoundError(f"upload {self.name}: no plan in {self.plans_url()} yet "
                                     f"(the planner's latest-plan.json)")
         self.check_pointer(latest)
+        name = latest["plan"]
+        state = self.state()
+        newest = state.get("plan")
+        if newest and name < newest:
+            raise RuntimeError(f"upload {self.name}: {self.plans_url()}{LATEST_PLAN} names "
+                               f"{name}, older than {newest}, which this machine has checked "
+                               f"already: an old plan is not sent again (nothing is sent)")
+        incoming = os.path.join(self.local_dir(), self.INCOMING, name)
+        shutil.rmtree(incoming, ignore_errors=True)
+        try:
+            transfer_for(latest["url"], self.configs).download(
+                {"source": latest["url"]}, incoming, self.progress, f"{self.name}/{name}")
+            self.check_signature(incoming, latest.get("token"),
+                                 f"upload {self.name}: the plan {latest['url']}")
+            summary, plan = self.plan_files(incoming)
+            self.check_files(summary, plan)
+            if summary.get("token") != latest.get("token"):
+                raise RuntimeError(f"upload {self.name}: {latest['url']} is not the plan "
+                                   f"{LATEST_PLAN} names (token {summary.get('token')}, not "
+                                   f"{latest.get('token')})")
+        except BaseException:
+            shutil.rmtree(incoming, ignore_errors=True)
+            raise
         fetched = os.path.join(self.local_dir(), "fetched")
-        here = os.path.join(fetched, latest["plan"])
-        transfer_for(latest["url"], self.configs).download(
-            {"source": latest["url"]}, here, self.progress, f"{self.name}/{latest['plan']}")
-        self.prune_plans(fetched, self.KEEP_FETCHED)
-        summary, plan = self.plan_files(here)
-        self.check_files(summary, plan)
-        if summary.get("token") != latest.get("token"):
-            raise RuntimeError(f"upload {self.name}: {latest['url']} is not the plan "
-                               f"{LATEST_PLAN} names (token {summary.get('token')}, not "
-                               f"{latest.get('token')})")
-        self.check_signature(here, latest.get("token"),
-                             f"upload {self.name}: the plan {latest['url']}")
+        here = os.path.join(fetched, name)
+        shutil.rmtree(here, ignore_errors=True)
+        os.makedirs(fetched, exist_ok=True)
+        os.replace(incoming, here)
+        if name != newest:
+            self.write_state({"plan": name, "checked_at": datetime.datetime.now(
+                datetime.timezone.utc).isoformat(timespec="seconds"), "sent": None})
+        self.prune_plans(fetched, self.KEEP_FETCHED, current=name)
         return latest, here
 
     def superseded(self, plan):
@@ -757,7 +819,7 @@ class LuxIdUploader(LuxIdPlans):
         sent (`finish`), so a timer that runs this often reads only the
         pointer: sending it again would read every item again."""
         latest, here = self.fetch_latest()
-        sent = self.sent(here)
+        sent = self.sent(latest["plan"])
         if sent:
             raise NothingDue(f"the latest plan, {latest['plan']}, was sent by the run of "
                              f"{sent.get('sent_at')}")
@@ -766,13 +828,14 @@ class LuxIdUploader(LuxIdPlans):
         self.fetched = here
         return self.uploads_of(os.path.join(here, self.PLAN), latest["plan"])
 
-    def sent(self, here):
-        """What `finish` wrote when the plan in `here` was all sent, as
-        this run would send it (its removals too, when ``--remove``), or
-        None."""
-        path = os.path.join(here, self.SENT)
-        sent = read_json(path) if os.path.isfile(path) else None
-        if not sent or (self.params.get("remove") and not sent.get("remove")):
+    def sent(self, plan):
+        """What `finish` wrote when the plan `plan` (its name) was all
+        sent, as this run would send it (its removals too, when
+        ``--remove``), or None. The sender's own record (`STATE`), never a
+        file in the plan's directory: that came from the bucket."""
+        state = self.state()
+        sent = state.get("sent") if state.get("plan") == plan else None
+        if not isinstance(sent, dict) or (self.params.get("remove") and not sent.get("remove")):
             return None
         return sent
 
@@ -785,12 +848,13 @@ class LuxIdUploader(LuxIdPlans):
                 or None in plans):
             return
         (plan,) = plans
-        if self.superseded(plan):
+        state = self.state()
+        if self.superseded(plan) or state.get("plan") != plan:
             return
-        write_json(os.path.join(self.fetched, self.SENT), {
+        self.write_state({**state, "sent": {
             "sent_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "remove": bool(self.params.get("remove")),
-            "rows": sum(len(u["rows"]) for u in uploads)}, indent=1, newline=True)
+            "rows": sum(len(u["rows"]) for u in uploads)}})
         logger.info(f"upload {self.name}: {plan} sent; the next run waits for a newer plan")
 
     def check_plan(self, summary):

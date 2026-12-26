@@ -5,6 +5,7 @@ is built from rows, the query service's answers are written as it gives
 them, and S3 is a directory.
 """
 
+import datetime
 import gzip
 import json
 import logging
@@ -700,11 +701,16 @@ def test_the_latest_plan_is_fetched_and_sent(cfgs, idmap, monkeypatch, bucket, e
 ])
 def test_a_published_plan_is_sent_only_whole(cfgs, idmap, monkeypatch, bucket, elsewhere,
                                              spoil, refusal):
+    """Unsigned (as before plans were signed), so these checks are what
+    refuses it; a signed plan so changed fails its signature first."""
     up = publish(cfgs, idmap, monkeypatch)
     elsewhere()
+    bucket.path(f"{PLANS}{up['plan']}/signature.json").unlink()
     spoil(bucket.path(f"{PLANS}{up['plan']}"), bucket.path(f"{PLANS}latest-plan.json"))
     with pytest.raises(RuntimeError, match=refusal):
-        sender(cfgs).get_uploads()
+        sender(cfgs, allow_unsigned=True).get_uploads()
+    # a plan refused is not kept
+    assert not (Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"]).exists()
 
 
 def test_no_plan_to_send(cfgs, bucket, elsewhere):
@@ -742,13 +748,14 @@ def test_a_newer_plan_stops_the_sending(cfgs, idmap, monkeypatch, bucket, elsewh
 def test_a_plan_all_sent_is_not_sent_again(cfgs, idmap, monkeypatch, bucket, elsewhere):
     up = publish(cfgs, idmap, monkeypatch)
     elsewhere()
-    sent = Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"] / "sent.json"
+    state = Path(cfgs.data_dir) / "wikidata_ids" / "sender.json"
     part = sender(cfgs, limit=1)
     part.finish(part.get_uploads())
-    assert not sent.exists()                       # only part of it
+    assert json.loads(state.read_text())["sent"] is None       # only part of it
     u = sender(cfgs)
     u.finish(u.get_uploads())
-    assert json.loads(sent.read_text())["remove"] is False
+    assert json.loads(state.read_text())["plan"] == up["plan"]
+    assert json.loads(state.read_text())["sent"]["remove"] is False
     with pytest.raises(NothingDue, match=f"the latest plan, {up['plan']}, was sent"):
         sender(cfgs).get_uploads()
     # its removals were left out: --remove sends it again
@@ -764,8 +771,7 @@ def test_a_plan_a_newer_one_replaced_is_not_marked_sent(cfgs, idmap, monkeypatch
     latest = bucket.path(f"{PLANS}latest-plan.json")
     latest.write_text(json.dumps({**json.loads(latest.read_text()), "plan": "plan-later"}))
     u.finish(uploads)
-    assert not (Path(cfgs.data_dir) / "wikidata_ids" / "fetched" / up["plan"] / "sent.json"
-                ).exists()
+    assert not u.sent(up["plan"])
 
 
 def test_lux_upload_with_nothing_due_succeeds(machine, monkeypatch, caplog):
@@ -893,6 +899,7 @@ def test_a_plan_the_planner_made_is_read_whole(cfgs, idmap, monkeypatch):
     (("Q1", "add", B, A, "new"), "add has no old"),
     (("Q1", "remove", B, A, "dead"), "remove has no new"),
     (("Q1", "add", "", A.upper(), "new"), "is not a LUX id"),
+    (("q1", "add", "", A, "new"), "'q1' is not an item (Q123)"),
 ])
 def test_a_row_the_planner_would_not_write_stops_the_plan(cfgs, tmp_path, row, problem):
     plan = tmp_path / "plan.tsv"
@@ -934,8 +941,9 @@ def test_a_published_plan_is_signed_with_a_private_key(cfgs, idmap, monkeypatch,
     assert sorted(sig["files"]) == ["plan.json", "plan.tsv", "review.tsv"]
     # a key is never made again over one there
     from lux_pipeline.process.base.uploader import UploadSignature
-    with pytest.raises(FileExistsError):
-        UploadSignature("wikidata_ids_plan").make_key()
+    before = key.read_text()
+    assert UploadSignature("wikidata_ids_plan").make_key() is False
+    assert key.read_text() == before
 
 
 def rewrite_plan(plan, row):
@@ -954,8 +962,8 @@ def resign(plan, keys):
     from lux_pipeline.process.base.uploader import UploadSignature
     sig = json.loads((plan / "signature.json").read_text())
     files = UploadSignature.digests(plan)
-    sig.update(files=files, hmac=UploadSignature("x").mac(b"\1" * 32, sig["directory"],
-                                                         sig["token"], files))
+    sig.update(files=files, hmac=UploadSignature(sig["key"]).mac(
+        b"\1" * 32, sig["directory"], sig["token"], files))
     (plan / "signature.json").write_text(json.dumps(sig))
 
 
@@ -1041,3 +1049,117 @@ def test_allow_unsigned_goes_to_the_sender_only(machine, monkeypatch, capsys):
     assert asked == [{"allow_unsigned": True}]
     assert run("--type", "wikidata_ids_plan", "--allow-unsigned") == 1
     assert "--allow-unsigned does not go with upload wikidata_ids_plan" in capsys.readouterr().err
+
+
+# --- what the sender keeps: the newest plan, its own state, nothing forged ----
+
+def published_at(cfgs, idmap, monkeypatch, bucket, when):
+    """A plan made at `when` (``plan-<when>``) and published; its name."""
+    real = datetime.datetime
+
+    class At(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.strptime(when, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(wd_uploader.datetime, "datetime", At)
+    up = publish(cfgs, idmap, monkeypatch)
+    monkeypatch.setattr(wd_uploader.datetime, "datetime", real)
+    assert up["plan"] == f"plan-{when}"
+    return up["plan"]
+
+
+def point_at(bucket, plan):
+    """The pointer turned back to `plan`, with that plan's own token: what one
+    who can write to the bucket, and has no key, can do."""
+    latest = bucket.path(f"{PLANS}latest-plan.json")
+    token = json.loads(bucket.path(f"{PLANS}{plan}/plan.json").read_text())["token"]
+    latest.write_text(json.dumps({**json.loads(latest.read_text()), "plan": plan,
+                                  "url": f"{PLANS}{plan}/", "token": token}))
+
+
+def test_an_older_signed_plan_put_back_is_never_sent_again(cfgs, idmap, monkeypatch, bucket,
+                                                           keys):
+    old = published_at(cfgs, idmap, monkeypatch, bucket, "20261201T000000Z")
+    new = published_at(cfgs, idmap, monkeypatch, bucket, "20261208T000000Z")
+    get_idmap = cfgs.get_idmap
+    cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
+    u = sender(cfgs)
+    u.finish(u.get_uploads())
+    assert sender(cfgs).state()["plan"] == new
+    point_at(bucket, old)
+    with pytest.raises(RuntimeError, match=f"names {old}, older than {new}, which this machine "
+                                           f"has checked already"):
+        sender(cfgs).get_uploads()
+    # the newest is still the one taken, and a newer one after it
+    point_at(bucket, new)
+    with pytest.raises(NothingDue):
+        sender(cfgs).get_uploads()
+    cfgs.get_idmap = get_idmap
+    newer = published_at(cfgs, idmap, monkeypatch, bucket, "20261215T000000Z")
+    cfgs.get_idmap = lambda: pytest.fail("opened the idmap")
+    assert sender(cfgs).get_uploads()
+    assert sender(cfgs).state() == {**sender(cfgs).state(), "plan": newer, "sent": None}
+
+
+def test_a_forged_newer_plan_is_removed_and_never_pushes_out_the_real_one(
+        cfgs, idmap, monkeypatch, bucket, elsewhere):
+    real = publish(cfgs, idmap, monkeypatch)["plan"]
+    elsewhere()
+    fetched = Path(cfgs.data_dir) / "wikidata_ids" / "fetched"
+    assert sender(cfgs).get_uploads()
+    for n in (1, 2, 3):
+        forged = f"plan-9999010{n}T000000Z"
+        shutil.copytree(bucket.path(f"{PLANS}{real}"), bucket.path(f"{PLANS}{forged}"))
+        point_at(bucket, forged)
+        with pytest.raises(RuntimeError, match=f"signed as the directory '{real}'"):
+            sender(cfgs).get_uploads()
+        assert sorted(os.listdir(fetched)) == [real]
+        assert not os.listdir(Path(cfgs.data_dir) / "wikidata_ids" / "incoming")
+    # the bucket put right: the real plan is sent, as it would have been
+    point_at(bucket, real)
+    assert sender(cfgs).get_uploads()
+    assert sender(cfgs).state()["plan"] == real
+
+
+def test_a_file_put_in_a_plan_that_it_was_not_signed_with_stops_it(cfgs, idmap, monkeypatch,
+                                                                    bucket, elsewhere):
+    """A planted sent.json neither passes for the sender's own mark nor
+    passes at all: a plan is used only as it was signed."""
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    planted = {"sent_at": "2026-12-25T00:00:00+00:00", "remove": True, "rows": 3}
+    bucket.path(f"{PLANS}{up['plan']}/sent.json").write_text(json.dumps(planted))
+    with pytest.raises(RuntimeError, match="sent.json is there and was not signed"):
+        sender(cfgs).get_uploads()
+    bucket.path(f"{PLANS}{up['plan']}/sent.json").unlink()
+    assert sender(cfgs).get_uploads()
+
+
+def test_the_sender_takes_only_the_planners_key(cfgs, idmap, monkeypatch, bucket, elsewhere,
+                                                keys):
+    """Signed with another upload record's key, one this machine has, the plan
+    is refused; with the planner's record disabled here it is still the key
+    taken."""
+    from lux_pipeline.process.base.uploader import UploadSignature
+    up = publish(cfgs, idmap, monkeypatch)
+    elsewhere()
+    plan = bucket.path(f"{PLANS}{up['plan']}")
+    sig = json.loads((plan / "signature.json").read_text())
+    UploadSignature("idmap_backup").sign(str(plan), sig["token"])
+    with pytest.raises(RuntimeError, match="signed with the key 'idmap_backup', and only "
+                                           "'wikidata_ids_plan' is accepted here"):
+        sender(cfgs).get_uploads()
+    UploadSignature("wikidata_ids_plan").sign(str(plan), sig["token"])
+    monkeypatch.setattr(LuxIdPlanner, "record_names", classmethod(lambda cls, c: set()))
+    with pytest.raises(RuntimeError, match="no upload record here signs"):
+        sender(cfgs).get_uploads()
+
+
+def test_the_planner_reads_its_key_before_anything(cfgs, idmap, monkeypatch, keys):
+    keys.mkdir(parents=True, mode=0o700)
+    (keys / "wikidata_ids_plan.key").write_text("ab" * 32 + "\n")
+    os.chmod(keys / "wikidata_ids_plan.key", 0o644)
+    u = uploader(cfgs, idmap)
+    u.open_stores = lambda: pytest.fail("read before the key")
+    with pytest.raises(RuntimeError, match="can be read by others"):
+        u.make_plan()

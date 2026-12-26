@@ -180,12 +180,13 @@ class UploadSignature:
     a signature on what arrives.
 
     The key is ``~/.lux/keys/<upload>.key`` (`lux_home_file`): 32 random
-    bytes in hex, its owner's alone (0600), made by `sign` on the machine
-    that signs the first time it signs, and copied by hand to the machines
-    that check (the same path there). The signature is `SIGNATURE` in the
-    signed directory: the directory's name, a `token` the caller names (an
-    update token), the SHA-256 of every file below it, the key's name and
-    an HMAC-SHA256 of the first three made with the key. `verify` refuses
+    bytes in hex, its owner's alone (0600, in a directory of its owner's
+    alone, 0700), made by `sign` on the machine that signs the first time
+    it signs, and copied by hand to the machines that check (the same path
+    there). The signature is `SIGNATURE` in the signed directory: the
+    signature's version, the key's name, the directory's name, a `token`
+    the caller names (an update token), the SHA-256 of every file below it,
+    and an HMAC-SHA256 of all of those made with the key. `verify` refuses
     a wrong signature always, and a missing one unless told
     (``allow_unsigned``). The files' own formats do not change."""
 
@@ -193,6 +194,8 @@ class UploadSignature:
     KEYS = "keys"
     # a key's name is an upload record's: no path in it
     NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+    # an HMAC-SHA256 in hex, as `mac` writes it
+    MAC = re.compile(r"[0-9a-f]{64}")
 
     def __init__(self, name):
         if not isinstance(name, str) or not self.NAME.fullmatch(name):
@@ -203,33 +206,63 @@ class UploadSignature:
     # --- the key -------------------------------------------------------------
 
     def make_key(self):
-        """Make the key: its directory and the file its owner's alone.
-        Never replaces one: a machine that checks would refuse what the new
-        one signs until it has a copy."""
-        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(secrets.token_hex(32) + "\n")
+        """Make the key: its directory and the file its owner's alone,
+        written whole under another name and linked into place, so a
+        second process making it at the same time, or one killed half way,
+        never leaves half a key. Never replaces one: a machine that checks
+        would refuse what the new one signs until it has a copy. Whether
+        this call made it (False: one was there, or another process made
+        it first)."""
+        keys = os.path.dirname(self.path)
+        os.makedirs(keys, mode=0o700, exist_ok=True)
+        tmp = f"{self.path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(secrets.token_hex(32) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.link(tmp, self.path)
+            except FileExistsError:
+                return False
+        finally:
+            os.unlink(tmp)
         logger.warning(f"upload {self.name}: made the signing key {self.path}: copy it to the "
                        f"same path on each machine that checks what this upload sends "
-                       f"(chmod 600 there)")
+                       f"(chmod 600 there, in a directory of mode 700)")
+        return True
+
+    @staticmethod
+    def private(path, what):
+        """Raise ``RuntimeError`` unless `path` is this user's and no one
+        else's (no group or other bits); its stat."""
+        st = os.stat(path)
+        if st.st_uid != os.getuid():
+            raise RuntimeError(f"{path} belongs to another user (uid {st.st_uid}): {what} "
+                               f"must be the user's own who runs lux")
+        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            mode = "700" if stat.S_ISDIR(st.st_mode) else "600"
+            raise RuntimeError(f"{path} can be read by others: chmod {mode} {path}")
+        return st
 
     def key(self, make=False):
         """The key's bytes; with `make`, made first when there is none.
-        RuntimeError when it is not there, can be read by others or is not
-        a key."""
+        RuntimeError when it is not there, is not this user's own (the key
+        or its directory another's, or open to others) or is not a key."""
         if make and not os.path.exists(self.path):
             self.make_key()
         try:
-            mode = os.stat(self.path).st_mode
+            self.private(os.path.dirname(self.path), "the directory of the signing keys")
+            self.private(self.path, "a signing key")
+            with open(self.path, encoding="utf-8") as fh:
+                text = fh.read().strip()
         except FileNotFoundError:
             raise RuntimeError(f"no signing key {self.path}: copy it from the machine that signs "
                                f"upload {self.name}'s files (the same path there), then chmod "
                                f"600 it") from None
-        if mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise RuntimeError(f"{self.path} can be read by others: chmod 600 {self.path}")
-        with open(self.path, encoding="utf-8") as fh:
-            text = fh.read().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            raise RuntimeError(f"cannot read the signing key {self.path}: {e}") from None
         try:
             key = bytes.fromhex(text)
         except ValueError:
@@ -241,22 +274,30 @@ class UploadSignature:
     # --- what is signed --------------------------------------------------------
 
     @staticmethod
-    def digests(directory):
-        """``{path below directory: SHA-256}`` of every file below
-        `directory` but the signature."""
+    def listing(directory):
+        """``{path below directory: its path here}`` of every file below
+        `directory` but the signature, in order."""
         out = {}
         for root, dirs, names in os.walk(directory):
             dirs.sort()
             for n in sorted(names):
                 rel = os.path.relpath(os.path.join(root, n), directory).replace(os.sep, "/")
                 if rel != SIGNATURE:
-                    out[rel] = sha256_file(os.path.join(root, n))
+                    out[rel] = os.path.join(root, n)
         return out
 
-    @staticmethod
-    def message(directory_name, token, files):
-        """The bytes the HMAC is of."""
-        return json.dumps({"directory": directory_name, "token": token, "files": files},
+    @classmethod
+    def digests(cls, directory):
+        """``{path below directory: SHA-256}`` of every file below
+        `directory` but the signature."""
+        return {rel: sha256_file(path) for rel, path in cls.listing(directory).items()}
+
+    def message(self, directory_name, token, files):
+        """The bytes the HMAC is of: everything the signature says, the
+        version and the key's name too (a signature cannot be read as
+        another version's, nor as another key's)."""
+        return json.dumps({"version": self.VERSION, "key": self.name,
+                           "directory": directory_name, "token": token, "files": files},
                           sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def mac(self, key, directory_name, token, files):
@@ -274,12 +315,14 @@ class UploadSignature:
         return files
 
     @classmethod
-    def verify(cls, directory, token, required, keys=None, allow_unsigned=False, what=None):
+    def verify(cls, directory, token, required, keys, allow_unsigned=False, exact=False,
+               what=None):
         """Raise ``RuntimeError`` unless `directory` is signed by one of
-        `keys` (upload names; None: any key this machine has) as it is,
-        for `token`, its signature covering each of `required` (file
-        names). With no signature, `allow_unsigned` lets it through, at a
-        warning. The key's name, or None when unsigned."""
+        `keys` (upload names: `BaseUploader.record_names`) as it is, for
+        `token`, its signature covering each of `required` (file names);
+        with `exact`, refused too when a file is there that the signature
+        does not list. With no signature, `allow_unsigned` lets it
+        through, at a warning. The key's name, or None when unsigned."""
         what = what or directory
         name = os.path.basename(os.path.abspath(directory))
         path = os.path.join(directory, SIGNATURE)
@@ -292,27 +335,34 @@ class UploadSignature:
         try:
             with open(path, encoding="utf-8") as fh:
                 sig = json.load(fh)
-            signer = sig["key"]
-            files = sig["files"]
-            mac = sig["hmac"]
-        except (OSError, ValueError, KeyError, TypeError):
+            signer, files, mac = sig["key"], sig["files"], sig["hmac"]
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
             raise RuntimeError(f"{what}: {SIGNATURE} is not a signature") from None
-        if sig.get("version") != cls.VERSION or not isinstance(files, dict):
-            raise RuntimeError(f"{what}: {SIGNATURE} is not a signature this code reads")
-        if keys is not None and signer not in keys:
-            raise RuntimeError(f"{what} is signed with the key {signer!r}, not "
-                               f"{' or '.join(map(repr, sorted(keys))) or 'any expected'}")
+        if not (isinstance(signer, str) and isinstance(mac, str) and isinstance(files, dict)
+                and all(isinstance(d, str) for d in files.values())):
+            raise RuntimeError(f"{what}: {SIGNATURE} is not a signature")
+        if sig.get("version") != cls.VERSION:
+            raise RuntimeError(f"{what}: {SIGNATURE} is not a signature this code reads "
+                               f"(version {sig.get('version')!r}, not {cls.VERSION})")
+        if signer not in keys:
+            accepted = " or ".join(map(repr, sorted(keys)))
+            raise RuntimeError(f"{what} is signed with the key {signer!r}, and "
+                               + (f"only {accepted} is accepted here" if accepted else
+                                  "no upload record here signs what this checks"))
         try:
             signature = cls(signer)
         except ValueError as e:
             raise RuntimeError(f"{what}: {e}") from None
         key = signature.key()
         expected = signature.mac(key, sig.get("directory"), sig.get("token"), files)
-        if not (isinstance(mac, str) and hmac.compare_digest(mac, expected)):
+        if not (cls.MAC.fullmatch(mac) and hmac.compare_digest(mac, expected)):
             raise RuntimeError(f"{what}: the signature is wrong (made with another key, or "
                                f"{SIGNATURE} changed): it is not used")
         if sig.get("directory") != name:
-            raise RuntimeError(f"{what}: signed as {sig.get('directory')!r}, not {name!r}")
+            raise RuntimeError(f"{what}: signed as the directory {sig.get('directory')!r}, and "
+                               f"this one is {name!r}: a signed directory keeps the name it was "
+                               f"signed under (copy it to a directory named "
+                               f"{sig.get('directory')!r})")
         if sig.get("token") != token:
             raise RuntimeError(f"{what}: signed for token {sig.get('token')!r}, not {token!r}")
         missing = [f for f in required if f not in files]
@@ -323,6 +373,11 @@ class UploadSignature:
             if (rel.startswith("/") or ".." in rel.split("/") or not os.path.isfile(there)
                     or sha256_file(there) != digest):
                 raise RuntimeError(f"{what}: {rel} is not the file that was signed")
+        if exact:
+            extra = sorted(set(cls.listing(directory)) - set(files))
+            if extra:
+                raise RuntimeError(f"{what}: {', '.join(extra)} is there and was not signed: "
+                                   f"it is not used")
         return signer
 
 
@@ -368,6 +423,31 @@ class BaseUploader(Sliced):
     def record_problems(cls, record):
         """Problems with `record` this class finds beyond the common keys'."""
         return []
+
+    @classmethod
+    def record_names(cls, cfgs):
+        """The names of the upload records whose uploader is this class or
+        a subclass of it, those disabled here too (read from their files):
+        the keys a signature of what they make may be made with
+        (`UploadSignature.verify`). A machine that only checks has the
+        record that signs disabled."""
+        records = dict(getattr(cfgs, "uploads", None) or {})
+        disabled = [k for k, typ in (getattr(cfgs, "disabled", None) or {}).items()
+                    if typ == "upload" and k not in records]
+        if disabled:
+            from lux_pipeline.config_store import ConfigRecords
+            reader = ConfigRecords(cfgs)
+            for k in disabled:
+                try:
+                    records[k] = reader.effective(k)
+                except (OSError, ValueError) as e:      # ConfigError is a ValueError
+                    logger.warning(f"upload record {k} (disabled) cannot be read: {e}")
+        names = set()
+        for k, rec in records.items():
+            klass, _ = uploader_class(rec) if isinstance(rec, dict) else (None, None)
+            if klass is not None and issubclass(klass, cls):
+                names.add(rec.get("name", k))
+        return names
 
     @classmethod
     def common_problems(cls, record):
