@@ -252,6 +252,37 @@ def test_a_refused_dotenv_does_not_stop_the_next_one(tmp_path, monkeypatch):
     assert runtime.get_basepath() == "/mine"
 
 
+# --- a readable .env holding a secret is reported (SEC37) ------------------------------------
+
+
+@pytest.mark.parametrize("secret", ["LUX_PG_PASSWORD", "LUX_QLEVER_TOKEN", "LUX_CHAI_DSN"])
+def test_a_readable_dotenv_with_a_secret_is_read_with_one_warning(tmp_path, monkeypatch, caplog, secret):
+    fn = dotenv(tmp_path / "cwd" / ".env", LUX_BASEPATH="/inst", **{secret: "s3cret"})
+    fn.chmod(0o644)
+    assert EnvFile(fn).problem() is None
+    assert EnvFile(fn).warning() == (f"{fn} sets {secret} and other users can read it: "
+                                     f"chmod 600 {fn}")
+    monkeypatch.setattr(EnvFile, "paths", staticmethod(lambda: [fn]))
+    monkeypatch.delenv("LUX_BASEPATH", raising=False)
+    assert runtime.get_basepath() == "/inst"            # still read
+    runtime.get_basepath()
+    assert caplog.text.count(f"chmod 600 {fn}") == 1 and "s3cret" not in caplog.text
+    runtime.use_env(str(fn))
+    try:
+        assert caplog.text.count(f"chmod 600 {fn}") == 1     # once per process
+    finally:
+        runtime.reset_configs()
+
+
+def test_no_warning_for_a_private_dotenv_or_one_with_no_secret(tmp_path, caplog):
+    private = dotenv(tmp_path / "a" / ".env", LUX_BASEPATH="/inst", LUX_PG_PASSWORD="s3cret")
+    assert EnvFile(private).warning() is None
+    plain = dotenv(tmp_path / "b" / ".env", LUX_BASEPATH="/inst", LUX_DATA_DIR="/d", LUX_PG_PASSWORD="")
+    plain.chmod(0o644)
+    assert EnvFile(plain).problem() is None and EnvFile(plain).warning() is None
+    assert not caplog.records
+
+
 def test_a_dotenv_gives_only_lux_variables(tmp_path, monkeypatch, caplog):
     fn = dotenv(tmp_path / ".env", LUX_BASEPATH="/inst", PYTHONPATH="/evil", LD_PRELOAD="x.so")
     assert EnvFile(fn).values == {"LUX_BASEPATH": "/inst"}
