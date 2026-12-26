@@ -98,7 +98,7 @@ class EnvFile:
         if not self.path.is_file():
             return {}
         path = self.path
-        values = dotenv_values(path)
+        values = dotenv_values(path, encoding="utf-8")
         ignored = sorted(k for k in values if not k.startswith(self.PREFIX))
         if ignored:
             warn_once(f"{path}: only {self.PREFIX} variables are read from a .env; ignored "
@@ -154,7 +154,9 @@ class EnvFile:
         its own) or ``${`` (python-dotenv expands it, quoted or not, and has
         no escape for it)."""
         value = str(value)
-        if "\n" in value or "\r" in value:
+        # every character str.splitlines breaks a line at (\x0b, \x0c,
+        # \x85, \u2028, ... besides CR and LF): `set` reads the file so
+        if value and value.splitlines() != [value]:
             raise ValueError("a value with a line break cannot be written to a .env")
         if "${" in value:
             raise ValueError("a value with '${' cannot be written to a .env (it is read as a "
@@ -171,7 +173,7 @@ class EnvFile:
         (`quote`); a value that cannot be is refused (ValueError) before the
         file is touched. Returns the variables written."""
         quoted = {var: self.quote(value) for var, value in values.items()}
-        lines = self.path.read_text().splitlines() if self.exists() else []
+        lines = self.path.read_text(encoding="utf-8").splitlines() if self.exists() else []
         written = []
         for var, value in quoted.items():
             line = f"{var}={value}"

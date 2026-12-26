@@ -3,6 +3,7 @@ copies, the .env, the checkout mode, and the step-by-step checks."""
 
 import json
 import os
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -969,7 +970,9 @@ def test_a_later_install_is_named_for_its_directory(tmp_path, monkeypatch, capsy
     first = init([str(tmp_path / "first")], home=True)
     second = init([str(tmp_path / "lux data")], home=True)
     named = lux_dir() / "lux-data.env"
-    assert named.read_text() == f"LUX_BASEPATH={second}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
+    # a path with a space is quoted (`EnvFile.quote`), and reads back as it is
+    assert named.read_text() == f"LUX_BASEPATH='{second}'\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
+    assert EnvFile(named).basepath == str(second)
     assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={first}\n")
     out = capsys.readouterr().out
     assert "this one is ~/.lux/lux-data.env: lux --env lux-data" in out
@@ -1308,7 +1311,8 @@ def test_a_value_set_reads_back_as_it_was(tmp_path, value):
     assert env.values == {"LUX_BASEPATH": "/x", "LUX_PG_PASSWORD": value}
 
 
-@pytest.mark.parametrize("value", ["two\nlines", "cr\rhere", "${HOME}x", "a'${X}'"])
+@pytest.mark.parametrize("value", ["two\nlines", "cr\rhere", "${HOME}x", "a'${X}'", "vt\x0bhere",
+                                   "ls\u2028here", "nel\x85", "end\x0c"])
 def test_a_value_a_dotenv_cannot_hold_is_refused(tmp_path, value):
     """A line break (the rest read as variables of its own) and ``${`` (expanded
     by python-dotenv, quoted or not) are refused, the file left as it was."""
@@ -1317,6 +1321,33 @@ def test_a_value_a_dotenv_cannot_hold_is_refused(tmp_path, value):
     with pytest.raises(ValueError, match="cannot be written to a .env"):
         env.set({"LUX_LOG_DIR": "l", "LUX_PG_PASSWORD": value}, replace=True)
     assert (tmp_path / ".env").read_text() == "LUX_BASEPATH=/x\n"
+
+
+def test_a_dotenv_is_utf_8_whatever_the_locale(tmp_path):
+    """SEC15 review (R15-d): the .env is written and read as UTF-8, which
+    python-dotenv reads, under a locale whose encoding is not."""
+    path = tmp_path / ".env"
+    script = ("import sys; from pathlib import Path; from lux_pipeline.environment import EnvFile; "
+              "env = EnvFile(Path(sys.argv[1])); env.write('LUX_BASEPATH=/x\\n'); "
+              "env.set({'LUX_PG_PASSWORD': 'p\\u00e9 \\u65e5x'}); env.set({'LUX_LOG_DIR': 'l'}); "
+              "print(env.values['LUX_PG_PASSWORD'] == 'p\\u00e9 \\u65e5x')")
+    environ = {**os.environ, "LC_ALL": "en_US.ISO8859-1", "LANG": "en_US.ISO8859-1",
+               "PYTHONUTF8": "0", "PYTHONPATH": os.pathsep.join(sys.path)}
+    environ.pop("PYTHONIOENCODING", None)
+    done = subprocess.run([sys.executable, "-c", script, str(path)], env=environ,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "True"
+    assert EnvFile(path).values["LUX_PG_PASSWORD"] == "p\u00e9 \u65e5x"
+    assert "LUX_PG_PASSWORD='p\u00e9 \u65e5x'" in path.read_bytes().decode("utf-8").splitlines()
+
+
+def test_a_new_dotenvs_basepath_reads_back_as_it_was(tmp_path, capsys):
+    """SEC15 review (R15-e): the LUX_BASEPATH of a new .env is written
+    through `EnvFile.quote`, so a base path with " #" in it survives."""
+    root = tmp_path / "an #inst"
+    init([str(root)])
+    assert EnvFile(root / ".env").basepath == str(root)
 
 
 def with_recorded_password(root, password):
@@ -1334,6 +1365,20 @@ def test_a_password_with_special_characters_reaches_the_dotenv_intact(tmp_path, 
     init([str(root), "--create-db"])
     assert "password" not in json.load(open(cc))
     assert EnvFile(root / ".env").values["LUX_PG_PASSWORD"] == "p #s's "
+    assert Config(basepath=str(root)).defaults["cache"]["password"] == "p #s's "
+
+
+@pytest.mark.parametrize("password", [" pw x ", "pw\t", "  lead"])
+def test_a_password_with_outer_spaces_reaches_the_connection_settings_intact(tmp_path, capsys,
+                                                                            db_setup, password):
+    """SEC15 review (R15-a): the password moved to the .env is the one the
+    connection gets: `Setting.from_env` does not strip a secret."""
+    root = tmp_path / "inst"
+    init([str(root)])
+    with_recorded_password(root, password)
+    init([str(root), "--create-db"])
+    assert EnvFile(root / ".env").values["LUX_PG_PASSWORD"] == password
+    assert Config(basepath=str(root)).defaults["cache"]["password"] == password
 
 
 def test_a_password_the_dotenv_cannot_hold_leaves_the_record_alone(tmp_path, capsys, db_setup):

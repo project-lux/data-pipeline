@@ -46,8 +46,9 @@ other ignored with a warning once per file (a `PYTHONPATH` in a `.env` someone e
 current directory would otherwise reach every worker); `basepath` its `LUX_BASEPATH`, read the same
 way. `write`/`set` keep it mode 0600 (`MODE`; it may hold `LUX_PG_PASSWORD`); `set` writes each
 value so `values` (python-dotenv) reads it back as it was (`quote`: single-quoted when not plain),
-and refuses (ValueError, file untouched) a line break or `${`, which python-dotenv cannot hold
-(it expands `${...}` quoted or not); `use()` makes this
+and refuses (ValueError, file untouched) a line break (any character `str.splitlines` breaks at,
+`\u2028` and `\x0b` too: `set` reads the file so) or `${`, which python-dotenv cannot hold
+(it expands `${...}` quoted or not). The file is UTF-8 whatever the locale; `use()` makes this
 process read its machine settings and no others (`lux initialize`). It imports nothing from `cli/`.
 
 ## `log.py`
@@ -94,7 +95,8 @@ default `<indexes_dir>/refgraph`; `refgraph_url`, default `http://localhost:7019
 (`aws_profile`: the `~/.aws` profile every S3 read and write uses, `Transfer.for_configs` /
 `transfer_for(dest, cfgs)` / `S3Transfer(profile=)`; named explicitly, it wins over `AWS_*`
 variables in the environment; unset, boto3's chain; writing logs the credentials' source);
-`POSTGRES_SETTINGS`: `LUX_PG_*` over a copy of `defaults["cache"]`), from the `.env` (`env.template`),
+`POSTGRES_SETTINGS`: `LUX_PG_*` over a copy of `defaults["cache"]`; each value stripped except
+`LUX_PG_PASSWORD`'s, a `SECRET_KEYS` one), from the `.env` (`env.template`),
 winning over the system record, which wins over the code's defaults; `base_dir`, `data_dir`,
 `exports_dir` must be set by one (`required` in the table); `Config.settings_from_env` says which came
 from where; pipeline-configs' system record has no directories, `lux initialize` writes them to the
@@ -1232,8 +1234,8 @@ the text before it opens the file, so data that cannot be written leaves the fil
 caller keeps its own `dumps` and arguments (ujson with `escape_forward_slashes` for an update's work
 files, `WorkDir.write`). `write_lines(path, lines)` writes each line and a newline (its directory
 made), and `read_json(path)` reads a JSON file back. `write_private` writes a file its owner's alone (0600,
-an existing file made so before anything is written) in place, not renamed: the machine's `.env`
-may be a link to `~/.lux/default.env`. `last_lines(path, n)` / `last_line(path)`: a file's last
+an existing file made so before anything is written) in place, not renamed (the machine's `.env`
+may be a link to `~/.lux/default.env`), as UTF-8. `last_lines(path, n)` / `last_line(path)`: a file's last
 non-empty lines, from its last 4 KB (a detached run's error, `--background` and the web runner).
 Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
 

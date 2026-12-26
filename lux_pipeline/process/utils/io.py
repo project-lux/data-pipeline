@@ -275,14 +275,15 @@ def write_private(path, text, mode=0o600):
     """Write `text` to `path`, readable by its owner alone (`mode`): a new
     file is created so, an existing one is made so before anything is
     written to it. Written in place, not renamed onto `path`: a symbolic
-    link there (``.env`` to ``~/.lux/default.env``) stays one."""
+    link there (``.env`` to ``~/.lux/default.env``) stays one. UTF-8,
+    whatever the locale (python-dotenv reads a .env so)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         os.fchmod(fd, mode)
     except BaseException:
         os.close(fd)
         raise
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
 
 

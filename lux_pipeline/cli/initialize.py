@@ -521,7 +521,7 @@ class Installation:
                 env.set({"LUX_BASEPATH": basepath}, replace=True)
         else:
             out(f"  {env}: written (LUX_BASEPATH={basepath})")
-            env.write(f"LUX_BASEPATH={basepath}\n")
+            env.write(f"LUX_BASEPATH={EnvFile.quote(basepath)}\n")
         added = env.set(BLANK_ENV_VALUES)
         if added:
             out(f"  {env}: {', '.join(added)} added with no value, to fill in (env.template)")

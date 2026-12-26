@@ -286,14 +286,16 @@ class Setting:
         """``{key: value}`` for the `settings` whose variable is set and
         not empty in `environ` (default ``os.environ``); a number where the
         setting is one. Raises ``ValueError`` naming a variable that is
-        not."""
+        not. A value is stripped, except a secret's (`SECRET_KEYS`): a
+        password's spaces are part of it."""
         environ = os.environ if environ is None else environ
         out = {}
         for setting in settings:
             value = environ.get(setting.variable)
             if value is None or not value.strip():
                 continue
-            value = value.strip()
+            if setting.key not in SECRET_KEYS:
+                value = value.strip()
             if setting.number:
                 try:
                     value = int(value)
