@@ -726,7 +726,7 @@ SOURCE = {
     "remoteDumpFile": _k("url", "Where the dump is downloaded from."),
     "rsync": _k("any", "What lux download copies with rsync: a source (rsync://host/module/path/, "
                        "host::module/path, user@host:path) or {source, path, include, exclude, "
-                       "options, delete, type}, or a list of them; see "
+                       "delete, type}, or a list of them; see "
                        "process/network/rsync.py (RsyncTransfer)."),
     "s3": _k("any", "What lux download copies from Amazon S3, as aws s3 sync would: "
                     "s3://bucket/prefix/ (or one object) or {source, path, include, exclude, "
