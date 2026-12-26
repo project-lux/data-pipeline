@@ -44,7 +44,10 @@ exist, `named(value)` the file `--env` names (`FileNotFoundError` saying what wa
 go-w`); `runtime` checks it before reading one. `values` is its `LUX_` variables (`PREFIX`), any
 other ignored with a warning once per file (a `PYTHONPATH` in a `.env` someone else left in the
 current directory would otherwise reach every worker); `basepath` its `LUX_BASEPATH`, read the same
-way. `write`/`set` keep it mode 0600 (`MODE`; it may hold `LUX_PG_PASSWORD`); `use()` makes this
+way. `write`/`set` keep it mode 0600 (`MODE`; it may hold `LUX_PG_PASSWORD`); `set` writes each
+value so `values` (python-dotenv) reads it back as it was (`quote`: single-quoted when not plain),
+and refuses (ValueError, file untouched) a line break or `${`, which python-dotenv cannot hold
+(it expands `${...}` quoted or not); `use()` makes this
 process read its machine settings and no others (`lux initialize`). It imports nothing from `cli/`.
 
 ## `log.py`
@@ -214,9 +217,13 @@ it comes from); `derived_from` / `derived_record` are a source's index as a reco
 aat.reconcile_label`, `--effective` from the source as read here; `check` on the name checks the
 source); `Config.subconfig_order` is the reading order; `redact(text)` shows the value of every key in
 `config_schema.SECRET_KEYS` (`password`) as `"***"`, in `lux config show` and every diff `lux config`
-prints (display only: the file, `edit` and what Config loads keep it); `lux initialize` writes the
-Postgres password to the installation's `.env` (`LUX_PG_PASSWORD`), never to the cache defaults
-record, and takes the samples' `PASSWORD` placeholder out of it. `config_schema` lists every key in use with
+prints (display only: the file, `edit` and what Config loads keep it), whatever the value's type
+(a number, a list, null and `""` excepted), and check messages word a secret's problem without its
+value; a `"***"` given back (`show > file`) is refused by `ConfigCache.validate` (`new`, `set`), and
+`diff --file` takes it as the stored value (`with_stored_secrets`); `lux initialize` writes the
+Postgres password to the installation's `.env` (`LUX_PG_PASSWORD`) before taking it out of the cache
+defaults record (on any run that finds one there), never the other way, and takes the samples'
+`PASSWORD` placeholder out of it. `config_schema` lists every key in use with
 its reader. `lux config list|show|check|set|unset|edit|diff|new|delete`, configuration read not
 instantiated; writes refuse while a build runs (`--force`)
 

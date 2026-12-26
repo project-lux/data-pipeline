@@ -285,3 +285,57 @@ def test_the_diffs_printed_show_a_secret_as_stars(secret_root, tmp_path, capsys)
     # a record with no secret: the diff as before
     code, out, _ = lux(capsys, "set", "caches", "password", "")
     assert code == 0 and '+  "password": "",' in out
+
+
+def test_a_shown_record_given_back_keeps_its_secret(secret_root, tmp_path, capsys):
+    """SEC15 review: `show > file`, then `diff --file` or `new --file`: the
+    "***" printed is not a password. diff takes it as the stored one (no
+    change); new, with no stored one, refuses it."""
+    lux(capsys, "set", "caches", "port", "5433")      # the file as lux writes it
+    code, out, _ = lux(capsys, "show", "caches")
+    shown = tmp_path / "shown.json"
+    shown.write_text(out)
+    code, out, err = lux(capsys, "diff", "caches", "--file", str(shown))
+    assert code == 0 and out.startswith("no change") and "error" not in out
+    data = json.loads(shown.read_text())
+    data["port"] = 5434
+    shown.write_text(json.dumps(data))
+    code, out, err = lux(capsys, "diff", "caches", "--file", str(shown))
+    assert '+  "port": 5434' in out and '+  "password"' not in out and "s3cret" not in out + err
+    # a new record has no stored secret: refused, nothing written
+    code, out, err = lux(capsys, "new", "caches2", "--file", str(shown))
+    assert code == 1 and "password is '***', how lux config shows a secret" in out + err
+    assert not (secret_root / "config_cache" / "caches2.json").exists()
+    # nor can set write it
+    code, out, err = lux(capsys, "set", "caches", "password", "***")
+    assert code == 1 and "how lux config shows a secret" in out + err
+    assert json.loads((secret_root / "config_cache" / "caches.json").read_text())["password"] == "s3cret"
+
+
+@pytest.mark.parametrize("value, hidden", [(987654321, ("987654321",)), (-1.5e3, ("1.5e3",)),
+                                           (False, ("false",)), (["zq9a", "xkw7"], ("zq9a", "xkw7")),
+                                           ({"v": "s3cret"}, ("s3cret", "\"v\""))])
+def test_a_secret_of_another_type_is_not_shown(tmp_path, monkeypatch, capsys, value, hidden):
+    root = make_installation(tmp_path / "inst", extra={"caches": {"password": value, "port": 5432}})
+    use_installation(monkeypatch, root)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    secret = json.dumps(value)
+    code, out, err = lux(capsys, "show", "caches")
+    assert code == 0 and json.loads(out)["password"] == "***"
+    assert not any(h in out + err for h in hidden), secret
+    # check, and a refused set, word the type problem without the value
+    code, out, err = lux(capsys, "check", "caches")
+    assert "password should be str, not" in out + err
+    assert not any(h in out + err for h in hidden), secret
+    code, out, err = lux(capsys, "set", "caches", "port", "x")
+    assert code == 1 and not any(h in out + err for h in hidden), secret
+
+
+def test_redact_leaves_null_and_empty_and_other_keys():
+    from lux_pipeline.config_store import ConfigRecords
+    text = '{\n  "password": null,\n  "x": "password",\n  "y": 5\n}\n'
+    assert ConfigRecords.redact(text) == text
+    assert ConfigRecords.redact('{"password": ""}') == '{"password": ""}'
+    assert ConfigRecords.redact('{"password": 12, "a": 1}') == '{"password": "***", "a": 1}'
+    assert ConfigRecords.redact('{"a": {"password": "x\\"y"}}') == '{"a": {"password": "***"}}'

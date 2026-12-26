@@ -140,14 +140,40 @@ class EnvFile:
         before anything is written to it (`write_private`)."""
         write_private(self.path, text, self.MODE)
 
+    # a value written as it is: `values` (python-dotenv) reads it back the
+    # same. Anything else is single-quoted (`quote`)
+    _PLAIN = re.compile(r"[^\s'\"#\\]*")
+
+    @classmethod
+    def quote(cls, value):
+        """`value` as written after ``VAR=`` so that `values` reads back
+        exactly `value`: as it is when plain, otherwise single-quoted with
+        ``\\`` and ``'`` escaped (python-dotenv's own rules, so a space, a
+        ``#``, a quote or a trailing space survive). ValueError for a value
+        it cannot hold: a line break (the rest would be read as variables of
+        its own) or ``${`` (python-dotenv expands it, quoted or not, and has
+        no escape for it)."""
+        value = str(value)
+        if "\n" in value or "\r" in value:
+            raise ValueError("a value with a line break cannot be written to a .env")
+        if "${" in value:
+            raise ValueError("a value with '${' cannot be written to a .env (it is read as a "
+                             "variable to expand)")
+        if cls._PLAIN.fullmatch(value):
+            return value
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
     def set(self, values, replace=False):
         """Write `values` (``{variable: value}``) into it: a variable it does
         not set yet is appended; one it sets is kept, unless `replace`.
         Every other line stays as it is; the file is left its owner's alone
-        (`write`). Returns the variables written."""
+        (`write`). Each value is written so it reads back as it was
+        (`quote`); a value that cannot be is refused (ValueError) before the
+        file is touched. Returns the variables written."""
+        quoted = {var: self.quote(value) for var, value in values.items()}
         lines = self.path.read_text().splitlines() if self.exists() else []
         written = []
-        for var, value in values.items():
+        for var, value in quoted.items():
             line = f"{var}={value}"
             at = [i for i, l in enumerate(lines) if l.strip().split("=", 1)[0].strip() == var]
             if at:

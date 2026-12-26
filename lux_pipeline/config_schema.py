@@ -380,7 +380,8 @@ POSTGRES_SETTINGS = (
 )
 # record keys whose value is a secret: `lux config show` and the diffs it
 # prints give "***" for one (`config_store.ConfigRecords.redact`), and
-# `lux initialize` writes the Postgres password to the .env, never a record
+# `lux initialize` writes the Postgres password to the .env, never a record.
+# Exact key names, case-sensitive: "Password" or "pg_password" is not one
 SECRET_KEYS = ("password",)
 # {variable: Setting} of every variable that says something of the machine
 MACHINE_VARIABLES = {s.variable: s for s in (*SETTINGS, *POSTGRES_SETTINGS)}

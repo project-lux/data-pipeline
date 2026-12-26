@@ -53,7 +53,8 @@ warns of an override that changes nothing.
 
 A secret (``password``: `config_schema.SECRET_KEYS`) is printed as
 ``"***"`` by ``show`` and in every diff printed; ``edit`` opens the file
-as it is.
+as it is. A ``"***"`` given back is the stored value to ``diff`` and
+refused by ``new`` and ``set``.
 """
 
 import copy
@@ -358,7 +359,8 @@ class CommandHandler(BaseHandler):
 
     def do_diff(self, records, args):
         (key,) = self.one_key(args, "diff")
-        data = self.parse(self.read_input(args))
+        # a secret shown as "***" (show > file) is the stored one, not a change
+        data = records.with_stored_secrets(key, self.parse(self.read_input(args)))
         diff = records.find(key).diff(key, data)
         sys.stdout.write(records.redact(diff) or "no change\n")
         for p in records.find(key).validate(key, data):

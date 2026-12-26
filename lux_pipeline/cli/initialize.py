@@ -654,6 +654,18 @@ class Installation:
         except Exception as e:
             return False, f"{server.describe()}: {type(e).__name__}: {str(e).strip()}"
 
+    def write_env(self, env, values):
+        """Set `values` in `env` (`EnvFile.set`, replacing) and use it; False,
+        having said why, for a value a .env cannot hold (`EnvFile.quote`),
+        with nothing written."""
+        try:
+            env.set(values, replace=True)
+        except ValueError as e:
+            self.out(f"  database: not configured ({', '.join(values)}): {e}; change it and rerun")
+            return False
+        env.use()
+        return True
+
     def setup_database(self, name=None, assume=None):
         """Create (or adopt) Postgres database `name` for this installation and
         configure an empty idmap in it, asking first (`assume` answers for
@@ -725,27 +737,35 @@ class Installation:
         else:
             out(f"  database: '{name}' already configured")
 
+        # a password in the cache defaults record (the sample's placeholder
+        # was taken out by `make`): moved to the .env on any run, not only one
+        # that points the record at a new database
+        recorded_password = cache_rec.get("password") not in (None, "", *PostgresServer.PLACEHOLDERS)
         if configured_db != name and env_file is not None:
             values = {"LUX_PG_DBNAME": name}
             if pg["user"]:
                 values["LUX_PG_USER"] = pg["user"]
             if pg["password"]:
                 values["LUX_PG_PASSWORD"] = pg["password"]
-            env_file.set(values, replace=True)
-            env_file.use()
+            if not self.write_env(env_file, values):
+                return False
             out(f"  cache defaults: {env_file.path.name} -> LUX_PG_DBNAME={name}")
-        elif configured_db != name:
-            cache_rec["dbname"] = name
-            cache_rec["user"] = pg["user"]
+        elif env_file is None and (configured_db != name or recorded_password):
             # a secret is never written to a record (config_schema.SECRET_KEYS):
-            # the password goes in the installation's .env, its owner's alone
+            # the password goes in the installation's .env, its owner's alone.
+            # The .env first: if it cannot be written the record is left as it
+            # was, and the password is still in one of the two
+            if pg["password"]:
+                if not self.write_env(self.env, {"LUX_PG_PASSWORD": pg["password"]}):
+                    return False
+                out(f"  cache defaults: {self.env.path.name} -> LUX_PG_PASSWORD (not in {cache_fn.name})")
+            if configured_db != name:
+                cache_rec["dbname"] = name
+                cache_rec["user"] = pg["user"]
             cache_rec.pop("password", None)
             write_json(cache_fn, cache_rec)
-            out(f"  cache defaults: {cache_fn.name} -> dbname {name}")
-            if pg["password"]:
-                self.env.set({"LUX_PG_PASSWORD": pg["password"]}, replace=True)
-                self.env.use()
-                out(f"  cache defaults: {self.env.path.name} -> LUX_PG_PASSWORD (not in {cache_fn.name})")
+            if configured_db != name:
+                out(f"  cache defaults: {cache_fn.name} -> dbname {name}")
         if map_rec.get("storeClass") != POSTGRES_IDMAP:
             map_rec["storeClass"] = POSTGRES_IDMAP
             written = self.change_record(map_fn, map_rec)

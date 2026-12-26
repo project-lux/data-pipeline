@@ -54,6 +54,7 @@ decision (`lux config` refuses without ``--force``): its workers read the
 configuration when they start.
 """
 
+import copy
 import difflib
 import json
 import re
@@ -67,9 +68,31 @@ from lux_pipeline.storage.cache.filesystem import (FsCache, RecordError, errors_
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # what a secret's value is shown as (`ConfigRecords.redact`)
 REDACTED = "***"
-# a JSON member of a secret key whose value is a non-empty string
-_SECRET_MEMBER = re.compile(r'("(?:%s)"\s*:\s*)"(?:[^"\\]|\\.)+"'
+# a JSON member of a secret key with a value: a non-empty string, any other
+# scalar but null (a number, true), or an array or object one level deep
+_SECRET_MEMBER = re.compile(r'("(?:%s)"\s*:\s*)(?:"(?:[^"\\]|\\.)+"|\[[^\[\]]*\]|\{[^{}]*\}'
+                            r'|(?!null\b)[^\s,}\]"\[{][^\s,}\]]*)'
                             % "|".join(re.escape(k) for k in schema.SECRET_KEYS))
+
+
+def is_secret(path):
+    """Whether a value at `path` (keys from the record down) is, or is
+    inside, a secret (`config_schema.SECRET_KEYS`)."""
+    return any(str(p) in schema.SECRET_KEYS for p in path)
+
+
+def redacted_values(data, path=()):
+    """The paths in `data` where a secret's value is `REDACTED`: what `lux
+    config show` printed, given back in its place."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k in schema.SECRET_KEYS and v == REDACTED:
+                yield (*path, k)
+            else:
+                yield from redacted_values(v, (*path, k))
+    elif isinstance(data, list):
+        for i, v in enumerate(data):
+            yield from redacted_values(v, (*path, i))
 
 
 class ConfigError(RecordError):
@@ -139,12 +162,18 @@ class ConfigCache(FsCache):
                 return [f"{k} is empty ({spec.help})"]
             if spec is not None and error.validator == "type":
                 v = error.instance
+                # a secret's value is never shown (config_schema.SECRET_KEYS)
+                shown = "" if is_secret(path) else f" ({v!r})"
                 return [f"{k} should be {'null or ' if spec.nullable else ''}{spec.type}, "
-                        f"not {type(v).__name__} ({v!r})"]
+                        f"not {type(v).__name__}{shown}"]
             if k == "name" and data.get("type") == "default" and error.validator == "enum":
                 return [f"a default record's name is one of {', '.join(schema.DEFAULT_KINDS)}, "
                         f"not {data.get('name')!r}"]
-        return [f"{'.'.join(str(p) for p in path) or 'record'}: {error.message}"]
+        where = '.'.join(str(p) for p in path) or 'record'
+        if is_secret(path):
+            # the message quotes the value
+            return [f"{where}: not a valid value (not shown: a secret; {error.validator} check)"]
+        return [f"{where}: {error.message}"]
 
     def validate(self, key, data, *, new=False):
         """Problems with writing `data` as record `key` here (a new record
@@ -169,6 +198,10 @@ class ConfigCache(FsCache):
 
         # (whether a new key is free is decided across every store, below)
         problems.extend(p for p in super().validate(key, data) if p not in problems)
+        # what `lux config show` printed for a secret, saved as if it were one
+        problems.extend(f"{'.'.join(str(p) for p in path)} is {REDACTED!r}, how lux config shows "
+                        f"a secret: give the secret itself, or leave the key out"
+                        for path in redacted_values(data))
         problems.extend(check_for(key, data, self.configs).problems())
         # looked up by name
         if typ in ("map", "config") and data.get("name") and self.configs is not None:
@@ -222,6 +255,32 @@ class ConfigRecords:
         record's file is shown as it is written, and an empty value (no
         secret) as it is."""
         return _SECRET_MEMBER.sub(lambda m: f'{m.group(1)}"{REDACTED}"', text)
+
+    def with_stored_secrets(self, key, data):
+        """`data` with each secret given as `REDACTED` (copied from `lux
+        config show`) replaced by the value record `key`'s file has at the
+        same place, where it has one: so a shown record diffs as no change.
+        One with no stored value is left `REDACTED`, which `validate`
+        refuses."""
+        paths = list(redacted_values(data))
+        if not paths:
+            return data
+        try:
+            stored = self.find(key).read(key)
+        except (ConfigError, OSError):
+            return data
+        data = copy.deepcopy(data)
+        for path in paths:
+            here, there = data, stored
+            try:
+                for p in path[:-1]:
+                    here, there = here[p], there[p]
+                value = there[path[-1]]
+            except (KeyError, IndexError, TypeError):
+                continue
+            if value not in (None, "", REDACTED):
+                here[path[-1]] = value
+        return data
 
     def stores(self):
         """None (the configuration directory), then every sub-config store, in
