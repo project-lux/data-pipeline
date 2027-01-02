@@ -41,7 +41,10 @@ The one reader of an installation's `.env`: `EnvFile(path)`, there or not, and `
 `EnvFile.paths()` is where `lux` looks, in order (`./.env`, `~/.lux/.env`), `found()` those that
 exist, `named(value)` the file `--env` names (`FileNotFoundError` saying what was tried).
 `problem()` is why a file must not be read: another user owns it, or others can write it (`chmod
-go-w`); `runtime` checks it before reading one. `values` is its `LUX_` variables (`PREFIX`), any
+go-w`); `runtime` checks it before reading one. `warning()` is why a file that is read should be
+made private: others can read it and it sets a secret (a variable ending `SECRET_SUFFIXES`:
+`PASSWORD`, `TOKEN`, `DSN`), logged once per file by `runtime.warn_readable` (warned, not refused,
+until the build servers' files are checked). `values` is its `LUX_` variables (`PREFIX`), any
 other ignored with a warning once per file (a `PYTHONPATH` in a `.env` someone else left in the
 current directory would otherwise reach every worker); `basepath` its `LUX_BASEPATH`, read the same
 way. `write`/`set` keep it mode 0600 (`MODE`; it may hold `LUX_PG_PASSWORD`); `set` writes each

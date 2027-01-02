@@ -31,6 +31,8 @@ class EnvFile:
     MODE = 0o600
     # every variable that says something of the machine
     MACHINE_VARS = tuple(MACHINE_VARIABLES)
+    # a variable whose name ends so holds a secret (`warning`)
+    SECRET_SUFFIXES = ("PASSWORD", "TOKEN", "DSN")
 
     def __init__(self, path):
         self.path = Path(path)
@@ -79,6 +81,20 @@ class EnvFile:
         if st.st_mode & 0o022:
             return f"{path} can be written by other users (chmod go-w {path})"
         return None
+
+    def warning(self):
+        """Why this ``.env``, which is read (`problem` is None), should be
+        made its owner's alone, or None: it sets a secret (a variable
+        ending `SECRET_SUFFIXES`, with a value) and other users can read it.
+        Reported, not refused, until the build servers' files are checked."""
+        path = self.path
+        if not os.stat(path).st_mode & 0o044:
+            return None
+        secrets = sorted(k for k, v in self.values.items() if v and k.endswith(self.SECRET_SUFFIXES))
+        if not secrets:
+            return None
+        return (f"{path} sets {', '.join(secrets)} and other users can read it: "
+                f"chmod 600 {path}")
 
     def exists(self):
         return self.path.exists()

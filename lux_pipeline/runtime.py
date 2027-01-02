@@ -41,6 +41,7 @@ def use_env(value):
     problem = env.problem()
     if problem:
         raise ValueError(f"not reading --env {value}: {problem}")
+    warn_readable(env)
     values = env.values
     if not values.get("LUX_BASEPATH"):
         raise ValueError(f"{fn} does not set LUX_BASEPATH")
@@ -51,6 +52,14 @@ def use_env(value):
     os.environ["LUX_ENV_FILE"] = str(fn)
     reset_configs()
     return fn
+
+
+def warn_readable(env):
+    """A warning, once per process and file, when `env` (an `EnvFile`
+    being read) holds a secret other users can read (`EnvFile.warning`)."""
+    warning = env.warning()
+    if warning:
+        warn_once(warning, key=(".env readable", str(env.path)))
 
 
 def machine_variables():
@@ -85,6 +94,7 @@ def get_basepath():
         if problem:
             warn_once(f"not reading {problem}", key=(".env", str(fn)))
             continue
+        warn_readable(env)
         files.append((fn, env.values))
     basepath = os.getenv("LUX_BASEPATH") or next(
         (values["LUX_BASEPATH"] for _, values in files if values.get("LUX_BASEPATH")), "")
