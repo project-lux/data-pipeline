@@ -125,9 +125,9 @@ and Postgres maps are not touched. Check: the full suite.
 ### WP2. Design B: a `wikipedia` source harvested by title, applied by an artifact (recommended design)
 
 - **Ids:** `WP2`, `WP2a`, `WP2b`, `WP2c` (assessment issues)
-- **Status:** Awaiting Rob's decision: only if WP1's licence question is answered yes. Then (1) WP2a as part of DUP-3.2 or its own change; (2) `record_fixes` or `record_additions`; (3) the answers to WP1 questions 2, 3, 4 and 6 fix the harvester's scope.
+- **Status:** Awaiting Rob's decision: only if WP1's licence question is answered yes. Then (1) WP2a as part of DUP-3.2 (done: #756) or its own change; (2) `record_fixes` or `record_additions`; (3) the answers to WP1 questions 2, 3, 4 and 6 fix the harvester's scope.
 - **Priority:** none until WP1 is answered
-- **Source says it needs:** WP1 answered yes; WP2a, WP2b, WP2c each after the one before; WP2a overlaps DUP-3.2 (`HttpClient`); pipeline-configs companion (`wikipedia.json` rewritten; the artifact record).
+- **Source says it needs:** WP1 answered yes; WP2a, WP2b, WP2c each after the one before; WP2a overlaps DUP-3.2 (done: #756) (`HttpClient`); pipeline-configs companion (`wikipedia.json` rewritten; the artifact record).
 
 **Now.** As above: nothing fetches or reads an article. The one paced,
 identified Wikimedia client is `WikidataApi` (`process/network/wikidata.py`:
@@ -144,7 +144,7 @@ Wikimedia allows an identified client 200 requests a minute.
 
 - **WP2a (client).** The pacing, retry and `Retry-After` handling of
   `WikidataApi` moved into a base in `process/network/` that it and a new
-  Wikipedia client share. This overlaps DUP-3.2 (`HttpClient`):
+  Wikipedia client share. This overlaps DUP-3.2 (done: #756) (`HttpClient`):
   already planned there; WP2a adds only the requirement that the shared
   client carries per-host pace. Rob's call on changing "the one client of
   Wikidata's API".
@@ -180,20 +180,20 @@ month (a guess). About 15 minutes of worker time in merge for 0.8M fixes
 (report, from `docs/artifacts.md`). Wikimedia's limits "are subject to
 experimentation and change".
 
-**Decision.** Only after WP1. Then: (1) WP2a as part of DUP-3.2 or its own
+**Decision.** Only after WP1. Then: (1) WP2a as part of DUP-3.2 (done: #756) or its own
 change; (2) `record_fixes` or `record_additions`; (3) the answers to
 questions 2, 3, 4 and 6 fix the harvester's scope.
 
 **Task WP2a. One paced Wikimedia client (only if Rob approves the licence question)**
 
-**After.** WP1 answered yes. Coordinate with DUP-3.2
-(`HttpClient`): if DUP-3.2 is being done, this is a requirement on it (per-host
+**After.** WP1 answered yes. Coordinate with DUP-3.2 (done: #756)
+(`HttpClient`): if DUP-3.2 (done: #756) is being done, this is a requirement on it (per-host
 pace, `Retry-After`), not a separate PR.
 
 **Files and symbols.** `process/network/wikidata.py`: `WikidataApi`
 (`PER_MINUTE`, `PARALLEL`, `ATTEMPTS`, its pace and ask methods).
 
-**Confirm first.** What DUP-3.2 has merged; `grep -rn WikidataApi lux_pipeline`.
+**Confirm first.** What DUP-3.2 (done: #756) has merged; `grep -rn WikidataApi lux_pipeline`.
 
 **Steps.** Tests first for pace and retry on a stub session. The base in
 `process/network/`; `WikidataApi` extends it with its own constants.
@@ -913,7 +913,7 @@ compared. Report it; do not turn it on.
 - **Priority:** decides WP2-WP4
 - **Source says it needs:** Nothing in code; its one action (disable `wikipedia.json`) is a pipeline-configs edit Rob approves there.
 
-Also found since: Wikipedia refuses python-requests' User-Agent (403), so the configured fetcher cannot work until DUP-3.2 brings the project User-Agent.
+Also found since: Wikipedia refuses python-requests' User-Agent (403), so the configured fetcher cannot work until DUP-3.2 (done: #756) brings the project User-Agent.
 
 **Background: the Wikipedia assessment (2026-12-25).**
 
@@ -1042,9 +1042,9 @@ VM.
 ### SEC48. A download checks free space before it starts
 
 - **Ids:** `SEC48` (assessment security; Rob's item, written after the approval, in place of SEC39)
-- **Status:** Approved by Rob (2026-12-25), in place of SEC39. Not implemented: done after DUP-3.2 (which also changes `HttpTransfer`), and DUP-3.2 is not on main (how to land it is an open question to Rob).
+- **Status:** Approved by Rob (2026-12-25), in place of SEC39. Not implemented: done after DUP-3.2 (done: #756) (which also changes `HttpTransfer`), and DUP-3.2 (done: #756) is not on main (how to land it is an open question to Rob).
 - **Priority:** 3
-- **Source says it needs:** DUP-3.2 (both change `HttpTransfer.download`).
+- **Source says it needs:** DUP-3.2 (done: #756) (both change `HttpTransfer.download`).
 
 A **fix** (reliability).
 

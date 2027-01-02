@@ -2,7 +2,7 @@
 
 Refactors that improve the code's structure and architecture: duplication removed, code moved to the class whose job it is, new abstractions, base-class changes.
 
-109 entries, most urgent first: Rob's "high priority", then the source's
+108 entries, most urgent first: Rob's "high priority", then the source's
 priority 1, 2, 3, then unset. Made on 2027-01-02 from the reviews, audits,
 plans and questions that were in `docs/` (see `../README.md`), each checked
 against `main` at PR #755.
@@ -21,123 +21,6 @@ Each entry:
 No item is implemented without Rob's approval. When one is done, the PR
 that does it moves the entry to `../done/` as a short record (what and
 which PR), and deletes it here.
-
-### DUP-3.2. One HTTP client
-
-- **Ids:** `DUP-3.2` (outstanding)
-- **Status:** Approved by Rob (2027-01-02): port `origin/network-clients` (#641, #642, which were merged only into stacked base branches and never reached main) onto main as one PR. In progress on branch `network-http-client`. Approved to be done with it (Rob, 2026-12-25, in the assessment): SEC14, SEC18, SEC19 and SEC20 together in PR 2; BUG38 (waits with VIAF); SEC38's fetcher sites. SEC48 goes after it. SEC6 (before it) is merged (#706).
-- **Priority:** unset (SEC38, whose fetcher sites land here, is approved as high priority)
-- **Source says it needs:** Rob's answer on landing the branch. **Fable writes** (the base `Fetcher` is split into hooks five sources' fallbacks must fit). Fetch and harvest only: no build output changes, but a live fetch of each configured source's URL should be tried on a build server.
-
-- **From:** `docs/duplication-2026-12-23.md` 3.2 ("[checked]"). Many
-  assessment items name this as "dup 3.2" or "duplication 3.2".
-- **Kind:** move (with behaviour changes that are the point: timeouts, a
-  User-Agent)
-- **Status on 2026-12-25:** not on main. **Written once and never landed:** PRs #641 and
-  #642 were merged into stacked base branches on 2026-12-23 and never
-  reached `main`. The work is on `origin/network-clients` (commits
-  `f2234244` "One HTTP client and one SPARQL client, in process/network/"
-  and `b93d2e8d` "Fetchers and the feed walk ask through HttpClient"; base
-  `414bdbd4`, the transfers move, which is on main as #640). Rob was asked
-  whether to land them; no answer recorded. Since then `main` moved under
-  them (`sources/wikidata/api.py` is now `process/network/wikidata.py`; the
-  Wikidata uploader and harvester changed in #672-#679), so the branch
-  needs porting, not a rebase.
-- **Now:** no `HttpClient` at HEAD. Direct `requests` use:
-  - `process/base/fetcher.py:22-23` (a `requests.Session`, `timeout = 5`
-    `:18`, no User-Agent, no retry), `:64` `self.session.get(url,
-    allow_redirects=..., timeout=self.timeout)` in a bare `except:`;
-  - `process/base/harvester.py:250-251` (session, no timeout, no
-    User-Agent), `:275` (`fetch_json`: errors become `{}`), `:304`, `:355`
-    (`fetch_pmh`);
-  - `sources/japan/harvester.py:40-46` (sets `USER_AGENT`, timeout `(10,
-    120)`);
-  - `process/network/wikidata.py:67` `WikidataApi` (session, User-Agent,
-    per-minute pace, Retry-After, doubling backoff; `ask` `:85`, `post`
-    `:152`, timeout 60);
-  - `process/base/downloader.py:188` (`fetch_webpage`) and
-    `process/network/http.py:142, 177` (`HttpTransfer`);
-  - bare `requests.get` with no timeout or User-Agent:
-    `sources/dnb/fetcher.py:29`, `sources/bnf/fetcher.py:73` (and `:20, 33,
-    87` with headers and timeout but outside the session),
-    `sources/fast/mapper.py:37` (`get_wikidata_qid`, moved there by #748),
-    `sources/artic/mapper.py:128`; session calls with no timeout:
-    `sources/getty/fetcher.py:40`, `sources/oclc/fetcher.py:17`;
-  - `cli/initialize.py:650` (schema fetch; has a timeout and `USER_AGENT`);
-  - `artifacts/base.py:193, 230, 233` and `storage/qlever/base.py:83`
-    (SPARQL: DUP-3.3);
-  - `process/utils/xpath_ops.py:266` (a module's `__main__` demonstration).
-  `USER_AGENT` is at `process/base/downloader.py:93`, imported by
-  `artifacts/base.py:40`, `cli/initialize.py:103`,
-  `sources/japan/harvester.py:11`, `process/network/wikidata.py:20`.
-  The base `Fetcher.fetch` request/status/networkmap block
-  (`fetcher.py:38-87`) is rewritten in `sources/oclc/fetcher.py:9-70`,
-  `sources/bnf/fetcher.py:11-55, 59-118`, and as fallbacks in
-  `sources/getty/fetcher.py:20-52` and `sources/dnb/fetcher.py:15-42`.
-  `sources/lc/fetcher.py:64-92` has three `post_process` bodies that differ
-  only in a path segment (`subjects`, `names`, `demographicTerms`). The
-  Who's On First chunk-of-3 URL is built twice
-  (`sources/wof/fetcher.py:36-51`, `sources/wikidata/base.py:148-158`).
-- **To do:**
-  1. Decide with Rob: port `origin/network-clients` onto main as two PRs
-     (clients; then fetchers), each straight against `main`, or rewrite.
-     Read both commits first: their messages list the behaviour changes.
-  2. PR 1, `process/network/http.py`: `class HttpClient` (the branch's
-     shape: `__init__(timeout=None, verify=True, headers=None,
-     user_agent=None, session=False, ...)`, `request`, `get`, `post`,
-     `retrying(ask, what, errors, wait_for)`), owning `USER_AGENT` (moved
-     from the downloader), a default (connect, read) timeout of `(10, 60)`
-     and certificate checking. Onto it: `BaseDownloader.fetch_webpage`,
-     `HttpTransfer` (its own retry of a piece and its resume by byte range
-     stay), `WikidataApi` (an `HttpClient` with a session; its pace,
-     Retry-After and no-such-entity handling kept), `lux initialize`'s
-     schema fetch. Tests first (`tests/test_network_clients.py` on the
-     branch, 297 lines).
-  3. PR 2: `Fetcher` and `HarvestProtocol` each hold a client (`session` a
-     property over the client's, so a harvester still gives its default
-     fetcher its own, `harvester.py:223`, and tests still give a stand-in).
-     The bare calls in the BnF and DNB fetchers and `get_wikidata_qid`, and
-     the session calls in the Getty, VIAF and Japan code, go through it. A
-     test checks that nothing but `process/network/http.py` calls
-     `requests` itself (known exceptions: `sources/artic`, unconfigured,
-     and `xpath_ops`'s demonstration).
-  4. PR 3 (not on the branch: "the fetchers' own copies of Fetcher.fetch's
-     request and status handling are not touched"): split `Fetcher.fetch`
-     into `request(url)`, `read_response(resp)` and `fallback(identifier)`
-     hooks, and move the five sources' copies onto them; `LcshFetcher`,
-     `LcnafFetcher`, `LcdgtFetcher` share one `post_process` with a class
-     attribute for the path segment; one builder of the Who's On First URL.
-  5. Behaviour that changes, to say in the PR (measured for the branch on
-     2026-12-23): a fetcher and a feed walk send the pipeline's User-Agent
-     where they sent the requests library's (Wikimedia's sites and ORCID
-     answered 403 to the library's and 200 to ours; VIAF 403 and 404; the
-     rest the same); a request that had no timeout gets `(10, 60)`;
-     `Fetcher.fetch` keeps its 5 seconds; the BnF fetchers go through the
-     session.
-  6. **Deliberate differences to keep:** Wikidata's rate limit and
-     Retry-After; `HttpTransfer`'s resume by byte range. **Not** `WmFetcher`'s
-     browser User-Agent (`sources/wikimedia/fetcher.py:10`), which the list
-     had as a difference to keep: the assessment's SEC14 reverses that (it
-     sends `USER_AGENT`).
-  7. Assessment requirements on this client, each specified in
-     the assessment of 2026-12-25: SEC18 (redirects within the same
-     registrable domain via SEC6's `site_of`; a 2 MiB limit on a fetched
-     record in `read_response()`, never on downloads), SEC19 (every
-     call has a timeout; read 60 s by default), SEC20 (User-Agent and retries on the base
-     `Fetcher`; a non-JSON body is an error), SEC38 (the fetchers' bare
-     `except:`), P19 (`Fetcher.session` lazy: **BASE CLASS**), BUG38 (the
-     VIAF fetcher's redirect recursion; waits with VIAF), WP2a (per-host
-     pace for a Wikipedia client). SEC6 goes before this starts.
-     Rob, 2026-12-25: SEC14, SEC18, SEC19 and SEC20 are approved and done
-     together, in PR 2. SEC14
-     (Rob, 2026-12-25): PR 2 deletes `WmFetcher`'s browser `user_agent`
-     override, which `origin/network-clients` kept as a class attribute,
-     with SEC14's tests and its ten-record refetch check on databox_dev.
-  - Docs: `docs/modules.md` (`process/network/`, `process/base/fetcher.py`,
-    the harvester), `docs/codebase.md`.
-- **Size:** M to L; about 150 lines saved; three PRs.
-
-- **Since 2026-12-25:** #706 (SEC6) gave the harvester per-type timeouts, retries and the same-site check (`process/base/harvester.py` `site_of`, `timeout`); #715 (SEC22) capped Retry-After in `WikidataApi`; #748 moved `get_wikidata_qid` to `sources/fast/mapper.py:37` (still a bare `requests.get`). The harvester lines in "Now" are therefore partly out of date: re-read them. Still no `HttpClient` on main.
 
 ### P4. `RecordMerger`: the nine "by id" copies and the five dimension copies
 
@@ -3688,7 +3571,7 @@ shows the four `acquire.*` stages with comparable call counts.
 ### P19. The lifecycle of `process/base/` classes
 
 - **Ids:** `P19` (assessment structure)
-- **Status:** Awaiting Rob's decision: the lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy. Recommended: the paragraph yes, now; the lazy session inside DUP-3.2 (`HttpClient`, not on main), not as a separate change.
+- **Status:** Awaiting Rob's decision: the lifecycle paragraph; **BASE CLASS** `Fetcher.session` lazy. Recommended: the paragraph yes, now; the lazy session inside DUP-3.2 (done: #756) (`HttpClient`, not on main), not as a separate change.
 - **Priority:** 3
 - **Source says it needs:** Paragraph: nothing. Session: DUP-3.2.
 
@@ -3718,7 +3601,7 @@ not made for fetchers that never fetch.
 **Risk: L.** No record changes. A session made lazily sends the same
 requests.
 
-**Decision.** The paragraph: recommended yes. The lazy session: DUP-3.2
+**Decision.** The paragraph: recommended yes. The lazy session: DUP-3.2 (done: #756)
 (`HttpClient`, open) replaces the fetchers' sessions altogether;
 recommended: **do it there**, not as a separate change, and only the
 paragraph now.
@@ -3729,7 +3612,7 @@ paragraph now.
 
 **Files and symbols.** `docs/codebase.md` ("Where new code goes" or the
 section on `process/base/`). For the session, if approved separately from
-DUP-3.2: `process/base/fetcher.py`: `Fetcher.__init__`, every
+DUP-3.2 (done: #756): `process/base/fetcher.py`: `Fetcher.__init__`, every
 `self.session` use in `process/base/fetcher.py` and `sources/*/fetcher.py`.
 
 **Confirm first.** `grep -n "class .*Sliced\|def prepare\|def process"
@@ -3741,7 +3624,7 @@ sources`: every use.
 1. The paragraph: the two lifecycles, one sentence each on what
    `__init__` may do, where the work goes (`prepare`, or first use), and
    the three exceptions with the items that remove them (P2, P15, dup
-   DUP-3.2).
+   DUP-3.2 (done: #756)).
 2. Only with Rob's yes to doing it now: **BASE CLASS** `Fetcher.session`
    as a property creating the session and setting `self.headers` on first
    use; a test that building a fetcher creates no session and that the
@@ -7338,7 +7221,7 @@ test on databox_dev.
 ### DUP-3.3. One SPARQL client
 
 - **Ids:** `DUP-3.3` (outstanding)
-- **Status:** As DUP-3.2: approved in substance; awaiting Rob's answer on how to land `origin/network-clients`. SEC8, which goes before it, is merged (#739). **Fable writes.**
+- **Status:** As DUP-3.2 (done: #756): approved in substance; awaiting Rob's answer on how to land `origin/network-clients`. SEC8, which goes before it, is merged (#739). **Fable writes.**
 - **Priority:** unset
 - **Source says it needs:** as DUP-3.2. **Fable writes.**
 
@@ -7347,7 +7230,7 @@ test on databox_dev.
 - **Status on 2026-12-25:** not on main; written on `origin/network-clients` with 3.2
   (commit `f2234244`: `process/network/sparql.py`, 206 lines: `SparqlError`,
   `class SparqlClient(HttpClient)` with `select`, `tsv`, `rows`, `send`,
-  `update`; `tsv_literal`, `tsv_iri`). See DUP-3.2 for its state.
+  `update`; `tsv_literal`, `tsv_iri`). See DUP-3.2 (done: #756) for its state.
 - **Now:** `artifacts/base.py:192-267`: `_sparql_once`, `sparql_json`
   (`:208`), `_sparql_tsv_once`, `sparql_tsv` (`:249`), the same retry loop
   twice; `sparql_rows`, `tsv_iri`, `tsv_literal` beside them.
@@ -7360,7 +7243,7 @@ test on databox_dev.
   `artifacts/wikidata.py` (TSV). The Getty endpoint constant is at
   `artifacts/getty.py:48` and `artifacts/languages.py:48`; Wikidata's at
   `sources/wikidata/base.py:12` and `artifacts/languages.py:47`.
-- **To do:** after (or with) DUP-3.2's first PR: `process/network/sparql.py`
+- **To do:** after (or with) DUP-3.2 (done: #756)'s first PR: `process/network/sparql.py`
   `SparqlClient(HttpClient)` for one endpoint (JSON, TSV to a file, rows,
   update; retry policy and the error class as settings); a generator asks
   `self.sparql(endpoint)`; `sparql_json`, `sparql_tsv`, `sparql_rows` go

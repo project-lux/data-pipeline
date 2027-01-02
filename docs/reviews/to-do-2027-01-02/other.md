@@ -34,7 +34,7 @@ PR #713 makes `Cleaner.check_for_metatypes` write the AAT URI as the id of a met
 ### ASM-6. VIAF's future
 
 - **Ids:** assessment README, "Decisions that assembly raised", row 6 (no item id); blocks `BUG38` (assessment bugs), `M22`, `M32` (assessment structure)
-- **Status:** Awaiting Rob's decision: VIAF's future as a source (no assessment item asks it). BUG23, BUG24 (with M23) and BUG47 were decided and merged since (PRs #725, #750); BUG38 (VIAF fetcher timeout and redirect loop, folded into DUP-3.2), M22 (`ViafMapper.transform` as methods, one `source_links`) and M32 (dead tables in `ViafMapper.__init__`) still wait on it.
+- **Status:** Awaiting Rob's decision: VIAF's future as a source (no assessment item asks it). BUG23, BUG24 (with M23) and BUG47 were decided and merged since (PRs #725, #750); BUG38 (VIAF fetcher timeout and redirect loop, folded into DUP-3.2 (done: #756)), M22 (`ViafMapper.transform` as methods, one `source_links`) and M32 (dead tables in `ViafMapper.__init__`) still wait on it.
 - **Priority:** unset
 - **Source says it needs:** Rob's answer.
 

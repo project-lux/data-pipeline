@@ -25,7 +25,7 @@ which PR), and deletes it here.
 ### SEC38 (remainder). The harvester's and the fetchers' bare `except:`
 
 - **Ids:** `SEC38` (assessment security; finding SC-5). The same construct in mappers, merger and reidentifier is `M39` (assessment structure, "don't" as a sweep), not part of this.
-- **Status:** Approved by Rob (2026-12-25), **high priority**: the collector and harvester sites now (the collector's are done, #744; the harvester's was to follow #706, which is merged, and is not implemented), the fetcher sites inside DUP-3.2 (waits on DUP-3.2, not on main).
+- **Status:** Approved by Rob (2026-12-25), **high priority**: the collector and harvester sites now (the collector's are done, #744; the harvester's was to follow #706, which is merged, and is not implemented), the fetcher sites inside DUP-3.2 (done: #756) (waits on DUP-3.2 (done: #756), not on main).
 - **Priority:** high (Rob; raised from 3)
 - **Source says it needs:** the harvester line: none. The fetcher lines: DUP-3.2.
 
@@ -38,14 +38,14 @@ during a fetch is recorded as a network failure (`self.networkmap[url] =
 0`) and the loop goes on. It is what makes a hung harvest hard to stop.
 
 **Proposed.** `except requests.RequestException` at the network sites,
-`except Exception` elsewhere. The fetcher sites are rewritten by DUP-3.2 and
+`except Exception` elsewhere. The fetcher sites are rewritten by DUP-3.2 (done: #756) and
 change there; the harvester site is a one-word change, now.
 
 **Risk: L.** No output change: only what Ctrl-C and `sys.exit` do.
 
 **Steps.**
 1. Test (`tests/test_untrusted_input.py`, which #744 gave the collector's check): no line matching `^\s*except:\s*$`
-   in `process/base/harvester.py` (extended to the fetcher files by DUP-3.2's PR).
+   in `process/base/harvester.py` (extended to the fetcher files by DUP-3.2 (done: #756)'s PR).
 2. `except:` to `except Exception:` at the harvester site. Nothing else on
    that line or in its body. Confirm it is not inside a `with timer.stage(...)` block or a `process/phases/` loop.
 
@@ -328,9 +328,9 @@ files. Any non-zero count: report, do not add the rule.
 ### SEC14. `WmFetcher` says who it is
 
 - **Ids:** `SEC14` (assessment security; finding F1 of the Wikipedia review)
-- **Status:** Approved by Rob (2026-12-25), folded into DUP-3.2: no PR of its own. With `HttpClient` the base fetcher sends `USER_AGENT`, but `origin/network-clients` keeps a browser `user_agent` class attribute on `WmFetcher`; DUP-3.2's PR 2 (fetchers through `HttpClient`) deletes that override and carries this item's tests and the ten-record check. A one-line fix first only if a Wikimedia refetch is planned before then. Waits on DUP-3.2, which is not on main (PRs #641/#642 were merged into stacked branches and never reached main; how to land `origin/network-clients`, port or rewrite, is an open question to Rob).
+- **Status:** Approved by Rob (2026-12-25), folded into DUP-3.2 (done: #756): no PR of its own. With `HttpClient` the base fetcher sends `USER_AGENT`, but `origin/network-clients` keeps a browser `user_agent` class attribute on `WmFetcher`; DUP-3.2 (done: #756)'s PR 2 (fetchers through `HttpClient`) deletes that override and carries this item's tests and the ten-record check. A one-line fix first only if a Wikimedia refetch is planned before then. Waits on DUP-3.2 (done: #756), which is not on main (PRs #641/#642 were merged into stacked branches and never reached main; how to land `origin/network-clients`, port or rewrite, is an open question to Rob).
 - **Priority:** 2
-- **Source says it needs:** DUP-3.2 (the one HTTP client), together with SEC18, SEC19 and SEC20 in its fetcher PR.
+- **Source says it needs:** DUP-3.2 (done: #756) (the one HTTP client), together with SEC18, SEC19 and SEC20 in its fetcher PR.
 
 Finding F1 (M). A **fix**.
 
@@ -354,13 +354,13 @@ the API answered differently to a browser agent, refetched records could
 differ: ten are compared on databox_dev.
 
 **Decision.** Approve, which reverses the duplication list's "deliberate
-difference to keep" for this fetcher; DUP-3.2's step 6 already says so, and
+difference to keep" for this fetcher; DUP-3.2 (done: #756)'s step 6 already says so, and
 its note goes in the same PR.
 
 **Task.**
 
 **Files and symbols.** `sources/wikimedia/fetcher.py`: `WmFetcher.__init__`.
-`process/base/downloader.USER_AGENT`. DUP-3.2
+`process/base/downloader.USER_AGENT`. DUP-3.2 (done: #756)
 (step 6, "Deliberate differences to keep").
 
 **Confirm first.** `grep -rn "Mozilla" lux_pipeline`: one hit.
@@ -369,7 +369,7 @@ its note goes in the same PR.
 1. Tests: `WmFetcher(config).session.headers["User-Agent"] == USER_AGENT`;
    in `tests/test_untrusted_input.py`, no line under `lux_pipeline/` sets a
    User-Agent beginning `Mozilla`.
-2. The one line (or, inside DUP-3.2, delete the `user_agent` override). Remove the note about `WmFetcher` from DUP-3.2's step 6
+2. The one line (or, inside DUP-3.2 (done: #756), delete the `user_agent` override). Remove the note about `WmFetcher` from DUP-3.2 (done: #756)'s step 6
    (it already says this fetcher is not a difference to keep).
 
 **Must stay identical.** Nothing a build reads (the fetcher is disabled).
@@ -383,11 +383,11 @@ the old agent did.
 ### SEC18. Fetch redirects stay on the site; a record has a size limit
 
 - **Ids:** `SEC18` (assessment security; finding SC-3)
-- **Status:** Approved by Rob (2026-12-25), amended, as a requirement of DUP-3.2 (no PR of its own). Waits on DUP-3.2 (not on main; how to land it is an open question to Rob).
+- **Status:** Approved by Rob (2026-12-25), amended, as a requirement of DUP-3.2 (done: #756) (no PR of its own). Waits on DUP-3.2 (done: #756) (not on main; how to land it is an open question to Rob).
 - **Priority:** 2
-- **Source says it needs:** inside DUP-3.2's PR (the `request()` and `read_response()` hooks do not exist before it); with SEC14, SEC19, SEC20. Whoever implements DUP-3.2 copies these steps into that PR.
+- **Source says it needs:** inside DUP-3.2 (done: #756)'s PR (the `request()` and `read_response()` hooks do not exist before it); with SEC14, SEC19, SEC20. Whoever implements DUP-3.2 (done: #756) copies these steps into that PR.
 
-Rob's amendment: (a) A redirect is followed when it stays on the same **registrable domain** (public suffix list), not only the same host, for the reason given for SEC6: a site's data may be served from a sibling host (`as.example.co.uk` to `data.example.co.uk`), while a bare suffix (`.co.uk`) never matches. Reuse SEC6's `site_of` (#706, `process/base/harvester.py:170`), moved beside `HttpClient` if DUP-3.2 needs it there; no second copy. BnF's second URL obeys the same rule. `allowed_hosts` only if the databox_dev check finds a live source that needs it. (b) `MAX_RECORD_BYTES` is **2 MiB** (2,097,152), not 32 MiB (Rob first said 1 MiB, then 2 MiB for large Wikidata entities). (c) The limit is on fetched **records** only (the `Fetcher`'s `read_response()`), never on `HttpClient` as a whole: downloads (`BaseDownloader`, `HttpTransfer`, rsync, S3) are not limited. Before merge, measure the largest stored record per fetching source on databox_dev; a live source with records over 2 MiB is reported to Rob before merge.
+Rob's amendment: (a) A redirect is followed when it stays on the same **registrable domain** (public suffix list), not only the same host, for the reason given for SEC6: a site's data may be served from a sibling host (`as.example.co.uk` to `data.example.co.uk`), while a bare suffix (`.co.uk`) never matches. Reuse SEC6's `site_of` (#706, `process/base/harvester.py:170`), moved beside `HttpClient` if DUP-3.2 (done: #756) needs it there; no second copy. BnF's second URL obeys the same rule. `allowed_hosts` only if the databox_dev check finds a live source that needs it. (b) `MAX_RECORD_BYTES` is **2 MiB** (2,097,152), not 32 MiB (Rob first said 1 MiB, then 2 MiB for large Wikidata entities). (c) The limit is on fetched **records** only (the `Fetcher`'s `read_response()`), never on `HttpClient` as a whole: downloads (`BaseDownloader`, `HttpTransfer`, rsync, S3) are not limited. Before merge, measure the largest stored record per fetching source on databox_dev; a live source with records over 2 MiB is reported to Rob before merge.
 
 Finding SC-3 (L). A **fix**, inside DUP-3.2.
 
@@ -402,7 +402,7 @@ timeout=self.timeout)` (`:64`), storing what the final host returns.
 **Problem.** The configured host can send the fetcher, and the record it
 stores, anywhere it can reach; nothing limits the size of what is stored.
 
-**Proposed** (as amended above). In DUP-3.2's `request()` hook: follow a redirect only within the same
+**Proposed** (as amended above). In DUP-3.2 (done: #756)'s `request()` hook: follow a redirect only within the same
 registrable domain, or to a host in an optional `allowed_hosts` list on the source (only if needed); read
 at most `MAX_RECORD_BYTES` (2 MiB) of a record before giving up.
 `BnfFetcher`'s second URL obeys the same rule.
@@ -415,7 +415,7 @@ live fetch host on databox_dev before merge).
 
 **Task.**
 
-**Files and symbols.** DUP-3.2's `HttpClient`. `process/base/fetcher.py`:
+**Files and symbols.** DUP-3.2 (done: #756)'s `HttpClient`. `process/base/fetcher.py`:
 `Fetcher.fetch`, `allow_redirects`. `sources/bnf/fetcher.py`: the
 `resp.history[-1].url` block. `process/base/harvester.py`: `site_of`.
 
@@ -445,11 +445,11 @@ its site (compare ten refetched records per source on databox_dev).
 ### SEC19. Every HTTP call has a timeout
 
 - **Ids:** `SEC19` (assessment security; finding SC-4). Its VIAF site is shared with `BUG38` (assessment bugs: the `oclc/fetcher.py` timeout; BUG38's redirect recursion is its own).
-- **Status:** Approved by Rob (2026-12-25), as a requirement of DUP-3.2 (no separate five-line PR): a read timeout of **60 s** for every call that had none, i.e. DUP-3.2's default `(10, 60)` (connect 10 s), with no way to pass none. Calls that set their own keep it (the base `Fetcher`'s 5 s; SEC6's harvester timeouts). Waits on DUP-3.2 (not on main; how to land it is an open question to Rob).
+- **Status:** Approved by Rob (2026-12-25), as a requirement of DUP-3.2 (done: #756) (no separate five-line PR): a read timeout of **60 s** for every call that had none, i.e. DUP-3.2 (done: #756)'s default `(10, 60)` (connect 10 s), with no way to pass none. Calls that set their own keep it (the base `Fetcher`'s 5 s; SEC6's harvester timeouts). Waits on DUP-3.2 (done: #756) (not on main; how to land it is an open question to Rob).
 - **Priority:** 2
-- **Source says it needs:** inside DUP-3.2's PR, with SEC14, SEC18, SEC20.
+- **Source says it needs:** inside DUP-3.2 (done: #756)'s PR, with SEC14, SEC18, SEC20.
 
-Finding SC-4 (L). A **fix**, inside DUP-3.2 (already listed there
+Finding SC-4 (L). A **fix**, inside DUP-3.2 (done: #756) (already listed there
 as a quality item; the security reason is new).
 
 **Now.** No timeout at `sources/bnf/fetcher.py:73` (`resp =
@@ -464,7 +464,7 @@ calls are done by SEC6, #706.) Found on main 2027-01-02 beyond the original list
 task has no watchdog. It is the only way a remote host can stop a harvest
 without an error.
 
-**Proposed.** DUP-3.2's client gives every request a (connect, read) timeout
+**Proposed.** DUP-3.2 (done: #756)'s client gives every request a (connect, read) timeout
 with no way to pass none.
 
 **Benefit.** A dead host is an error after a bounded wait.
@@ -472,9 +472,9 @@ with no way to pass none.
 **Risk: L.** None to build output. A slow but live host could now time out:
 the read timeout is generous (60 s).
 
-**Decision.** Approve as a requirement of DUP-3.2. If DUP-3.2 is far off, the four
+**Decision.** Approve as a requirement of DUP-3.2. If DUP-3.2 (done: #756) is far off, the four
 fetcher sites can take `timeout=` in a five-line PR now; recommend that
-only if Rob does not expect DUP-3.2 within a month. **Overlap:** the VIAF site
+only if Rob does not expect DUP-3.2 (done: #756) within a month. **Overlap:** the VIAF site
 (`oclc/fetcher.py:17`) is also half of BUG38 in the bugs fragment (its
 other half is the redirect recursion); whichever is done first passes the
 timeout there and the other drops it.
@@ -491,22 +491,22 @@ timeout there and the other drops it.
 **Steps.**
 1. Test (`tests/test_untrusted_input.py`): a source scan that fails when a
    `requests.get/post` or `session.get/post` call under `lux_pipeline/`
-   (outside `sources/fast`, `old/`) has no `timeout=`; and, for DUP-3.2's
+   (outside `sources/fast`, `old/`) has no `timeout=`; and, for DUP-3.2 (done: #756)'s
    client, that no call can pass `timeout=None`.
-2. In DUP-3.2: the client's default (connect, read) pair.
+2. In DUP-3.2 (done: #756): the client's default (connect, read) pair.
 
 **Must stay identical.** What a successful fetch stores.
 
-**Docs.** None beyond DUP-3.2's.
+**Docs.** None beyond DUP-3.2 (done: #756)'s.
 
-**Size.** In DUP-3.2; or 5 lines, 4 files, 30 min.
+**Size.** In DUP-3.2 (done: #756); or 5 lines, 4 files, 30 min.
 
 #### The same item in assessment 2026-12-25, bugs: BUG38. VIAF fetcher: no timeout, unbounded redirect recursion
 
 - **Ids:** `BUG38` (assessment bugs); overlaps `SEC19` (assessment security: the missing timeout)
-- **Status:** Approved by Rob (2026-12-26), not implemented. Folded into DUP-3.2's fetcher PR with the other network items (SEC14, SEC18, SEC19, SEC20): the timeout is SEC19's, the redirect loop is fixed there too. DUP-3.2 (one `HttpClient`) is not on main.
+- **Status:** Approved by Rob (2026-12-26), not implemented. Folded into DUP-3.2 (done: #756)'s fetcher PR with the other network items (SEC14, SEC18, SEC19, SEC20): the timeout is SEC19's, the redirect loop is fixed there too. DUP-3.2 (done: #756) (one `HttpClient`) is not on main.
 - **Priority:** 3
-- **Source says it needs:** DUP-3.2 (`HttpClient`), which will replace this code; Rob's VIAF decision (VIAF's place in the build is open).
+- **Source says it needs:** DUP-3.2 (done: #756) (`HttpClient`), which will replace this code; Rob's VIAF decision (VIAF's place in the build is open).
 
 **Overlap:** the missing timeout at `:17` is also one of SEC19's four sites; it is passed once, by whichever is done first. The redirect recursion is this item's alone.
 
@@ -535,9 +535,9 @@ timeout there and the other drops it.
 ### SEC20. The base `Fetcher` names itself and retries
 
 - **Ids:** `SEC20` (assessment security; finding F3 of the Wikipedia review)
-- **Status:** Approved by Rob (2026-12-25), as a requirement of DUP-3.2, done **together with SEC14, SEC18 and SEC19** (the network items) in DUP-3.2's fetcher PR. The non-JSON rule as recommended: yes, after the count on databox_dev. Waits on DUP-3.2 (not on main; how to land it is an open question to Rob).
+- **Status:** Approved by Rob (2026-12-25), as a requirement of DUP-3.2 (done: #756), done **together with SEC14, SEC18 and SEC19** (the network items) in DUP-3.2 (done: #756)'s fetcher PR. The non-JSON rule as recommended: yes, after the count on databox_dev. Waits on DUP-3.2 (done: #756) (not on main; how to land it is an open question to Rob).
 - **Priority:** 2
-- **Source says it needs:** inside DUP-3.2's PR; SEC22's `MAX_WAIT` (done, #715) for the ceiling.
+- **Source says it needs:** inside DUP-3.2 (done: #756)'s PR; SEC22's `MAX_WAIT` (done, #715) for the ceiling.
 
 Finding F3 (L). A **fix**, inside DUP-3.2.
 
@@ -552,7 +552,7 @@ throttle them (Wikipedia refuses python-requests' User-Agent today); 5 s is shor
 is recorded as a failure; there is no retry; an HTML error page is stored
 as the record. Every per-record fetcher inherits this.
 
-**Proposed.** In DUP-3.2's client: `USER_AGENT` on the session by default
+**Proposed.** In DUP-3.2 (done: #756)'s client: `USER_AGENT` on the session by default
 (`fetch_headers` still overrides); the timeout as a (connect, read) pair;
 `ask()` with a small number of retries and a ceiling on any server-given
 wait (SEC22's `MAX_WAIT`); a non-JSON, non-RDF body is an error, not a
@@ -665,7 +665,7 @@ record (`tests/test_uploads.py`, `test_s3_upload.py`).
 ### SEC42 (remainder). ORCID's fetch template over https
 
 - **Ids:** `SEC42` (assessment security; open since the 2026-11 scan)
-- **Status:** Awaiting Rob's decision. SEC42 was approved (2026-12-25) with a check first: a template whose host does not upgrade, or answers differently, is reported to Rob and left as it is. ORCID was reported: over https it answers 403 to the pipeline's request, as http does, so pipeline-configs #92 leaves `orcid.json` on `http://orcid.org/{identifier}`. Proposed small item (question to Rob): ORCID's fetcher sends `Accept: application/xml` (then orcid.org redirects to pub.orcid.org/v3.0) and uses https; DUP-3.2 brings the User-Agent.
+- **Status:** Awaiting Rob's decision. SEC42 was approved (2026-12-25) with a check first: a template whose host does not upgrade, or answers differently, is reported to Rob and left as it is. ORCID was reported: over https it answers 403 to the pipeline's request, as http does, so pipeline-configs #92 leaves `orcid.json` on `http://orcid.org/{identifier}`. Proposed small item (question to Rob): ORCID's fetcher sends `Accept: application/xml` (then orcid.org redirects to pub.orcid.org/v3.0) and uses https; DUP-3.2 (done: #756) brings the User-Agent.
 - **Priority:** 3
 - **Source says it needs:** pipeline-configs #92 (the other four templates) open; a pipeline-configs companion for the ORCID template.
 

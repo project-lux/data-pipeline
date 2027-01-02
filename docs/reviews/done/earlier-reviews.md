@@ -443,3 +443,10 @@ The python/postgres cpu split and iowait (`HostCpu`, `process/utils/host.py`) an
 - **Remaining:** a production build at 32 workers (PERF-4.9, to do).
 
 `LUX_MAX_WORKERS` ("Default: the cores less three") is read by every parallel phase; the 21 shell-script sites are gone with the scripts.
+
+### DUP-3.2. One HTTP client
+
+- **Ids:** `DUP-3.2` (outstanding)
+- **Done:** PR #756 (merged 2027-01-02): #641 and #642 ported onto main
+
+`HttpClient` and `SparqlClient` in `process/network/`: one session, timeout, retry and User-Agent for every HTTP and SPARQL call. `Fetcher`, `HarvestProtocol`, `WikidataApi`, `QleverClient` and the artifact generators ask through them. SEC6's retry waits moved into the client. #641 and #642 had been merged on 2026-12-23 into their stacked base branches only, and #657 missed them. The security items meant to land with it are still to do, each now a change in the client: SEC14, SEC18, SEC19, SEC20, and SEC38's fetcher sites.
