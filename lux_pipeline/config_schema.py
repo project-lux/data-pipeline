@@ -780,6 +780,11 @@ SOURCE = {
     "portal": _k("any", "lux portal tags the merged records this source's records lead to: "
                         "true tags them with the source's name, a string with that tag "
                         "(e.g. \"ypm\" for a renamed source).", roles=("internal",)),
+    "trust_place_hierarchy": _k("bool", "Keep this source's place hierarchy (part_of): merge "
+                                        "keeps it beside an external member's instead of "
+                                        "deleting it, and the final mapper keeps a place's only "
+                                        "parent when the place has a member from this source "
+                                        "(default false; ypm, #394).", roles=("internal",)),
 }
 
 _DISABLED = _k("bool", "true: the record is read but treated as not there (`DISABLEABLE`): "
