@@ -90,7 +90,8 @@ class BnfXmlMapper(Mapper):
             notes = me.xpath('./rdagroup2elements:biographicalInformation/text()',namespaces=nss)
             if len(notes) >= 1:
                 notes = self.to_plain_string(notes[0])
-            top.referred_to_by = vocab.Description(content=notes)
+            if notes:
+                top.referred_to_by = vocab.Description(content=notes)
 
         gender = me.xpath('//foaf:gender/text()',namespaces=nss)
         if len(gender) >= 1:
@@ -148,9 +149,10 @@ class BnfXmlMapper(Mapper):
             notes = me.xpath('./rdagroup2elements:corporateHistory/text()',namespaces=nss)
             if len(notes) >= 1:
                 notes = self.to_plain_string(notes[0])
-            reference = vocab.Description(content=notes)
-            reference.language = lang
-            top.referred_to_by = reference
+            if notes:
+                reference = vocab.Description(content=notes)
+                reference.language = lang
+                top.referred_to_by = reference
 
         dof = me.xpath('./bnf-onto:firstYear[@rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"]/text()', namespaces=nss)
         if len(dof) >= 1:
