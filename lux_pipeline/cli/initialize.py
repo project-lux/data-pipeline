@@ -357,7 +357,9 @@ class Installation:
             root.mkdir(parents=True, exist_ok=True)
             hint = f"; or lux initialize {root} --samples for the shipped sample configuration"
             try:
-                result = subprocess.run(["git", "clone", url, str(target)], capture_output=True, text=True)
+                # "--": a url starting with "-" is not an option to git
+                result = subprocess.run(["git", "clone", "--", url, str(target)], capture_output=True,
+                                        text=True)
             except FileNotFoundError:
                 raise RuntimeError(f"git is not installed, so {url} cannot be cloned: install git{hint}") from None
             if result.returncode != 0:
