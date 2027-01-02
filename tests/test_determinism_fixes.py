@@ -6,7 +6,8 @@ or where records were silently lost. All tests are pure-function level:
 stub configs and dict-backed stores, no redis/postgres.
 
 Each test says its defect. The rules are in docs/codebase.md, "Determinism";
-what is still open is in docs/reviews/outstanding.md (BCR-1, DET-1, DET-3).
+what is still open is BCR-1/DET-1 (docs/reviews/to-do-2027-01-02/bugs.md)
+and DET-3 (testing.md there).
 """
 
 import json

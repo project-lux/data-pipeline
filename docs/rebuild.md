@@ -42,6 +42,11 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
   wikidata too (`--source wikidata,viaf`, `--source all`): run `lux load
   --source wikidata --max-workers 24` first, then the other sources (the
   refusal names them).
+* A slice that failed can be loaded again on its own: give it the failed
+  run's own directory name under another parent, so its index rows
+  complete the same set (`lux load --source wikidata --max-workers 16
+  --my-worker 7 --prefix <log_dir>/retry/<the failed run's directory name>`).
+  The same `--max-workers` as the failed run, so the slice is the same.
 * When it finishes, check the number of records with `lux counts --source <name>`.
 * If it hasn't loaded, check for any errors, and whether the file is in
   the right place with the right name (`lux guess-dump-type --source

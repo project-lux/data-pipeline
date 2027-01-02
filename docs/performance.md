@@ -1,11 +1,14 @@
-# Pipeline performance: what was measured
+# Pipeline performance: what each phase waits on
 
-The measurements `lux pg-tune` and the idmap snapshot are sized from: what
-each phase waits on, on the two machines that run builds. `pg_tune.py` and
-`docs/idmap-migration.md` cite §2.1 and §2.2 by number. The fixes these
-measurements led to are in the code and its history; what is still to do is
-in `docs/reviews/outstanding.md` (the `PERF-` entries). For a build's own
-numbers, `lux timing-report` (`docs/cli.md`).
+What each phase of a build waits on, on the two machines that run builds:
+the measurements `lux pg-tune` and the idmap snapshot are sized from.
+`pg_tune.py` and `docs/idmap-storage.md` cite §2.1 and §2.2 by number. For
+a build's own numbers, `lux timing-report` (`docs/cli.md`).
+
+The rule that follows: the build servers are bound by disk reads in merge
+(production ran merge at about 5% cpu against an 8,705 IOPS wall) and
+reconcile by round trips to Postgres (§2.1). Rank a change by the reads or
+round trips it removes, not by the cpu it saves.
 
 ---
 
@@ -134,7 +137,7 @@ So the two phases want different things, and the hardware answer splits:
 
 Merge is the longer phase, so if only one thing gets bought, buy RAM.
 
-**`lux pg-tune` now emits all three.** It measures `idmap` and `idmap_yuid`
+**`lux pg-tune` emits all three.** It measures `idmap` and `idmap_yuid`
 with `pg_total_relation_size` and sizes `shared_buffers` to 1.75x that —
 32 GB on this box — instead of the 25% of RAM that produced the 19.5 GB
 above; it prints the `REINDEX` and reads the real index names out of

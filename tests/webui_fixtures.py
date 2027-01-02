@@ -1,10 +1,10 @@
-"""Helpers the web UI's tests share (webui_docs/). Not a test module.
+"""Helpers the web UI's tests share (docs/web.md). Not a test module.
 
-`write_fake_run` (item W01) leaves what a run leaves under ``log_dir``: one
+`write_fake_run` leaves what a run leaves under ``log_dir``: one
 status and one log file per worker and, unless asked not to, the driver's
 ``<prefix>.run`` record.
 
-`make_installation` (item W00) writes a small, complete installation into a
+`make_installation` writes a small, complete installation into a
 directory -- configuration records, data directories, the idmap's update
 token, a ``.env`` -- whose stores are all on the filesystem, so a test can
 build a real `Config` and call ``instantiate_all()`` with no Postgres, no
@@ -14,7 +14,7 @@ puts a few records in its caches and idmap, and `use_installation` points
 
 The records are written here, in code. Never copy them from
 ``docs/sample_config`` (out of date: it has drifted from the live
-configuration; docs/reviews/outstanding.md, SAMPLE-1) or from ``config_cache/`` (the build machine's files,
+configuration; SAMPLE-1 in docs/reviews/to-do-2027-01-02/testing.md) or from ``config_cache/`` (the build machine's files,
 untracked).
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from lux_pipeline.progress import Run, StatusWriter
 
-# --- the installation (W00) ------------------------------------------------------
+# --- the installation -----------------------------------------------------------
 
 FS = "lux_pipeline.storage.cache.filesystem."
 FS_MAP = "lux_pipeline.storage.idmap.filesystem."
@@ -223,7 +223,7 @@ def seed_records(cfgs):
     return out
 
 
-# --- runs (W01) ---------------------------------------------------------------------
+# --- runs --------------------------------------------------------------------------
 
 
 def write_fake_run(log_dir, command, workers, *, done=False, record=True,

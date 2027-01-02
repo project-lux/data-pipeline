@@ -7,6 +7,8 @@ Ordered from Easiest to Most Diabolical to understand
 
 Data source specific code is in lux_pipeline/sources/, one directory per source (plus yale/ for Yale units and lux/ for LUX's own outputs). What the Yale units share is a base beside them: `yale/archive_loader.py` for their loaders, `yale/unit_mapper.py` (`UnitMapper`) for their mappers.
 
+`lux_pipeline` is a namespace package: it has no `__init__.py` (`pyproject.toml`, `namespaces = true`), though `cli/`, `web/`, `web/api/`, `web/routers/`, `process/tasks/` and `process/phases/` have one. Every `lux_pipeline` directory on `sys.path` is a portion of the one package, so the modules of two checkouts (a worktree and the editable install) can mix in one process with no error: in a worktree, set `PYTHONPATH` to it.
+
 The rest of the code is divided according to function:
 
 * config.py: read the configuration records and build the components they name
@@ -14,7 +16,7 @@ The rest of the code is divided according to function:
 * environment.py: an installation's `.env` (`EnvFile`) and `~/.lux` (`EnvHome`)
 * cli/: the `lux` command, one module per command
 * process/: the work itself
-  * base/: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances) and `uploader.py` (which files an upload record sends where)
+  * base/: only classes a configuration record names in a `*Class` key: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances) and `uploader.py` (which files an upload record sends where)
   * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`). Nothing here knows of sources; the classes sources instantiate are in base/
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
@@ -28,6 +30,7 @@ The rest of the code is divided according to function:
   * phases/, tasks/: the build phases and the managers that run them (below)
   * update/: `lux update`'s own steps, an incremental update (docs/update.md): `changes` (the change set), `identify` (the assertions applied to the live idmap), `merge` (the clusters to build again, built by `lux merge --work-dir`) and `cascade` (the merged records no longer reachable, deleted)
 * storage/: caches (Postgres, filesystem; `cache/abstract.py` is the interface they implement), the identity map and the other maps (Postgres, in-memory, a file; `idmap/abstract.py` has their interfaces). A store kept in Postgres is also a `PostgresStorage` (`postgres/base.py`: connections of its own, the retries after a deadlock, native backup); one with no native backup is copied as JSON Lines (`portable.py`). `postgres/` also has the server's tuning (`pg_tune.py`), `qlever/` a store in a QLever index of its own (`base.py` `QleverStorage`; the reference graph, `refgraph.py`), and `lmdb/` everything only LMDB files need: the store (`base.py`), sorted runs, which many workers write and one merges (`runs.py`), the index and the distribution store built from them (`index.py`, `distribution.py`) and holding files in memory (`pinned.py`)
+* `docs/sample_config/` is program data, not documentation: the configuration `lux initialize --samples` installs (`cli/initialize.py` `SAMPLES`), which several loader tests read too. It has drifted from pipeline-configs.
 * `old/`, beside the package and not part of it: code the pipeline no longer needs but another user might, the Redis stores and the MarkLogic client (`old/README.md`)
 
 The sources each contain:
@@ -44,6 +47,8 @@ There is also at the sources level:
 
 
 [modules.md](modules.md) is the reference, a section per module: what it holds and the behaviour that is not obvious.
+
+[security.md](security.md) says what the pipeline trusts, what a record from outside can do, and where each credential lives.
 
 ### Where new code goes
 
@@ -69,6 +74,12 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | is a page of the web UI | an area (docs/web.md) | `web/api/<area>.py`, `web/routers/<area>.py` |
 
 If nothing here fits, or two things do, ask the system architect (Rob) before writing it.
+
+**A new source** is a record in pipeline-configs `subs/sources_cache/<name>.json` (`type` `internal` or `external`, `namespace`, `matches`, `merge_order`, `input_files` typed for the loader DSL, optionally `fetch`, and the `*Class` keys) and its classes in `sources/<name>/`, each extending the base of its name in `process/base/`. The type is only a role: code groups sources by it (`config.internal`, `config.external`) and names none. An internal source's records start the walk and can be the base of a merged record; an external record is merged only when an internal one reaches it, so the rest of an authority's records make no LUX records. For Wikidata to link to it, the source needs an entry in each of `sources/wikidata/base.py`'s `PREF_MAP`, `NAMESPACE_PREFIXES` and `EQUIVALENT_URIS`, and `wikidata_property` in its record, which `lux config check` compares with `PREF_MAP`. The Wikidata datacache keeps every claim, so a new property needs no reload of Wikidata, but Wikidata's `reconcile_id` index and recordcache change when the tables do.
+
+A mapper writes only `sameAs` / `skos:exactMatch` links as `equivalent`, never `closeMatch` or `seeAlso`: a close match chains distinct entities into one cluster (`sources/lc/equivalents.py`, `artifacts/pairs.py`). A mapper that cannot map a record raises: `Acquirer.acquire` logs the exception as a `maps` event, with the file and line, and drops the record. A mapper that catches its own exception and returns None hides the failure from the run unless it logs its own `event("maps", ..., failure=...)`.
+
+**Two lifecycles.** The components a source instantiates (`Mapper`, `Acquirer`, `Fetcher`, `Reconciler`) have `__init__` and one verb (`transform`, `acquire`, `fetch`, `reconcile`). The sliced workers (the `Sliced` subclasses: downloader, harvester, loader, index loader, uploader) have `__init__`, `prepare(my_slice, max_slice, ...)` and `process`. `instantiate_all` builds every component of every source in every worker process that needs the configuration (`_run_worker`, unless the manager sets `instantiate_configs = False`, as `UploadManager` does), whether the phase reads the source or not. So a component's `__init__` does no work. Four do some: `Fetcher` opens a `requests.Session`; `Collector` instantiates the networkmap store; `ReferenceManager` instantiates the two reference queues and calls `prepare_queue()`; `Cleaner` reads `metatypes.json` and opens `yuid_personname.lmdb`.
 
 ### Harvester
 
@@ -179,7 +190,9 @@ A build's output does not depend on the number of workers, the order records are
   * When several internal records share a YUID, the smallest member that is still in its recordcache builds the merged record, whichever slice meets it (`ClusterClaims`, `process/merger.py`).
 * **References.** A reference's distance is the smallest found (`ReferenceMap.merge_refs`); one already done that is found again nearer is queued again; and it is marked done only after it was acquired, so a failed fetch does not drop it and everything reached through it (`process/phases/reconcile.py`, `process/reference_manager.py`).
 
-`tests/test_determinism_fixes.py`, `tests/test_store_hardening.py` and `tests/test_identity.py` hold these, a test per defect. What is not yet shown, that the set of references within `max_distance` is the same for every order, and a test of the whole chain across worker counts, is in `docs/reviews/outstanding.md` (BCR-1, DET-1, DET-3).
+Merge decides a field by the order above only: the first member to give a value wins. Voting exists only in identify, for a cluster's YUID (`_best_claim`).
+
+`tests/test_determinism_fixes.py`, `tests/test_store_hardening.py` and `tests/test_identity.py` hold these, a test per defect. No test shows that the set of references within `max_distance` is the same for every order, and none runs the whole chain across worker counts. Reconcile's assertion files are not byte-identical from run to run: two runs of `lux reconcile --source ycba` on the same code differed by 32 lines in 166k. Compare a change's reconcile output with the spread between two runs of `main`, not for identity.
 
 
 ### The loader's input_files grammar

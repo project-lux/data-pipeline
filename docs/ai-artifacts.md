@@ -1,34 +1,27 @@
 # AI results as artifacts
 
-Status: the core is built, in `lux_pipeline/artifacts/ai.py`, and the
-first processor, `links` into `pairs`, in
-`lux_pipeline/artifacts/ai_links.py`, and class overrides into
-`entity_judgments`, in `lux_pipeline/artifacts/ai_classes.py` ("What is
-built", below). Designed on 2026-12-15 with Rob's reviews. The processors
-not yet built and the questions still open are in
-[reviews/outstanding.md](reviews/outstanding.md), `AIA-B3` to `AIA-O4`.
-
 AI processing runs outside the pipeline, in chai-engine
-(`../llm/chai-engine`). This plan is for how its output comes into the
-pipeline.
+(`../llm/chai-engine`). This is how its output comes into the pipeline:
+the core in `lux_pipeline/artifacts/ai.py`, and the processors `links`
+into `pairs` (`lux_pipeline/artifacts/ai_links.py`) and class overrides
+into `entity_judgments` (`lux_pipeline/artifacts/ai_classes.py`).
 
-What is fixed now is the **core**: values keyed by a record's URI,
-collected the same way for every kind of AI processing. What a value
+The **core** is the same for every kind of AI processing: values keyed
+by a record's URI, collected the same way whatever the task. What a value
 means, and what the pipeline does with it, is a **processor**: a class
 named in the artifact's record, added as uses appear and refactored as
 they turn out to share code. The examples below (class overrides, name
 parts, links, descriptions, vectors) show the core is enough for each.
 They are not the list of what it is for.
 
-## Decided (Rob, 2026-12-15)
+## Design
 
 1. **One LMDB per AI artifact**, keyed by record URI. A key can hold
    several values, and what to do with them is the processor's job.
 2. **The core is standard; uses are open.** Any task's results are
    collected with no code. A processor is needed only to apply them.
-3. **Pulled from chai's Postgres.** We will not have chai's Parquet
-   files. A Parquet export to S3 is the fallback if pulling proves
-   unsustainable.
+3. **Pulled from chai's Postgres**, not from chai's Parquet files. (A
+   Parquet export to S3 is the fallback if pulling proves unsustainable.)
 4. **A contract on the chai side**, with examples (below).
 5. **Only the URI and the value are kept.** Not the model, token counts,
    cost, run or timings: those stay in chai.
@@ -44,9 +37,9 @@ They are not the list of what it is for.
 9. **At the end of a project chai exports a frozen final dump.** LUX
    builds the LMDB from it (`lux artifact --type NAME --read FILE`:
    `AiResults` reading the dump's rows instead of the view, below) and
-   makes it again from that file, never pulling from chai again. (Built
-   as `--read`, not as a stand-in: the generator reads the dump, so the
-   contract's checks apply and the file is made again the same way.)
+   makes it again from that file, never pulling from chai again. It is
+   `--read`, not a stand-in, so the generator reads the dump, the
+   contract's checks apply and the file is made again the same way.
 10. **Attribution, when a use needs it, is in the value**, at the level
     the use needs ("Gemini", not the exact model version).
 
@@ -263,7 +256,7 @@ not a registry:
 | class override | one | the newest | `entity_judgments`: `{type, replaces}` on the subject |
 | name parts | one per name | each applied to the name it names | `record_fixes` (parts on that Name), then a sort-name rule |
 | same-as / different-from | one per link | every link, deduplicated | `pairs` |
-| descriptive text | one per kind and language | each | a `record_additions` store (statements attributed to AI), when built |
+| descriptive text | one per kind and language | each | a `record_additions` store (statements attributed to AI; none exists) |
 | vectors | one | the value | a vector store, or read directly |
 
 The curators' sheet still wins: it is listed after the AI artifact in
@@ -511,81 +504,66 @@ several times larger. The embedding model is in the task's name (C2):
 Error rows (`was_successful: false`), replaced rows and rejected rows
 are not left out: they are simply not current, and not counted.
 
-## What is built
+## The processors
 
-1. **The core**:
-   * `AiResults`: the full pull from `lux_results`, versions and the
-     schema checked, the LMDB written;
-   * the update (replacements, retractions, rejections) and `changed()`
-     against chai;
-   * the `chai` connection setting;
-   * `lux artifact --type NAME --full`;
-   * `AiProcessor`, the base of processors, and `AiResults` handing a
-     processor's judgments, fix rows, table rows and pairs to the stores;
-   * `lux show` listing a record's AI values (`records.Journey`'s `ai`).
+`AiProcessor` is the base of processors; `AiResults` hands a processor's
+judgments, fix rows, table rows and pairs to the stores. A processor's
+keys are its `required_keys` / `optional_keys` and `record_problems`;
+`lux config check` takes them through `AiResults.extra_keys` and
+`AiResults.part_problems`. `lux show` lists a record's AI values
+(`records.Journey`'s `ai`). The core is tested against a Postgres-free
+stub of the view's rows (`tests/test_artifact_ai.py`).
 
-   Tested against a Postgres-free stub of the view's rows
-   (`tests/test_artifact_ai.py`), and by hand against a local chai
-   database holding `matches-llm.csv` as `links` rows (79,791 rows:
-   79,727 values for 20,616 records in 1.9 s; the 64 left out are LCSH
-   subjects, LCSH not being configured in the test installation).
-2. **The first processor**: `links` into `pairs`
-   (`lux_pipeline.artifacts.ai_links.Links`). This retires
-   `matches-llm.csv`, a file made outside the pipeline that a new machine
-   does not have: pipeline-configs' `llm_matches` (a `PairFile`) is replaced by
-   `ai_links`, a member of `pairs` in its place.
-   * A value is `{"relation": "sameAs" | "differentFrom", "other": URI}`,
-     optionally `"confidence"`, a share from 0 to 1; other keys (labels)
-     are ignored. The processor's `value_schema` checks values as they
-     are pulled when the record has no `valueSchema` of its own: a
-     `confidence` outside 0 to 1 (a 0-100 scale) is left out as `schema`.
-   * `minConfidence` (optional, a key of the record, 0 to 1: `lux config
-     check` says so of any other number) leaves out a value less sure
-     than it; one with no `confidence` is kept. The same relation to the
-     same record twice gives one pair. pipeline-configs sets 0.75 to
-     start, to be raised later (on 2026-12-26 no current `links` row in
-     chai carried a `confidence`, so it leaves nothing out yet), and
-     `maxGrowth` 0.5 (counting values, each one pair), so a burst of new
-     pairs from one pull stops until `--force`.
-   * A `sameAs` must name a canonical record of a configured source as
-     `other` (`value_problem`): one that does not is left out where it is
-     pulled, counted as `other_not_a_record` or `other_not_canonical`,
-     not made canonical later by the pairs store. A source, not only a
-     URI `canonicalize` keeps: it keeps any URI with an
-     `other_external_matches` fragment in it (`orcid.org`, any VIAF URI),
-     which names no record a reconcile reads. A `differentFrom` is
-     not checked: the pairs store makes it canonical, as before. An
-     update leaves new rows out so; rows already in the file stay until
-     a full pull (`--full`).
-   * Each pair's origin is `{artifact, id}` (the chai id), so `lux show`
-     says which result made it.
-   * A processor's keys are its `required_keys` / `optional_keys` and
-     `record_problems`; `lux config check` takes them through
-     `AiResults.extra_keys` and `AiResults.part_problems`.
+### `links` into `pairs`
 
-   Checked against the CSV: `matches-llm.csv` loaded into a local chai
-   database as `links` rows, dumped with the command above and read with
-   `--read`, compiles to exactly the pairs `llm_matches` compiled to
-   (39,365 pairs; the 54 rows whose subject is in no configured source
-   are left out by `ai_links` instead of by the store).
-3. **Class overrides**: `class_override` into `entity_judgments`
-   (`lux_pipeline.artifacts.ai_classes.ClassOverride`). No chai workflow
-   writes this task yet, so pipeline-configs has no record for it; one is
-   added (an `AiResults` record with this `processorClass`, listed in
-   `entity_judgments`' `artifacts` before `google_sheets`) when one does.
-   * A value is `{"class": C, "was": C, "confidence"?}`, both classes one
-     LUX keeps records in (`RECORD_CLASSES`: the sixteen classes of the
-     exports). The processor's `value_schema` checks them as they are
-     pulled, so a value naming another class is left out (`schema`)
-     rather than stopping the store's compile, which refuses a judgment
-     with an unknown class.
-   * `was` is required: it is the judgment's `replaces`, so the class
-     changes the record and its references only while the record is
-     still the class the model saw. A record its source has retyped
-     since is left alone (a partial answer to the open question of
-     records that change after the model saw them).
-   * One value per record: of several current ones, the newest at or
-     above `minConfidence` (shared with `links`: `ai.at_confidence`,
-     `min_confidence_problems`); one whose `class` is its `was` gives
-     nothing.
-   * Each judgment's origin is `{artifact, id}`, shown by `lux show`.
+`lux_pipeline.artifacts.ai_links.Links`, the artifact `ai_links`, a
+member of `pairs`. It replaced `llm_matches` (`matches-llm.csv`, a
+`PairFile` made outside the pipeline that a new machine does not have);
+read from a dump of the same rows it compiles to exactly the pairs
+`llm_matches` did.
+
+* A value is `{"relation": "sameAs" | "differentFrom", "other": URI}`,
+  optionally `"confidence"`, a share from 0 to 1; other keys (labels) are
+  ignored. The processor's `value_schema` checks values as they are
+  pulled when the record has no `valueSchema` of its own: a `confidence`
+  outside 0 to 1 (a 0-100 scale) is left out as `schema`.
+* `minConfidence` (optional, a key of the record, 0 to 1: `lux config
+  check` says so of any other number) leaves out a value less sure than
+  it; one with no `confidence` is kept. The same relation to the same
+  record twice gives one pair. pipeline-configs sets `minConfidence` 0.75
+  and `maxGrowth` 0.5 (counting values, each one pair), so a burst of new
+  pairs from one pull stops until `--force`.
+* A `sameAs` must name a canonical record of a configured source as
+  `other` (`value_problem`): one that does not is left out where it is
+  pulled, counted as `other_not_a_record` or `other_not_canonical`, not
+  made canonical later by the pairs store. A source, not only a URI
+  `canonicalize` keeps: it keeps any URI with an `other_external_matches`
+  fragment in it (`orcid.org`, any VIAF URI), which names no record a
+  reconcile reads. A `differentFrom` is not checked: the pairs store makes
+  it canonical. An update leaves new rows out so; rows already in the file
+  stay until a full pull (`--full`).
+* Each pair's origin is `{artifact, id}` (the chai id), so `lux show`
+  says which result made it.
+
+### Class overrides into `entity_judgments`
+
+`lux_pipeline.artifacts.ai_classes.ClassOverride`, task `class_override`.
+A record for it is an `AiResults` record with this `processorClass`,
+listed in `entity_judgments`' `artifacts` before `google_sheets`;
+pipeline-configs has none while no chai workflow writes the task.
+
+* A value is `{"class": C, "was": C, "confidence"?}`, both classes one
+  LUX keeps records in (`RECORD_CLASSES`: the sixteen classes of the
+  exports). The processor's `value_schema` checks them as they are
+  pulled, so a value naming another class is left out (`schema`) rather
+  than stopping the store's compile, which refuses a judgment with an
+  unknown class.
+* `was` is required: it is the judgment's `replaces`, so the class
+  changes the record and its references only while the record is still
+  the class the model saw. A record its source has retyped since is left
+  alone.
+* One value per record: of several current ones, the newest at or above
+  `minConfidence` (shared with `links`: `ai.at_confidence`,
+  `min_confidence_problems`); one whose `class` is its `was` gives
+  nothing.
+* Each judgment's origin is `{artifact, id}`, shown by `lux show`.

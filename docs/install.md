@@ -21,6 +21,15 @@ createuser <user>
 createdb <user>
 ```
 
+On Ubuntu the server runs as the systemd unit `postgresql@<version>-main`,
+which has `OOMPolicy=stop`: when the kernel's OOM killer takes one Postgres
+process, systemd stops the whole server, every worker dies
+(`BrokenProcessPool`, or `server closed the connection unexpectedly` in all
+of them), and it does not start again by itself: `sudo systemctl start
+postgresql@<version>-main`, once the stop has finished. Leave memory for
+Postgres when choosing `--max-workers` for a load whose workers each parse a
+large file.
+
 ### Mac
 
 * Install Postgres: https://postgresapp.com/ works well
@@ -109,6 +118,19 @@ lux config revert system max_distance                # the configuration's value
 lux config list                                      # marks the records changed here
 lux config check                                     # checks them as changed
 ```
+
+For example, a mirror whose `latest/` directory keeps links to the previous
+dump's parts stops `rsync -L` (exit 23, nothing copied); point the source at
+the dated directory instead, and delete what the next month's names no
+longer match, or the loader reads both months' parts:
+
+```
+lux config set wikimedia rsync.source rsync://dumps.wikimedia.your.org/wikimedia-dumps/commonswiki/20261201/ --local
+lux config set wikimedia rsync.include '["commonswiki-20261201-pages-articles-multistream[0-9]*.xml-p*.bz2"]' --local
+lux config set wikimedia rsync.delete true --local
+```
+
+A newer dump means setting all three again with its date.
 
 The `.env`'s machine settings still win over a patch of the system record.
 Without `--local`, `lux config set` edits the record's file: in a checkout,

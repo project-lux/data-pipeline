@@ -104,7 +104,7 @@ patterns are ordered, a fixed cost the size of the `refs` predicate, and
 about 60 ms for the chains from the one record outwards. `reachable_many`
 asks one record at a time: with the records in a VALUES clause QLever
 evaluates the chains over the whole predicate first and a batch of 100
-ran for minutes (docs/incremental.md, "Spike results"). The direct check comes first
+ran for minutes (docs/incremental.md, "Why the reachability check is written this way"). The direct check comes first
 because a record with millions of referrers always has an internal one,
 and the chains from it would enumerate them all.
 

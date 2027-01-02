@@ -14,7 +14,7 @@ it: with shared_buffers sized for the machine, postgres serves the map's hot
 indexes from RAM, and routing lookups onto a memory-mapped file the OS had to
 fault in cost 7.5 minutes a slice on top of a 5.4 minute build. The tier and a
 correctly configured buffer pool solve the same problem, and the buffer pool
-wins. See docs/idmap-migration.md.
+wins. See docs/idmap-storage.md, "Cost model".
 
 The connection is shared with the reference queues when the server already
 defaults to synchronous_commit off -- see ReferenceMap._queue_connection(). It is in
@@ -1608,7 +1608,7 @@ CREATE INDEX IF NOT EXISTS {yuids}_token_idx ON {yuids} (token);
 #
 # Applied in the CREATE, not as an ALTER on every instantiation: 24 workers
 # issuing DDL against the same table at startup is its own problem. Existing
-# tables need the ALTER once -- see docs/idmap-migration.md.
+# tables need the ALTER once -- see docs/idmap-storage.md, "The reference queues".
 REF_STORAGE = """fillfactor = 70,
     autovacuum_enabled = true,
     autovacuum_vacuum_scale_factor = 0.02,

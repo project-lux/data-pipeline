@@ -287,15 +287,15 @@ A small machine of its own, which runs while production sleeps:
    only the pointer; one that stopped carries on, reading again the items
    the last one reached.
 
-When signing is first deployed, the latest plan in the bucket is unsigned,
-so each run of the timer fails on it until the production machine
-publishes a signed plan (after its next update). Leave it failing, or send
+When the latest plan in the bucket is unsigned (one published before
+plans were signed), each run of the timer fails on it until the production
+machine publishes a signed plan (after its next update). Leave it failing, or send
 that plan once by hand with `--allow-unsigned`: never put
 `--allow-unsigned` in the timer, where it would let anyone who can delete
-`signature.json` in the bucket past the check. The first run of this code
-also does not know the latest plan was sent already (the old mark,
-`sent.json` beside the plan's copy, is no longer read), so it reads that
-plan's items once more; each is `done` already.
+`signature.json` in the bucket past the check. A machine whose only mark of a sent plan is the
+old `sent.json` beside the plan's copy (no longer read) does not know the
+latest plan was sent already, so it reads that plan's items once more; each
+is `done` already.
 
 The plan is made from the build of the day before, so an item edited on
 Wikidata since is skipped, and settled by the next plan.

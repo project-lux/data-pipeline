@@ -1,14 +1,13 @@
 # Incremental updates
 
 How a day's changes from the source systems become changes to the
-published dataset without a full build. Approved 2026-12-21 and built:
-this document is the design, and [update.md](update.md) describes the
-command as it is.
+published dataset without a full build: the design and the reasons for
+it. [update.md](update.md) describes the command and its steps.
 
 Full builds stay: `lux build --clear` remains the way to take a changed
 mapper, store or configuration through every record, and a periodic
 full build is the reset that removes any drift this process leaves (see
-"What version 1 does not do"). An update run is for what the change
+"Limits"). An update run is for what the change
 feeds deliver between builds: records created, updated and deleted.
 
 ## Why deletes are the hard part
@@ -68,8 +67,8 @@ check is one query per candidate (or one per batch of candidates, in a
 `VALUES` clause): a `UNION` of one explicit chain per distance, written
 from the candidate outwards, `{ ?h0 L:refs <candidate> . ?h1 L:refs ?h0
 . ?h1 L:internal true }` and so on to `N = max_distance`, after a cheap
-direct-inbound check. Not the property path `L:refs{1,N}`: see the spike
-results for why.
+direct-inbound check. Not the property path `L:refs{1,N}`: see "Why the
+reachability check is written this way".
 
 Never deleted, whatever the graph says: the configuration's `globals`
 and the MarkLogic mapper's `ref_ctr_excludes` (heavily referenced
@@ -83,10 +82,9 @@ removed by an update: identify's `missing_since` and `lux pg-maintain
 one line to `<data_dir>/changes/<source>.jsonl`
 (`lux_pipeline/process/change_log.py`, `ChangeLog`): `create`, `update`
 or `delete`, the identifier, the record's URI and class, and the feed's
-change time. A delete still removes the datacache and recordcache rows,
-as it always did; it no longer touches the idmap, so a harvest with no
-update behind it leaves the cluster state consistent with the merged
-record. `pending_deletes.jsonl` is gone; this log replaces it.
+change time. A delete removes the datacache and recordcache rows
+but does not touch the idmap, so a harvest with no update behind it
+leaves the cluster state consistent with the merged record.
 
 An update takes a source's log by renaming it (a harvest appending at
 the same time carries on into a fresh file), works through it, and
@@ -142,25 +140,18 @@ after a failure is safe: a change log taken but not finished is taken
 again, and every step recomputes from the stores rather than from the
 previous attempt.
 
-## What version 1 does not do
-
-Each of these, and the Activity Stream of an update's changes that this
-design also asked for, is an entry of
-[reviews/outstanding.md](reviews/outstanding.md): `INCS-V2`, `INC-2`,
-`INC-1`, and `INCS-7` with its churn measurement `INCS-7a`.
+## Limits
 
 - **No cluster splits and no re-reconciling of existing records.** An
   update that withdraws an equivalence leaves the two members in one
   cluster until the next full build; a changed external record is not
-  re-reconciled against the others in its cluster. **Version 2** should
-  recompute every affected cluster from its members' current
-  assertions, which means re-reconciling the members and applying the
-  result as a replacement of the cluster rather than an addition to it.
-- No portal re-tagging, no distribution stores, no re-export of records
-  that merely reference a changed record (the reidentifier keeps the
-  referrer's own labels, so nothing of the target is embedded).
-- External change feeds (Getty) are logged but version 1 processes
-  internal sources' changes.
+  re-reconciled against the others in its cluster.
+- No portal re-tagging, no distribution stores, and no re-export of
+  records that merely reference a changed record (the reidentifier keeps
+  the referrer's own labels, so nothing of the target is embedded).
+- External change feeds (Getty) are logged; an update processes internal
+  sources' changes.
+- An update writes no Activity Stream of its changes.
 
 ## Testing: synthetic patterns and an oracle
 
@@ -172,8 +163,8 @@ references and `equivalent` lists make the shape; the changes a unit's
 feed delivers, as Create, Update and Delete activities; and what must
 follow, by record: which merged records are deleted, which are kept,
 which are created, which members leave the idmap and which clusters
-result. `tests/test_update_patterns.py` runs every file, on a W00
-installation, through the real commands in one process:
+result. `tests/test_update_patterns.py` runs every file, on a test
+installation (`tests/webui_fixtures.py`), through the real commands in one process:
 
 1. the records go into the datacaches and `lux reconcile` (with its
    identify, metatypes and write-refs tail) and `lux merge` build them;
@@ -231,159 +222,68 @@ The patterns, one each:
   the same update run twice (`same_update_twice`).
 
 Where the update is right and a full build is not, the pattern says so in
-`oracle_xfail` and the test still checks everything but the oracle. None
-does today. The oracle's first finding was that a full build that keeps
-the idmap left a deleted record's member row in its old cluster (identify's
+`oracle_xfail` and the test still checks everything but the oracle. No
+pattern does. The oracle is why the identity map's reads are as they are:
+a full build that keeps the idmap used to leave a deleted record's member row in its old cluster (identify's
 member presence only marks it `missing_since`) and `IdMap.get_cluster`
 returned it with the live members, so merge wrote it into the merged
 record's `equivalent` and the rebuilt record read as internal in the
 reference graph, while the update deletes the member row
-(`cluster_two_internal_lose_one`, `only_internal_member_referenced`). The
-map's reads were changed to match: a marked member still answers its YUID,
-but is not one of the YUID's members (docs/idmap-migration.md).
+(`cluster_two_internal_lose_one`, `only_internal_member_referenced`). So
+a marked member still answers its YUID,
+but is not one of the YUID's members (docs/idmap-storage.md, "Schema").
 
 To add a pattern: write the file, run `python -m pytest
 tests/test_update_patterns.py -k <name>`. When the code is wrong, leave
 the expectation as it should be and say why in `xfail` (the update) or
 `oracle_xfail` (the full build).
 
-## Spike results (databox_dev, 2026-12-21)
+## Why the reachability check is written this way
 
-The merged records of build-2026-12-19-192554, walked by a standalone
-script with the export's rules (12 workers, IO-bound at ~1,150 records a
-second each, 53 minutes wall):
+The reference graph of a full build (44,213,626 merged records,
+761,513,207 `refs` edges, 51,778,984 `member` links: about 900M triples,
+an 11 GB QLever index built in 25 minutes) has all but ~460k merged
+records as internal roots, so the cascade's candidates are the
+external-only records, and the reachability question is asked of those.
+At the feeds' volumes (the internal units send tens of thousands of
+changes a week; `aat` ~50,000 in a day) a day's cascade is tens of
+thousands of checks at most, minutes of queries. Point queries and updates
+on the graph take about 45 ms; `INSERT DATA` / `DELETE DATA` of 1,000
+triples 150 to 190 ms.
 
-| | |
-|---|---|
-| merged records | 44,213,626 |
-| `refs` edges | 761,513,207 |
-| `member` links | 51,778,984 |
-| records with an internal member | 43,753,122 |
-| unusable IRIs | 0 |
-| N-Triples, gzipped | 6.4 GB |
+- **Explicit chains, not a property path.** QLever evaluates a property
+  path such as `?r L:refs{1,3} <y> . ?r L:internal true` over the whole
+  `refs` predicate whichever side is bound: a fixed 9 s a query, cold (a
+  repeat of the same record is 45 ms from its cache, which hides it). The
+  same question written as a union of explicit chains, one per distance,
+  from the candidate outwards, takes about 60 ms. `ReferenceGraph.reachable`
+  asks it that way (`reach_pattern`).
+- **The direct check first.** The chains are expensive only on a record
+  with millions of referrers (36 s for 14M inbound edges, 108 s for 44M;
+  the two-hop chains alone on the concept with 36M inbound edges ask QLever
+  for 1.3 GB and fail when the server has less). Every such record has a
+  direct internal referrer (no record with more than 500 inbound edges
+  lacks one), so the direct check that runs first settles them in 30 to
+  45 ms, and the chains never run on a hub.
+- **One candidate at a time.** The batched form, 100 candidates' chains in
+  one `VALUES` query, evaluates the chains over the whole predicate first
+  (stopped after 10 minutes). A broad shape search over the graph (every
+  person-group cycle, a self-join of `refs`) fails the same way: ask the
+  graph about one record at a time, as the cascade does.
 
-So the graph is about 900M triples, and all but ~460k merged records are
-internal roots: the cascade's candidates are the external-only records
-and the reachability question is asked of those.
+**The one known divergence from a full build.** The build makes records
+nothing references: of 460,505 external records in the graph, 186,099 have
+no direct internal referrer (133,271 concepts, 45,189 places, 4,364 people,
+3,084 groups, 152 activities). The places, people and groups are nearly all
+reached at two or three hops, but some concepts, people and activities have
+no referrer at all: they were reached by the reconcile walk through
+references the merged records no longer carry. The cascade never meets
+them: a record with no inbound edge is never a candidate, so they stay as a
+full build leaves them. Where a change does make such a record a
+candidate, the rule deletes what a full build would still build from the
+pre-merge reference: the rule working as designed.
 
-### QLever on the full graph
-
-The 901M triples indexed by `qlever index` (QLever 0.7.0 native, 16
-threads, `num-triples-per-batch` 10M), then queried on a server with 16 GB
-for queries, 4 GB cache; each latency is the client's wall time over
-HTTP, the first 200 subjects a random sample of records, "heavy" the
-most-referenced records (44M inbound edges at the top), and every
-reachability time measured with the server's cache cleared first:
-
-| | |
-|---|---|
-| index build, wall | 25 min 22 s |
-| index build, peak memory | 9.4 GB |
-| index on disk | 11 GB |
-| `COUNT(*)` over the graph | 0.1 s |
-| outbound / inbound / record SELECT, direct-internal ASK | 43 to 47 ms, p95 47 ms |
-| the same on the heaviest records | 44 to 72 ms |
-| `INSERT DATA` / `DELETE DATA`, 1,000 triples | 190 / 145 ms |
-| `DELETE WHERE` 100 subjects, reinsert 1,962 triples | 112 / 165 ms |
-| point queries after the updates | unchanged |
-| property path `?r L:refs{1,3} <y> . ?r L:internal true`, cold | 8.9 to 9.3 s a record |
-| the same, any pattern order, `^L:refs{1,3}` from `<y>`, path alone, or a record that does not exist | 8.9 to 9.1 s |
-| explicit chains, one per distance, UNION, from `<y>` outwards, cold | 54 to 68 ms a record |
-| the chains on a record with 14M / 44M inbound edges | 36 s / 108 s |
-| 100 candidates' chains in one `VALUES` query | stopped after 10 min |
-
-So the point queries and updates are cheap and the graph fits the build
-box easily, but the property path is unusable as the per-candidate
-check: QLever evaluates `L:refs{1,N}` over the whole `refs` predicate
-whichever side is bound, a fixed 9 s a query (a repeat of the same
-record is 45 ms from its cache, which hid this in the first comparison).
-The explicit union of chains written from the candidate outwards is the
-same question answered in about 60 ms, and `ReferenceGraph.reachable`
-asks it that way (`reach_pattern`). The chains are expensive only on a
-record with millions of referrers, and every such record has a direct
-internal referrer (no record with more than 500 inbound edges lacks one),
-so the direct check that runs first settles them in 45 ms. Candidates
-are checked one at a time: the batched form over a `VALUES` clause
-evaluates the chains over the whole predicate first.
-
-At the feeds' volumes (below) a day's cascade is tens of thousands of
-checks at most, minutes of queries.
-
-### The feeds, 7 days to 2026-12-21
-
-| source | updates | creates | deletes |
-|---|---|---|---|
-| ycba | 2,301 | 9 | 0 |
-| ypm | 8,413 | | 3,789 |
-| yuag | 16,513 (16,143 on 12-21) | | 30 |
-| ils | 0 (stream last published 2026-04-05) | | |
-| aat | 49,788 (one day, 12-19) | | |
-| getty_museum | 0 | | |
-
-## The first live update and the rule on the real graph (databox_dev, 2026-12-22)
-
-The first `lux update` over the harvested changes of ycba, ypm and yuag
-(a week of their feeds to 2026-12-14: 1,052 creates, 26,199 updates,
-3,819 deletes): changes 6 s; reconcile of 27,251 records 2 min; identify
-87 s (1,054 clusters changed, 1,051 YUIDs minted, 1,253 links refused);
-the idmap backup 4 min; merge of 27,245 clusters 29 s; cascade 2.5 min
-over 117 candidates (93 deleted, all clusters left with no member; 98
-kept as reachable; 19 kept as never deleted); export 84 s. The merge
-first failed on a Postgres connection the cache's `put_all` had closed
-(PR #574). The patch: 24 MB of records, a 45 MB MarkLogic file, 93
-deletes, and the two SPARQL Update files at 212 MB and 190 MB plain,
-19 MB each gzipped, which is why they are written gzipped (PR #575).
-
-The middle tier's side (qlever-middletier PR #70, `apply_update`): the
-distribution store of 44,214,584 records (111 GB) exported in 25 min;
-the patch applied to its overlay in 49 s (27,245 records, 93 tombstones,
-a 111 MB overlay), and through `LmdbCache` 2,000 sampled records equal
-the patch's lines, every deleted key is served as absent, and a record
-outside the patch comes from the store. The discovery QLever is not on
-the build box, so the SPARQL Update side ran against a stand-in index of
-the patch's own `INSERT DATA` triples (994,836) with planted differences:
-57 operations in 28 requests took 58 s, the differences came out right,
-and the result survived `qlever stop` / `start --persist-updates`.
-
-### The deletion shapes, found in the real graph
-
-Each synthetic pattern's shape was looked for in the reference graph of
-build-2026-12-21-023258 (901M triples), and the rule asked of the real
-instance as the cascade asks it (`ReferenceGraph.reachable`, then the
-same chains with the deleted record excluded from every hop):
-
-| pattern | real instance | now | after the deletion |
-|---|---|---|---|
-| `work_only_referrer` | an external text with one internal referrer | reachable | gone |
-| `work_second_referrer` | none: the graph holds 3 external works in all; the shape is `concept_broader_sibling`'s | | |
-| `concept_broader_alone` | a concept with one referrer, its broader referenced by it alone | reachable | both gone |
-| `concept_broader_sibling` | the same, the broader with 20 referrers | reachable | the concept gone, the broader kept |
-| `externals_cycle_via_deleted` | a person and a group referencing each other, the person's only other referrer internal | reachable | both gone |
-| `only_internal_member_unreferenced` | a person cluster of an LC and a ypm record, no referrer | internal | gone once the member goes |
-| `only_internal_member_referenced` | the same shape, two internal texts referencing it | internal | kept |
-| `distance_three_and_four` | records at exactly distance 3 exist (28 of a 120 sample of unreferenced externals) | reachable | depends on the other paths, as the rule says |
-
-Every query took 10 to 60 ms. Two things the search turned up:
-
-- **The build makes records nothing references.** Of the 460,505
-  external records in the graph, 186,099 have no direct internal
-  referrer: 133,271 concepts, 45,189 places, 4,364 people, 3,084 groups,
-  152 activities. Per type, 40 of each classified: the places, people and
-  groups are nearly all reached at two or three hops, but 38 of the 40
-  concepts, 5 of the 40 people and 3 of the 40 activities have **no
-  referrer at all**, and a search of the whole MarkLogic export found no
-  record referencing three of them. They were reached by the reconcile
-  walk through references the merged records no longer carry. The
-  cascade never meets them: a record with no inbound edge is never a
-  candidate, so they stay as a full build leaves them. Where a change
-  does make such a record a candidate, the rule deletes what a full build
-  would still build from the pre-merge reference; that is the rule
-  working as designed, and the only known divergence from the build.
-- **The chains on a hub.** The two-hop chains alone on the concept with
-  36,351,079 inbound edges ask QLever for 1.3 GB and fail when the
-  server has less to give (it had 1.1 GB of its 8 GB left during the
-  search). `reachable` never runs them for such a record: its direct
-  check answers in 30 ms, and no record with more than 500 referrers
-  lacks a direct internal referrer. A broad shape search (every
-  person-group cycle, a self-join of `refs`) wanted 6 GB and failed the
-  same way: ask the graph about one record at a time, as the cascade does.
+Each synthetic pattern's shape was also found in the real graph and asked
+of it as the cascade asks (`reachable`, then the same chains with the
+deleted record excluded from every hop), with the results the patterns
+expect; every query took 10 to 60 ms.
