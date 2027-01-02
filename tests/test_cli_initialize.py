@@ -17,6 +17,7 @@ from lux_pipeline import runtime
 from lux_pipeline.cli import initialize, testinstall
 from lux_pipeline.config import Config
 from lux_pipeline.environment import EnvFile
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.storage.postgres.server import PostgresServer
 
 PIPELINE_CONFIGS = ROOT.parent / "pipeline-configs"
@@ -53,7 +54,7 @@ def _no_network(monkeypatch, tmp_path):
         def raise_for_status(self):
             pass
 
-    monkeypatch.setattr(initialize.requests, "get", lambda url, **kw: Resp())
+    monkeypatch.setattr(network_http.requests, "get", lambda url, **kw: Resp())
     monkeypatch.setattr(PostgresServer, "probe", lambda self, timeout=5: f"PostgreSQL 16 at {self.describe()}")
     # the database offer: nobody at the keyboard (`init`'s Keyboard), so
     # nothing is asked or created unless a test says so
@@ -151,7 +152,7 @@ def test_no_schemas_and_fetch_failures(tmp_path, monkeypatch, capsys):
         return type("R", (), {"text": '{"$schema": "https://json-schema.org/draft/2020-12/schema"}',
                               "raise_for_status": lambda self: None})()
 
-    monkeypatch.setattr(initialize.requests, "get", flaky)
+    monkeypatch.setattr(network_http.requests, "get", flaky)
     root = tmp_path / "b"
     init([str(root)])
     out = capsys.readouterr().out

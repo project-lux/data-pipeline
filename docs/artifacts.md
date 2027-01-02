@@ -1205,7 +1205,7 @@ ways, in the order first given), and `origins`, `pair_key`
   `differentFrom/wikidata_disambiguations.csv`, every two items one
   disambiguation page says are different from it (about 700,000 and
   200,000 pairs, 15 s). Fetched as TSV and streamed to disk
-  (`base.sparql_tsv`), written as sorted `from,to` CSVs with each pair
+  (`SparqlClient.tsv`), written as sorted `from,to` CSVs with each pair
   once either way round; a row that is not two IRIs (Wikidata's unknown
   value, a property) is left out with a warning, and the queries filter
   them anyway. `maxAgeDays` 90, `errorAgeDays` 365.

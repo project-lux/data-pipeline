@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from lux_pipeline.process.base.fetcher import Fetcher
+from lux_pipeline.process.network.http import HttpClient
 from lux_pipeline.sources.getty.fetcher import GettyFetcher
 
 
@@ -18,7 +19,8 @@ def fetcher(monkeypatch, body, status=200, found=()):
     f.name = "aat"
     f.networkmap = {}
     f.make_fetch_uri = lambda ident: f"https://data.getty.edu/vocab/aat/{ident}"
-    f.session = SimpleNamespace(get=lambda url: SimpleNamespace(status_code=status, text=body))
+    f.client = HttpClient(session=True)
+    f.session = SimpleNamespace(get=lambda url, **kw: SimpleNamespace(status_code=status, text=body))
     monkeypatch.setattr(Fetcher, "fetch", lambda self, ident: (
         {"data": {"id": f"http://vocab.getty.edu/aat/{ident}"}, "identifier": ident, "source": "aat"}
         if ident in found else None))

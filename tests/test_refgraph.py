@@ -30,7 +30,7 @@ from lux_pipeline.config import Config
 from lux_pipeline.config_schema import SETTING
 from lux_pipeline.progress import Runs
 from lux_pipeline.storage.qlever import refgraph
-from lux_pipeline.storage.qlever.base import QleverError, QleverStorage, SparqlClient
+from lux_pipeline.storage.qlever.base import QleverClient, QleverError, QleverStorage
 from lux_pipeline.storage.qlever.refgraph import NS, ReferenceGraph
 from webui_fixtures import make_installation
 
@@ -503,7 +503,7 @@ def test_check_levels(tmp_path, qlever, monkeypatch, server):
     g.build()
     # running and answering: nothing to say
     g.url = server.url
-    g.client = SparqlClient(server.url, token=g.token)
+    g.client = QleverClient(server.url, token=g.token)
     assert g.check() == []
     server.fail = 500                                    # listening, not answering
     assert g.check() == [("error", f"something listens at {server.url} but does not answer "

@@ -58,12 +58,11 @@ import functools
 import ipaddress
 import logging
 import os
-import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-import requests
 import ujson as json
+from lux_pipeline.process.network.http import TRANSIENT, HttpClient
 from lux_pipeline.process.utils import safe_xml
 
 from lux_pipeline.process.utils.objects import importObject, roots_of
@@ -211,19 +210,15 @@ class HarvestProtocol:
         return (self.CONNECT_TIMEOUT, self.READ_TIMEOUT.get(typ, self.READ_TIMEOUT["page"]))
 
     def get(self, uri, typ):
-        """``session.get(uri)`` with `typ`'s timeout; a collection, page or
+        """``client.get(uri)`` with `typ`'s timeout; a collection, page or
         PMH list that times out or cannot connect is asked again `RETRIES`
-        times. Raises what the last attempt raised."""
-        tries = 1 if typ in ("item", "record") else 1 + self.RETRIES
-        for attempt in range(tries):
-            try:
-                return self.session.get(uri, timeout=self.timeout(typ))
-            except (requests.Timeout, requests.ConnectionError) as e:
-                if attempt + 1 >= tries:
-                    raise
-                wait = self.RETRY_WAIT[min(attempt, len(self.RETRY_WAIT) - 1)]
-                logger.warning(f"{self.prefix}: {typ} {uri}: {e}; asking again in {wait}s")
-                time.sleep(wait)
+        times, after the `RETRY_WAIT` seconds (the client's `retrying`).
+        Raises what the last attempt raised."""
+        def ask():
+            return self.client.get(uri, timeout=self.timeout(typ))
+        if typ in ("item", "record"):
+            return ask()
+        return self.client.retrying(ask, f"{self.prefix}: {typ} {uri}", errors=TRANSIENT)
 
     def on_site(self, url, origin, what):
         """Whether `url` belongs to the feed at `origin` (`site_of`); logs an
@@ -247,8 +242,9 @@ class HarvestProtocol:
         self.fetcher = config.get("fetcher", None)
         self.seen = {}
         self.deleted = {}
-        self.session = requests.Session()
-        self.session.headers.update({"Accept-Encoding": "gzip, deflate"})
+        # the feed's pages and, by `default_fetcher`, its records
+        self.client = HttpClient(session=True, headers={"Accept-Encoding": "gzip, deflate"},
+                                 attempts=1 + self.RETRIES, pause=self.RETRY_WAIT)
         self.progress = null_progress
         self.total = 0
         self.page = None
@@ -260,6 +256,15 @@ class HarvestProtocol:
         self.page_cache_source = config.get(
             "activitystreams_cache_source", getattr(configs, "activitystreams_cache_source", "") or ""
         )
+
+    @property
+    def session(self):
+        """The client's `requests.Session`."""
+        return self.client.session
+
+    @session.setter
+    def session(self, session):
+        self.client.session = session
 
     def set_page_cache(self):
         """Resolve the page cache from ``activitystreams_cache_source`` unless one was assigned."""

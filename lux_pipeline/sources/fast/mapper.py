@@ -13,7 +13,7 @@ from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_de
 from lux_pipeline.process.utils import safe_xml
 import re
 
-import requests
+from lux_pipeline.process.network.http import HttpClient
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -34,7 +34,7 @@ def get_wikidata_qid(wikipedia_url):
         endpoint = "https://www.wikidata.org/w/api.php"
         params = {"action": "wbgetentities", "sites": "enwiki", "titles": title, "format": "json"}
 
-        response = requests.get(endpoint, params=params)
+        response = HttpClient().get(endpoint, params=params)
         data = response.json()
 
         entities = data.get("entities", {})

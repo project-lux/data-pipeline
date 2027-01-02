@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import lux_pipeline.process.base.harvester as harvester_mod
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.process.base.harvester import (
     ASHarvester,
     ASProtocol,
@@ -897,7 +898,7 @@ def test_requests_carry_their_timeouts_and_records_get_thirty_seconds():
 def test_a_page_that_times_out_is_asked_again(monkeypatch):
     import requests
     waits = []
-    monkeypatch.setattr(harvester_mod.time, "sleep", waits.append)
+    monkeypatch.setattr(network_http.time, "sleep", waits.append)
     proto = make_as()
     proto.session = TimedSession(as_pages(), fail={P2: [requests.Timeout("slow"), requests.Timeout("slow")]})
     assert [ident for _, ident, _, _ in proto.crawl()] == ["c", "b", "a", "d"]
@@ -906,7 +907,7 @@ def test_a_page_that_times_out_is_asked_again(monkeypatch):
 
 def test_a_page_that_never_answers_ends_the_walk(monkeypatch, caplog):
     import requests
-    monkeypatch.setattr(harvester_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     proto = make_as()
     proto.session = TimedSession(as_pages(), fail={P2: [requests.Timeout("slow")] * 3})
     with caplog.at_level(logging.ERROR, logger="lux_pipeline"):

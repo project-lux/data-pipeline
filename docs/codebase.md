@@ -17,7 +17,7 @@ The rest of the code is divided according to function:
 * cli/: the `lux` command, one module per command
 * process/: the work itself
   * base/: only classes a configuration record names in a `*Class` key: the base classes the sources extend (acquirer, downloader, fetcher, harvester, index_loader, loader, mapper, reconciler); `file_feed.py` (an Activity Streams feed read from files, for tests and small instances) and `uploader.py` (which files an upload record sends where)
-  * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`). Nothing here knows of sources; the classes sources instantiate are in base/
+  * network/: how we talk to other machines, a module per protocol: the transfers that move files (`http.py`, `rsync.py`, `s3.py`, on `base.py`'s `Transfer`) and the clients that ask (`http.py` `HttpClient`, `sparql.py` `SparqlClient`). Nothing here knows of sources; the classes sources instantiate are in base/
   * collector: follow links in records to collect more records
   * reconciler: given a record, find other records that describe the same entity
   * identity_resolver: each reconcile slice's log of assertions (`AssertionLog`), and the identity map resolved from them (`IdentityResolver`)
@@ -62,6 +62,7 @@ New code extends the class whose job it is; it is not a stand-alone module of fu
 | changes records as they are mapped, from a table | a rule | `artifacts/rules/base.py` `Rule` |
 | decides what leaves the machine after a build | an uploader | `process/base/uploader.py` `BaseUploader` |
 | moves files or data to or from a kind of place | a transfer | `process/network/` `Transfer` (`base.py`; a module per protocol) |
+| asks a web server or a SPARQL endpoint | a client | `process/network/http.py` `HttpClient`, `sparql.py` `SparqlClient` (never `requests` directly) |
 | keeps records | a cache | `storage/cache/abstract.py` `AbstractCache` |
 | keeps values by key | a map | `storage/idmap/abstract.py` `AbstractMap` |
 | says which YUID a URI has | an identity map | `storage/idmap/abstract.py` `AbstractIdmap` |
@@ -93,6 +94,8 @@ For each ActivityStreams collection in the configuration, walk backwards through
 fetch_collection() merely gets the collection JSON and records the reference to the last page.
 Then while there are pages, fetch_page() fetches the page JSON and extracts the list of items. It returns them to be fed to process_items() which does most of the work.
 process_items() steps through the list of items and determines whether to stop or process the item, mostly consisting of workarounds for poorly constructed feeds. The actual work is at the end of the function where it fetches the record, gets its identifier, and adds it to the data cache in self.storage
+
+Every request the walk makes goes through the protocol's `HttpClient` (`HarvestProtocol.get`: the page and record timeouts, a page asked again after a timeout), and only to URLs on the feed's own site (`site_of`, `on_site`); a source's fetcher asks through its own client (`Fetcher.client`). New network code asks through a client too, so it gets the same User-Agent, timeouts and retries.
 
 A source whose changes do not come as a feed has a protocol of its own and a harvester with `own_feed = True` (`OwnFeedHarvester`), which `lux harvest` then takes without an `activitystreams` key: `sources/wikidata/harvester.py` (the items the last build used, each compared with when Wikidata last changed it), `sources/japan/harvester.py` (NDL's weekly files) and `process/base/file_feed.py` (a feed in files).
 
