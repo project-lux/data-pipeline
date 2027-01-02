@@ -124,6 +124,16 @@ In `<data_dir>/wikidata_ids/plan-<UTC time>/`:
   `plan.tsv`'s md5, size and rows. `over_limit` is true, and the command
   fails without publishing it, when more than the record's `maxChange`
   (0.25) of the values on Wikidata would be replaced or removed.
+* `signature.json`: the plan signed with the planner record's key,
+  `~/.lux/keys/wikidata_ids_plan.key`: an HMAC-SHA256 over the SHA-256 of
+  every file in the directory, the directory's name, the idmap's update
+  token, the key's name and the signature's version. The key is made,
+  readable by its owner alone, the first time a plan is signed (a warning
+  in the log says so), and read before anything else, so a key that cannot
+  be read stops the command before Wikidata is read; the sending machine
+  needs a copy (below). A plan made before plans were signed is signed
+  when it is sent again with `--file` (a warning says so: check it is one
+  this machine made).
 
 The directory is then sent to `<dest>plan-<time>/`, `plan.json` last, and
 `<dest>latest-plan.json` is pointed at it: the plan's name and URL, when it
@@ -162,17 +172,44 @@ lux upload --type wikidata_ids --limit 30
 ```
 
 reads `latest-plan.json` in `plans`, copies that plan to
-`<data_dir>/wikidata_ids/fetched/<plan>/` (the last two are kept), and
-sends it only whole: `plan.tsv` must be the file `plan.json` describes, the
-pointer's token the plan's, and the plan not over `maxChange`. Only the
-production machine can write below `plans`, which is what makes a plan its:
-one made from another idmap never lands there. Before each turn of 500
+`<data_dir>/wikidata_ids/incoming/<pid>/<plan>/` (one directory a run),
+checks it there and only then
+moves it to `<data_dir>/wikidata_ids/fetched/<plan>/` (the last two are
+kept; a plan that fails a check is removed, and never counts as one of
+them), and sends it only whole: `plan.tsv` must be the file `plan.json`
+describes, the pointer's token the plan's, and the plan not over
+`maxChange`. What it reads from the bucket is checked before it is used:
+
+* the pointer must name a plan directory (`plan-<YYYYMMDD>T<HHMMSS>Z`)
+  directly below `plans`, and nothing is copied otherwise;
+* the plan must not be older than the newest signed one this machine has
+  checked (kept in `<data_dir>/wikidata_ids/sender.json`): a pointer turned
+  back to an old plan is refused, so an old plan is never sent again. An
+  unsigned plan sent with `--allow-unsigned` never becomes that mark, so
+  a forged name cannot keep the real plans after it out. Do not delete
+  `sender.json` to clear an error without looking at what the pointer
+  names: without it the latest plan is taken as new, whatever it is;
+* every row of `plan.tsv` must be one the planner writes: five cells, an
+  item (`Q123`), `add`, `replace` or `remove`, and LUX IDs
+  (`<slug>/<uuid>`) where the action has them, empty where it has none;
+  the first that is not stops the run, naming its line;
+* the plan must be signed (`signature.json`) as it is, for the pointer's
+  token, with the planner record's key (`wikidata_ids_plan`, its record
+  disabled on this machine but there), and hold no file the signature does
+  not list. This is checked first, before any of its files is read. A
+  wrong signature is always refused; an unsigned plan (one published
+  before plans were signed) is sent only with `--allow-unsigned`.
+
+Only the production machine can write below `plans` (the bucket's policy:
+only its role may write `wikidata/prod/`), and only it holds the key, so a
+plan from another idmap neither lands there nor passes the signature. Before each turn of 500
 items the pointer is read again, and once a newer plan is there the run
 stops: the next run takes that one, and what this one made is `done` in it.
-A plan all sent (every upload arrived, without `--limit`) gets `sent.json`
-beside its copy, and a run that finds the latest plan sent says so and
-does nothing more; with `--remove` it sends one whose removals were left
-out.
+A plan all sent (every upload arrived, without `--limit`) is marked so in
+`sender.json` (never in the plan's directory: whatever is there came from
+the bucket), and a run that finds the latest plan sent says so and does
+nothing more, copying nothing; with `--remove` it sends one whose removals
+were left out.
 
 The bot logs in with a bot password (Special:BotPasswords, the "Edit
 existing pages" grant), kept in `~/.lux/wikidata-bot.json` and readable by
@@ -214,7 +251,8 @@ On the production machine a plan can also be sent from where it was made,
 without S3: `lux upload --type wikidata_ids --file
 <data_dir>/wikidata_ids/plan-<time>`. That refuses a plan made on another
 machine, from another idmap, or before the last build (the idmap's update
-token has changed since: make a new plan).
+token has changed since: make a new plan), and one that is not signed
+(`--allow-unsigned` sends it anyway).
 
 ## The sending machine
 
@@ -227,13 +265,27 @@ A small machine of its own, which runs while production sleeps:
    way to read `s3://yale-lux-data/wikidata/prod/`: an instance role, or
    the `~/.aws` profile `LUX_AWS_PROFILE` names. Never
    `LUX_CANONICAL_IDMAP`: it has no idmap.
-3. The bot's credentials in `~/.lux/wikidata-bot.json`, mode 0600.
+3. The bot's credentials in `~/.lux/wikidata-bot.json`, mode 0600, and a
+   copy of the production machine's `~/.lux/keys/wikidata_ids_plan.key` at
+   the same path, mode 0600 (in `~/.lux/keys/`, mode 0700): without it no
+   plan passes its signature. Only that key: the idmap backup's never goes
+   on this machine.
 4. `lux config set wikidata_ids disabled false --local`, then
    `lux upload --type wikidata_ids --check` (logs in, sends nothing).
 5. A timer runs `lux upload --type wikidata_ids --max-workers 1` every
    hour or so, one run at a time (`flock -n`): a run with nothing new reads
    only the pointer; one that stopped carries on, reading again the items
    the last one reached.
+
+When signing is first deployed, the latest plan in the bucket is unsigned,
+so each run of the timer fails on it until the production machine
+publishes a signed plan (after its next update). Leave it failing, or send
+that plan once by hand with `--allow-unsigned`: never put
+`--allow-unsigned` in the timer, where it would let anyone who can delete
+`signature.json` in the bucket past the check. The first run of this code
+also does not know the latest plan was sent already (the old mark,
+`sent.json` beside the plan's copy, is no longer read), so it reads that
+plan's items once more; each is `done` already.
 
 The plan is made from the build of the day before, so an item edited on
 Wikidata since is skipped, and settled by the next plan.

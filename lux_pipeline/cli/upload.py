@@ -214,6 +214,9 @@ class CommandHandler(CH):
         ap.add_argument("--limit", type=int, metavar="N",
                         help="With --type wikidata_ids: send only the first N edits of "
                              "the plan, whole items")
+        ap.add_argument("--allow-unsigned", dest="allow_unsigned", action="store_true",
+                        help="With --type wikidata_ids: send a plan that is not signed (one "
+                             "made before plans were signed); a wrongly signed one is never sent")
         ap.add_argument("--remove-unlinked", dest="remove_unlinked", action="store_true",
                         help="With --type wikidata_ids_plan: also remove the ids whose record LUX "
                              "still has but no longer links to any Wikidata item (otherwise "

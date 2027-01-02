@@ -668,6 +668,7 @@ succeeds.
 | `--remove-unlinked` | With `--type wikidata_ids_plan`: also remove the IDs whose record LUX still has but no longer links to any Wikidata item ([wikidata-ids.md](wikidata-ids.md)). |
 | `--remove` | With `--type wikidata_ids`: also make the plan's removals (left out and counted otherwise). |
 | `--limit N` | With `--type wikidata_ids`: make only the plan's first N edits, whole items. |
+| `--allow-unsigned` | With `--type wikidata_ids`: send a plan that is not signed (one published before plans were signed). A wrongly signed plan is never sent ([wikidata-ids.md](wikidata-ids.md)). |
 | `--force` | Run an upload that reads what a build writes even though a build looks to be running. |
 
 ### lux build

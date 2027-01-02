@@ -164,13 +164,19 @@ def count_lines(fh, limit=COUNT_LINES_BELOW):
 BACKUP_GZIP_LEVEL = 1
 
 
-def md5_file(path):
-    """The MD5 of the file at `path`, in hex, read a megabyte at a time."""
-    h = hashlib.md5()
+def md5_file(path, algorithm="md5"):
+    """The MD5 (or another `algorithm` of hashlib's) of the file at
+    `path`, in hex, read a megabyte at a time."""
+    h = hashlib.new(algorithm)
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def sha256_file(path):
+    """The SHA-256 of the file at `path`, in hex (`md5_file`)."""
+    return md5_file(path, "sha256")
 
 
 # --- writing ----------------------------------------------------------------

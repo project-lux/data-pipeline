@@ -840,7 +840,17 @@ oid and file node, no cost to writes, errs towards changed), a native backup in
 `<backup_dir>/offsite/<name>/<map>-<UTC>/` with the marker and token in its manifest, sent with
 `manifest.json` last, then `finish` writes `<dest>latest-<map>.json` and prunes to `keep` (2);
 `stale` compares the marker with the pointer's; `idmap_backups`, `backup_reminder` (logged by `lux
-restore` of a map and `pg-maintain --expire-yuids`). `lux upload --type NAME|--all [--list]
+restore` of a map and `pg-maintain --expire-yuids`). `UploadSignature(name)`: an upload record's
+key, `~/.lux/keys/<name>.key` (`lux_home_file`; 32 random bytes in hex, 0600 in a 0700 directory,
+made by `sign` the first time, written under a temporary name and linked into place, never
+replaced, and on a filesystem without hard links a `RuntimeError` saying so, with no fallback;
+`key()` refuses one that is another user's or open to others, or in such a directory),
+`sign(dir, token)` writes `signature.json` there (`SIGNATURE`: the version, the key's name, the
+directory's name, the token, the SHA-256 of every file below and an HMAC-SHA256 of all of them),
+`verify(dir, token, required, keys, allow_unsigned=False, exact=False)` refuses a wrong or
+malformed signature always (a `RuntimeError`), a key not in `keys` (`BaseUploader.record_names`:
+the upload records of a class, disabled ones too), with `exact` a file it does not list, and a
+missing one unless allowed; the files signed keep their formats (the Wikidata plans). `lux upload --type NAME|--all [--list]
 [--check] [--build-check --phases P,..]`; each upload checks it can write before it makes anything
 (`UploadManager.prepare_single`), and `--type NAME --file PATH` sends what a failed upload made
 instead of making it again (`BaseUploader.uploads_from`: the idmap backup's directory, its
@@ -1226,7 +1236,7 @@ made), and `read_json(path)` reads a JSON file back. `write_private` writes a fi
 an existing file made so before anything is written) in place, not renamed: the machine's `.env`
 may be a link to `~/.lux/default.env`. `last_lines(path, n)` / `last_line(path)`: a file's last
 non-empty lines, from its last 4 KB (a detached run's error, `--background` and the web runner).
-Also `md5_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
+Also `md5_file` (another hashlib `algorithm` too), `sha256_file`, `size_text`, `BACKUP_GZIP_LEVEL`.
 
 ## `process/utils/host.py`
 
@@ -1305,7 +1315,9 @@ master), in `records.Journey`'s `subsidiary`, `lux show` and the web record page
 
 docs/wikidata-ids.md: the Yale LUX IDs (P13591) on Wikidata, two uploads sharing `LuxIdPlans`
 (`check_canonical`, `plan_files`, `check_files`: `plan.json`'s `files` entry, `plan.tsv`'s md5 and
-size, not `over_limit`; `read_plan`, `prune_plans`). `LuxIdPlanner` (`wikidata_ids_plan`, `dest`
+size, not `over_limit`; `read_plan`: every row checked by `row_problem`, five cells, `PLAN_ITEM` (`Q123`, as
+the planner writes it), an action of `WikidataTransfer.ACTIONS`, `old`/`new` a `sources/wikidata/base.LUX_ID` or empty as `ROW_SHAPES`
+says, a ValueError naming the line; `check_signature`; `prune_plans`). `LuxIdPlanner` (`wikidata_ids_plan`, `dest`
 `s3://yale-lux-data/wikidata/{machine}/`, `after: update`, `reads_build`) reads what the
 bot uploaded (`read_uploads`, from the `wikidata_lux_id_edits` artifact, required, brought up to
 date first: `artifacts/wikidata.py` `BotEdits`, a bot's edits to one property, as every account it
@@ -1319,22 +1331,35 @@ query-next.wikidata.org, its answers in the plan directory while read) into one 
 each, whose `settle` decides a class at a time (records of different classes are all listed; two of
 one class, by the ID's first part, are a merge LUX missed: `same_class`, neither listed; a record
 more than one item is in is `shared_record`, and nothing of its class changes on those items), and
-`make_plan` writes `plan.tsv` / `review.tsv` / `plan.json` to `<data_dir>/wikidata_ids/plan-<UTC>/`.
+`make_plan` writes `plan.tsv` / `review.tsv` / `plan.json` to `<data_dir>/wikidata_ids/plan-<UTC>/`
+and signs them (`process/base/uploader.UploadSignature`, the record's own key, made the first time
+and read before anything else).
 A live record's id that LUX has neither another item for nor another record of that class for the
 item is `unlinked` (mostly joined through VIAF, no longer a source): left alone and counted,
 removed with `--remove-unlinked` (`BaseUploader.options` / `params`). Never re-adds a value gone
 since the bot uploaded it, never touches a live record's value the bot did not upload; over
 `maxChange` fails, unsent. The directory goes to `<dest>plan-<UTC>/` (`upload_of`, `plan.json`
 last); `finish` writes `<dest>latest-plan.json` (plan, url, token, rows, machine) and keeps `keep`
-(7) plans here; `--file` sends one again (`check_files`). `check_canonical`: only where the
+(7) plans here; `--file` sends one again (`check_files`; its signature checked, or made for a plan
+from before signing). `check_canonical`: only where the
 machine's own environment sets `LUX_CANONICAL_IDMAP` to the idmap in use (the production machine; a
 development build's YUIDs must never reach Wikidata). `LuxIdUploader` (`wikidata_ids`, `dest`
 `https://www.wikidata.org/`, `plans` the planner's filled-in `dest`): no idmap, no Postgres;
-`fetch_latest` reads the pointer, copies the plan to `<data_dir>/wikidata_ids/fetched/<plan>/`
-(`KEEP_FETCHED` 2) and checks it (`check_files`, the pointer's token); `NothingDue` when its
-`sent.json` is there (`finish`: every upload arrived, no `--limit`, still the latest; `--remove`
-needs a mark made with it). `--file` (`uploads_from`, the planning machine): `check_plan` (this
-machine, this idmap, the idmap's update token unchanged) and `check_files`. `uploads_of`: the rows by
+`fetch_latest` reads the pointer and checks it before anything is copied (`check_pointer`: `plan`
+a `PLAN_DIR`, `url` exactly `<plans><plan>/`; not older than `state`'s `newest`, the newest
+signed plan this machine has checked, in `<data_dir>/wikidata_ids/sender.json`, `STATE`: an
+unsigned one taken with `--allow-unsigned` is `plan` but never `newest`); `NothingDue`, nothing
+copied, when that `plan` is marked `sent`; otherwise copies the plan to
+`incoming/<pid>/<plan>/` (`incoming_dir`; those of runs gone are removed) and checks it there,
+the signature first (`check_signature`: the key of a
+`LuxIdPlanner` record, `BaseUploader.record_names`, disabled ones too; `exact`, no file it does not
+list; for the pointer's token; unsigned only with `--allow-unsigned`, the `allow_unsigned`
+option), then `check_files` and the pointer's token; one that fails is removed, one that passes is
+moved to `fetched/<plan>/` and pruned to `KEEP_FETCHED` (2, never the one just fetched:
+`prune_plans(current=)`); `sent` is the mark `finish` puts in `sender.json` (every upload arrived,
+no `--limit`, still the latest; `--remove` needs a mark made with it; never a file in the plan's
+directory). `--file` (`uploads_from`, the planning machine): `check_plan` (this
+machine, this idmap, the idmap's update token unchanged), `check_files` and `check_signature`. `uploads_of`: the rows by
 item, removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
 `ITEMS_PER_UPLOAD` items, each naming its published plan; `process` sends nothing once the pointer
 names a newer plan (`superseded`), else gives them to the transfer with `SUMMARIES` (each ends
