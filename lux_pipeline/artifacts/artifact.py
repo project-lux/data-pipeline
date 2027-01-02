@@ -64,7 +64,7 @@ import time
 
 from lux_pipeline.process.utils.checkout import Checkout
 from lux_pipeline.process.utils.io import md5_file
-from lux_pipeline.process.utils.objects import importObject
+from lux_pipeline.process.utils.objects import importObject, roots_of
 from lux_pipeline.progress import null_progress
 
 from .base import ArtifactError, file_rows, said
@@ -104,7 +104,7 @@ class Artifact:
         self.configs = cache.configs
         self.name = name
         self.record = record
-        self.artifact_record = ArtifactRecord(record)
+        self.artifact_record = ArtifactRecord(record, roots_of(self.configs))
         self.check_sources = check_sources
         self.now = now
         self._entry = entry
@@ -561,7 +561,7 @@ class Artifact:
             raise ArtifactError(f"artifact {self.name} has no generatorClass and nothing to "
                                 f"download (input_files, remoteDumpFile or downloaderClass)")
         try:
-            return importObject(path)
+            return importObject(path, roots_of(self.configs))
         except Exception as e:
             raise ArtifactError(f"artifact {self.name}: generatorClass {path}: "
                                 f"{type(e).__name__}: {e}")

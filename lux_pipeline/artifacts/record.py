@@ -25,8 +25,10 @@ class ArtifactRecord:
     """Artifact record `data` (None: a record that is not there, which
     names nothing)."""
 
-    def __init__(self, data):
+    def __init__(self, data, roots=()):
         self.data = data or {}
+        # the extension roots its generator is resolved with (`roots_of`)
+        self.roots = roots
 
     @property
     def generator(self):
@@ -40,7 +42,7 @@ class ArtifactRecord:
         import."""
         if not self.generator:
             return None
-        cls, error = resolve_object(self.generator)
+        cls, error = resolve_object(self.generator, self.roots)
         return None if error else cls
 
     @property

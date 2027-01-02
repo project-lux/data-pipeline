@@ -1,7 +1,7 @@
 import logging
 from lux_pipeline.process.utils.mapper_utils import get_year_from_timespan
 from lux_pipeline.storage.lmdb.index import open_index
-from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object, roots_of
 from lux_pipeline.config_schema import INDEXES, Index
 import re
 import time
@@ -377,7 +377,7 @@ def reconciler_indexes(cfgs):
             r = cfg.get("reconciler")
             cls = type(r) if r is not None else None
             if cls is None and cfg.get("reconcilerClass"):
-                cls, _err = resolve_object(cfg["reconcilerClass"])
+                cls, _err = resolve_object(cfg["reconcilerClass"], roots_of(cfgs))
             if not isinstance(cls, type) or not issubclass(cls, LazyIndexes):
                 continue
             for which, index in INDEX_KINDS:

@@ -20,6 +20,7 @@ changes nothing.
 import logging
 
 from lux_pipeline.artifacts.rules.base import rule_class, table_rules
+from lux_pipeline.process.utils.objects import roots_of
 
 from ..base import ArtifactError
 from .base import CompiledStore, StoreReader, where, write_store
@@ -172,7 +173,7 @@ class RuleSet:
             rec = configs.rules[name]
             if source not in (rec.get("sources") or ()):
                 continue
-            cls, error = rule_class(rec)
+            cls, error = rule_class(rec, roots_of(configs))
             if cls is None:
                 logger.error(f"rule {name}: {error}; not applied")
                 continue

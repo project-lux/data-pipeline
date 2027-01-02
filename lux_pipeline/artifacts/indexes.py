@@ -41,7 +41,7 @@ import os
 import shutil
 
 from lux_pipeline.process.utils.io import Replacing
-from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object, roots_of
 from lux_pipeline.config_schema import Index
 from lux_pipeline.storage.lmdb.base import LMDB_COPY, MAX_KEY_BYTES
 from lux_pipeline.storage.lmdb.index import IndexRunWriter, LoadedRows, LoadedRowSets, \
@@ -62,20 +62,21 @@ def load_rows(cfgs, source, index):
                                       Index.of(index).artifact_name(source)))
 
 
-def source_loader_class(cfg):
+def source_loader_class(cfg, roots=()):
     """The class of source configuration `cfg`'s loader (``loaderClass``),
-    or None when it names none or it cannot be imported."""
+    or None when it names none or it cannot be imported. `roots`: the
+    extension roots (`roots_of`)."""
     path = cfg.get("loaderClass")
     if not path:
         return None
-    cls, error = resolve_object(path)
+    cls, error = resolve_object(path, roots)
     return None if error else cls
 
 
-def load_fed(cfg, index):
+def load_fed(cfg, index, roots=()):
     """Whether source configuration `cfg`'s `index` is made from the rows its
     loader writes as it loads (its ``index_rows``), not by an index loader."""
-    return index in (getattr(source_loader_class(cfg), "index_rows", ()) or ())
+    return index in (getattr(source_loader_class(cfg, roots), "index_rows", ()) or ())
 
 
 def latest_load_rows(cfgs, source, index):
@@ -83,7 +84,7 @@ def latest_load_rows(cfgs, source, index):
     merged from; None for an index not fed by the load, or with no complete
     set."""
     config = cfgs.source_config(source)
-    if config is None or not load_fed(config, index):
+    if config is None or not load_fed(config, index, roots_of(cfgs)):
         return None
     return load_rows(cfgs, source, index).latest()
 
@@ -148,13 +149,14 @@ class LoadRows:
         return False
 
 
-def loader_class(cfg):
+def loader_class(cfg, roots=()):
     """The index loader class source configuration `cfg` names, imported;
-    ArtifactError when it names none or it cannot be imported."""
+    ArtifactError when it names none or it cannot be imported. `roots`: the
+    extension roots (`roots_of`)."""
     path = cfg.get("indexLoaderClass")
     if not path:
         raise ArtifactError(f"source {cfg.get('name')} has indexes but no indexLoaderClass")
-    cls, error = resolve_object(path)
+    cls, error = resolve_object(path, roots)
     if error:
         raise ArtifactError(f"source {cfg.get('name')}: indexLoaderClass {path}: {error}")
     return cls
@@ -218,7 +220,7 @@ class SourceIndex(ArtifactGenerator):
     def load_fed(self):
         """Whether this index is merged from the rows the source's loads
         write (`load_fed`)."""
-        return load_fed(self.source_config(), self.index)
+        return load_fed(self.source_config(), self.index, roots_of(self.configs))
 
     def rows(self):
         """The newest complete `LoadedRows`, or None."""

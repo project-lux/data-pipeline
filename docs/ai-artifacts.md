@@ -542,7 +542,7 @@ One PR each:
      says which result made it.
    * A processor's keys are its `required_keys` / `optional_keys` and
      `record_problems`; `lux config check` takes them through
-     `AiResults.extra_keys`.
+     `AiResults.extra_keys` and `AiResults.part_problems`.
 
    Checked against the CSV: `matches-llm.csv` loaded into a local chai
    database as `links` rows, dumped with the command above and read with

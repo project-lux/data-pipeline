@@ -29,7 +29,7 @@ def cfgs(tmp_path, monkeypatch):
     cfgs.defaults["cache"] = {**cfgs.defaults.get("cache", {}), "a_cache_default": 1}
     cfgs.built = []
 
-    def fake_import(path):
+    def fake_import(path, roots=()):
         if not path:
             return None
 

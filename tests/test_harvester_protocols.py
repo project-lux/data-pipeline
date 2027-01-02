@@ -427,7 +427,7 @@ def test_driver_honours_harvest_protocol_class(monkeypatch):
     class MyProtocol(ASProtocol):
         pass
 
-    monkeypatch.setattr(harvester_mod, "importObject", lambda p: MyProtocol if p == "x.MyProtocol" else None)
+    monkeypatch.setattr(harvester_mod, "importObject", lambda p, roots=(): MyProtocol if p == "x.MyProtocol" else None)
     assert type(ASHarvester(make_config(harvestProtocolClass="x.MyProtocol")).protocol) is MyProtocol
 
 

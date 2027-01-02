@@ -1,7 +1,8 @@
 """`importObject` and `resolve_object`: a class by its dotted path, with or
 without the leading ``lux_pipeline.``. Paths from before the package was
 renamed (``pipeline.``, ``sources.<category>.``) are not rewritten any
-more: they name no module.
+more: they name no module. A path outside the package is imported only
+under an extension root (the system record's ``extension_roots``).
 """
 
 import logging
@@ -9,6 +10,9 @@ import sys
 from pathlib import Path
 
 import pytest
+
+# conftest's stand-in roots are not wanted here: the roots are what is tested
+pytestmark = pytest.mark.no_test_class_roots
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -118,7 +122,57 @@ def test_a_module_that_fails_to_import_is_its_own_error(tmp_path, monkeypatch):
     (pkg / "__init__.py").write_text("")
     (pkg / "mod.py").write_text("import no_such_dependency_xyz\nclass C: pass\n")
     monkeypatch.syspath_prepend(str(tmp_path))
-    obj, error = config_mod.resolve_object("brokenpkg.mod.C")
+    obj, error = config_mod.resolve_object("brokenpkg.mod.C", ("brokenpkg",))
     assert obj is None and error == "importing brokenpkg.mod: No module named 'no_such_dependency_xyz'"
     with pytest.raises(ModuleNotFoundError, match="no_such_dependency_xyz"):
-        importObject("brokenpkg.mod.C")
+        importObject("brokenpkg.mod.C", ("brokenpkg",))
+
+
+# --- outside lux_pipeline: only under an extension root (SEC16) --------------------------------
+
+
+@pytest.fixture
+def outside_pkg(tmp_path, monkeypatch):
+    """A package outside lux_pipeline whose import leaves a mark."""
+    pkg = tmp_path / "luxtestext"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    mark = tmp_path / "imported"
+    (pkg / "mod.py").write_text(f"open({str(mark)!r}, 'w').close()\nclass C: pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    yield mark
+    for name in ("luxtestext", "luxtestext.mod"):
+        sys.modules.pop(name, None)
+
+
+def test_a_path_outside_the_package_is_refused_without_importing(outside_pkg):
+    before = set(sys.modules)
+    obj, error = config_mod.resolve_object("luxtestext.mod.C")
+    assert obj is None and error.startswith("no module lux_pipeline.luxtestext.mod")
+    assert "'luxtestext' is not one of the system record's extension_roots" in error
+    with pytest.raises(ModuleNotFoundError):
+        importObject("luxtestext.mod.C")
+    assert not outside_pkg.exists() and not {"luxtestext", "luxtestext.mod"} & (set(sys.modules) - before)
+    obj, error = config_mod.resolve_object("json.JSONDecoder")
+    assert obj is None and error.startswith("no module lux_pipeline.json")
+
+
+def test_a_path_under_an_extension_root_is_imported(outside_pkg):
+    obj, error = config_mod.resolve_object("luxtestext.mod.C", ("luxtestext",))
+    assert error is None and obj.__name__ == "C" and outside_pkg.exists()
+    assert importObject("luxtestext.mod.C", ("luxtestext",)) is obj
+
+
+def test_the_package_comes_first_and_both_forms_are_one_class():
+    from lux_pipeline.process.base.fetcher import Fetcher
+    assert importObject("process.base.fetcher.Fetcher") is Fetcher
+    assert importObject("lux_pipeline.process.base.fetcher.Fetcher") is Fetcher
+    # a root named like a package directory still finds the package's class first
+    assert importObject("process.base.fetcher.Fetcher", ("process",)) is Fetcher
+
+
+def test_roots_of_a_configuration():
+    from types import SimpleNamespace
+    assert config_mod.roots_of(None) == ()
+    assert config_mod.roots_of(SimpleNamespace()) == ()
+    assert config_mod.roots_of(SimpleNamespace(extension_roots=["a", "", 3, "b"])) == ("a", "b")

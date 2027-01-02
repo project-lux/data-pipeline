@@ -20,7 +20,7 @@ needs the other records of the stores (a key or a name already used).
 from lux_pipeline import config as _config
 from lux_pipeline import config_schema as schema
 from lux_pipeline.artifacts.record import ArtifactRecord
-from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object, roots_of
 
 WIKIDATA_LISTS = "lux_pipeline/sources/wikidata/base.py"
 
@@ -44,15 +44,20 @@ class RecordCheck:
         return []
 
     def class_problems(self):
-        """Each ``*Class`` value has to import."""
+        """Each ``*Class`` value has to import. A path outside
+        ``lux_pipeline`` is imported to see only under one of the system
+        record's ``extension_roots``; any other is an error (lux refuses to
+        import it), found without importing it: a check has no side
+        effects."""
         problems = []
+        roots = roots_of(self.cfgs)
         for k, value in self.data.items():
             if not k.endswith("Class") or not isinstance(value, str):
                 continue
             if not value:
                 problems.append(f"{k} is empty (null switches the component off)")
                 continue
-            _, error = resolve_object(value)
+            _, error = resolve_object(value, roots)
             if error:
                 problems.append(f"{k}: {error}")
         return problems
@@ -128,7 +133,19 @@ class SystemCheck(RecordCheck):
             problem = schema.SETTING["machine_alias"].problem(self.data["machine_alias"])
             if problem:
                 problems.append(problem)
-        return problems + self.directory_problems()
+        return problems + self.extension_root_problems() + self.directory_problems()
+
+    def extension_root_problems(self):
+        """``extension_roots`` lists bare top-level package names."""
+        roots = self.data.get("extension_roots")
+        if isinstance(roots, str):
+            return [f"extension_roots should be a list of package names ([{roots!r}]), not a "
+                    f"string: lux reads none from it"]
+        if not isinstance(roots, list):
+            return []       # absent, or not a list (the schema's)
+        return [f"extension_roots: {r!r} is not a top-level package name (a bare name, as "
+                f"mypackage)" for r in roots
+                if not (isinstance(r, str) and r.isidentifier() and r != "lux_pipeline")]
 
     def directory_problems(self):
         """Every directory ``path_types`` names is set: here, by default,
@@ -204,7 +221,7 @@ class SourceCheck(RecordCheck):
         path = self.data.get("mapperClass")
         if not isinstance(path, str) or not path:
             return False
-        cls, error = resolve_object(path)
+        cls, error = resolve_object(path, roots_of(self.cfgs))
         if error or cls is None:
             return False
         from lux_pipeline.process.base.mapper import Mapper
@@ -284,7 +301,7 @@ class SourceCheck(RecordCheck):
         from lux_pipeline.artifacts.indexes import load_fed
         configured = [n for n, v in block.items() if v is not None and v is not False
                       and n in schema.INDEX]
-        need = [n for n in configured if not load_fed(data, n)]
+        need = [n for n in configured if not load_fed(data, n, roots_of(self.cfgs))]
         if need and not data.get("indexLoaderClass"):
             problems.append(f"indexes: no indexLoaderClass to make {', '.join(need)} (the "
                             f"loader does not write its rows as it loads)")
@@ -299,7 +316,7 @@ class ArtifactCheck(RecordCheck):
 
     def __init__(self, key, data, cfgs=None):
         super().__init__(key, data, cfgs)
-        self.record = ArtifactRecord(data)
+        self.record = ArtifactRecord(data, roots_of(cfgs))
 
     def own_problems(self):
         problems = self.name_problems("an artifact") + self.derived_problems()
@@ -312,9 +329,16 @@ class ArtifactCheck(RecordCheck):
         own = getattr(cls, "record_problems", None)
         if callable(own):
             problems.extend(own(self.data))
-        extra = getattr(cls, "extra_keys", None)    # what a part the record names reads (an AI processor)
+        # a part the record names (an AI processor), resolved with the
+        # extension roots: what it finds wrong (record_problems has those of
+        # one inside lux_pipeline already), and the keys it reads
+        roots = roots_of(self.cfgs)
+        parts = getattr(cls, "part_problems", None)
+        if callable(parts):
+            problems.extend(p for p in parts(self.data, roots) if p not in problems)
+        extra = getattr(cls, "extra_keys", None)
         return problems + self.unknown_key_problems(cls, schema.ARTIFACT, "artifact",
-                                                    extra(self.data) if callable(extra) else ())
+                                                    extra(self.data, roots) if callable(extra) else ())
 
     def derived_problems(self):
         """Its name is not that of a source's index, which would replace
@@ -397,7 +421,7 @@ class ArtifactCheck(RecordCheck):
         download with more to it (`artifacts.pairs.NtPairs`), whose download
         keys are used."""
         from lux_pipeline.artifacts.download import Download
-        cls, error = resolve_object(self.data.get("generatorClass"))
+        cls, error = resolve_object(self.data.get("generatorClass"), roots_of(self.cfgs))
         return not error and isinstance(cls, type) and issubclass(cls, Download)
 
     def member_problems(self, cls):
@@ -434,7 +458,7 @@ class ArtifactCheck(RecordCheck):
             if rec is None:
                 problems.append(f"artifacts: {m} is not an artifact of this configuration")
                 continue
-            mcls = ArtifactRecord(rec).generator_class
+            mcls = ArtifactRecord(rec, roots_of(cfgs)).generator_class
             if mcls is not None and getattr(mcls, compiles, None) is getattr(ArtifactGenerator, compiles):
                 problems.append(f"artifacts: {m}'s generator {mcls.__name__} gives no {compiles}: "
                                 f"it is not a member {cls.__name__} can read")
@@ -499,7 +523,7 @@ class UploadCheck(RecordCheck):
 
     def own_problems(self):
         from lux_pipeline.process.base.uploader import COMMON_KEYS, uploader_class
-        cls, error = uploader_class(self.data)
+        cls, error = uploader_class(self.data, roots_of(self.cfgs))
         problems = self.name_problems("an upload") + self.dest_problems(cls)
         if cls is None:
             if self.data.get("uploaderClass") and "is not an uploader" in (error or ""):
@@ -535,7 +559,8 @@ class RuleCheck(RecordCheck):
         table = self.data.get("table")
         if table is not None and not (isinstance(table, str) and table.strip()):
             problems.append(f"table should be a table name, not {table!r}")
-        cls, error = rule_class(self.data) if self.data.get("ruleClass") else (None, None)
+        cls, error = (rule_class(self.data, roots_of(self.cfgs)) if self.data.get("ruleClass")
+                      else (None, None))
         if "is not a Rule" in (error or ""):
             problems.append(f"ruleClass: {error}")
         modes = cls.modes if cls is not None else MODES
@@ -587,7 +612,7 @@ class RuleCheck(RecordCheck):
         for name, rec in sorted((getattr(self.cfgs, "rules", None) or {}).items()):
             if name == self.key or rec.get("table") != table:
                 continue
-            other, _ = rule_class(rec)
+            other, _ = rule_class(rec, roots_of(self.cfgs))
             if other is not None and other is not cls:
                 problems.append(f"warning: rule {name} reads table {table} too, as a "
                                 f"{other.__name__}: its rows are checked as the first rule's by name")

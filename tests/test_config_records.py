@@ -223,7 +223,7 @@ def test_map_defaults_are_merged_under_the_store_config(tmp_path, monkeypatch):
         "map_idmap": {"type": "map", "name": "idmap", "port": 6380},
     })
     import lux_pipeline.config as config_mod
-    monkeypatch.setattr(config_mod, "importObject", lambda path: RecordingStore)
+    monkeypatch.setattr(config_mod, "importObject", lambda path, roots=(): RecordingStore)
     cfgs = Config(basepath=bp)
     idmap = cfgs.instantiate_map("idmap")["store"]
     assert idmap.config["host"] == "redis-host"      # from the default
@@ -253,7 +253,7 @@ def test_downloader_class_defaults_to_the_base_downloader(tmp_path, monkeypatch)
     import lux_pipeline.config as config_mod
     requested = []
 
-    def fake_import(path):
+    def fake_import(path, roots=()):
         requested.append(path)
         return RecordingStore
 

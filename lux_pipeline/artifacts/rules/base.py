@@ -36,7 +36,7 @@ while mapping.
 
 import logging
 
-from lux_pipeline.process.utils.objects import resolve_object
+from lux_pipeline.process.utils.objects import resolve_object, roots_of
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -116,13 +116,13 @@ class Rule:
         return []
 
 
-def rule_class(record):
+def rule_class(record, roots=()):
     """``(class, error)`` for a rule record's ``ruleClass``: the class, or
-    None and why not."""
+    None and why not. `roots`: the extension roots (`roots_of`)."""
     path = record.get("ruleClass")
     if not path:
         return None, "no ruleClass"
-    cls, error = resolve_object(path)
+    cls, error = resolve_object(path, roots)
     if error:
         return None, error
     if not (isinstance(cls, type) and issubclass(cls, Rule)):
@@ -138,7 +138,7 @@ def table_rules(cfgs):
     out = {}
     for name in sorted(getattr(cfgs, "rules", None) or {}):
         rec = cfgs.rules[name]
-        cls, error = rule_class(rec)
+        cls, error = rule_class(rec, roots_of(cfgs))
         if cls is None:
             logger.debug(f"rule {name}: {error}")
             continue

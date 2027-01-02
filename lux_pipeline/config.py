@@ -9,7 +9,7 @@ from .config_schema import (COMPONENT, COMPONENTS, DISABLEABLE, INDEX, POSTGRES_
 from .log import warn_once
 from .process.utils.io import write_json
 from .process.utils.merge_patch import merge_patch
-from .process.utils.objects import importObject
+from .process.utils.objects import importObject, roots_of
 from .process.utils.uricache import URICache, _MISSING
 
 
@@ -270,6 +270,9 @@ class Config(object):
                 raise ValueError(f"local override {self.local.path(self.base_record_key)} removes "
                                  f"the {self.base_record_key} record")
         self.process_base(base_data)
+        # the top-level packages outside lux_pipeline a *Class path may name
+        # (process/utils/objects.py): none unless the system record lists them
+        self.extension_roots = roots_of(self)
         missing = [s.key for s in SETTINGS if s.required and not getattr(self, s.key, None)]
         if missing:
             raise ValueError(
@@ -279,7 +282,7 @@ class Config(object):
         self.settle_settings()
 
         if hasattr(self, "validatorClass"):
-            vcls = importObject(self.validatorClass)
+            vcls = importObject(self.validatorClass, roots_of(self))
             if vcls is not None:
                 self.validator = vcls(self)
             else:
@@ -602,7 +605,7 @@ class Config(object):
             fixers[name] = None
             path = self.component_path(source, "mapper")
             try:
-                cls = importObject(path) if path else None
+                cls = importObject(path, roots_of(self)) if path else None
             except Exception as e:
                 logger.debug(f"{name}: mapperClass {path} not imported to fix identifiers: "
                              f"{type(e).__name__}: {e}")
@@ -797,7 +800,7 @@ class Config(object):
         cfg["all_configs"] = self
         tmp_cfg = self.merge_configs(cfg, self.defaults["map"])
         clss = tmp_cfg.get("storeClass", "storage.idmap.postgres.IdMap")
-        clso = importObject(clss)
+        clso = importObject(clss, roots_of(self))
         cfg["store"] = clso(tmp_cfg)
         return cfg
 
@@ -833,7 +836,7 @@ class Config(object):
         if not cls_name or cls_name in self.PLAIN_FS_CACHES:
             from .config_store import ConfigCache as cls
         else:
-            cls = importObject(cls_name)
+            cls = importObject(cls_name, roots_of(self))
         tmp_cfg = self.merge_configs(cfg, self.defaults["cache"])
         # how the records are written and checked is the store's to say,
         # not the data caches' defaults
@@ -933,7 +936,7 @@ class Config(object):
         imported and not built; None for none. Raises as `importObject`
         does."""
         path = self.component_path(cfg, name)
-        return importObject(path) if path else None
+        return importObject(path, roots_of(self)) if path else None
 
     def build_component(self, cfg, name):
         """Component `name` of source configuration `cfg`, built and not

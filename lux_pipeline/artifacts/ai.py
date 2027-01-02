@@ -691,7 +691,18 @@ class AiResults(ArtifactGenerator):
         files = [files] if isinstance(files, str) else files
         if len(files) != 1 or not str(files[0]).endswith(".lmdb"):
             problems.append("files: one .lmdb file")
-        proc = cls.processor_class(record)
+        # a processor inside lux_pipeline; ArtifactCheck adds one under the
+        # extension roots (part_problems with them)
+        return problems + cls.part_problems(record)
+
+    @classmethod
+    def part_problems(cls, record, roots=()):
+        """What the record's processor finds wrong with it: the keys it
+        requires, and its own `record_problems`. `roots`: the extension roots
+        the processor is resolved with (`roots_of`); ``lux config check``
+        passes them."""
+        problems = []
+        proc = cls.processor_class(record, roots)
         if proc is not None:
             for k in proc.required_keys:
                 if record.get(k) in (None, "", [], {}):
@@ -700,21 +711,22 @@ class AiResults(ArtifactGenerator):
         return problems
 
     @staticmethod
-    def processor_class(record):
+    def processor_class(record, roots=()):
         """The record's processor class, or None (also when it cannot be
-        imported: the *Class check says so)."""
+        imported: the *Class check says so). `roots`: the extension roots
+        (`roots_of`)."""
         path = record.get("processorClass")
         if not path:
             return None
         from lux_pipeline.process.utils.objects import resolve_object
-        obj, error = resolve_object(path)
+        obj, error = resolve_object(path, roots)
         return obj if not error and isinstance(obj, type) else None
 
     @classmethod
-    def extra_keys(cls, record):
+    def extra_keys(cls, record, roots=()):
         """The record keys its processor reads (``lux config check`` does not
         call them typos)."""
-        proc = cls.processor_class(record)
+        proc = cls.processor_class(record, roots)
         return (*proc.required_keys, *proc.optional_keys) if proc is not None else ()
 
     # --- what the values do ---
@@ -725,8 +737,8 @@ class AiResults(ArtifactGenerator):
         if not path:
             return None
         if self._processor is None:
-            from lux_pipeline.process.utils.objects import importObject
-            self._processor = importObject(path)(self.config, self.configs)
+            from lux_pipeline.process.utils.objects import importObject, roots_of
+            self._processor = importObject(path, roots_of(self.configs))(self.config, self.configs)
         return self._processor
 
     def _from_processor(self, method, files):
@@ -833,9 +845,12 @@ def min_confidence_problems(record):
 def ai_artifacts(configs):
     """``{name: record}`` of the configured artifacts made by `AiResults`
     (or a subclass)."""
+    from lux_pipeline.process.utils.objects import roots_of
     from .record import ArtifactRecord
+    roots = roots_of(configs)
     return {name: rec for name, rec in (getattr(configs, "artifacts", None) or {}).items()
-            if isinstance(cls := ArtifactRecord(rec).generator_class, type) and issubclass(cls, AiResults)}
+            if isinstance(cls := ArtifactRecord(rec, roots).generator_class, type)
+            and issubclass(cls, AiResults)}
 
 
 def ai_store(configs, name):
