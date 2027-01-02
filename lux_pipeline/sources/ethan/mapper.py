@@ -7,6 +7,6 @@ import ujson as json
 class NullMapper(Mapper):
 
     def transform(self, rec, rectype=None, reference=False):
-        rec = Mapper.transform(self, rec, rectype)
+        rec = super().transform(rec, rectype)
         return rec
 

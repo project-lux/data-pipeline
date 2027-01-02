@@ -16,7 +16,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class Cleaner(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
         self.configs = config["all_configs"]
         self.globals = self.configs.globals

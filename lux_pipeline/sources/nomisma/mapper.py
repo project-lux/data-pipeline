@@ -8,7 +8,7 @@ from cromulent import model, vocab
 class NomismaMapper(Mapper):
 
 	def __init__(self, config):
-		Mapper.__init__(self, config)
+		super().__init__(config)
 		self.namespace = config['namespace']
 
 	def transform(self, record, rectype=None, reference=False):

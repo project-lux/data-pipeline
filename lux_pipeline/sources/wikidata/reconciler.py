@@ -13,7 +13,7 @@ class WdReconciler(LmdbReconciler, WdConfigManager):
         self.ext_hash = dict(NAMESPACE_PREFIXES)
 
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if 'data' in rec:
             rec = rec['data']

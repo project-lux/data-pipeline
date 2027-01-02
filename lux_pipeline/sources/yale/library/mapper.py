@@ -34,7 +34,7 @@ single_props = [
 
 class YulMapper(UnitMapper):
     def __init__(self, config):
-        UnitMapper.__init__(self, config)
+        super().__init__(config)
         self.config = config
         # library nodes that are another unit's objects (once
         # stupid_table.json) are entity judgments now: the sheet's

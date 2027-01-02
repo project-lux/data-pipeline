@@ -11,7 +11,7 @@ class ViafMapper(Mapper):
     XML_ROOT = "/viaf:VIAFCluster"
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
         self.datere = re.compile("^[0-9-]+$")
 

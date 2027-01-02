@@ -58,7 +58,7 @@ def is_ring(coords):
 
 class WofMapper(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.hierarchy_order = ["continent", "country", "macroregion", "region", "county", "locality", "localadmin"]
 
     def fix_identifier(self, identifier):

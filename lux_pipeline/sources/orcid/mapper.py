@@ -10,7 +10,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class OrcidMapper(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.nss = {
             "address": "http://www.orcid.org/ns/address",
             "email": "http://www.orcid.org/ns/email",

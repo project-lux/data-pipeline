@@ -11,7 +11,7 @@ class GettyMapper(Mapper):
     # Core functions
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.name = config["name"]
         # a date after today is an estimate (ULAN's future death dates), not
         # a fact: fix_getty_timestamp drops it. Read once per process.
@@ -348,7 +348,7 @@ class AatMapper(GettyMapper):
 
 class UlanMapper(GettyMapper):
     def __init__(self, config):
-        GettyMapper.__init__(self, config)
+        super().__init__(config)
         self.accept_values = ["http://vocab.getty.edu/aat/300386154"]
 
     def fix_identifier(self, identifier):
@@ -484,7 +484,7 @@ class UlanMapper(GettyMapper):
 
 class TgnMapper(GettyMapper):
     def __init__(self, config):
-        GettyMapper.__init__(self, config)
+        super().__init__(config)
         self.accept_values = [
             "http://vocab.getty.edu/aat/300000771",
             "http://vocab.getty.edu/aat/300387506",

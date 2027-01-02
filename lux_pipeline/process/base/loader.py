@@ -1211,7 +1211,7 @@ class Loader(Sliced):
         `path` (and `path_type`) replace the configured file: see
         `override_file`."""
         self._ensure_dsl()
-        Sliced.prepare(self, my_slice, max_slice, progress)
+        super().prepare(my_slice, max_slice, progress)
         load_type = self.effective_load_type(load_type, path)
         self.load_type = load_type
         if max_records != -1:

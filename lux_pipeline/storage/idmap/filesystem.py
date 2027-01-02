@@ -83,7 +83,7 @@ class IdMap(FsMap, AbstractIdmap):
     tests. `assign_bulk`, identify's write path, is not implemented."""
 
     def __init__(self, config):
-        FsMap.__init__(self, config)
+        super().__init__(config)
         self.update_token = self.read_update_token(self.configs)
         self._set_prefixes(self.configured_prefixes(self.configs))
 

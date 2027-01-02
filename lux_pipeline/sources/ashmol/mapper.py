@@ -8,7 +8,7 @@ import json
 class AshmolMapper(Mapper):
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.datacache = self.configs.internal['ashmol']['datacache']
 
     def transform(self, rec, rectype):

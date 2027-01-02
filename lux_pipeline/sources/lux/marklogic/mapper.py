@@ -47,7 +47,7 @@ class MlMapper(Mapper):
         return f"export_full_{my_slice}.jsonl"
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.start_str = datetime.datetime.now().isoformat()
         self.configs = config["all_configs"]
         # the tags `change` may carry: these units, plus every portal's tag

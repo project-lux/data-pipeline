@@ -13,7 +13,7 @@ class YpmMapper(UnitMapper):
     )
 
     def transform(self, rec, rectype=None, reference=False):
-        rec = UnitMapper.transform(self, rec, rectype)
+        rec = super().transform(rec, rectype)
         data = rec["data"]
 
         if "@context" in data:

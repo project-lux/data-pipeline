@@ -235,7 +235,7 @@ class LazyIndexes:
 
 class LmdbReconciler(LazyIndexes, Reconciler):
     def __init__(self, config):
-        Reconciler.__init__(self, config)
+        super().__init__(config)
         self._init_indexes(config)
 
     def _open_index(self, fn, which):

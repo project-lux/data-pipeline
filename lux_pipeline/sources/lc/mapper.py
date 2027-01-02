@@ -27,7 +27,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class LcMapper(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.acquirer = None
         self.config = config
         self.type_map = {
@@ -114,7 +114,7 @@ class LcMapper(Mapper):
 
     def fix_links(self, record):
         if record:
-            Mapper.fix_links(self, record)
+            super().fix_links(record)
             # and strip BNF as frequently trash
             new = []
             for eq in record["data"].get("equivalent", []):
@@ -348,7 +348,7 @@ class LcMapper(Mapper):
 
 class LcshMapper(LcMapper):
     def __init__(self, config):
-        LcMapper.__init__(self, config)
+        super().__init__(config)
         self.lcnaf_mapper = None
 
     def post_mapping(self, record, xformtype=None):
@@ -356,7 +356,7 @@ class LcshMapper(LcMapper):
         rule did not resolve (no rule configured, no table, a label it does
         not know) is left out, so no placeholder leaves the mapper; the
         heading keeps its other components (`artifacts.rules.periods.drop_unresolved`)."""
-        record = LcMapper.post_mapping(self, record, xformtype)
+        record = super().post_mapping(record, xformtype)
         if record and isinstance(record.get("data"), dict):
             left = drop_unresolved(record["data"])
             if left and self.debug:
@@ -372,7 +372,7 @@ class LcshMapper(LcMapper):
         if self.lcnaf_mapper is None:
             self.lcnaf_mapper = self.configs.external["lcnaf"]["mapper"]
 
-        new = LcMapper.transform(self, record, rectype)
+        new = super().transform(record, rectype)
         if not new:
             return None
         if not rectype:
@@ -492,7 +492,7 @@ class LcnafMapper(LcMapper):
         return make_datetime(raw)
 
     def __init__(self, config):
-        LcMapper.__init__(self, config)
+        super().__init__(config)
         self.lc_male_uris = [
             "http://id.loc.gov/authorities/demographicTerms/dg2015060359",
             "http://id.loc.gov/authorities/demographicTerms/dg2015060003",
@@ -532,7 +532,7 @@ class LcnafMapper(LcMapper):
         if not rec["@graph"] or rec["@graph"] == {}:
             return None
 
-        new = LcMapper.transform(self, record, rectype, reference)
+        new = super().transform(record, rectype, reference)
 
         if new and not rectype:
             rectype = self.guess_type(new)

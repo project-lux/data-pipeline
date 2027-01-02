@@ -45,7 +45,7 @@ class ViafLoader(Loader):
     index_rows = ("reconcile_id",)
 
     def __init__(self, config):
-        Loader.__init__(self, config)
+        super().__init__(config)
         if self.total <= 0:
             self.total = 14000000
 
@@ -85,7 +85,7 @@ class ViafLoader(Loader):
         if fetcher is not None:
             fetcher.enabled = False
         try:
-            return Loader.process(self, overwrite)
+            return super().process(overwrite)
         finally:
             if fetcher is not None:
                 fetcher.enabled = enabled

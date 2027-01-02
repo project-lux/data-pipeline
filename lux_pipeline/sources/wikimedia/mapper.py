@@ -17,7 +17,7 @@ class WmMapper(Mapper):
     ``image_extensions`` are shown, as only those are loaded."""
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.licenses = config.get('allowed_licenses', ['pd', 'cc0', 'cc-by-sa-4.0', 'cc-by-4.0'])
         # the same key and default as the dump loader
         self.image_extensions = wikitext.image_extensions(config)

@@ -6,7 +6,7 @@ from shapely.geometry import shape
 
 class PmcMapper(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
     def transform(self, rec, rectype, reference=False):
         data = rec["data"]

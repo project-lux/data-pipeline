@@ -6,7 +6,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class ViafReconciler(LmdbReconciler):
     def __init__(self, config):
-        LmdbReconciler.__init__(self, config)
+        super().__init__(config)
 
         self.viaf_prefixes = {
             "ISNI": "isni",
@@ -32,7 +32,7 @@ class ViafReconciler(LmdbReconciler):
         }
 
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if "data" in rec:
             rec = rec["data"]

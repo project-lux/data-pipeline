@@ -44,7 +44,7 @@ from lux_pipeline.process.tasks.upload_task import UploadManager
 from lux_pipeline.process.utils.objects import roots_of
 from lux_pipeline.progress import Runs
 
-from ._handler import BaseHandler, CommandHandler as CH
+from ._handler import CommandHandler as CH
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -230,7 +230,9 @@ class CommandHandler(CH):
         return UploadManager(self.configs, wks, args)
 
     def process(self, args, rest):
-        BaseHandler.process(self, args, rest)
+        # BaseHandler's, not CH's: an upload runs its own steps, not one
+        # manager over the sources
+        super(CH, self).process(args, rest)
         self.configs = self.read_configs()
         if getattr(args, "file", None):
             names = upload_names(self.configs, args)

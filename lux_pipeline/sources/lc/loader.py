@@ -127,7 +127,7 @@ class LcLoader(Loader):
                 ident = None
         if ident is None:
             # nothing to hash: by position, and its links may be elsewhere
-            return Loader.should_make_record(self, path)
+            return super().should_make_record(path)
         return self.mine(ident)
 
     def read_external_links(self):

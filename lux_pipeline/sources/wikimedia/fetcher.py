@@ -3,7 +3,7 @@ from lux_pipeline.process.base.fetcher import Fetcher
 
 class WmFetcher(Fetcher):
     def __init__(self, config):
-        Fetcher.__init__(self, config)
+        super().__init__(config)
         # Disabled: the commonswiki dump (WmLoader) is the only licence source
         # (lux refetch turns it back on for its own run)
         self.enabled = False

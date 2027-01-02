@@ -26,7 +26,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class WofFetcher(Fetcher):
     def __init__(self, config):
-        Fetcher.__init__(self, config)
+        super().__init__(config)
         self.dumpdb = config["dumpFilePath"]
         self.enabled = True
         self._db = None  # (pid, connection, query)
@@ -73,7 +73,7 @@ class WofFetcher(Fetcher):
     def fetch(self, identifier):
         db = self.database()
         if db is None:
-            return Fetcher.fetch(self, identifier)
+            return super().fetch(identifier)
         conn, query = db
         if "/" in identifier:
             identifier = identifier.rsplit("/", 1)[1]
@@ -82,7 +82,7 @@ class WofFetcher(Fetcher):
             row = conn.execute(query, (ident,)).fetchone()
         if row is None or row[0] is None:
             # not in the distribution (not an admin place): ask the network
-            return Fetcher.fetch(self, identifier)
+            return super().fetch(identifier)
         jstr = row[0]
         js = json.loads(jstr) if isinstance(jstr, (str, bytes)) else jstr
         return {"data": js, "source": self.name, "identifier": identifier}

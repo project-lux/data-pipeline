@@ -80,7 +80,7 @@ class GnLoader(Loader):
     TEXT_TYPE = "lines/tabtext"
 
     def __init__(self, config):
-        Loader.__init__(self, config)
+        super().__init__(config)
         self.namespace = config['namespace']
         self.child_parent = {}
         self.total = 12363290

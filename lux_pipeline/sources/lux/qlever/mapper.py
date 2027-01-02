@@ -135,7 +135,7 @@ class QleverMapper(Mapper):
         return f"sources_{my_slice}.nt"
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.configs = config["all_configs"]
         # the tags `change` may carry: these units, plus every portal's tag
         self.change_sources = ["ipch", "pmc", "ils", "yuag", "ycba", "ypm"]
