@@ -365,9 +365,18 @@ class ConfigRecords:
         the change disables is not checked (Config never files it)."""
         local = self.local_overrides()
         prefix = _config.LocalOverrides.TYPE_PATCH_PREFIX
-        keys = self.keys_of_type(key[len(prefix):]) if key.startswith(prefix) else [key]
-        if not key.startswith(prefix) and key not in self.configs.record_origins:
+        name = key[len(prefix):] if key.startswith(prefix) else key
+        if not KEY_RE.match(name or ""):
+            raise ConfigError(f"{key!r} is not a usable record key (letters, digits, _ . -)")
+        if key.startswith(prefix):
+            if name not in schema.RECORD_TYPES:
+                raise ConfigError(f"{key!r}: {name!r} is not a record type (one of "
+                                  f"{', '.join(schema.RECORD_TYPES)})")
+            keys = self.keys_of_type(name)
+        elif key not in self.configs.record_origins:
             raise self.unknown(key)
+        else:
+            keys = [key]
         diff, warnings, errors = [], [], []
         for k in keys:
             cache = self.find(k)

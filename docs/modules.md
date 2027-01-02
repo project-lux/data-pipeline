@@ -110,7 +110,9 @@ artifacts, rules) is read but not filed, treated as not there (`Config.disabled`
 (`handle_config_record`; the system record's before `process_base`, the .env still winning);
 `record_origins[key]["local"]` names the files; `lux initialize` never writes a checkout's files,
 only these (`initialize.Installation.change_record`), and `lux config set|unset --local`, `revert`, `show
---effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`). `importObject` (`process/utils/objects.py`; a class by
+--effective` (`config_store.ConfigRecords.effective`, `change_local`, `local_problems`; `change_local` refuses a
+key failing `KEY_RE` or an `@<type>` not in `config_schema.RECORD_TYPES`, and `LocalOverrides.write` one
+with a path separator, so an override file is always in the directory). `importObject` (`process/utils/objects.py`; a class by
 its dotted path, with or without the leading `lux_pipeline.`; a path from before the package was
 renamed names no module: nothing rewrites it); `resolve_object` is the same resolution as data,
 `(object, error)`, no logging or raising, for checks;

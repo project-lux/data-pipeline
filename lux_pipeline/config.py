@@ -123,7 +123,10 @@ class LocalOverrides:
 
     def write(self, key, patch):
         """Write `key`'s patch (normalized JSON; ``{}`` deletes the file,
-        nothing left to change); returns the path."""
+        nothing left to change); returns the path. ValueError for a key
+        with a path separator in it: a file outside the directory."""
+        if any(sep and sep in key for sep in ("/", "\\", os.sep, os.altsep)):
+            raise ValueError(f"local override key {key!r} has a path separator in it")
         path = self.path(key)
         if patch == {}:
             if os.path.exists(path):
