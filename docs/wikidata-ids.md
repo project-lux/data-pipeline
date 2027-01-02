@@ -71,7 +71,9 @@ lux artifact --type wikidata_lux_id_edits
 The first make reads the whole history, 1.2 million edits at 500 a request.
 Wikidata allows 10 requests a minute (about four hours) to a client that
 does not say who to contact, and 200 to one whose User-Agent gives an
-address or a URL: the record's `userAgent`, with `perMinute` to match. It is
+address or a URL: the record's `userAgent`, with `perMinute` to match. Its
+`api` may only be https on `wikidata.org` or a subdomain (`test.wikidata.org`):
+`lux config check` and the make refuse any other. It is
 only needed once anywhere: a file made on another machine is published with
 `lux artifact --type wikidata_lux_id_edits --from-file PATH`. After that
 only newer edits are asked for, which each plan does before it starts.
