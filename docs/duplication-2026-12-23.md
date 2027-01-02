@@ -160,8 +160,8 @@ and most leave the tmp file behind on failure.
   (User-Agent, rate limit, Retry-After, doubling backoff);
   `process/base/downloader.py:181-190` and `transfers.py:358, 394-401,
   424-457`; bare `requests.get` with no timeout or User-Agent in
-  `sources/dnb/fetcher.py:29`, `process/utils/mapper_utils.py:78`
-  (`get_wikidata_qid`), `sources/artic/mapper.py:128`, `cli/initialize.py:386`.
+  `sources/dnb/fetcher.py:29`, `sources/fast/mapper.py`
+  (`get_wikidata_qid`, moved from `process/utils/mapper_utils.py`: BUG45), `sources/artic/mapper.py:128`, `cli/initialize.py:386`.
 - Deliberate differences to keep: Wikidata's rate limit and Retry-After;
   `HttpTransfer`'s resume by byte range; `WmFetcher`'s browser User-Agent
   (`sources/wikimedia/fetcher.py:10`).
