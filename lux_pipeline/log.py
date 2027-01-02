@@ -16,7 +16,8 @@ looked through, each kind in its own file, one JSON object a line.
 The kinds of event (`EVENT_KINDS`):
 
 * ``dates``: a date no parser could read (`mapper_utils.make_datetime`),
-  or one dropped from a timespan;
+  or one dropped from a timespan, or a record of a class whose timespans
+  `mapper_utils.validate_timespans` has no paths for;
 * ``diffs``: different-from against a match: a reconciler's prediction
   refused because the record already has an equivalent the pairs store
   says is different (``blocked``), two equivalents already on a record that

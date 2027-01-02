@@ -13,7 +13,7 @@ from lux_pipeline.log import (about_record, enter_record, event, event_counts, e
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.reconciler import Reconciler
 from lux_pipeline.process.tasks._task_manager import TaskManager, _run_worker
-from lux_pipeline.process.utils.mapper_utils import make_datetime
+from lux_pipeline.process.utils.mapper_utils import make_datetime, validate_timespans
 from lux_pipeline.progress import Run
 
 logger = logging.getLogger("lux_pipeline")
@@ -208,3 +208,16 @@ def test_a_record_the_mapper_raises_on_is_a_maps_event_naming_it(tmp_path):
     assert (got["source"], got["record"], got["failure"]) == ("orcid", "0000-1", "exception")
     assert got["error"] == "KeyError: 'xml'" and got["at"].startswith("test_events.py:")
     assert got["outcome"] == "record dropped" and got["level"] == "ERROR"
+
+
+def test_a_class_with_no_timespan_paths_is_a_dates_event_not_a_warning(tmp_path, caplog):
+    prefix = str(tmp_path / "map-1")
+    send_events_to(prefix, "w0")
+    named = Named()
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        named.work("1", lambda: validate_timespans({"type": "Birth", "id": "x"}))
+        named.work("2", lambda: validate_timespans({"type": "Birth", "id": "y"}))
+    got = lines(Path(prefix, "errors", "dates-w0.jsonl"))
+    assert [(g["record"], g["problem"], g["rectype"]) for g in got] == \
+        [("1", "no_timespan_paths", "Birth"), ("2", "no_timespan_paths", "Birth")]
+    assert "timespan paths" not in caplog.text
