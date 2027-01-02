@@ -9,7 +9,7 @@ a section wrong corrects it in the same PR.
 ## `progress.py`
 
 `null_progress`, `StatusWriter`, `read_status`, `Sliced`, `PARENT_RUN_ENV` and `estimated_records` (a progress total).
-The one reader of a run's files (web UI item W01): a `Run` is a run's directory, each file's path
+The one reader of a run's files: a `Run` is a run's directory, each file's path
 (`status_path`, `log_path`, `timing_path`, ...; `log_path()` is the driver's), its `record()` and its
 workers' `progress()` (`RunProgress`: every worker's status and the totals, which `BuildView` renders);
 `describe()` reads all of it once (`RunDescription`: `state`, by `Run.state_of`, `current_step`);
@@ -80,6 +80,11 @@ worker writes `<prefix>/errors/<kind>-w<n>.jsonl` (the driver `<kind>-driver.jso
 names the record worked on (`about_record` on `Acquirer.acquire`, `Reconciler.reconcile`,
 `MergeHandler.merge`, `RecordMerger.merge`, `Cleaner.transform`; a context variable, so no loop is
 edited)
+
+A new kind is a key in `EVENT_KINDS`, a paragraph in `log.py`'s docstring and here. In
+`process/phases/` a `logger.x(...)` becomes an `event(...)` by that one line and nothing else in the
+loop. `tests/test_events.py` is the model for a test: call the code with a record of the failing shape
+under a run prefix and read the JSONL line.
 
 ## `config.py`
 
@@ -203,7 +208,7 @@ in the table.
 
 ## `config_store.py`, `config_checks.py`, `config_schema.py`, `cli/config.py`
 
-web UI item W04: configuration records read, checked and written in the caches they came from.
+Configuration records read, checked and written in the caches they came from.
 `FsCache` (`storage/cache/filesystem.py`) does the generic part for any directory of JSON records:
 `json_format` (`compact`, `normalized` = 2-space with `/` unescaped, or ujson.dumps parameters; no
 key = ujson defaults, as data caches), `json_schema` (object or file;
@@ -291,7 +296,7 @@ the run to watch
 
 ## `cli/counts.py`, `testinstall.py`, `list.py`
 
-web UI item W03: each prints from data a page can show too: `counts.counts_data` (a section per
+Each prints from data a page can show too: `counts.counts_data` (a section per
 kind, None when not asked for), `testinstall.CommandHandler.run_checks(args, out, stop_on_fail,
 cfgs)` (`[{label, state, detail, required}]`; without stopping, a check whose prerequisite failed
 says so instead of running), `list.source_rows` / `map_rows` / `index_rows`
@@ -311,7 +316,7 @@ it writes the database's name and the idmap's store, which the idmap must be bui
 
 ## `records.py`, `cli/show.py`
 
-web UI item W05: `resolve` any reference (URI, `##qua` key, curie, YUID, or identifier + source;
+`resolve` any reference (URI, `##qua` key, curie, YUID, or identifier + source;
 works on an unbuilt configuration) and `Journey(cfgs, ref).look()` follows it through datacache, recordcache, identity
 (`get_cluster`), merged and marklogic, trying every key form the pipeline
 writes; `mapped=True` maps the stored raw record without fetching or storing; a stage that fails is a
@@ -323,26 +328,26 @@ builds a source once (`Config.instantiate` rebuilds every call); a sample of key
 
 ## `web/`, `cli/serve.py`
 
-web UI item W06: `lux serve` (`.[web]` extra: FastAPI, uvicorn, Jinja2; imported only by `web/` and
+`lux serve` (`.[web]` extra: FastAPI, uvicorn, Jinja2; imported only by `web/` and
 inside `serve.process`). `web/app.py` `create_app(settings)`; `AREAS` lists each area as
 `web/api/<area>.py` (data functions + JSON under `/api/<area>`) and `web/routers/<area>.py` (pages
 via `app.page()`, `NAV`); `redirect_with` / `flash` for a message after a POST (kept in the server).
-Areas so far: dashboard, counts / timing / maintenance (W11: shaped from `cli/counts`,
+Areas: dashboard, counts / timing / maintenance (shaped from `cli/counts`,
 `process/utils/timing_report`, `storage/postgres/pg_tune` and each cache's `bloat()`, which also
 says whether a rewrite is worth it (`PooledCache.REWRITE_FREE` / `REWRITE_DEAD`, the rule `lux
 pg-maintain --bloat` reads too); counts and
 bloat stream rows over SSE on request via `static/streamtable.js`; other directories only inside the
-installation, `security.under`), records (W08: `/records/show?q=<any reference>[&source=]` from
-`records.Journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs (W09:
-`web/api/runs.py` run_data / log_data / run_events from `progress.Run`, `LogTailer`; a URL
+installation, `security.under`), records (`/records/show?q=<any reference>[&source=]` from
+`records.Journey`; mapping via `AppState.build_all`, never `instantiate_all`), runs
+(`web/api/runs.py` run_data / log_data / run_events from `progress.Run`, `LogTailer`; a URL
 names a run by its prefix relative to `log_dir`; `/log` returns file offsets the `/events?offsets=`
 stream continues from (the driver's log is worker `driver`); a `lux build`'s page shows the step it
 is on (`run_data["current"]`, `RunDescription.current_step`) with that step's log tagged by phase, and its
 stream sends `phase` when the step changes and the step's lines in `log` (`?child=&child_offsets=`
 continue the step the page rendered); test streams with `tests/web_client.LiveServer`, a real
-uvicorn server, since `TestClient` holds a stream until it ends), config (W07: Fields form saved
+uvicorn server, since `TestClient` holds a stream until it ends), config (Fields form saved
 with `ConfigCache.write`, JSON tab with `write_text`; actions at `/config/_new`,
-`/config/_reload`), health, commands (W10: `web/runner.py` `Runner` starts `python -m
+`/config/_reload`), health, commands (`web/runner.py` `Runner` starts `python -m
 lux_pipeline.cli._entry <cmd> ... --no-ui --prefix P` in its own session, output in `P/stdout.log`,
 a provisional `P/run.json` at once; `LUX_RUN_EXTRA` (JSON, `RunRecord.extra_from_env`) puts `web`/`stdout`
 into the driver's record, `lux build` drops it for its phases; a reaper thread finishes records the
@@ -354,7 +359,7 @@ preview, start and prefill; "run again" via `CommandSpec.values(argv)`; `/comman
 phase boxes and `lux build --dry-run` steps), artifacts (`web/api/artifacts.py` `artifacts_data` /
 `artifact_data` from `ArtifactCache.status` / `stale`, each request its own `ArtifactCache`, closed;
 `cannot_make` per row; `check_files` one at a time; *Make it again* / *Make every stale* start `lux
-artifact --type NAME|--stale` through the runner, `guarded`), graph (W12: `/graph?a=&b=`, `lux
+artifact --type NAME|--stale` through the runner, `guarded`), graph (`/graph?a=&b=`, `lux
 viz`'s `records.identity_graph` after `AppState.build_all`, one replay at a time under
 `api/graph.REPLAY_LOCK` with the source reconcilers' debug settings put back, seeded spring layout
 to SVG, 120 s timeout), actions (`/actions`, `web_actions.log`). `web/state.py` `AppState`: its own
@@ -365,17 +370,17 @@ DNS rebinding) and, always, anything another site's page loads or posts
 (`security.embedded_elsewhere`, from `Sec-Fetch-Site`); a GET that starts work calls
 `security.from_this_server`, which refuses even a link from another site (a page with a link to run
 it from here); command names from the web go through `_introspect.CommandSpec.listed` (no dotted
-extensions); no `/api/docs` (`web/security.py`; W13: `/login` sets the token cookie, `OPEN_PATHS` /
+extensions); no `/api/docs` (`web/security.py`; `/login` sets the token cookie, `OPEN_PATHS` /
 `OPEN_PREFIXES` need none, `SECURITY_HEADERS` on every response (CSP `default-src 'self'`), `under`
 for paths from URLs). Every change or start is a line in `<log_dir>/web_actions.log`
 (`web/actions.record`, shown at `/actions`); slow reports run one at a time (`AppState.claim` /
 `only_one`: counts, bloat). Templates in `web/templates`, one stylesheet and ES modules in
 `web/static`, no inline scripts or styles (bars are `<progress>`). Tests:
-`tests/web_client.make_client` over the W00 installation. `docs/web.md`
+`tests/web_client.make_client` over the test installation (`tests/webui_fixtures.py`). `docs/web.md`
 
 ## `cli/_introspect.py`
 
-web UI item W02: every command and its options as data from the real parsers. `CommandSpec`: `of(name)`,
+Every command and its options as data from the real parsers. `CommandSpec`: `of(name)`,
 `listed(name)` (a name from outside: only what `lux help` lists), `all()`; `argv(values)` (form values
 to a command line: coerced, positionals first, choices / required checked, `my_worker` refused),
 `values(argv)` (the way back), `shown_options()` (minus `hidden(name)`: `HIDDEN`, the global options the
@@ -396,6 +401,15 @@ attributes (`_handler.py`). Not a command (`_`-prefixed, like `_entry.py`)
 `RAY_AUTH_MODE=token` with a random `RAY_AUTH_TOKEN`, set before `import ray`). `slice_for(n)` is
 worker `n`'s share, all of it when a manager says it is `unsliced` (a record list)
 
+A worker of a manager with `needs_configs` calls `runtime.get_configs()` and so `instantiate_all`
+(`instantiate_configs = False` skips it: `UploadManager`): every datacache and recordcache of every
+configured source is constructed, about two connections and sixty catalogue queries a process, whether
+the phase reads the source or not (why `AppState` and `records` avoid `instantiate_all`). Five managers
+have a `check()` (reconcile, merge, export, refetch, validate), each calling it in its own `process`
+before what it destroys or mints (`clear_stale`, `release_claims`, `new_update_token`,
+`prepare_snapshot`) and before `super().process`; `TaskManager.process` does not call it, and
+download, load, harvest, upload and index have none.
+
 ## `process/utils/timing.py`
 
 `PhaseTimer` (takes `progress=`; each stage keeps its wall and its cpu time, `[calls, seconds,
@@ -411,7 +425,7 @@ minute-by-minute rates, cpu and stage shares and the finishing table, go to the
 gets one `<phase> finished: N records in M min` line; with no prefix it propagates; a `stream=` gets
 them instead; its JSON carries `started_at` / `updated_at` clock times, and `host_cpu` start / now
 readings (`HostCpu`, `process/utils/host.py`): postgres's cpu and the machine's busy / iowait split,
-from `/proc` on Linux, psutil on macOS). Item 41: `profile=` / `LUX_PROFILE=1` (set by `--profile`
+from `/proc` on Linux, psutil on macOS). Profiling: `profile=` / `LUX_PROFILE=1` (set by `--profile`
 on reconcile, merge, export) runs cProfile and writes `profile-<phase>-<slice>.prof` beside the
 timing JSON. The JSON and profiles go to the run's directory (`timing_out_dir`: the directory of the
 timing file `send_timing_to` set, `log.timing_run_dir`; `log_dir` with no prefix);
@@ -422,6 +436,33 @@ all; a `Comparison` sets two directories side by side. Each one's `lines()` is t
 prints; the Rich view is `cli/_timing_view.py`, the page `web/api/timing.py`, and both read their
 judgements from here: `cpu_grade` (`CPU_GOOD` 80, `CPU_FAIR` 50), `PhaseSummary.overrun_text`, and
 `PhaseComparison.LOWER_IS_BETTER` / `better` (a change under `SIGNIFICANT`, 2%, is no change)
+
+## `process/base/mapper.py`
+
+`Mapper`, the base of every source's mapper. `process_langs` maps a language notation (`"en"`) to a
+`model.Language` object, not a URI: compare a name's `language[0].id` with
+`self.process_langs[code].id`. `guess_type` is not declared on `Mapper`: many mappers define it, with
+different signatures (`(data)`; `(rec, ident)` returning a pair in `BnfXmlMapper`; `(rec,
+nameType=None)` in `ViafMapper`) and results (a class name in LC, a `model` class elsewhere).
+`IndexLoader.rows` calls `self.mapper.guess_type(res["data"])` for a mapped record with no `type`
+and encodes the answer as a string; `toJSON` always writes `type`, so that path is not reached.
+`time_span(text, display=True, require_end=False)` and `dated_event` are shared; `JapanMapper`
+overrides `time_span(text)` with fewer parameters, so it uses its own `add_event`, not
+`dated_event`.
+
+`instantiate_all` builds internal, external, then results components, so a mapper, the
+`Reconciler` and the `Collector` are built before the merged reconciler exists: their
+`global_reconciler` is None at first and each reads `config.results["merged"]["reconciler"]` on first
+use.
+
+## `process/collector.py`
+
+`Collector.collect` crawls a record's `equivalent`s breadth first (`equiv` is a list, and `pop(0)`
+order is the crawl order), acquiring each and keeping those `should_process_record` accepts. The
+`done` test is on the URI as popped, and what is added to `done` is its canonical form, so a
+non-canonical alias of a done URI is acquired again (`should_process_record` then decides). The
+`continue`s after `should_process_record` and the no-id check skip the `done` update, so a record that
+failed the check is not marked done. `__init__` instantiates the networkmap store.
 
 ## `process/phases/reconcile.py`
 
@@ -479,8 +520,8 @@ stand-in; `--skip-missing-indexes` runs without them, `skip_unusable_indexes` se
 None in each worker, and `lux build --skip-missing-indexes` does not refuse to start on them); the
 driver tail (identify, `ReferenceManager.merge_metatypes`, write-refs) is skipped for `--no-finish`,
 `--my-worker`, `--recid`, `--baseline`; `--fresh` (`lux build --clear` passes it) maps each
-main-loop record without looking in the recordcache first (`Acquirer.acquire(cached=False)`;
-performance-backlog §4.4), the references pass still looks; `clear_stale` removes the
+main-loop record without looking in the recordcache first (`Acquirer.acquire(cached=False)`),
+the references pass still looks; `clear_stale` removes the
 `WorkFiles` metatypes and assertion patterns, `--work-dir`'s for an update
 
 ## `artifacts/indexes.py`, `process/tasks/index_task.py`, `process/base/index_loader.py`, `storage/lmdb/index.py`
@@ -512,7 +553,7 @@ load` (`ArtifactGenerator.blockers`, in `cannot_make`), a newer set a warning
 (`SourceIndex.changed`); values are bare ids (a row with no class). In every index the smallest
 recid wins a key, compared by its number, not as text (`index.recid_rank`: Q9 before Q10). Backup
 and restore take the file as it is with its manifest entry (`IndexFile`), and a load-fed index's
-newest rows. `lux load-index` is gone. The old index files left in `indexes_dir` (`label_to_*.lmdb`,
+newest rows. The old index files left in `indexes_dir` (`label_to_*.lmdb`,
 `id_to_*.lmdb`, `global_*.lmdb`, `yul_headings.lmdb`: `OLD_INDEX_FILES`) are read by nothing;
 `old_index_files` lists them for testinstall's *no old index files* warning, with what to do before
 deleting each (nothing deletes them)
@@ -607,6 +648,47 @@ listed from one is sorted first (`equivalent`: `Reidentifier._cap_equivs`)
 references pass; `--only-refs`; the driver checks the token and `<temp_dir>/reference_uris.txt`
 (`WorkFiles.references`; `--work-dir`'s for an update) before any worker starts; no tail
 
+## `process/merger.py`
+
+`ClusterClaims` (which member builds a cluster), `Merger` and `RecordMerger` (one member merged into
+the record, a `merge_<class>` method per class; the class-dependent aliases, `merge_event =
+merge_activity`, `merge_currency = merge_type`, ..., are instance attributes set in `__init__`). The
+block "append `merge[prop]`'s members that `rec[prop]` lacks, by id" is written in nine methods, and
+the copies differ on bad data:
+
+| Where | Properties | Existing ids | Self added | A new member is taken when |
+|---|---|---|---|---|
+| `merge_type` | `broader` | `x.get("id")` `if x` | yes | `i.get("id")` is truthy |
+| `merge_place` | `part_of`, `approximated_by` | `x.get("id")` `if x` | yes | `"id" in i and i["id"]` |
+| `merge_actor` | `residence` | `x.get("id")` `if x` | no | `i.get("id")` is truthy |
+| `merge_humanmadeobject` | eight | `x["id"]` `if "id" in x` (in a `try`) | no | `"id" in i` |
+| `merge_linguisticobject` | six | `x["id"]` `if "id" in x` | no | `"id" in i` |
+| `merge_set` | `about` | `x["id"]` (raises) | no | always (`i["id"]` raises) |
+| `merge_visualitem` | six | `x.get("id")` `if x` | no | `"id" in i and i["id"]` |
+| `merge_activity` | five | `x["id"]` `if "id" in x`, plus the ids in `rec["part"]` | no | `"id" in i` (creates `rec[prop]`) |
+| `merge_common` | `classified_as`, `equivalent`, `member_of` | `x["id"]` `if "id" in x` | no | `"id" in i` |
+
+`"id" in i` on a member that is a string is a substring test, and `i.get` on one raises. The three
+name-type dicts in `merge_common` are built per call because they are appended into records: one
+shared dict changed through one record would be read in another.
+
+## `process/reidentifier.py`
+
+`Reidentifier` rewrites a record's URIs to YUIDs. `prefetch` looks up a record tree's keys in one
+batch, derived by `_node_keys`, which must derive the same keys `process_entity` asks for; a lookup
+that misses the batch goes to the idmap and counts in `batch_misses`, which stays 0 when the two
+agree (`tests/test_reidentifier_batching.py`).
+
+## `sources/lux/final/mapper.py`
+
+`Cleaner`, the final mapper merge runs on every merged record. `__init__` reads `metatypes.json`,
+opens `yuid_personname.lmdb` if present and takes `external["wikimedia"]`. `get_commons_license`, for
+an image file name, looks in the wikimedia recordcache, then the datacache, else calls the wikimedia
+fetcher (disabled in the live configuration) and writes the datacache; maps it with the wikimedia
+mapper's `transform` and writes the recordcache (`{"data": {}}` for a record that does not map); and
+reidentifies the result every time. So every merge worker writes another source's two caches (wikimedia's), and a
+second merge can differ from the first because the first warmed those caches.
+
 ## `process/phases/export.py`
 
 every file named by `export_path`:
@@ -650,14 +732,14 @@ docs/artifacts.md: files a build reads that a generator makes or a download fetc
 "artifact"` record (`cfgs.artifacts`; pipeline-configs `subs/artifacts_cache/`) names
 `generatorClass` or a source's download keys (`input_files`, `remoteDumpFile`/`dumpFilePath`,
 `downloaderClass`, `download_verify_ssl`; then `artifacts/download.py` `Download` runs the source
-downloader into the temporary directory; `rsync` and `s3` refused for now), `files` (relative to the
+downloader into the temporary directory; a source's `rsync` and `s3` keys are refused), `files` (relative to the
 optional `artifacts_dir`, default `<data_dir>/artifacts`; an `.lmdb` file is under
 `<indexes_dir>/artifacts` instead, `ArtifactCache.home` / `file_path`, a faster disk; making it
 again removes a copy left in `artifacts_dir`), `sources` (each configured and its datacache not
 empty, `latest()`, before it is made; handed to the generator as `self.sources`; the class's
 `needs_sources` is the default), `maxAgeDays` (a warning), `errorAgeDays` (an error), `maxShrink`
-(default 0.5), `maxGrowth` (no default: no limit) and the generator's own keys, all written out in the record. One record both generated
-and downloaded (publishing) is deferred. `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
+(default 0.5), `maxGrowth` (no default: no limit) and the generator's own keys, all written out in the record. A record is generated on the
+machine that reads it or downloaded from outside: no artifact is published from one LUX machine for others. `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
 `optional_keys` {key: default}, `needs_sources`; `generate(out_dir)` returns `{file: rows}`; reads
 public services or files, never a datacache unless the record names `sources`), `ArtifactError`.
 `artifacts/record.py` `ArtifactRecord` reads one record: its `generator` and `generator_class`,
@@ -786,7 +868,7 @@ merged item to the current one, the collector dropping the merged one when its r
 `dnb_mappings`: `artifacts/pairs.py` `NtPairs`, a `Download` (so `lux config check` takes its
 download keys, `config_checks.ArtifactCheck.downloads`) whose `relations` {predicate URI: sameAs|differentFrom}
 make its N-Triples links pairs (`nt_triples`; an IRI with whitespace left out with a warning): DNB's
-GND to LCSH / RAMEAU (MACS) and GND to BNE mappings; the DNB mapper no longer reads `macs.nt`;
+GND to LCSH / RAMEAU (MACS) and GND to BNE mappings; the DNB mapper reads no `macs.nt` of its own;
 `bnf_links`: `NtPairs` over a tar of N-Triples (`tar_triples`, read in place; `include` globs pick
 members, one unmatched a warning; `rewrites` {regex: replacement} mend URIs first): BnF's external
 references, the live `include` only the Wikidata, GeoNames and ORCID `exactMatch` members;
@@ -961,6 +1043,11 @@ which the subsidiary map overrides to copy the master's class in on a miss. What
 `standing`, which callers find with `getattr`; Postgres maintenance, which `pg_maintain` asks
 `isinstance` of
 
+The filesystem idmap (`storage/idmap/filesystem.py`) keeps a YUID's member list only through `mint`:
+`FsMap.set` stores the value alone, and it has no `assign_bulk` (the abstract one raises) or
+`delete_empty_yuids`, so identify cannot run on it. Tests of the whole chain use
+`storage.idmap.memory.IdMap`, which persists nothing.
+
 ## `storage/postgres/base.py`, `storage/portable.py`
 
 `PostgresStorage`, the second base class of every store kept in Postgres (`PooledCache`, `IdMap`,
@@ -983,7 +1070,7 @@ class paths in a manifest must not change: idmap backups in S3 name them
 
 ## `process/backup.py`, `cli/_targets.py`
 
-item 39: `Backup`, one directory of stores' files and its `manifest.json` (`new`, `check_space`,
+`Backup`, one directory of stores' files and its `manifest.json` (`new`, `check_space`,
 `add`, `finish` writes the manifest last; `open`, `check_restorable`, `restore`, `verify`;
 `refused`, `is_finished`, `describe`), shared by `lux backup`, `lux restore` and
 `IdmapBackupUploader`; how a store becomes files is the store's (`storage/postgres/base.py`, LMDB)
@@ -1042,7 +1129,7 @@ the idmap
 
 ## `cli/update.py`, `process/update/`
 
-docs/update.md, docs/incremental-update-spec.md. `process/update/work.py` `WorkDir(path)` is
+docs/update.md. `process/update/work.py` `WorkDir(path)` is
 `P/work`, a `WorkFiles` (the assertion logs, metatypes and `reference_uris.txt` named as a build's,
 `assertion_files()`): every other file's name (`CHANGES`, `DELETED`, `IDENTITY`, `MERGE_LIST`, `CASCADE*`, `EXPORT`)
 and the reading and writing of them (`read(name, missing=)`: no `missing`, no file, an error;
@@ -1242,8 +1329,8 @@ and `pairs`
 
 ## `process/sheets.py`, `artifacts/sheets.py`
 
-the curators' sheet, made by `lux artifact --type google_sheets` (`lux sheets` until 2026-12-14):
-`google-sames-diffs.py` (the `load-csv-map2.py` loads are gone: nothing is loaded into an index).
+the curators' sheet, made by `lux artifact --type google_sheets` (the
+old `google-sames-diffs.py`; nothing is loaded into an index).
 `SheetImport` is the process (tabs Same As / Different From / Fixes / Replacements / Parenthetical
 Places; `fetch(out_dir, keep)` reads every tab, then writes `SHEET_FILES`
 (`sameAs|differentFrom/google.csv`, each pair with its sheet row as a third column,
@@ -1496,11 +1583,11 @@ the change log: `lux harvest` only harvests, and `HarvestChanges.apply` (`proces
 harvester's `changes`; phase 2's fetches too) appends each record stored or deleted to `<data_dir>/changes/<source>.jsonl`
 (`ChangeLog.record`: `{change: create|update|delete, identifier, uri, type, time}`; create when not
 in the datacache before; a delete's uri / type read before the row goes, null for one never
-harvested; one locked `write` a line, so workers append to one file) for `lux update` (to come):
+harvested; one locked `write` a line, so workers append to one file) for `lux update`:
 `take(source, label)` renames it to `<source>.<label>.jsonl` under the same lock (appends after go
 to a new file), `entries`, `done` (to `changes/done/`), `taken`, `pending`. A harvest never opens
 the idmap (`HarvestManager`, `ASHarvester.prepare` take none); its summary counts the entries
-(`change_counts`). It replaced `pending_deletes.jsonl`
+(`change_counts`).
 
 ## `process/base/file_feed.py`, `tests/update_patterns/`
 
@@ -1518,14 +1605,14 @@ idmap (docs/incremental.md, "Testing")
 
 ## `cli/viz.py`
 
-item 36: `lux viz --recid <from>,<to>` replays one identity's records with debug on (Reconciler,
+`lux viz --recid <from>,<to>` replays one identity's records with debug on (Reconciler,
 Collector, source reconcilers) and draws `Reconciler.debug_graph` with netext (`.[ui-extras]`,
 imported inside `process`). Rich is used only under `cli/`: `_view.py`, `_timing_view.py`,
 `_artifact_view.py`, `viz.py`, `list.py`, `counts.py` (`--table`), `interactive.py`
 
 ## `storage/cache/abstract.py`
 
-item 38: `AbstractCache`, the cache API contract: required methods raise `NotImplementedError`, the
+`AbstractCache`, the cache API contract: required methods raise `NotImplementedError`, the
 rest (`get_multi`, `has_multi`, `get_fresh`, `len_estimate`, `is_empty` (a first key), type
 iterators, `iter_keys_with_type` (`PooledCache`: two columns, the record never read whole),
 `sample(n, typ, since)` (keys for a look, nothing left open: the iteration closed, `end_read`;

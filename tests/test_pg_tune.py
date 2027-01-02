@@ -2,7 +2,7 @@
 the command (lux_pipeline.storage.postgres.pg_tune, formerly pg-tune.py).
 
 Two things are worth pinning. The sizing formulas are anchored on the box in
-docs/idmap-migration.md, whose figures were arrived at by measurement rather
+docs/idmap-storage.md, whose figures were arrived at by measurement rather
 than by formula -- if a change to the formulas moves those, it needs to be a
 decision rather than a side effect. And a couple of the recommendations could
 break a server if they were wrong in the right way: replacing
@@ -93,7 +93,7 @@ def test_time_units_are_normalised():
 # --- the anchor -------------------------------------------------------------
 
 def test_the_documented_box_reproduces_the_documented_figures():
-    """128 GB / 32 vCPU, the box docs/idmap-migration.md was measured on."""
+    """128 GB / 32 vCPU, the box docs/idmap-storage.md was measured on."""
     r = recs(machine(ram_gb=128, cpus=32))
     assert r["shared_buffers"].value == "32GB"
     assert r["effective_cache_size"].value == "96GB"

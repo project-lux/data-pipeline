@@ -1,24 +1,20 @@
 # Artifacts: generated files with a record of when and how
 
-Status: the framework, `getty_replacement_uris`, `type_overrides` and
-item 3 (downloads, linked sources, warning and error levels, decided on
-2026-12-01) of "The first artifacts" are implemented, and item 6
-(`APPEND`); items 4 and 5 are planned, and items 7 to 11 ("Applied
-changes: judgments, edits, rules and pairs", decided 2026-12-02).
+What an artifact is, how one is configured, made, checked and read; the
+four stores of changes applied at mapping (entity judgments, record edits,
+record rules, pairs); each artifact LUX has; and the source indexes, which
+are artifacts derived from the sources' records.
 
 ## Why
 
 A build reads a number of files that are neither source data nor
-configuration: `type_overrides.json`, `getty_replacement_uris.json`, the
-CSVs and `xpath_fixes.json` from the Google Sheet, Wikidata's
-`differentFrom` pairs. Today each is made by hand, by a one-off script or by
-a `lux` command that leaves no trace of when it ran. Nothing says how old a
-file is, what made it, or when it should be made again. `type_overrides.json`
-is the example: a 2022 snapshot of Wikidata's language items with no
-generator anywhere, about 390 of its Wikidata items no longer carrying an
-ISO 639 code, and 89 of its 1,478 AAT ids outside AAT's languages hierarchy
-(74 culture or people concepts, 12 replaced ids, 3 others, and one
-malformed id).
+configuration: the replaced Getty ids, the language identifiers, the
+curators' Google Sheet, Wikidata's `differentFrom` pairs, the tables the
+record rules read. A file made by hand, by a one-off script or by a
+command that leaves no trace says nothing of how old it is, what made it,
+or when it should be made again: the language file this pipeline once read
+was a 2022 snapshot with no generator anywhere, hundreds of its entries
+out of date.
 
 An **artifact** is such a file (or a few files made together) with:
 
@@ -37,13 +33,13 @@ An **artifact** is such a file (or a few files made together) with:
 
 `lux artifact --type <name>` makes it again and updates the manifest.
 
-Files with no generator are not artifacts. Each one either gets a generator
-or, if it is curated by hand, moves into the codebase beside the code that
-reads it (see "The other files" below).
+Files with no generator are not artifacts. A file curated by hand that
+cannot be made again moves into the codebase beside the code that reads
+it, and an artifact copies it in ("The other files").
 
 ## Layout
 
-* `artifacts_dir`: a new optional base key, falling back to
+* `artifacts_dir`: an optional base key, falling back to
   `<data_dir>/artifacts` as `backup_dir` falls back to `<data_dir>/backups`.
   Relative paths resolve against `base_dir` like the other directories.
 * `<artifacts_dir>/manifest.json`: one entry per artifact made at least
@@ -53,7 +49,7 @@ reads it (see "The other files" below).
 * `<indexes_dir>/artifacts/<file>` instead for an LMDB file (`.lmdb`: the
   compiled stores, and the source indexes once they are artifacts:
   "Source indexes"), since `indexes_dir` may be a faster disk than
-  `artifacts_dir` (2026-12-03). With `indexes_dir` not set (it defaults to
+  `artifacts_dir`. With `indexes_dir` not set (it defaults to
   `data_dir`) the two are the same directory. Making one again removes a
   copy left in `artifacts_dir` from before; until then it is missing (an
   error, which says so).
@@ -157,8 +153,7 @@ Generators log through `lux_pipeline` and never print.
 
 ## Downloaded or generated
 
-Decided 2026-12-01 (item 3). An artifact is made in one of two ways, chosen
-by its record:
+An artifact is made in one of two ways, chosen by its record:
 
 * **generated**: `generatorClass` names a generator that computes the files
   (a SPARQL query, a sheet, a pass over a datacache);
@@ -188,39 +183,24 @@ the file's kind (`line_rows` for CSV, TSV, N-Triples and JSON lines, also
 compressed: gz, bz2, z; `json_rows` for JSON; None otherwise), so `maxShrink` checks a
 download that comes back nearly empty.
 
-An `rsync` or `s3` entry brings a directory, not a list of files known in advance,
-while an artifact's manifest has an entry per file. Neither is supported
-now (`lux config check` says so, and `Download` refuses) until an artifact needs it; then
-`files` would name the directory and the manifest list what arrived in it.
+An `rsync` or `s3` entry brings a directory, not a list of files known in
+advance, while an artifact's manifest has an entry per file. Neither is
+supported for an artifact: `lux config check` says so, and `Download`
+refuses.
 
-`macs.nt` (DNB; now `dnb_mappings`, made 2026-12-03), downloaded by hand,
-becomes a downloaded artifact ("The other files"). `lcsh/external_links.nt` is
-a download of the lcsh source instead (2026-12-03).
-
-### Later: generated in one place, downloaded everywhere else
-
-The end state, to come back to once there is somewhere to publish to: one
-record says both how to generate an artifact and where its published copy
-is downloaded from. The build machine generates it and publishes the files
-with their manifest entry; every other installation (a laptop, a test
-instance, a new build machine) downloads the published copy instead of
-running the generator, so it needs no SPARQL endpoint, Google credentials
-or source data. Until then a record is one or the other. Open when we come
-back to it:
-
-* where artifacts are published (an S3 bucket, a GitHub release, an HTTP
-  directory) and which command publishes (`lux artifact --publish`?);
-* how an installation chooses: a base configuration key saying generate or
-  download, or download whenever the generator cannot run here (a missing
-  source, no credentials);
-* the published manifest entry goes with the files, so a downloading
-  installation gets the md5s to check against and the publisher's
-  `generated_at`: its age is the published copy's, not the download's, and
-  `record_sha256` says whether the publisher's record matches this one.
+* A `downloaderClass` alone also makes a record a download (a splash-page
+  downloader finds its own URLs). A record with both a `generatorClass`
+  and download keys is a `lux config check` warning (the generator makes
+  it), unless the generator is itself a `Download` (`NtPairs`,
+  `TableDownload`: a download that is also a store member;
+  `config_checks.ArtifactCheck.downloads`).
+* `BaseDownloader.get_urls` carries an `input_files` entry's `checksum` to
+  `process`, so a checksum configured on an artifact's or a source's
+  `input_files` is checked.
 
 ## Sources an artifact needs
 
-Decided 2026-12-01 (item 3). A record names the sources it is derived from
+A record names the sources it is derived from
 in `sources`, replacing the generator class's `needs_sources` (which the
 record's key overrides; a class may still give a default). The link is a
 checked dependency, not documentation:
@@ -243,9 +223,12 @@ checked dependency, not documentation:
   (`TIME_INDEX = True`; `lux pg-maintain --drop-time-indexes` leaves it).
 
 Checking a source needs its datacache, so `lux artifact` builds the caches
-of the named sources (and only those) when an artifact has `sources`; an
-artifact without them still needs no database. Listing, when a datacache
-cannot be reached, reports the source check as unknown rather than failing.
+of the named sources (and only those, `ArtifactCache.datacache`, not the
+sources) when an artifact has `sources`, and `ArtifactCache.close` shuts
+them; `lux build` closes them before its first phase. An artifact without
+`sources` needs no database. Listing, when a datacache cannot be reached,
+reports the source check as unknown rather than failing. `lux initialize`
+suggests `lux artifact --stale` when the configuration has artifacts.
 
 ## The cache and the manifest
 
@@ -354,7 +337,7 @@ the other lazily opened stores.
 
 ## Stale: warnings and errors
 
-Decided 2026-12-01 (item 3). A stale artifact is a **warning** (it should be made again, and
+A stale artifact is a **warning** (it should be made again, and
 a build can still use it) or an **error** (a build should not start with
 it). `Artifact.stale()` returns `(level, why)`, or None when the
 artifact is current; when several apply, the error is the one reported.
@@ -397,7 +380,7 @@ Where the levels count:
 | `lux testinstall`'s artifacts check | listed, the check passes | the check fails |
 | `lux build`, before its first phase | logged | with its artifacts phase, refused only when making it cannot mend it (a source not configured or not loaded: `Artifact.cannot_make`); without that phase (`--skip artifacts`, `--from reconcile`), refused; `--force` starts it either way |
 | `lux build`'s artifacts phase (`lux artifact --stale --type google_sheets`) | made again; one not made leaves the build carrying on | made again; one not made stops the build after that phase (`--force` carries on) |
-| `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as it does with a missing file today |
+| `Config.artifact_path` (mappers, the reference manager, in workers) | logged once per process | logged at error level once per process; the worker carries on, as with a missing file |
 
 ### What `lux artifact` shows
 
@@ -453,7 +436,7 @@ A store `--stale` left is not made again because one of its members was.
 
 A worker never stops for an artifact: by the time it reads one the build is
 under way, and the place to refuse is before it starts. Reading one not
-made yet but still found in `data_dir` stays the catch-up warning it is now.
+made yet but still found in `data_dir` is a warning.
 
 ## Reading an artifact
 
@@ -464,24 +447,16 @@ that), so a reader needs no knowledge of the record. With:
 
 * a warning, once per process, when the artifact is stale (several mappers in
   each of many workers read the same files);
-* when the configuration has no record for `name`, the old location in
-  `data_dir` (`type_overrides.json`, `getty_replacement_uris.json`, …), with
-  a warning, so nothing breaks before pipeline-configs is updated;
-* `None` when the file exists in neither place; readers keep their current
-  behaviour for a missing file (skip, or warn).
+* until it is made, or when the configuration has no record for `name`,
+  `<data_dir>/<file>`, with a warning;
+* `None` when the file exists in neither place; readers skip a missing
+  file, or warn.
 
-While artifacts were being brought in, `LUX_ARTIFACT_WARNINGS=0` logged
-these warnings at debug level instead. With every planned artifact in
-place it was removed (2026-12-07): they are warnings again, and a
-leftover setting in a `.env` does nothing.
-
-The readers changed:
-
-| File | Reader |
-|---|---|
-| `type_overrides.json`, `getty_replacement_uris.json` | read by no pipeline code since item 8b: members of `entity_judgments`, which every mapper reads (`artifacts/stores/entity_judgments.JudgmentStore`) |
-| `xpath_fixes.json` | read by no pipeline code since item 7: a member of `record_fixes`, which every mapper reads |
-| `sameAs/google.csv`, `differentFrom/google.csv`, every other CSV of pairs | read by no pipeline code since item 9: members of `pairs` (the sheet, and a `PairFile` per file made outside), which the merged reconciler, `trash_different_from` and identify read (`artifacts/stores/pairs.PairsStore`). Nothing loads a CSV into an index any more |
+Most artifacts are not read this way at all: the files that are members
+of a store (`type_overrides.json`, `getty_replacement_uris.json`,
+`xpath_fixes.json`, the CSVs of pairs) are read only by the store's
+compile, and mappers, reconcile and identify read the stores
+(`JudgmentStore`, `FixesStore`, `TableStore`, `PairsStore`).
 
 ## `lux artifact`
 
@@ -504,25 +479,24 @@ Making an artifact refuses while a build runs (`Runs.refuse_while_building`):
 mappers read these files as they start, so workers would see different
 versions. Listing and checking never refuse.
 
-The curators' sheet is made this way too: `lux sheets`, a command of its
-own until 2026-12-14, is `lux artifact --type google_sheets` (`--file` is
-`--read`). `lux build`'s artifacts phase makes it every build, stale or
-not, since the curators change the sheet between builds: `lux artifact
+The curators' sheet is made this way too: `lux artifact --type
+google_sheets`. `lux build`'s artifacts phase makes it every build, stale
+or not, since the curators change the sheet between builds: `lux artifact
 --stale --type google_sheets`, every stale artifact and the sheet in one
 make order, so a store compiled from the sheet and from something else
-stale is compiled once (there was a sheets phase before it until
-2026-12-15, which compiled such a store twice). A configuration with no
-`google_sheets` record leaves out the `--type` (`build.sheet_configured`).
-The sheet failing to come (Google down, no token) is the artifacts
-phase's failure like any other: the build carries on with the copy there
-is, and stops only when there is none.
+stale is compiled once. A configuration with no `google_sheets` record
+leaves out the `--type` (`build.sheet_configured`). The phase is not given
+`--force` (which would also replace a file that shrank past its
+`maxShrink`); when it fails, the build checks the artifacts again and
+stops only on one still an error. So the sheet failing to come (Google
+down, no token) leaves the build carrying on with the copy there is, and
+stopping only when there is none.
 
 ### Stand-ins
 
-Added 2026-12-03, when Getty's SPARQL endpoint answered 499 ("Service
-temporarily degraded") for a day and `entity_judgments` could not be
-compiled because `getty_replacement_uris` and `type_overrides` had never
-been made: old data is better than none. `lux artifact --type NAME
+Old data is better than none: when a generator cannot run (an endpoint
+down for a day) and a store cannot be compiled because a member was never
+made, a copy of the file can stand in. `lux artifact --type NAME
 --from-file PATH` (`Artifact.stand_in`) publishes files that exist
 already, typically the copy still in `data_dir`, as artifact NAME. `FILE=`
 says which of the record's files PATH is, needed only when it has more
@@ -553,20 +527,12 @@ Also:
   `ConfigError`s for an unknown generator key and an overlapping `files`
   entry.
 * The web UI's config page shows the records with no change (it lists every
-  store). An artifacts page (list, check, "make again" through the runner) is
-  a later, separate PR.
-* `lux backup`: unchanged for now. Artifacts can be made again, and the
-  manifest says how.
+  store). The artifacts page (list, check, "make again" through the runner) is
+  `/artifacts` (docs/web.md).
+* `lux backup` takes no artifacts but the index artifacts ("Source
+  indexes"): the others can be made again, and the manifest says how.
 
 ## Applied changes: judgments, edits, rules and pairs
-
-Decided 2026-12-02. This replaces the design of the same day with two
-stores, `record_fixes` and `reference_changes`, the second applied in
-reconcile's and the reidentifier's walks. That split put the two halves of one judgment in
-different stores applied in different phases. `stupid_table.json`
-changes a record's class and the class of every reference to it, so it
-already needed both halves, and the class is part of the identity key
-(`##qua`), so the two halves must always agree.
 
 Many artifacts are not read as data but applied as changes. They fall
 into four families. Each family is one compiled store, built by the same
@@ -574,10 +540,10 @@ machinery from member artifacts:
 
 | Family | Keyed by | Applied | Members |
 |---|---|---|---|
-| **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `stupid_table.json`, `unidentified_people_ulan.csv`; coming: judgements on class (places that should be concepts, …) |
-| **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab, cycle breaks; coming: `part_of` / `broader` links to remove, person names parsed into components |
+| **entity judgments** | a URI | `Mapper.post_mapping`, wherever the URI occurs: the record itself, its references, its equivalents | `getty_replacement_uris`, `type_overrides`, `unidentified_people_ulan`, `ndl_subject_redirects`, the sheet's Replacements tab; AI class overrides ([ai-artifacts.md](ai-artifacts.md)) |
+| **record edits** (`record_fixes`) | one record | `Mapper.post_mapping`; rows for the merged record in the merged mapper | the sheet's Fixes tab (cycle breaks and `part_of` / `broader` links to remove among them) |
 | **record rules** (`rule_tables`) | a pattern in the record's content, and a table | `Mapper.post_mapping`, for the sources each rule lists | the sheet's Parenthetical Places tab; `place_parentheticals`, generated from the library's place names and LCNAF; `periods_by_name`, generated from the library's and LCSH's datacaches; `ils_ycba_links`, downloaded from YCBA's S3 bucket |
-| **pairs** (`global_equivs`, `global_diffs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata.csv`, the Getty different-from CSVs, `yul-wiki-recon.csv`, `matches-llm.csv`, `macs.nt`; coming: bad equivalent links |
+| **pairs** (`pairs`) | a pair of URIs | reconcile (`GlobalReconciler`) and identify; a different-from pair also at mapping (`trash_different_from`) | the sheet's Same As and Different From tabs, `wikidata_differents`, `wikidata_source_differents`, `wikidata_merged`, `getty_differents`, `yul_wiki_recon`, `ai_links`, `dnb_mappings`, `bnf_links`, `periods_by_name` |
 
 ### When: at mapping
 
@@ -660,6 +626,34 @@ The manifest entry's `rows` is the count per member. Every entry keeps
 its `origin`: the member artifact and, for the sheet, the row number.
 URIs are made canonical when the store is built.
 
+* A store's generator is a `CompiledStore` whose `compiles` names the
+  member method it reads (`EntityJudgments.compiles = "judgments"`); its
+  `required_keys` is `artifacts`.
+* `Artifact.build_generator` refuses to build a store whose member is not
+  configured or is an error for its files (never made, missing, past
+  `errorAgeDays`; the member's own `sources` are not checked: only its
+  made files are read), and hands the store each member's generator and
+  `{relative path: absolute path}`.
+* The store's manifest entry keeps `artifacts`: each member's
+  `generated_at` and files' md5s when it was compiled. A member whose md5s
+  differ since is a warning ("m changed since it was compiled"); one made
+  again with the same content is not. A member not configured is an
+  error.
+* A member switched off (`lux config set NAME disabled true`) is left
+  out: the store is compiled from the others (`Artifact.members`,
+  `disabled_members`), `lux config check` does not count it a problem,
+  and a store compiled with it is a warning ("compiled with m, disabled
+  since") until it is compiled again; enabled again, it is "changed". A
+  disabled input is an error, as its reader's generator reads it.
+* `lux artifact` makes members before their stores, and making a member
+  makes every store compiled from it again (`ArtifactCache.make_order`);
+  a store whose member failed is made from the files that member has from
+  before, with a warning, and is not made only when it has none to use.
+* `lux config check` (`config_checks.ArtifactCheck.member_problems`):
+  `artifacts` on a generator that compiles nothing, a member listed
+  twice, the store itself, a member not configured, a member whose
+  generator does not implement the store's method, a cycle of stores.
+
 ### Entity judgments
 
 The key is a canonical URI. The value is
@@ -668,21 +662,17 @@ The key is a canonical URI. The value is
 
 * **`id`, a replacement URI.** Every reference and equivalent naming the
   URI names the replacement instead. The record whose own URI it is is
-  dropped, as `stupid_table` drops it today.
+  dropped.
   A member may rename a whole namespace this way: `ndl_subject_redirects`
-  (`artifacts/ndl.py`, 2026-12-22) replaces the `ndlna` (name authority)
+  (`artifacts/ndl.py`) replaces the `ndlna` (name authority)
   URI of every NDL subject heading loaded in `japansh` with its `ndlsh`
   one, because Wikidata's P349 does not say which of the two it is. The
   URI replaced must be canonical, so its namespace is a source's or in
   `other_external_matches`. `japansh` is loaded before it is made, and
   loading it again makes it stale.
 * **`id: null`.** Links to the URI are removed: a reference keeps its
-  label and class and loses its id. The unidentified ULAN people were
-  meant to be never fetched (the Getty fetcher refused the ids in
-  `unidentified_people_ulan.csv`), but pipeline-configs gave `ulan` the
-  base fetcher, so the list was read only by `tgn`'s and did nothing; now
-  (2026-12-03) the list is the `unidentified_people_ulan` member,
-  `{"id": null}` for each, and the fetcher reads no list.
+  label and class and loses its id. The unidentified ULAN people are the
+  `unidentified_people_ulan` member, `{"id": null}` for each.
 * **`type`, with an optional `replaces`.** Every reference and equivalent
   naming the URI gets the class; `replaces` limits this to nodes of that
   class (`type_overrides`: `Type` becomes `Language`, nothing else). The
@@ -693,8 +683,8 @@ The key is a canonical URI. The value is
   reach both the record and its references: Place to Type changes the
   idmap key (`##quaPlace` to `##quaType`), while Language to Type does
   not.
-* **`id` and `type` together:** `stupid_table`, a record that should be
-  another record of another class.
+* **`id` and `type` together:** a record that should be another record of
+  another class (the sheet's Replacements tab).
 
 Chains are resolved when the store is built (`a` to `b` and `b` to `c`
 store `a` to `c`); a cycle is an error.
@@ -711,17 +701,111 @@ The walk collects the URIs and reads them in one read transaction
 
 Consequences:
 
-* References reach reconcile, identify and merge already changed. The
-  reference manager's `load_redirects`, the Getty fetcher's redirect and
-  `Reidentifier.redirects` (#430) become redundant, and go with this
-  store.
-* `Mapper.apply_type_overrides` and `read_type_overrides` go: each
-  `type_overrides` URI is the judgment
-  `{"type": "Language", "replaces": "Type"}`. References to a language
-  become `Language` too, which nothing does today.
+* References reach reconcile, identify and merge already changed, so
+  nothing after mapping follows a replaced id (the reference manager, the
+  Getty fetcher and the reidentifier have no redirects of their own).
+* Each `type_overrides` URI is the judgment
+  `{"type": "Language", "replaces": "Type"}`, so references to a language
+  become `Language` too.
 * A retyped entity gets a new YUID, because its class is part of its key.
   The old YUID goes missing and expires after the retention window, and
   the entity's LUX URL changes.
+
+**The store.** `artifacts/stores/entity_judgments.py` `EntityJudgments`
+(`compiles = "judgments"`), one LMDB file (no lock file): database
+`judgments`, canonical URI to compact JSON, and `meta` (`b"store"`: the
+members' counts, chains, conflicts). `JudgmentStore` reads it (`get`,
+`get_many` in one transaction, `meta`), opened once per process and file
+(`JudgmentStore.opened`), on first use, never in a mapper's `__init__`.
+With no `entity_judgments` record: a warning once per process, nothing
+applied.
+
+* A later member's `id`, or `type` with its `replaces`, wins over an
+  earlier one's (a warning counts the URIs judged differently); `origin`
+  is a list, one `{"artifact": member, ...}` per member that judged the
+  URI. A URI or a replacement the configuration cannot make canonical is
+  left out and counted, since `fix_links` drops such ids anyway; a
+  replacement by itself keeps only its class. A chain keeps the URIs it
+  went through in `via`; a judgment with no class takes the first one on
+  its chain. The class names are checked against cromulent's model.
+* Canonical URIs need each source's `fix_identifier`, and `lux artifact`
+  reads the configuration without building the sources. Every mapper's
+  `fix_identifier` reads only the identifier, so `Config.fix_identifier`,
+  for a source with no mapper built, calls the mapper class's method on an
+  instance whose `__init__` never ran (`Config.class_fix_identifier`).
+
+**Applying.** `Mapper.apply_judgments` calls `JudgmentStore.apply`, which
+reads the store's entries for every id in the record in one transaction
+(`Judging.ids`: its own, its equivalents', every nested reference's but
+access points' and `conforms_to`) and applies them (`Judging.apply`): the
+record dropped when its own URI is replaced or judged null; a nested
+reference renamed, or its id removed (label and class kept); an
+equivalent renamed or removed, and not kept twice or naming the record
+itself; a class given to every node it applies to.
+
+* The record's class comes from its own URI's judgment, else from the
+  first equivalent's that applies to its class (an LCSH heading linked to
+  a Wikidata language).
+* `Judging.retype`: the classes' parent properties (`PARENT_PROPERTY`:
+  `part_of`, `member_of`, `broader`). A parent moves to the new class's
+  property only when it is judged to be of the new class too; any other is
+  dropped, since a concept's parent is not a place. Then every property
+  cromulent's model does not give the new class goes (Place to Type:
+  `defined_by`, `approximated_by`, ...), and the equivalents of the old
+  class get the new one.
+* **Order:** after `trash_different_from`, not before it as "When: at
+  mapping" lists it: an equivalent the different-from index rejects must
+  not give the record its class. A different-from pair naming a
+  replacement does not remove an equivalent still naming the replaced id.
+* `Acquirer.do_post_map` keys an external record by the class
+  `post_mapping` left it with: a Place judged a Type is stored as
+  `##quaType`, as its references ask for it. A Type become Language keeps
+  `##quaType` (Language's parent class).
+* `lux build`'s record has `artifacts`: each configured artifact's
+  `generated_at` and md5s as the build starts (`build.artifact_versions`).
+  `lux show` lists a record's judgments ("Seeing what a record got").
+* A new or changed store takes effect at the next build with `--clear`:
+  records mapped before keep the old references, and the acquirer returns
+  stored records without mapping them again.
+
+**Members.**
+
+* `getty_replacement_uris`, `type_overrides` ("The artifacts").
+* `unidentified_people_ulan`: `artifacts/copied.py` `UriJudgments`, a
+  list of URIs copied in (a `CopiedFile`: `from`, `note`, a changed source
+  a warning), each given the record's `judgment`, `{"id": null}`, origin
+  its line: 34,356 ULAN ids, kept in the codebase
+  (`lux_pipeline/sources/getty/data/unidentified_people_ulan.csv`) since
+  Getty's current endpoint has no ULAN hierarchy. `artifacts/getty.py`
+  `SparqlUriJudgments` makes the same list from a SPARQL endpoint that
+  has one (the members, `gvp:broaderPreferred`, of "Unidentified Named
+  People and Firms", `ulan:500355043`, and of its "Unidentified Named
+  Non-Artists", `500780113`, without those group nodes, "temporary
+  holding for revision", `500476273`, or Arup, `500514400`):
+
+  ```sparql
+  PREFIX gvp: <http://vocab.getty.edu/ontology#>
+  PREFIX ulan: <http://vocab.getty.edu/ulan/>
+  SELECT DISTINCT ?uri WHERE {
+    { ?uri gvp:broaderPreferred ulan:500355043 } UNION { ?uri gvp:broaderPreferred ulan:500780113 }
+    FILTER (?uri NOT IN (ulan:500780113, ulan:500476273, ulan:500514400))
+  }
+  ```
+* `ndl_subject_redirects` (above).
+* The sheet's **Replacements** tab (A: URI, B: replace with, a URI, `none`
+  for no record, or blank; C: a Linked Art class; D: a note; B or C),
+  read into `replacements.json`, a `google_sheets` file
+  (`SheetImport.parse_replacements`), and given to `entity_judgments` by
+  `SheetArtifact.judgments`, origin the sheet row. The sheet is the
+  store's last member, so curators win. A bad row (A not a URI, B neither
+  a URI nor `none`, C not a class, neither, a URI that cannot be made
+  canonical) is left out, logged, and listed in the manifest's
+  `left_out` (a warning until it is corrected): one bad row never stops
+  the store. The judgments apply to every source's references.
+
+A member switched off (`lux config set NAME disabled true`) is left out:
+see "Compiling".
+
 
 ### Record edits: `record_fixes`
 
@@ -729,25 +813,30 @@ The Fixes tab's columns, `source, identifier, class, equivalent, path,
 operation, argument`, plus `origin`. Compiled, not as the sheet has
 them:
 
-* **`argument`** is JSON, typed. The sheet's strings are converted once,
-  by the rules `process_xpath_fixes` uses today: `{…}` parsed, `"…"`
-  unquoted, a number on a path ending `/value`.
+* **`argument`** is JSON, typed. The sheet's strings are converted once:
+  `{…}` parsed, `"…"` unquoted, a number on a path ending `/value`.
 * **`source`** is the source whose mapper applies the row, `merged` for
   the merged record (`sources/lux/final/mapper.py`), or `*` for every
   mapper.
-* **`operation`** is one of:
-  * `DELETE`, as today; with the path `/`, the record is dropped.
-  * `UPDATE`, as today.
-  * `APPEND`, new in `process/utils/xpath_ops.py`, which today logs "not
-    yet implemented". Its path ends in a property name, and the rest of
-    the path selects the nodes to append to (the record itself when the
-    property is the only step). `/equivalent` appends the argument to
-    the record's `equivalent`, created as a list when the record has
-    none.
-  * `UNLINK`, new: the path names a property and the argument the
-    target's external URI. On the merged record, where references are
-    LUX URIs, the target is resolved to its YUID through the idmap when
-    the row is applied; the merged mapper has the idmap. This is how
+* **`operation`** is one of (`process/utils/xpath_ops.py`):
+  * `DELETE`; with the path `/`, the record is dropped.
+  * `UPDATE`.
+  * `APPEND`. Its path ends in a property name, and the rest of the path
+    selects the nodes to append to (the record itself when the property
+    is the only step). `/equivalent` appends the argument to the record's
+    `equivalent`. `split_last_step` takes the last top-level step (a `/`
+    inside a predicate or quotes does not count) and refuses one that is
+    not a plain property name, or a `//` path. For each node the rest of
+    the path selects: a missing property is created as a list; an equal
+    value already in the list is not added again; a property holding a
+    single value (`born`, `_label`) is left alone, with a warning to use
+    `UPDATE`; each node gets its own copy of the argument.
+  * `UNLINK` (`xpath_ops.unlink`): the path names a property and the
+    argument the target's external URI. On the merged record, where
+    references are LUX URIs, the target is resolved to its YUID when the
+    row is applied: the mapper's `resolve_yuid` is None, and the merged
+    mapper's (`Cleaner.resolve_yuid`) looks up the target's YUID for each
+    reference's class in the idmap, then compares UUIDs. This is how
     `part_of` / `broader` links are removed: on the merged record,
     because merge combines those properties from every member, so
     removing one from a single source's record leaves the others.
@@ -759,43 +848,68 @@ Keys:
 | `<source>:<identifier>` | rows with an `identifier` | the mapper of that source, once per record |
 | `uri:<URI>` | rows with an `equivalent` (one key per URI in it), and `*` rows | every mapper, for the record's own URI and each of its equivalents. A row applies when its `source` is this source or `*`, and its `class`, if any, is the record's class. The merged mapper looks up the merged record's equivalents |
 
-The value is the key's rows, as JSON (planned as zlib JSON, the way the
-distribution stores write them; the rows are small, see item 7's "As
-built"). The `uri:` keys replace
-two things done today:
+A row with an identifier is filed under that alone, not also under its
+equivalents. A row's `class` limits it to records of that class,
+identifier rows too: the same Wikidata id can be mapped once per class.
 
-* every mapper resolves each `equivalent` row through the idmap in
-  `__init__`, in every worker;
-* `yuid_personname.lmdb` is keyed by YUID, so an idmap rebuild loses it.
+The store is `artifacts/stores/record_fixes.py` `RecordFixes`
+(`compiles = "fix_rows"`), read by `FixesStore`. The value of a key is
+its rows as compact JSON, like the entity judgments, not zlib: the rows
+are small. Each row keeps `n`, its place across the store (member order,
+then row order), so a record found under several keys gets each row
+once, in order; positional paths make the order matter.
 
-A record's rows are applied in member order, then row order;
-positional paths make the order matter.
+**Checked when compiled** (`fix_row_problem`). A bad row is left out and
+logged as an error naming the row (`google_sheets row 12`); the store is
+made with the rest, so one typo in the sheet never holds back every other
+fix. The rows left out are the manifest entry's `left_out`
+(`[{"origin", "problem"}]`, from the generator's `left_out`), a warning
+from `stale` (`lux artifact --list`, `lux build`) until the store is made
+without any. Only a store with bad rows and no good one is not made. A
+row is bad without:
 
-Every row is checked once, when the store is built:
+* a known operation (upper-cased);
+* a path that parses on a record;
+* `/` only with `DELETE`;
+* an argument for `UPDATE`, `APPEND` and `UNLINK`;
+* a property as the last step of `APPEND` and `UNLINK`;
+* an identifier or an equivalent;
+* a `*` row with an equivalent and no identifier;
+* a known `class`;
+* an argument starting `{` that is JSON.
 
-* every path parses;
-* every operation is known;
-* every `UPDATE`, `APPEND` and `UNLINK` has an argument;
-* every row has an `identifier` or an `equivalent`.
+Left out with a warning naming the rows (and in `left_out` when the whole
+row goes): a row whose source the configuration does not have; an
+equivalent or `UNLINK` target the configuration cannot make canonical (a
+row keeps its other equivalents). Two members changing the same path of
+one record is a warning, and both are applied.
 
-A bad row was planned as an error that stops the store being built. As
-built (item 7, then 2026-12-02 after the first live sheet had a typo) it is
-left out, logged as an error naming its origin, and listed in the manifest
-entry's `left_out`, a warning until it is corrected.
-Two members changing the same path of the same record is a warning.
+**Applying.**
 
-`Mapper.process_xpath_fixes` becomes `apply_record_fixes` and reads the
-store, opened on first use, never in `__init__`. `records.Journey` and
-`lux show` list the rows a record got. `xpath_fixes.json` is still made
-(it is the sheet artifact's file) but no mapper reads it.
+* `FixesStore.opened` opens the store once per process
+  (`Config.open_stores`, as for every store), never in `__init__`.
+* `FixesStore.rows_for` looks up the record's `<source>:<identifier>`
+  (less `##qua`) and the `uri:` keys of its id and its equivalents in one
+  transaction, and keeps this source's and `*` rows of its class.
+* `FixesStore.apply` applies them; `DELETE /` returns None for the
+  record.
+* `Mapper.apply_record_fixes` is the last step of `post_mapping`.
+  `Cleaner.transform` calls it at its end, with the YUID's UUID as the
+  identifier (`record_fixes_identifier`); a merged record it drops is not
+  stored.
+* Each fix converts the record to XML once, about a millisecond.
+* With no `record_fixes` store made, no fixes are applied, with one
+  warning per process.
 
-Person names parsed into components are rows of source `merged`, keyed
-by a member's URI. Each row adds `part`s to the Name with the matching
-content. They replace `yuid_personname.lmdb` and the merged mapper's
-code that reads it; its fallback by name is a rule. Each fix converts
-the record to XML once, about a millisecond. Measure this at millions of
-people; if it is too slow, add a fast path for simple paths (a property
-and a content match).
+`process/sheets.parse_fixes` keeps each fix's sheet `row`;
+`SheetArtifact.fix_rows` gives it as the origin (a file made before:
+`entry n`). `lux artifact --type google_sheets` (and so `lux build`'s
+artifacts phase) makes the store again after the sheet (`make_order`).
+`xpath_fixes.json` is the sheet artifact's file, read only by the store's
+compile. `records.Journey` has `fixes`, `{source or "merged": rows}`, for
+the record as stored (a fix that removed an equivalent no longer finds the
+rows filed under it); `lux show` prints the rows, and so does the web UI's
+record page.
 
 ### Record rules
 
@@ -815,31 +929,28 @@ record in pipeline-configs, filed into `cfgs.rules`:
 }
 ```
 
-Decided 2026-12-02:
-
 * **`sources`** is required: the rule runs only in the mappers it lists.
   Add a source when its names turn out to fit.
-* **`mode`** is per rule: `replace` (the default, today's behaviour) or
-  `add_if_none`, which fills a property only when the record has none.
-* **`table`** names the artifact the table comes from, decided per
-  table. A curated table is a tab of the sheet (the `google_sheets`
-  artifact); a generated table is its own artifact.
+* **`mode`** is per rule: `replace` (the default) or `add_if_none`, which
+  fills a property only when the record has none (and `append` for the
+  rules that add to a list).
+* **`table`** names the table the rule reads. A curated table is a tab of
+  the sheet (the `google_sheets` artifact); a generated or downloaded
+  table is its own artifact.
 
 Tables are compiled into one LMDB, keyed `<table>:<key>`. A record of a
 class no rule covers costs one dict lookup.
 
-The first rules:
+The rules:
 
 | Rule | What | Table |
 |---|---|---|
-| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)`; the LCNAF and library mappers' code goes | `parenthetical_places`: generated (`place_parentheticals`, 2026-12-05), the sheet's tab after it |
+| `ParentheticalPlace` | a Place named `Name (Parent)` gets `part_of` Parent. One parser, the library's, which also handles `(Abbey : Paris, France)`, `(Potsdam, Germany)` and `(X and Y)` | `parenthetical_places`: generated (`place_parentheticals`), the sheet's tab after it |
 | `ParentheticalPlaceType` | a Place named `Name (Province)` or `Name (Italy : Province)` gets that type in `classified_as` | `parenthetical_place_types`: generated (`place_parentheticals`) |
-| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods. The LCSH mapper kept a heading's components only when every one resolved; that all-or-nothing rule moved into the rule, and since 2026-12-04 an unknown period is left out on its own | `periods_by_name`: hand-made, and not good; to be generated with an AI model (to look into), then its own artifact |
-| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils_ycba_links`: `ils-exhs.csv`, `ils-objs.csv`, downloaded from YCBA's S3 bucket (`TableDownload`, 2026-12-07) |
-| person names by label | parsed components for a Name with no row keyed by URI | the person-name artifact, by name |
+| `PeriodComponents` | an LCSH heading's period components resolved by label to library periods; an unknown period is left out on its own | `periods_by_name`: generated from the library's and LCSH's datacaches |
+| `IdentifierLookup` | a library record's `ils:yul:` number (in `identified_by`) adds `about` links to YCBA objects and exhibitions | `ils_ycba_links`: `ils-exhs.csv`, `ils-objs.csv`, downloaded from YCBA's S3 bucket (`TableDownload`) |
 
-As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
-`IdentifierLookup`):
+How they work:
 
 * **Records.** `"type": "rule"`, filed into `cfgs.rules`; in
   pipeline-configs, the `rules` sub-config store (`subs/rules_cache/`).
@@ -882,32 +993,24 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   B: the place URI, C: a note), `parenthetical_places.json`, the fifth
   `google_sheets` file, given as table `parenthetical_places` by
   `SheetArtifact.table_rows`. The rule record lists `lcnaf` and `ils`
-  (lcdgt, which shares the LCNAF mapper, has no places). Since
-  2026-12-05 the generated `place_parentheticals` (below) gives the table
-  too, before the sheet in `rule_tables`, so a sheet row wins; and
-  punctuation after the closing parenthesis is ignored (`Quebec
-  (Province).`: 10,722 of the library's place names were read as having
-  no parenthetical).
-* **`ParentheticalPlaceType`** (`lux_pipeline/artifacts/rules/places.py`, since
-  2026-12-05): the same parenthetical and pieces (`candidates`) looked up
+  (lcdgt, which shares the LCNAF mapper, has no places). The generated
+  `place_parentheticals` (below) gives the table too, before the sheet in
+  `rule_tables`, so a sheet row wins. Punctuation after the closing
+  parenthesis is ignored (`Quebec (Province).`).
+* **`ParentheticalPlaceType`** (`lux_pipeline/artifacts/rules/places.py`): the same parenthetical and pieces (`candidates`) looked up
   in table `parenthetical_place_types` (a piece -> a concept URI); each
   found is added to `classified_as` (`append`, the default: a type the
   record has is not added again; `add_if_none`: only when it has none),
   in the order the parenthetical names them. `Kent (England : County)`
   is part of England and a county.
-* **Parenthetical places: `place_parentheticals`, generated** (2026-12-05,
-  `lux_pipeline/artifacts/places.py` `PlaceParentheticals`, record
-  `sources` `ils`, `lcnaf`, `lcsh`, `wikidata`). The hand-made table (183 entries) turned
-  out to be the most used parentheticals of the library's place names,
-  each given a TGN URI: all 183 are in the library's data, and cover
-  82,378 of the 114,259 Place records with a `Name (Parent)` name; the
-  rule's pieces find 17,584 more; 9,794 had no parent at all. The
-  generator reads the library's Place records (`iter_records_type`, the
+* **Parenthetical places: `place_parentheticals`, generated**
+  (`lux_pipeline/artifacts/places.py` `PlaceParentheticals`, record
+  `sources` `ils`, `lcnaf`, `lcsh`, `wikidata`). The generator reads the library's Place records (`iter_records_type`, the
   rule's own `primary_name` and `parenthetical`, so a key is what the
   rule looks up) and resolves each piece:
   * a piece in the **types** list (`artifacts/data/place_types.csv`,
-    `text,uri,label,note`: 45 type words with an AAT or LCSH concept, as
-    found in LUX on 2026-12-05, approximations noted; 42 with no URI,
+    `text,uri,label,note`: 45 type words with an AAT or LCSH concept,
+    approximations noted; 42 with no URI,
     words with no concept chosen, or several AAT ids, and `Proposed`)
     is a type: into the types table, never looked up as a parent;
   * any other piece is looked up as written, or as the **aliases** list
@@ -944,38 +1047,29 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   `sources`),
   `parents_table` (`parenthetical_places`), `types_table`
   (`parenthetical_place_types`), `types` and `aliases` (paths, or
-  `package:` files). Not yet: parentheticals of LCNAF's own place
-  headings (the rule runs on LCNAF too, but its datacache cannot be read
-  by type cheaply, and the label index keeps labels lower-cased while the
-  tables are keyed as written); a Wikidata parent where LC has no
-  heading. On the build server, first run (2026-12-05, LCNAF only, no
-  fallbacks): 125,033 of 287,119 library Places with a parenthetical,
-  106,433 (85.1%) given a parent by 449 entries, 5,649 only a type, 12,951
-  nothing; 173 of the 449 were LCNAF records (no TGN link), which the
-  Wikidata step is for.
+  `package:` files). It does not read LCNAF's own place headings (the
+  rule runs on LCNAF too, but its datacache cannot be read by type
+  cheaply, and the label index keeps labels lower-cased while the tables
+  are keyed as written), and gives no Wikidata parent where LC has no
+  heading. About 85% of the library's Places with a parenthetical get a
+  parent from it.
 * **Copied tables.** A table made outside the pipeline is a
   `artifacts/copied.py` `TableFile` member: `files` copied from
   `data_dir` (or `from`), `tables` `{file: table}`; a `.json` file is one
   object, `{key: value}`, a `.csv` a key in the first cell and the
-  other cells with text its value, a list. (`periods_by_name` was one
-  until 2026-12-04: below; `ils_ycba_links` until 2026-12-07.)
+  other cells with text its value, a list.
 * **Downloaded tables.** `TableDownload` (`artifacts/copied.py`) is the
   same tables over `Download`'s keys (`input_files`), for a table with a
   stable home: `ils_ycba_links`, YCBA's `ils-objs-updated.csv` and
   `ils-exhs-updated.csv` from its S3 bucket (`alma2entities/`), saved as
   `ils-objs.csv` / `ils-exhs.csv` under `artifacts_dir`, a member of
-  `rule_tables` after the sheet; the manifest counts table rows.
-  YCBA's update of 2026-12-07 keys them by Alma MMS id
-  (`995830003408651`), the number the library records' `ils:yul:`
-  identifiers carry since the move to Alma, where the old copies had
-  the Voyager bib number (`583000`) and so matched almost nothing; the
-  objects and exhibitions are the same (2,795 and 47 rows).
-* **Periods: `periods_by_name`, generated** (2026-12-04,
-  `lux_pipeline/artifacts/periods.py` `PeriodsByName`, record `sources`
-  `ils` and `lcsh`). The hand-made `periods_by_name.json` turned out to be
-  the library's Period records, each primary name lower-cased to its
-  `yul:` node, plus eight Wikidata ids added by hand. The generator makes
-  it from the datacaches instead. It reads the library's Period records
+  `rule_tables` after the sheet; the manifest counts table rows. They are
+  keyed by Alma MMS id (`995830003408651`), the number the library
+  records' `ils:yul:` identifiers carry (not the old Voyager bib number).
+* **Periods: `periods_by_name`, generated**
+  (`lux_pipeline/artifacts/periods.py` `PeriodsByName`, record `sources`
+  `ils` and `lcsh`): the library's Period records by name, made from the
+  datacaches. It reads the library's Period records
   (`iter_records_type("Period")`, primary name else `_label`), LCSH's
   period labels (the `madsrdf:Temporal` blank nodes of its headings'
   component lists, `artifacts.periods.lcsh_periods`) and LCSH's own
@@ -989,17 +1083,14 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   * the table (`periods_by_name.json`, `{LCSH label: URI}`): only labels
     LCSH uses, each the first (lowest) URI of the library records with
     its key, else LCSH's own period record. A library record named
-    "New York" typed Period can never be a key. On LC's full dump and
-    the library's 12,142 Period records: 3,566 labels, 97.9% of the
-    9,784 period components found (the hand-made table: 92.9%); the
-    rest are pattern headings (`[period subdivision]`, `Revolution,
-    1775-1783, [War of 1812, etc.]`) and events no library record has
-    (`Siege, 1880-1881`);
+    "New York" typed Period can never be a key. It finds about 98% of the
+    period components in LCSH; the rest are pattern headings (`[period
+    subdivision]`, `Revolution, 1775-1783, [War of 1812, etc.]`) and
+    events no library record has (`Siege, 1880-1881`);
   * pairs (`sameAs/periods.csv`, `from,to,key`): the records with one key
     are `equivs`, the first library record with each other one and with
-    LCSH's period record, so they reconcile together. 1,151 on the same
-    data: 677 bare dates, 413 a label with dates, 34 with LCSH's
-    records, 27 the same undated name. A label with dates is a fragment of
+    LCSH's period record, so they reconcile together (about 1,150: mostly
+    bare dates and labels with dates). A label with dates is a fragment of
     a heading, so `Siege, 1501` from two towns' headings is one key:
     those pairs join what may be two sieges.
 
@@ -1015,42 +1106,31 @@ As built (2026-12-03: `ParentheticalPlace`, then `PeriodComponents` and
   `yul:<uuid>`, the library's node, or a URI, made canonical when
   compiled), and leaves out each it does not know, on its own; the
   heading keeps its other components, and `created_by` goes only when
-  nothing is left (since 2026-12-04; before, one unknown period dropped
-  them all: the mapper's all-or-nothing). Without the rule or its table,
+  nothing is left. Without the rule or its table,
   `LcshMapper.post_mapping` removes the placeholders after the rules
-  (`drop_unresolved`), so a placeholder never leaves the mapper. The mapper no longer reads `periods_by_name.json` (nor opens
-  it in `__init__`). Unlike before, an unknown period no longer stops
-  the mapper looking up the components after it. In the file two keys
-  padded with no-break spaces (`1945-`, `1991-`) are the same key
-  stripped, with another period: the later row is kept, a warning.
-  LC writes topic, place, genre and name subdivisions as blank nodes
-  too; since 2026-12-04 the mapper leaves those out (no URI to refer
-  to) and the heading keeps its other components. Before, each became a
-  Period placeholder no table knew, so every heading with one lost all
-  its components: in a 40,000-record sample, 2,551 of the 2,912
-  headings with a blank component, against 386 blank components that
-  were periods.
+  (`drop_unresolved`), so a placeholder never leaves the mapper. A key
+  given twice once stripped (two keys padded with no-break spaces) keeps
+  the later row, with a warning. LC writes topic, place, genre and name
+  subdivisions as blank nodes too; the mapper leaves those out (no URI to
+  refer to) and the heading keeps its other components.
 * **`IdentifierLookup`** (`lux_pipeline/artifacts/rules/identifiers.py`): the
   record's first identifier starting with `prefix`, its last
   `:`-separated part the key; a reference of class `referenceType` to
   each URI the table gives it, in `property` (default `about`); modes
   `append` (the default, a URI the property has already not added
   again), `replace`, `add_if_none`. A row's URIs are made canonical when
-  compiled, a row with one that cannot be left out. Two rules, `ils_ycba_objects`
-  (`HumanMadeObject`) and `ils_ycba_exhibitions` (`Activity`), for `ils`
-  `LinguisticObject`, `VisualItem` and `Set`, replace the library mapper's
-  lookup (it no longer reads `ils-objs.csv` / `ils-exhs.csv`, nor opens them
-  in `__init__`). Applied in name order, the exhibitions now come before
-  the objects in `about`.
+  compiled, a row with one that cannot be left out. Two rules,
+  `ils_ycba_objects` (`HumanMadeObject`) and `ils_ycba_exhibitions`
+  (`Activity`), for `ils` `LinguisticObject`, `VisualItem` and `Set`.
+  Applied in name order, the exhibitions come before the objects in
+  `about`.
 
 ### Pairs
 
-One global store, as today. `global_equivs` and `global_diffs` on the
-merged source are built from an explicit list of members instead of
-every CSV in `sameAs/` and `differentFrom/` (#432). This gives:
+One global store, `pairs`, built from an explicit list of members, never
+from every CSV in a directory. This gives:
 
-* **no accidental loads:** a stray file is never loaded, as the old
-  `wikidata_differents.csv` would be now;
+* **no accidental loads:** a stray file is never loaded;
 * **origin on each pair:** `lux show` can say why two records are joined
   or kept apart;
 * **staleness per member;**
@@ -1060,216 +1140,150 @@ The per-source `reconcile_id` indexes (`lcnaf.reconcile_id`,
 `wikidata.reconcile_id`, …) are not part of this; they are derived
 artifacts of their own ("Source indexes").
 
-Members:
+**The store.** `artifacts/stores/pairs.py` `Pairs` writes `pairs.lmdb`
+(under `<indexes_dir>/artifacts`, like every LMDB artifact) with three
+databases: `equivs` and `diffs`, each canonical URI to its partners (both
+ways, in the order first given), and `origins`, `pair_key`
+(`<which>\t<a>\t<b>`, the URIs in order) to where the pair came from
+(`[{"artifact", "row" | "line" | "file"…}]`). `PairsStore` reads it;
+`rows` in the manifest is the number of distinct pairs.
 
-* the sheet's two tabs;
-* `wikidata_differents`: Wikidata's P1889 from its SPARQL endpoint
-  (`SparqlPairs`, 2026-12-03);
-* `wikidata_source_differents` (Rob, 2026-12-03): different records of
-  the same authority, through Wikidata. Two items Wikidata says are
-  different (P1889, or both on one disambiguation page), each with an
-  identifier in one authority (P1667 for TGN), make the two identifiers a
-  different-from pair: they stay apart at reconcile and identify even when
-  neither record reaches Wikidata, so a reconciliation mistake is caught
-  where it is made. `artifacts/wikidata.SourceDifferents`: `properties`
+* **Checked when compiled.** A pair that is not two http(s) URIs, has a
+  LUX URI (`internal_uri`), or a URI the configuration cannot make
+  canonical is left out, logged (the first 20 one by one) and listed in
+  `left_out` (the manifest keeps the first 100 and `left_out_count`), a
+  warning until it is made without any; only a store with no good pair is
+  not made. A pair whose two URIs are the same record once canonical is
+  counted (`itself`). A pair both same and different is a warning; both
+  are kept and different-from wins.
+* **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
+  `Mapper.trash_different_from` through it, and identify's
+  `load_diff_pairs` read the store (`artifacts/stores/pairs.PairsStore`,
+  opened once per process; its path resolved again once a minute,
+  `stores.base.OpenStores`, since `Config.artifact_path` reads the
+  manifest). With no `pairs` record there are no pairs, with a warning.
+* `records.Journey` has `pairs` (the record's URI's and its equivalents',
+  with origins); `lux show` and the web record page list them.
+* Compiling with `bnf_links` and `wikidata_merged` takes several GB of
+  memory (about 9 GB for `wikidata_merged`'s 5M pairs).
+
+**Members**, in LUX's order:
+
+* **The sheet** (`SheetArtifact.pairs`): its Same As and Different From
+  tabs, each pair with its sheet row as a third column, the origin
+  `{"row"}`.
+* **`yul_wiki_recon`**: `artifacts/pairs.py` `PairFile`, a CSV of pairs
+  made outside the pipeline: `relation` (`sameAs` / `differentFrom`),
+  `files` (copied from `<data_dir>/<file>`, or where `from` says:
+  `{file: path}`, or `package:<package>/<path>`, a file kept in the
+  codebase), `note` (where it came from, into the manifest's `from` with
+  each file's path and md5), `maxAgeDays: null`. A first line that is not
+  two URIs is a header (`s,o`); cells after the second are ignored. A
+  source file that changed or is gone since the copy was made (by md5) is
+  a warning (`ArtifactGenerator.changed`, which `Artifact.stale` asks)
+  until it is made again. `yul-wiki-recon.csv`, YUL nodes matched to
+  Wikidata by hand and not to be made again, is
+  `lux_pipeline/sources/yale/library/data/yul-wiki-recon.csv`.
+* **`ai_links`**: chai's same-as and different-from links
+  ([ai-artifacts.md](ai-artifacts.md)).
+* **`getty_differents`**: `artifacts/getty.py` `DistinguishedFrom` asks
+  Getty's SPARQL endpoint for each file's predicate (`predicates`:
+  `{file: predicate URI}`; `gvp:aat2100_distinguished_from`,
+  `gvp:tgn3001_distinguished_from`, `gvp:ulan1007_distinguished_from`),
+  where each pair is an attribute assignment (`?from
+  crm:P140i_was_attributed_by [ crm:P177_assigned_property_of_type
+  <predicate> ; crm:P141_assigned ?to ]`), and writes the pairs as a
+  sorted `from,to` CSV; a predicate with no pair, or a row that is not two
+  URIs, makes nothing. About 6,500 pairs (AAT ~4,900, TGN ~1,100, ULAN
+  ~470). `maxAgeDays` 90, `errorAgeDays` 365.
+* **`wikidata_differents`**: asked of Wikidata's SPARQL endpoint
+  (`https://query-next.wikidata.org/sparql`, QLever) by
+  `artifacts/pairs.SparqlPairs`, so it needs no wikidata datacache and is
+  as current as Wikidata. The record holds the queries, a file each:
+  `differentFrom/wikidata.csv`, P1889 between items, a disambiguation
+  page's (Q4167410) own statements left out, and
+  `differentFrom/wikidata_disambiguations.csv`, every two items one
+  disambiguation page says are different from it (about 700,000 and
+  200,000 pairs, 15 s). Fetched as TSV and streamed to disk
+  (`SparqlClient.tsv`), written as sorted `from,to` CSVs with each pair
+  once either way round; a row that is not two IRIs (Wikidata's unknown
+  value, a property) is left out with a warning, and the queries filter
+  them anyway. `maxAgeDays` 90, `errorAgeDays` 365.
+* **`wikidata_source_differents`**: different records of the same
+  authority, through Wikidata. Two items Wikidata says are different
+  (P1889, or both on one disambiguation page), each with an identifier in
+  one authority (P1667 for TGN), make the two identifiers a different-from
+  pair: they stay apart at reconcile and identify even when neither record
+  reaches Wikidata, so a reconciliation mistake is caught where it is
+  made. `artifacts/wikidata.SourceDifferents`: `properties`
   {file: property}, one `query` with `{property}` in it, asked per file;
   each value made a URI as the wikidata mapper makes its equivalents
   (`sources/wikidata/base.property_uri`: LC's P244 names or subjects by
   its first letter, BnF's `cb`, Who's On First's path), the store making
   them canonical. One file per property a configured source lists in
-  `wikidata_property`: 14, 194,757 pairs in 29 s (VIAF 51,628, GeoNames
-  51,965, DNB 25,759, LC 23,998). The first build of the store found 12
-  LCNAF pairs `matches-llm.csv` says are the same and Wikidata says are
-  different (different-from wins).
-
-  The properties are the wikidata source's lists, `PREF_MAP` (a property's
+  `wikidata_property`: 14 files, about 195,000 pairs in 30 s. The
+  properties are the wikidata source's lists, `PREF_MAP` (a property's
   values indexed as `<prefix>:<value>`) and its inverse
   `NAMESPACE_PREFIXES` (a record's equivalent URI looked up by the same
-  key), now module constants in `sources/wikidata/base.py` with
-  `EQUIVALENT_URIS` / `property_uri` (the mapper's equivalent URIs).
-  `lux config check` warns where a source's `wikidata_property` and the
-  lists disagree (`config_checks.SourceCheck.wikidata_problems`, when the source sets
-  the key or a wikidata source is configured). Made to agree: P268 (bnf),
-  P950 (bne) and P1584 (pleiades) added to the lists (the mapper now
-  gives bne and pleiades equivalents), and `http://viaf.org/viaf/`, VIAF's
-  canonical form, added to `NAMESPACE_PREFIXES`, which had only `https`:
-  no record was reconciled to Wikidata through VIAF. These take effect
-  when wikidata is loaded again and its index rebuilt.
-* `wikidata_merged` (Rob, 2026-12-22): every item merged into another on
-  Wikidata, as a same-as pair (`SparqlPairs`: the redirects,
-  `?from owl:sameAs ?to`, from `query-next.wikidata.org`; 5,027,425 pairs
-  in 35 s). The dump leaves a merged item out without saying where it went,
-  so a source still citing it reached nothing; and one merged since the
-  dump was made is still a record of its own in our copy, beside the one it
-  is now, with nothing to join them (Q31856553 and Q57719, both Xuzhou).
-  Reconcile follows the pair to the current item, and the collector drops
-  the merged ones Wikidata's dump has no record of, so the long lists some
-  items have (422 for one) stay off the records; only one the record itself
-  cites stays, beside the current item. It needs `allow_network` off, as it
-  is: on, each merged item met would be fetched. People make these merges
-  and some are wrong: a *Different From* row in the sheet keeps the two
-  apart. `maxAgeDays` 7, so a build asks again. Compiling it takes about
-  a minute and 9 GB of memory;
-* the Getty different-from CSVs: origin unknown; a generator if they
-  turn out to come from Getty's data;
-* `yul-wiki-recon.csv`;
-* `matches-llm.csv`;
-* `macs.nt`: DNB's MACS file, downloaded, its GND-to-LCSH `closeMatch`
-  lines compiled to same-as pairs. The DNB mapper reads the whole file in
-  every worker today and adds each match as an equivalent; that code
-  goes.
+  key), module constants in `sources/wikidata/base.py` with
+  `EQUIVALENT_URIS` / `property_uri`. `lux config check` warns where a
+  source's `wikidata_property` and the lists disagree
+  (`config_checks.SourceCheck.wikidata_problems`, when the source sets
+  the key or a wikidata source is configured).
+* **`wikidata_merged`**: every item merged into another on Wikidata, as a
+  same-as pair (`SparqlPairs`: the redirects, `?from owl:sameAs ?to`, from
+  `query-next.wikidata.org`; about 5M pairs in 35 s). The dump leaves a
+  merged item out without saying where it went, so a source still citing
+  it reaches nothing; and one merged since the dump was made is still a
+  record of its own in our copy, beside the one it is now, with nothing to
+  join them (Q31856553 and Q57719, both Xuzhou). Reconcile follows the
+  pair to the current item, and the collector drops the merged ones
+  Wikidata's dump has no record of, so the long lists some items have (422
+  for one) stay off the records; only one the record itself cites stays,
+  beside the current item. It needs `allow_network` off: on, each merged
+  item met would be fetched. People make these merges and some are wrong:
+  a *Different From* row in the sheet keeps the two apart. `maxAgeDays` 7,
+  so a build asks again.
+* **`dnb_mappings`**: `artifacts/pairs.NtPairs`, a `Download` that is
+  also a pairs member: every triple whose predicate the record's
+  `relations` names ({predicate URI: sameAs or differentFrom}) is a pair,
+  origin its file and line. DNB's MACS file
+  (`https://data.dnb.de/opendata/mapping-authorities-gnd-lcsh-ram_lds.nt.gz`:
+  GND to LCSH, a few LCNAF, and RAMEAU (BnF), `skos:closeMatch` and
+  `exactMatch` both ways) and `…-gnd-embne_lds.nt.gz` (GND to BNE): about
+  210,000 distinct same-as pairs. A triple with whitespace in an IRI is
+  left out with a warning, not as a bad pair. BnF's other URI forms in it
+  (`ark.bnf.fr/ark:/12148/`, `data.bnf.fr/{fr,en,de}/ark:/12148/`) are
+  `matches` of the bnf source; what is left (DNB's typing slips) is left
+  out as bad pairs. The DNB mapper reads none of it.
+* **`bnf_links`**: `NtPairs` again, over `databnf_externalrefs_nt.tar.gz`
+  from https://api.bnf.fr/fr/node/270 (a permanent
+  `transfert.bnf.fr/link/…` URL, Licence Ouverte), one N-Triples member
+  per target and match kind, read in place. `include` names the members
+  with a LUX source on the other side: GND, LC names (`lca`) and LCSH,
+  Wikidata, BNE (`datos`), GeoNames (close and exact) and ORCID.
+  `rewrites` ({regex: replacement}) mends BnF's LC URIs, written
+  `http://id.loc.gov/authorities/n…` (no `names/`) or as `lccn.loc.gov`
+  permalinks. Left out: VIAF (2.6M exactMatch links, already on both
+  VIAF's and BnF's records, and the store's memory: 9.8 GB to compile
+  with it, 4.4 GB without), the French Wikipedia (`canonicalize` makes
+  `fr.wikipedia.org/wiki/X` `en.wikipedia.org/wiki/X`, another article),
+  ISNI (no source), and targets with no source (IdRef, dbpedia,
+  MusicBrainz, ...). About 2.1M same-as pairs, a 0.7 GB store.
+* **`periods_by_name`**: the library's Period records whose names say one
+  span, and LCSH's period record with it, as same-as pairs ("Record
+  rules", "Periods").
 
-  As built (2026-12-03): `dnb_mappings`, `artifacts/pairs.NtPairs`, a
-  `Download` that is also a pairs member: every triple whose predicate
-  the record's `relations` names ({predicate URI: sameAs or
-  differentFrom}) is a pair, origin its file and line. MACS is now
-  `https://data.dnb.de/opendata/mapping-authorities-gnd-lcsh-ram_lds.nt.gz`
-  (the old `macs.nt.gz` URL is a 404): GND to LCSH (and a few LCNAF) and
-  to RAMEAU (BnF), `skos:closeMatch` and `exactMatch` both ways; the
-  record also downloads `…-gnd-embne_lds.nt.gz`, GND to BNE. 305,651
-  links, 211,336 distinct same-as pairs in the store with the others (was
-  91,779). A triple with whitespace in an IRI (two in MACS,
-  `https://data.bnf.fr/ ark:/…`) is left out with a warning, not as a
-  bad pair. BnF's other URI forms in it (`ark.bnf.fr/ark:/12148/`,
-  `data.bnf.fr/{fr,en,de}/ark:/12148/`, 112 links) became `matches` of
-  the bnf source in pipeline-configs; 29 left are DNB's errors (typing
-  slips like `dataf.bnf.fr`, short ids with no ark, LC URIs without
-  `subjects/`), left out as bad pairs. `lux config check` takes a
-  `generatorClass` that is a `Download` with download keys as a download
-  (`config_checks.ArtifactCheck.downloads`), not as the unsupported generate-and-
-  download. The DNB mapper's `process_macs_nt_file` and the equivalents
-  it added are gone.
-* BnF's links to other authorities (2026-12-03): `bnf_links`, `NtPairs`
-  again, over `databnf_externalrefs_nt.tar.gz` from
-  https://api.bnf.fr/fr/node/270 (a permanent `transfert.bnf.fr/link/…`
-  URL, Licence Ouverte), one N-Triples member per target and match kind,
-  read in place. `include` names the members with a LUX source on the
-  other side: GND, LC names (`lca`) and LCSH, Wikidata, BNE (`datos`),
-  GeoNames (close and exact) and ORCID. `rewrites` ({regex: replacement})
-  mends BnF's LC URIs, written `http://id.loc.gov/authorities/n…` (no
-  `names/`) or as `lccn.loc.gov` permalinks. Left out: VIAF (2.6M
-  exactMatch links, already on both VIAF's and BnF's records, and the
-  store's memory: 9.8 GB to compile with it, 4.4 GB without), the French
-  Wikipedia (`canonicalize` makes `fr.wikipedia.org/wiki/X`
-  `en.wikipedia.org/wiki/X`, another article), ISNI (no source), and
-  targets with no source (IdRef, dbpedia, MusicBrainz, ...). On the
-  May 2026 dump: 2,081,980 same-as pairs, 52 left out as bad (BnF's
-  typos: `sunjects`, `id.loc.govv`, ...), a 0.7 GB store.
-* `periods_by_name` (2026-12-04): the library's Period records whose names
-  say one span, and LCSH's period record with it, as same-as pairs
-  ("Record rules", "Periods").
-
-Bad equivalent links, when they come, are different-from pairs, not
-edits. A different-from pair removes the equivalent at mapping
-(`trash_different_from`), stops the reconcilers adding it, and makes
-identify refuse the assertion. An edit would remove only one way the link
-arrives. A different-from pair also keeps the two apart when other links
-connect them, which is what a bad link almost always means.
+Bad equivalent links are different-from pairs, not edits. A different-from
+pair removes the equivalent at mapping (`trash_different_from`), stops the
+reconcilers adding it, and makes identify refuse the assertion. An edit
+would remove only one way the link arrives. A different-from pair also
+keeps the two apart when other links connect them, which is what a bad
+link almost always means.
 
 `lcsh/external_links.nt` is not a member. It is LC's own supplement,
 which the LC loader merges into the records, and the LC mapper chooses
 among its close matches. It is a download key on the LC sources.
-
-As built (item 9, 2026-12-03):
-
-* **The store.** `artifacts/stores/pairs.py` `Pairs` writes `pairs.lmdb` (under
-  `<indexes_dir>/artifacts`, like every LMDB artifact) with three
-  databases: `equivs` and `diffs`, each canonical URI to its partners
-  (both ways, in the order first given), and `origins`, `pair_key`
-  (`<which>\t<a>\t<b>`, the URIs in order) to where the pair came from
-  (`[{"artifact", "row" | "line" | "file"…}]`). `PairsStore` reads it;
-  `rows` in the manifest is the number of distinct pairs.
-* **Checked when compiled.** A pair that is not two http(s) URIs, has a
-  LUX URI (`internal_uri`; the old loader raised and loaded nothing), or a
-  URI the configuration cannot make canonical is left out, logged (the
-  first 20 one by one) and listed in `left_out` (the manifest keeps the
-  first 100 and `left_out_count`), a warning until it is made without any;
-  only a store with no good pair is not made. A pair whose two URIs are
-  the same record once canonical is counted (`itself`). A pair both same
-  and different is a warning; both are kept and different-from wins.
-* **Members.** The sheet (`SheetArtifact.pairs`: its two CSVs now keep
-  each pair's sheet row as a third column, the origin `{"row"}`), and
-  `artifacts/pairs.py` `PairFile`, the stopgap for a file made outside
-  the pipeline until it has a generator of its own: `relation`
-  (`sameAs` / `differentFrom`), `files` (copied from `<data_dir>/<file>`,
-  or where `from` says: `{file: path}`), `note` (where it came from, into
-  the manifest's `from` with each file's path and md5), `maxAgeDays:
-  null`. A first line that is not two URIs is a header (`s,o`); cells
-  after the second are ignored (`matches-llm.csv`'s labels).
-  `from` may also be `package:<package>/<path>`, a file kept in the
-  codebase: `yul-wiki-recon.csv`, YUL nodes matched to Wikidata by hand
-  and not to be made again, is
-  `lux_pipeline/sources/yale/library/data/yul-wiki-recon.csv` (package
-  data), copied in by `yul_wiki_recon` (2026-12-03). A source file that
-  changed or is gone since the copy was made (by md5) is a warning
-  (`ArtifactGenerator.changed`, which `Artifact.stale` asks when it
-  checks inputs) until it is made again.
-  Two Getty artifacts are kept the same way since 2026-12-14, when Getty
-  moved its SPARQL endpoint to `https://data.getty.edu/vocab/sparql`, which
-  serves the vocabularies as Linked Art / CIDOC-CRM and has neither
-  replaced ids (no `dct:isReplacedBy`; a replaced id has no triples at all)
-  nor ULAN's hierarchy (no `gvp:broaderPreferred`). Their last answers are
-  `lux_pipeline/sources/getty/data/` (package data):
-  `getty_replacement_uris.json` (37,172 replaced ids, 2023-03), copied in by
-  `artifacts/getty.py` `ReplacementFile` (the same file and judgments as
-  `ReplacementUris`), and `unidentified_people_ulan.csv` (34,356 ULAN ids,
-  2024-07, less the group nodes), copied in by `copied.UriJudgments`. Both
-  records have `maxAgeDays: null`. `type_overrides` is half and half: the
-  endpoint cannot give its AAT part either (its AAT hierarchy has gaps,
-  `skos:broader` only, and no replaced ids), so `LanguageTypes` takes
-  `aatFrom`, a list of AAT URIs that stands for the Getty queries (Getty is
-  not asked, nor Wikidata for AAT ids), while Wikidata and LC are asked as
-  before. LUX's record names
-  `package:lux_pipeline.sources.getty/data/aat_languages.csv`, the 1,478
-  AAT ids of the 2023-03 file; the list changed since the artifact was made
-  is a warning. The generators stay: when the endpoint says these again,
-  drop `aatFrom`, or set the record back to `ReplacementUris` (`endpoint`,
-  `query`) or to `SparqlUriJudgments` with this query:
-
-  ```sparql
-  PREFIX gvp: <http://vocab.getty.edu/ontology#>
-  PREFIX ulan: <http://vocab.getty.edu/ulan/>
-  SELECT DISTINCT ?uri WHERE {
-    { ?uri gvp:broaderPreferred ulan:500355043 } UNION { ?uri gvp:broaderPreferred ulan:500780113 }
-    FILTER (?uri NOT IN (ulan:500780113, ulan:500476273, ulan:500514400))
-  }
-  ```
-
-  `getty_differents` still comes from the endpoint, where each pair is an
-  attribute assignment (`?from crm:P140i_was_attributed_by [
-  crm:P177_assigned_property_of_type <predicate> ; crm:P141_assigned ?to ]`).
-  `getty_differents` has a generator of its own (2026-12-03):
-  `artifacts/getty.py` `DistinguishedFrom` asks Getty's SPARQL endpoint
-  for each file's predicate (`predicates`: `{file: predicate URI}`;
-  `gvp:aat2100_distinguished_from`, `gvp:tgn3001_distinguished_from`,
-  `gvp:ulan1007_distinguished_from`) and writes the pairs as a sorted
-  `from,to` CSV; a predicate with no pair, or a row that is not two URIs,
-  makes nothing. Its rows in December 2026: AAT 4,948, TGN 1,086, ULAN
-  470 (the old hand-copied files, from March 2023: 4,746, 1,074 and 404,
-  under an `s,o` header: the same queries).
-* **Readers.** `GlobalReconciler.reconcile` (`uri` and `diffs`),
-  `Mapper.trash_different_from` through it, and identify's
-  `load_diff_pairs` read the store (`artifacts/stores/pairs.PairsStore`,
-  opened once per process; its path resolved again once a minute,
-  `stores.base.OpenStores`, since `Config.artifact_path` reads the manifest).
-  With no `pairs` record there are no pairs, with a warning (the merged
-  source's old `global_equivs` / `global_diffs` indexes are read by
-  nothing).
-* **Removed:** `GlobalIndexLoader`, `SheetImport.load`, `pair_files`,
-  `csv_files`, `sheet_file`, `lux sheets --load-only / --fetch-only /
-  --clear`, and the root `load-csv-map2.py`. `lux sheets` (since 2026-12-14
-  `lux artifact --type google_sheets`) makes the sheet
-  and then its stores (`record_fixes`, `pairs`). `lux build-differents`
-  (and `copying_artifacts`) was removed on 2026-12-03, once
-  `wikidata_differents` asked Wikidata's SPARQL endpoint instead.
-* `records.Journey` has `pairs` (the record's URI's and its
-  equivalents', with origins); `lux show` and the web record page list
-  them.
-* pipeline-configs: `pairs` (members `google_sheets`, `yul_wiki_recon`,
-  `llm_matches`, `getty_differents`, `wikidata_differents`), three
-  `PairFile` records and `getty_differents` (`DistinguishedFrom`,
-  `maxAgeDays` 90, `errorAgeDays` 365, as `getty_replacement_uris`), and
-  the merged source without `indexLoaderClass` and `indexes`. `quick_differents.csv` (3 pairs) is in the sheet's Different From tab (Rob, 2026-12-03).
 
 ### Seeing what a record got
 
@@ -1308,482 +1322,175 @@ only while it is still the class the model saw. A machine that cannot reach chai
 one from a dump of its rows (`--read`). The contract with chai, the
 file, the updates and dumps are in [ai-artifacts.md](ai-artifacts.md).
 
-## The first artifacts
+## The artifacts
 
-One PR each, in this order. Each adds its record to pipeline-configs in a
-companion PR.
+The artifacts LUX's configuration (pipeline-configs
+`subs/artifacts_cache/`) has, besides the derived source indexes ("Source
+indexes"). Each record lists every setting its generator reads; the
+record is where to look for an endpoint, query or URL.
 
-1. **Framework and `getty_replacement_uris`.** `artifacts_dir`, the record
-   type, catalogue and checks, `artifacts/base.py`, `ArtifactCache`,
-   `artifact_path`,
-   `lux artifact`, the testinstall check, and the Getty generator: the SPARQL
-   query from `load_redirects`' docstring (keys `endpoint`, `query`), the
-   SPARQL JSON result written as it is read today. `maxAgeDays: 90`.
-2. **`type_overrides`.** `artifacts/languages.py`, `LanguageTypes`, from two
-   SPARQL endpoints and no source:
-   * Wikidata (`wikidataEndpoint`, default
-     `https://query.wikidata.org/sparql`): items with any of
-     `codeProperties` (default `P218`, `P219`, `P220`, the ISO 639 codes;
-     8,330 items in 2026-11), with their `P1014` (AAT), `P244` (LC) and
-     `P4801` (LC vocabularies);
-   * LC ids kept only when they are subject headings (`sh…`), LC vocabulary
-     ids only under `languages/`;
-   * Getty (`gettyEndpoint`, default `https://data.getty.edu/vocab/sparql`):
-     every concept under `aatRoot` (default `300389739`, "languages and
-     writing systems": 2,327 concepts, the "by specific type" hierarchy and
-     the alphabetical list `300411913` that `AatMapper.guess_type` tests).
-     An AAT id from Wikidata is kept only when it is in that set. Tried
-     against today's file, this drops 74 of its 75 AAT ids outside the
-     languages range (all but Ga'anda, a language in the alphabetical list),
-     the malformed `aat/6000320089674`, 12 ids Getty has replaced and 3
-     non-language concepts. All 12 replaced ids were replaced by concepts in
-     the set, so a replaced id is kept along with its replacement;
-   * every kept URI to `"Language"`, the file's shape today, written one
-     entry per line in key order.
+| Artifact | Generator | Reads | Described in |
+|---|---|---|---|
+| `getty_replacement_uris` | `artifacts/getty.py` `ReplacementFile` (or `ReplacementUris`) | package data (or Getty's SPARQL endpoint) | below |
+| `type_overrides` | `artifacts/languages.py` `LanguageTypes` | Wikidata's SPARQL endpoint, an AAT list in package data | below |
+| `google_sheets` | `artifacts/sheets.py` `SheetArtifact` | the curators' Google Sheet | below |
+| `unidentified_people_ulan` | `artifacts/copied.py` `UriJudgments` | package data | "Entity judgments" |
+| `ndl_subject_redirects` | `artifacts/ndl.py` `SubjectRedirects` | the `japansh` datacache | "Entity judgments" |
+| `entity_judgments` | `artifacts/stores/entity_judgments.py` `EntityJudgments` | its members | "Entity judgments" |
+| `record_fixes` | `artifacts/stores/record_fixes.py` `RecordFixes` | `google_sheets` | "Record edits" |
+| `place_parentheticals` | `artifacts/places.py` `PlaceParentheticals` | the library's datacache, LCNAF and LCSH label indexes (`inputs`) | "Record rules" |
+| `periods_by_name` | `artifacts/periods.py` `PeriodsByName` | the library's and LCSH's datacaches | "Record rules" |
+| `ils_ycba_links` | `artifacts/copied.py` `TableDownload` | YCBA's S3 bucket | "Record rules" |
+| `rule_tables` | `artifacts/stores/rule_tables.py` `RuleTables` | its members | "Record rules" |
+| `getty_differents` | `artifacts/getty.py` `DistinguishedFrom` | Getty's SPARQL endpoint | "Pairs" |
+| `wikidata_differents`, `wikidata_merged` | `artifacts/pairs.py` `SparqlPairs` | Wikidata's SPARQL endpoint (QLever) | "Pairs" |
+| `wikidata_source_differents` | `artifacts/wikidata.py` `SourceDifferents` | Wikidata's SPARQL endpoint | "Pairs" |
+| `dnb_mappings`, `bnf_links` | `artifacts/pairs.py` `NtPairs` (downloads) | DNB's and BnF's open data | "Pairs" |
+| `yul_wiki_recon` | `artifacts/pairs.py` `PairFile` | package data | "Pairs" |
+| `ai_links` | `artifacts/ai.py` `AiResults` | chai's Postgres, or a dump | [ai-artifacts.md](ai-artifacts.md) |
+| `pairs` | `artifacts/stores/pairs.py` `Pairs` | its members | "Pairs" |
+| `wikidata_lux_id_edits` | `artifacts/wikidata.py` `BotEdits` | Wikidata's API (production only) | [wikidata-ids.md](wikidata-ids.md) |
 
-   As built: the codes are asked for as a property path
-   (`wdt:P218|wdt:P219|wdt:P220`), one query for the items and one per
-   identifier property. A `VALUES` list of them is not narrowed by
-   Wikidata's Blazegraph, which answers with 285 MB of every triple and a
-   stack trace. `lcVocabularies` (default `["languages"]`) says which LC
-   vocabularies count; Wikidata also gives `iso639-1/-2/-3/-5` ids. A SPARQL
-   answer that is not a result is asked again (three tries, 10 s then 20 s
-   apart), since Wikidata sometimes answers with nothing.
+### `getty_replacement_uris`
 
-   First run (2026-11-18): 11,318 identifiers, against 11,511 in the 2022
-   file: 8,330 Wikidata items, 1,452 AAT, 1,055 LCSH, 481 LC languages.
-   10,717 are in both. The old file's 794 not kept are 388 items that no
-   longer carry a code, 271 AAT ids (85 outside the hierarchy, and 182
-   languages whose Wikidata items lost their codes), 131 LCSH and 4 LC ids.
-   The hierarchy holds 2,327 concepts, 2,064 of them labelled
-   "(language)"; it also has writing systems, writing styles,
-   transliterations and guide terms, so it is not taken whole.
+The replaced AAT, ULAN and TGN ids, `{from: to}` as a SPARQL JSON result
+(`getty_replacement_uris.json`); each is the entity judgment `{"id": to}`
+in `entity_judgments`. `ReplacementUris` asks a SPARQL endpoint (keys
+`endpoint`, `query`: `?from dct:isReplacedBy ?to`, `timeout`). Getty's
+current endpoint (`https://data.getty.edu/vocab/sparql`, the vocabularies
+as Linked Art / CIDOC-CRM) has no replaced ids (no `dct:isReplacedBy`; a
+replaced id has no triples at all), so LUX's record uses
+`ReplacementFile`: the same file and judgments, copied from
+`lux_pipeline/sources/getty/data/getty_replacement_uris.json` (37,172
+replaced ids, 2023-03), `maxAgeDays: null`. When the endpoint gives them
+again, set the record back to `ReplacementUris`.
 
-   `maxAgeDays: 180`. The applying code is unchanged here (see "Not in
-   these PRs").
-3. **Downloads, linked sources, warning and error levels** (decided
-   2026-12-01). The framework changes in "Downloaded or generated",
-   "Sources an artifact needs" and "Stale: warnings and errors":
-   * `artifacts/download.py` `Download` over `BaseDownloader` and the
-     source download keys; `generatorClass` optional when a download key is
-     there; `rsync` and `s3` refused by `lux config check` for now;
-   * the record's `sources`, checked by `lux config check` (configured) and
-     by `lux artifact` before generating (configured, datacache not
-     empty), handed to the generator; `needs_sources` becomes the class's
-     default for it;
-   * `errorAgeDays`; `stale` returns `(level, why)`; the source checks and
-     the newer-datacache warning; the levels in `lux artifact`,
-     `lux list --artifacts`, `lux testinstall`, `artifact_path`, and
-     `lux build` refusing on an error before its first phase;
-   * catalogue (`config_schema.ARTIFACT`: `sources`, `errorAgeDays`, the
-     download keys) and `config_checks.ArtifactCheck`;
-   * pipeline-configs: the two records get every setting written out
-     (endpoints, queries, properties) and `errorAgeDays: 365`
-     (pipeline-configs #16).
+### `type_overrides`
 
-   Tests with a filesystem datacache (`tests/webui_fixtures.py`): an empty
-   and a loaded source, a source loaded after the artifact, a download from
-   a local HTTP server (checksum, shrink, a missing file).
+`{uri: "Language"}` for every identifier of a language a record may give
+as an equivalent (`type_overrides.json`, one entry per line in key order);
+each is the entity judgment `{"type": "Language", "replaces": "Type"}`, so
+a `Type` record that is one of them or has one as an equivalent, and
+every `Type` reference to one, becomes `Language`. It needs no source, so
+an installation without Wikidata as a source still has it.
 
-   As built: a `downloaderClass` alone also makes a record a download (a
-   splash-page downloader finds its own URLs); a record with both a
-   `generatorClass` and download keys is a `lux config check` warning (the
-   generator makes it). `BaseDownloader.get_urls` now carries an
-   `input_files` entry's `checksum` to `process`: it dropped it, so a
-   checksum configured on a source's `input_files` was never checked (no
-   live source sets one). The source checks build only the named sources'
-   datacaches (`ArtifactCache.datacache`), not the sources, and
-   `ArtifactCache.close` shuts them; `lux build` closes them before its
-   first phase. `lux initialize` suggests `lux artifact --stale` when the
-   configuration has artifacts.
-4. **`google_sheets`.** `SheetImport.fetch` becomes the generator: files
-   `sameAs/google.csv`, `differentFrom/google.csv`, `xpath_fixes.json`; the
-   sheet id moves from `data_dir/google_sheet_id.txt` into the record
-   (`sheet`), the file still read when the record has none. Credentials stay
-   in `data_dir` (secrets are not configuration). `lux sheets` keeps its
-   options: fetch through the artifact, then load. How `lux sheets --file`
-   (a local xlsx or CSV directory instead of the sheet the record names)
-   relates to the manifest is decided in this PR.
+* **Wikidata** (`wikidataEndpoint`, default
+  `https://query.wikidata.org/sparql`): items with any of `codeProperties`
+  (default `P218`, `P219`, `P220`, the ISO 639 codes), with their `P1014`
+  (AAT), `P244` (LC: kept only when subject headings, `sh…`) and `P4801`
+  (LC vocabularies: only under `lcVocabularies`, default
+  `["languages"]`). The codes are asked for as a property path
+  (`wdt:P218|wdt:P219|wdt:P220`), one query for the items and one per
+  identifier property: a `VALUES` list of them is not narrowed by
+  Wikidata's Blazegraph, which answers with every triple it has. A SPARQL
+  answer that is not a result is asked again (three tries, 10 s then 20 s
+  apart), since Wikidata sometimes answers with nothing.
+* **AAT**: every concept under `aatRoot` (default `300389739`, "languages
+  and writing systems": the "by specific type" hierarchy and the
+  alphabetical list `300411913` that `AatMapper.guess_type` tests), from
+  `gettyEndpoint`. An AAT id from Wikidata is kept only when it is in that
+  set: Wikidata editors put the AAT concept of a people or a culture on
+  many language items. A replaced id is kept along with its replacement.
+  The hierarchy also has writing systems, writing styles,
+  transliterations and guide terms, so it is not taken whole. Getty's
+  current endpoint cannot give this part (its AAT hierarchy has gaps,
+  `skos:broader` only, and no replaced ids), so LUX's record sets
+  `aatFrom`, a list of AAT URIs that stands for the Getty queries:
+  `package:lux_pipeline.sources.getty/data/aat_languages.csv`, the 1,478
+  AAT ids of the 2023-03 file. Getty is then not asked, nor Wikidata for
+  AAT ids; a change to the list since the artifact was made is a warning.
 
-   As built (2026-12-02): `artifacts/sheets.py` `SheetArtifact` runs
-   `SheetImport.fetch` into the temporary directory; the record must list
-   the three files. Decided: **`--file` makes the same artifact**, and the
-   manifest entry's `from` says what it was made from: `{"sheet": id}`, or
-   `{"file": path, "md5": …}` (a workbook) or `{"directory": path, "md5":
-   {tab file: md5}}` (CSVs). Made from the sheet again later, it replaces
-   them. A command passes what is only for one run to the generator as
-   `params` (`Artifact.make(params=…)`), and a generator's
-   `made_from` goes into the entry (`set(made_from=…)`), for any artifact.
-   * A tab the spreadsheet lacks, or a pairs tab with no rows, keeps the
-     artifact's previous file (`data_dir`'s on the first make; empty when
-     there is none), as `fetch` kept `data_dir`'s before.
-   * `maxShrink` applies: a sheet or file with far fewer rows is refused;
-     `lux sheets --force` replaces it (and, as before, runs during a build).
-     So does `maxGrowth`, when the record sets it: a tab with far more rows
-     (after an empty one, judged as from 1 row) is refused until `--force`.
-     It judges a tab's net row count: rows replaced by as many others (a
-     substitution) pass it, and are seen only in the diff below. In a build
-     a refusal is not an error while the published sheet is usable: the
-     build carries on with it and warns, so every tab's edits wait until
-     someone makes it with `--force`.
-   * Each tab is compared with the published file: its rows added and
-     removed (a pair without its sheet row number, a JSON entry without its
-     `row`, so a row moved in the sheet is neither) are logged, a line a
-     tab with a change, and kept in the entry's `from` as `diff`
-     (`{file: {"added": n, "removed": m}}`).
-   * Readers: every mapper's fixes and `lux sheets`'s load go through
-     `process/sheets.sheet_file` (`Config.artifact_path`: the made files,
-     else `data_dir`'s with a warning). Once the artifact is made, a
-     `google.csv` left in `data_dir/sameAs/` or `differentFrom/` is not
-     loaded (a warning to delete it); the other CSVs there are, as before.
-   * `lux build`: never made is an error, but not for an artifact the
-     build's artifacts phase makes before anything reads it
-     (`build.made_by_phases`), and the build's record takes the artifact
-     versions again after that phase.
-   * The sheet's id is a machine setting, `LUX_GOOGLE_SHEET_ID` in the
-     `.env` (`Config.google_sheet_id`), not the record's `sheet` as planned:
-     pipeline-configs is public. `<data_dir>/google_sheet_id.txt` is read
-     without it, with a warning to move it. The credentials are in `~/.lux`
-     only (2026-12-26), each file its owner's alone.
-   * No `google_sheets` record means no sheet (Rob, 2026-12-02): nothing is
-     fetched, `--file` (now `lux artifact --read`) refuses, no sheet file is read (no fixes; a
-     `google.csv` in `data_dir` is not loaded), and the other CSVs still
-     load. A new installation without the sheet, or access to it, never
-     tries to read one.
-5. **`wikidata_differents`.** Planned as `lux build-differents` over the
-   wikidata datacache. As built (2026-12-03, Rob): asked of Wikidata's
-   SPARQL endpoint (`https://query-next.wikidata.org/sparql`, QLever) by
-   `artifacts/pairs.SparqlPairs`, so it needs no wikidata datacache and
-   is as current as Wikidata. The record holds the queries, a file each:
-   `differentFrom/wikidata.csv`, P1889 between items, a disambiguation
-   page's (Q4167410) own statements left out, and
-   `differentFrom/wikidata_disambiguations.csv`, every two items one
-   disambiguation page says are different from it, as `lux
-   build-differents` read them. The two together give all but 5,621 of
-   the 846,423 pairs `build-differents` last wrote (May 2026; edits
-   since): 699,465 and 197,981 pairs, 15 s, 340 MB. Fetched as TSV and
-   streamed to disk (`SparqlClient.tsv`; the JSON is 185 MB), written as
-   sorted `from,to` CSVs with each pair once either way round; a row that
-   is not two IRIs (Wikidata's unknown value, a property) is left out
-   with a warning, and the queries filter them anyway. `maxAgeDays` 90,
-   `errorAgeDays` 365. The 137 MB `differentFrom/wikidata_differents.csv`
-   and `build-differents`' `differentFrom/wikidata.csv` in `data_dir` are
-   no longer read, and `lux build-differents` (`DifferentsManager`) is
-   removed (Rob, 2026-12-03).
-6. **`APPEND`** in `process/utils/xpath_ops.py`, as "Record edits"
-   defines it, with tests; the sheet's Fixes tab can use it at once.
-   Independent of the rest.
+About 11,300 identifiers: 8,330 Wikidata items, ~1,450 AAT, ~1,050 LCSH,
+~480 LC languages. `maxAgeDays: 180`.
 
-   As built (2026-12-02): `split_last_step` takes the last top-level step
-   (a `/` inside a predicate or quotes does not count) and refuses one that
-   is not a plain property name, or a `//` path. Rules for each node the
-   rest of the path selects:
-   * a missing property is created as a list;
-   * an equal value already in the list is not added again;
-   * a property holding a single value (`born`, `_label`) is left alone,
-     with a warning to use `UPDATE`;
-   * each node gets its own copy of the argument.
+The judgments are applied by the record's own URI or an equivalent before
+the recordcache write. That also types LCSH's language headings
+(madsrdf:Topic, mapped as Type) as languages, by their own id or the
+Wikidata item LC links them to; AAT and Wikidata records are typed by
+their own mappers, and merge prefers Language over Type when a cluster
+mixes them. Language's parent class is Type, so `make_qua` writes
+`##quaType` for both and the identity key does not change.
 
-   `tests/test_xpath_ops.py` also covers `DELETE` and `UPDATE`, which had
-   no tests.
-7. **`record_fixes`.** The `record_fixes` LMDB with its `uri:` keys
-   and the `DELETE /` and `UNLINK` operations; `apply_record_fixes`; the
-   sheet's Fixes tab (`google_sheets`, item 4) as the first member; the
-   rows a record got in `lux show`. pipeline-configs: the `record_fixes`
-   record. Built after 8, on its framework.
+### `google_sheets`
 
-   As built (2026-12-02):
-   * `artifacts/stores/record_fixes.py` `RecordFixes` (`compiles = "fix_rows"`) and
-     `FixesStore`. The value of a key is its rows as compact JSON, like
-     the entity judgments, not zlib: the rows are small. Each row keeps
-     `n`, its place across the store (member order, then row order), so
-     a record found under several keys gets each row once, in order.
-   * Checked when compiled (`fix_row_problem`). A bad row is left out and
-     logged as an error naming the row (`google_sheets row 12`); the store
-     is made with the rest. The first build-machine run stopped on row 101 of
-     the live sheet (a predicate never closed), which held back every other
-     fix, so this was changed from an error that made nothing (2026-12-02).
-     The rows left out are the manifest entry's `left_out`
-     (`[{"origin", "problem"}]`, from the generator's `left_out`), a warning
-     from `stale` (`lux artifact --list`, `lux build`) until the store is made
-     without any. Only a store with bad rows and no good one is not made. A
-     row is bad without:
-     * a known operation (upper-cased);
-     * a path that parses on a record;
-     * `/` only with `DELETE`;
-     * an argument for `UPDATE`, `APPEND` and `UNLINK`;
-     * a property as the last step of `APPEND` and `UNLINK`;
-     * an identifier or an equivalent;
-     * a `*` row with an equivalent and no identifier;
-     * a known `class`;
-     * an argument starting `{` that is JSON.
-   * Left out with a warning naming the rows (and in `left_out` when the
-     whole row goes):
-     * a row whose source the configuration does not have (decided
-       2026-12-02; the live sheet has one, source `lux`);
-     * an equivalent or `UNLINK` target the configuration cannot make
-       canonical (a row keeps its other equivalents).
+The curators' Google Sheet, fetched by `SheetImport.fetch`
+(`process/sheets.py`) into the artifact's temporary directory; the record
+lists its files: `sameAs/google.csv`, `differentFrom/google.csv` (the
+Same As and Different From tabs, each pair with its sheet row as a third
+column), `xpath_fixes.json` (the Fixes tab, each fix with its sheet
+`row`), `replacements.json` (the Replacements tab) and
+`parenthetical_places.json` (the Parenthetical Places tab). It is a
+member of `entity_judgments` (Replacements, the last member, so curators
+win), `record_fixes` (Fixes), `rule_tables` (Parenthetical Places) and
+`pairs` (Same As, Different From), and making it makes those stores again
+(`make_order`). `maxAgeDays: 30`; a build's artifacts phase makes it every
+build (`--type google_sheets`).
 
-     Two members changing the same path of one record is a warning, and
-     both are applied.
-   * A row with an identifier is filed under that alone, not also under
-     its equivalents. A row's `class` limits it to records of that class,
-     identifier rows too: the same Wikidata id can be mapped once per
-     class.
-   * `artifacts/stores/record_fixes.py`:
-     * `FixesStore.opened` opens the store once per process (`Config.open_stores`,
-       as for every store);
-     * `FixesStore.rows_for` looks up the record's `<source>:<identifier>` (less
-       `##qua`) and the `uri:` keys of its id and its equivalents in one
-       transaction, and keeps this source's and `*` rows of its class;
-     * `FixesStore.apply` applies them; `DELETE /` returns None for the
-       record.
-   * `UNLINK` is `xpath_ops.unlink`. The mapper's `resolve_yuid` is None,
-     and the merged mapper's (`Cleaner.resolve_yuid`) looks up the
-     target's YUID for each reference's class in the idmap, then compares
-     UUIDs.
-   * `Mapper.apply_record_fixes` is the last step of `post_mapping`.
-     `Cleaner.transform` calls it at its end, with the YUID's UUID as the
-     identifier (`record_fixes_identifier`); a merged record it drops is
-     not stored, which the merge phase already handled.
-   * Removed: `Mapper.process_xpath_fixes` and the `__init__` that read
-     `xpath_fixes.json` and opened the idmap in every mapper.
-   * `process/sheets.parse_fixes` keeps each fix's sheet `row`;
-     `SheetArtifact.fix_rows` gives it as the origin (a file made before:
-     `entry n`). `lux artifact --type google_sheets` (and so `lux build`'s
-     artifacts phase) makes the store again after the sheet (`make_order`).
-   * `records.Journey` has `fixes`, `{source or "merged": rows}`, for
-     the record as stored (a fix that removed an equivalent no longer finds
-     the rows filed under it). `lux show` prints the rows, and so does the
-     web UI's record page.
-   * Behaviour changes:
-     * the three `merged` rows of the live sheet are now applied. The
-       merged mapper had looked them up by a member's identifier, so they
-       never matched;
-     * a row's class now limits identifier rows too.
-   * Tried on the July copy of the sheet against pipeline-configs: 98
-     rows, 97 kept under 79 keys in 0.4 s, one left out (source `lux`).
-   * Needs `lux artifact --type record_fixes` (or `--type google_sheets`). Without
-     it, no fixes are applied, with one warning per process.
-8. **The stores' framework, and entity judgments.** Done first (order
-   decided 2026-12-02: 6, 8, 4, 7, 9, 10), in two PRs:
-   * **8a, the framework and the store** (nothing reads it yet): the
-     `artifacts` record key and its checks; the compile interface on
-     `ArtifactGenerator`; `artifacts/stores/`; the entity judgments
-     LMDB, with `getty_replacement_uris` and `type_overrides` giving
-     judgments.
-   * **8b, applying it:** `RETYPE`, and the judgments applied in
-     `fix_links`' walk; the stores' versions in the build's run record.
-     `load_redirects`, the Getty fetcher's redirect,
-     `Reidentifier.redirects` and `apply_type_overrides` are removed.
-     pipeline-configs: the record. Needs a full build to compare.
-
-   As built (8a):
-   * `ArtifactGenerator` has `judgments`, `fix_rows`, `table_rows` and
-     `pairs`, each returning nothing, and takes `members`. A store's
-     generator is a `CompiledStore` whose `compiles` names the member
-     method it reads (`EntityJudgments.compiles = "judgments"`); its
-     `required_keys` is `artifacts`.
-   * `Artifact.build_generator` refuses to build a store whose member is
-     not configured or is an error for its files (never made, missing,
-     past `errorAgeDays`; the member's own `sources` are not checked: only
-     its made files are read), and hands the store each member's generator
-     and `{relative path: absolute path}`.
-   * The store's manifest entry keeps `artifacts`: each member's
-     `generated_at` and files' md5s when it was compiled. A member whose
-     md5s differ since is a warning ("m changed since it was compiled");
-     one made again with the same content is not. A member not configured
-     is an error.
-   * A member switched off (`lux config set NAME disabled true`) is left
-     out: the store is compiled from the others (`Artifact.members`,
-     `disabled_members`), `lux config check` does not count it a problem,
-     and a store compiled with it is a warning ("compiled with m, disabled
-     since") until it is compiled again; enabled again, it is "changed".
-     A disabled input is an error, as its reader's generator reads it.
-   * `lux artifact` makes members before their stores, and making a member
-     makes every store compiled from it again (`ArtifactCache.make_order`);
-     a store whose member failed is made from the files that member has from
-     before, with a warning, and is not made only when it has none to use.
-   * `lux config check` (`config_checks.ArtifactCheck.member_problems`): `artifacts` on a
-     generator that compiles nothing, a member listed twice, the store
-     itself, a member not configured, a member whose generator does not
-     implement the store's method, a cycle of stores.
-   * Entity judgments: a later member's `id`, or `type` with its
-     `replaces`, wins over an earlier one's (a warning counts the URIs
-     judged differently); `origin` is a list, one `{"artifact": member,
-     ...}` per member that judged the URI. A URI or a replacement the
-     configuration cannot make canonical is left out and counted, since
-     `fix_links` drops such ids anyway; a replacement by itself keeps only
-     its class. A chain keeps the URIs it went through in `via`; a
-     judgment with no class takes the first one on its chain. The class
-     names are checked against cromulent's model.
-   * The file is one LMDB file (no lock file): database `judgments`,
-     canonical URI to compact JSON, and `meta` (`b"store"`: the members'
-     counts, chains, conflicts). `JudgmentStore` reads it (`get`,
-     `get_many` in one transaction, `meta`), opened on first use.
-   * Canonical URIs need each source's `fix_identifier`, and `lux artifact`
-     reads the configuration without building the sources. Every mapper's
-     `fix_identifier` reads only the identifier, so `Config.fix_identifier`,
-     for a source with no mapper built, now calls the mapper class's method
-     on an instance whose `__init__` never ran
-     (`Config.class_fix_identifier`), instead of logging an error and
-     leaving the identifier unfixed. `records._clean_identifier` had
-     worked around that error; it now calls `Config.fix_identifier`.
-   * Tried on today's files (2026-12-02, a scratch installation with the
-     AAT, ULAN and LC sources): 37,172 replaced Getty ids and 11,511
-     language URIs compile in 0.6 s to 35,515 judgments, a 5 MB file (the
-     TGN and Wikidata URIs were left out: not sources there). No chains or
-     cycles in Getty's data.
-
-   As built (8b):
-   * `Mapper.apply_judgments` calls `JudgmentStore.apply`
-     (`artifacts/stores/entity_judgments.py`), which reads the store's
-     entries for every id in the record in one transaction (`Judging.ids`:
-     its own, its equivalents', every nested reference's but access
-     points' and `conforms_to`) and applies them (`Judging.apply`): the
-     record dropped when its own URI is replaced or judged null; a nested
-     reference renamed, or its id removed (label and class kept); an
-     equivalent renamed or removed, and not kept twice or naming the
-     record itself; a class given to every node it applies to.
-   * The record's class comes from its own URI's judgment, else from the
-     first equivalent's that applies to its class (as `type_overrides`
-     was applied: an LCSH heading linked to a Wikidata language).
-   * `Judging.retype`: the classes' parent properties (`PARENT_PROPERTY`, break
-     cycles' table: `part_of`, `member_of`, `broader`). A parent moves to
-     the new class's property only when it is judged to be of the new class
-     too; any other is dropped, since a concept's parent is not a place.
-     Then every property cromulent's model does not give the new class
-     goes (Place to Type: `defined_by`, `approximated_by`, ...), and the
-     equivalents of the old class get the new one.
-   * **Order:** after `trash_different_from`, not before it as "When: at
-     mapping" has it: an equivalent the different-from index rejects must
-     not give the record its class, as with `apply_type_overrides`. A
-     different-from pair naming a replacement does not remove an equivalent
-     still naming the replaced id; none is known.
-   * `Acquirer.do_post_map` keys an external record by the class
-     `post_mapping` left it with: a Place judged a Type is stored as
-     `##quaType`, as its references now ask for it. A Type become Language
-     keeps `##quaType` (Language's parent class).
-   * The store is opened once per process and file (`JudgmentStore.opened`), on
-     first use, never in a mapper's `__init__`. No `entity_judgments`
-     record: a warning once per process, nothing applied.
-   * Removed: `reference_manager.load_redirects` (and
-     `REDIRECTS_ARTIFACT`, `REDIRECTS_FILE`, `OLD_REDIRECTS_FILES`, the
-     data_dir fallbacks to `replacements.json` / `getty_replacements.json`),
-     the redirect in `ReferenceManager.walk_for_refs`, the Getty fetcher's
-     `redirects`, `Reidentifier.redirects` / `read_redirects` (#430), and
-     `mapper.read_type_overrides` / `Mapper.apply_type_overrides`.
-   * `lux build`'s record has `artifacts`: each configured artifact's
-     `generated_at` and md5s as the build starts (`build.artifact_versions`).
-     `lux show` lists a record's judgments since 2026-12-07 (see "Seeing
-     what a record got" below).
-   * Needs `lux artifact --stale` (the new record is never made: an error,
-     so `lux build` refuses), then a build with `--clear`: records mapped
-     before keep the old references, and the acquirer returns stored
-     records without mapping them again.
-9. **Pairs.** The `pairs` store from the members' pairs, with each pair's
-   origin; making the sheet artifact makes the store after it. This
-   replaces loading every CSV in the two directories. pipeline-configs:
-   the record and its members. As built: "Pairs" above.
-10. **Rules.** Rule records (`cfgs.rules`, catalogue, `lux config
-    check`); `ParentheticalPlace`, with the LCNAF and library mappers'
-    code removed and the table as a sheet tab; `PeriodComponents`;
-    `IdentifierLookup` for ILS to YCBA. The records, the store and
-    `ParentheticalPlace` as built: "Record rules" above (2026-12-03);
-    `PeriodComponents` and `IdentifierLookup` too (2026-12-03), their
-    tables copied in (`TableFile`) until they are generated or
-    downloaded: both are now (`periods_by_name` generated 2026-12-04,
-    `ils_ycba_links` downloaded 2026-12-07).
-11. **Each existing or coming file as a member, as it arrives.** Each is
-    a member of the store its family names:
-    * class judgements, `stupid_table`, `unidentified_people_ulan`:
-      entity judgments (8). `unidentified_people_ulan` as built
-      (2026-12-03): `artifacts/copied.py` `UriJudgments`, the file copied
-      from `data_dir` (a `CopiedFile`, the copying `PairFile` now shares:
-      `from`, `note`, a changed source a warning) and each URI given the
-      record's `judgment`, `{"id": null}`, origin its line; 34,358 ULAN
-      ids. The last member of `entity_judgments`, so it wins over a
-      replacement. A generator asking Getty's SPARQL endpoint for them
-      replaces the copy later (Rob: the list can be made again that
-      way). `stupid_table` as built (2026-12-03, Rob: a sheet tab): the
-      sheet's **Replacements** tab (A: URI, B: replace with, a URI,
-      `none` for no record, or blank; C: a Linked Art class; D: a note;
-      B or C), read into `replacements.json`, the fourth `google_sheets`
-      file (`SheetImport.parse_replacements`), and given to
-      `entity_judgments` by `SheetArtifact.judgments`, origin the sheet
-      row; the sheet is the store's last member, so curators win. A bad
-      row (A not a URI, B neither a URI nor `none`, C not a class,
-      neither, a URI that cannot be made canonical) is left out, logged,
-      and listed in the manifest's `left_out` (a warning until it is
-      corrected): one bad row never stops the store. The 129 entries of
-      `stupid_table.json` became the tab's first rows; the one node
-      mapped to itself (`2e23a98f…`) is a class judgment, B blank, so its
-      record is retyped `HumanMadeObject` where the library mapper
-      dropped it. The library mapper's `object_work_mismatch` is gone:
-      the judgments apply to every source's references, not only the
-      library's;
-    * part_of / broader removals, parsed person names, cycle breaks:
-      `record_fixes` (7);
-    * bad equivalent links: different-from pairs (9).
+* **Which sheet.** The sheet's id is a machine setting,
+  `LUX_GOOGLE_SHEET_ID` in the `.env` (`Config.google_sheet_id`), not a
+  record key: pipeline-configs is public. `<data_dir>/google_sheet_id.txt`
+  is read without it, with a warning to move it. The credentials are in
+  `~/.lux` only, each file its owner's alone. No `google_sheets` record
+  means no sheet: nothing is fetched, `--read` refuses, no sheet file is
+  read (no fixes); a new installation without the sheet, or access to
+  it, never tries to read one.
+* **`--read`.** `lux artifact --type google_sheets --read FILE` makes the
+  same artifact from a local workbook (xlsx) or CSV directory instead of
+  the sheet. The manifest entry's `from` says what it was made from:
+  `{"sheet": id}`, `{"file": path, "md5": …}` (a workbook) or
+  `{"directory": path, "md5": {tab file: md5}}` (CSVs). Made from the
+  sheet again later, it replaces them. (A command passes what is only for
+  one run to the generator as `params`, `Artifact.make(params=…)`, and a
+  generator's `made_from` goes into the entry, `set(made_from=…)`, for any
+  artifact.)
+* **A missing tab.** A tab the spreadsheet lacks, or a pairs tab with no
+  rows, keeps the artifact's previous file (empty when there is none).
+* **Growth and shrink.** `maxShrink` applies: a sheet or file with far
+  fewer rows is refused until `--force`. So does `maxGrowth`, when the
+  record sets it: a tab with far more rows (after an empty one, judged as
+  from 1 row) is refused until `--force`. It judges a tab's net row count:
+  rows replaced by as many others (a substitution) pass it, and are seen
+  only in the diff below. In a build a refusal is not an error while the
+  published sheet is usable: the build carries on with it and warns, so
+  every tab's edits wait until someone makes it with `--force`.
+* **The diff.** Each tab is compared with the published file: its rows
+  added and removed (a pair without its sheet row number, a JSON entry
+  without its `row`, so a row moved in the sheet is neither) are logged, a
+  line a tab with a change, and kept in the entry's `from` as `diff`
+  (`{file: {"added": n, "removed": m}}`).
+* **Readers.** Nothing reads the files but the stores compiled from them;
+  a `google.csv` left in `data_dir/sameAs/` or `differentFrom/` is read by
+  nothing.
+* `lux build`: never made is an error, except for an artifact the build's
+  artifacts phase makes before anything reads it (`build.made_by_phases`);
+  the build's record takes the artifact versions again after that phase.
 
 ## Source indexes
 
-Plan, decided with Rob 2026-12-11. PRs 1 to 4 below are built (2026-12-11),
-and 5 (2026-12-14): the indexes are artifacts, made by `lux artifact`, an
-artifact names the ones it reads in `inputs`, wikidata's and VIAF's
-identifier indexes are merged from rows their loads write, and
-`lux testinstall` lists the old index files left. The reconciliation
-indexes (`label_to_aat.lmdb`, `id_to_lcnaf.lmdb`, ...) are files a build
-reads that the pipeline generates, so they become artifacts. Each belongs
-to one source's reconciler, so each is *derived* from the source's
-record, not written as an artifact record of its own.
-
-### What is wrong today
-
-* **No record of a build.** There is no manifest entry: no build time, no
-  row count, no code or configuration commit. Reconcile only checks that
-  the file exists (`process/base/reconciler.missing_indexes`), so an index
-  made from last year's datacache looks the same as one made yesterday.
-* **Not part of a build.** `lux load-index` is a step done by hand
-  (rebuild.md §1.3). Indexes are not on the web artifacts page, testinstall
-  does not check them, and `lux build` does not make them.
-* **Built in place.** `IndexLoader.process` clears the live LMDB and then
-  fills it, so a failed or interrupted build leaves a half-empty index
-  under the name reconcile opens. It also holds every name and URI in one
-  dict in one process (all of wikidata's equivalents), with one worker per
-  source at most.
-* **Undeclared dependencies.** `place_parentheticals` reads the LCNAF and
-  LCSH label indexes (`index_path`) but cannot say so: it fails when they
-  are missing, and is not marked stale when they are made again.
-* **Hidden inputs.** `lux load` for wikidata and VIAF writes
-  `temp_dir/wd_equivs_<n>.csv` / `viaf_equivs_<n>.csv` (VIAF also
-  `viaf_sort_equivs.csv`), and `WdFileIndexLoader` / `ViafIndexLoader`
-  read them. Clear `temp_dir` and those indexes cannot be made without
-  loading the dump again. `reconcileDumpPath` is read into
-  `IndexLoader.in_path`, which nothing uses.
-* **Two collision rules.** `IndexLoader` keeps the smallest recid for a
-  key, so the index does not depend on record order. `WdFileIndexLoader`
-  keeps the last line after a sort, the largest recid.
+The reconciliation indexes are artifacts, made by `lux artifact` (a
+build's `artifacts` phase) and recorded in the manifest like any other.
+Each belongs to one source's reconciler, so each is *derived* from the
+source's record (its `indexes` block), not written as an artifact record
+of its own.
 
 ### Derived index artifacts
 
 Each entry of a source's `indexes` block becomes an artifact when the
-configuration is read, added to `cfgs.artifacts` beside the records of
-`subs/artifacts_cache/`:
+configuration is read (`Config.derive_index_artifacts`), added to
+`cfgs.artifacts` beside the records of `subs/artifacts_cache/`:
 
 | | |
 |---|---|
 | name | `<source>.<index>`: `lcnaf.reconcile_label`, `wikidata.reconcile_id` |
 | file | `<source>.<index>.lmdb` under `<indexes_dir>/artifacts/` (`ArtifactCache.home`), as every other LMDB artifact |
-| generator | `artifacts/indexes.py` `SourceIndex`, which drives the source's index loader (`indexLoaderClass`; its per-record hooks `acquire_record`, `extract_names`, `extract_uris` stay as they are) |
+| generator | `artifacts/indexes.py` `SourceIndex`, which drives the source's index loader (`indexLoaderClass`; its per-record hooks `acquire_record`, `extract_names`, `extract_uris`) |
 | sources | `[<source>]`: not configured, or an empty datacache, is an error, as for any artifact |
 | record | the derived record carries `derived_from: <source>`. Its SHA-256 is taken over what decides the index's contents: the index entry, `indexLoaderClass`, `reconcilerClass`, `mapperClass`, `namespace` |
 
-* **One file, not a directory.** Today's indexes are LMDB directories
-  (`data.mdb`, `lock.mdb`); an artifact's file is one file with an md5.
-  An index artifact is a single-file LMDB (`subdir=False`), as the
-  compiled stores are (`write_store`). Readers open it read only with
-  `subdir=False, lock=False` (`TabLmdb.open` passes both through).
+* **One file, not a directory.** An index artifact is a single-file LMDB
+  (`subdir=False`), as the compiled stores are (`write_store`), with one
+  md5. Readers open it read only with `subdir=False, lock=False`
+  (`TabLmdb.open` passes both through).
 * **Its md5 is taken by the merge.** The merging process reads the file
   back straight after writing it, while it is still in the page cache, and
   several merges run at once; `ArtifactCache.set` is given the md5
@@ -1791,251 +1498,109 @@ configuration is read, added to `cfgs.artifacts` beside the records of
   server limited by disk reads. (LMDB does not write a file in order, so
   it cannot be hashed as it is written.) `--check` still reads the file.
 * Only the two canonical indexes, `reconcile_label` and `reconcile_id`.
-  `differents` went with the merged source's global indexes (Pairs).
+  Different-from pairs are the `pairs` store's ("Pairs").
 * An index entry may set `maxAgeDays` (default 90), `errorAgeDays` (default
   none) and `mapExponent` (default the source's `mapSizeExponent`, else
-  30). They are optional, with these fallbacks.
-* **Retired keys** (pipeline-configs companion PR, no shim):
-  * the entry's `path` and `indexClass` (always `TabLmdb`);
-  * the legacy `reconcileDbPath`, `inverseEquivDbPath` and
-    `differentDbPath`, with their `path_types` in the system record;
-  * the index-name aliases (`INDEX_ALIASES`, `INDEX_LEGACY_KEYS`);
-  * `reconcileDumpPath`.
+  30).
+* An index entry has no `path` or `indexClass` (always `TabLmdb`); the
+  source keys `reconcileDbPath`, `inverseEquivDbPath`, `differentDbPath`
+  and `reconcileDumpPath` are not read.
 * `lux config check`: a record in `artifacts_cache` with a derived
   artifact's name is an error. `lux config show lcnaf.reconcile_label`
-  shows the derived record and says where it came from.
-* Readers open an index through `Config.artifact_path(name, file)`, which
-  logs a stale index once per process, as for any artifact. This covers
-  the reconcilers (`_init_indexes`), `place_parentheticals` (through
-  `inputs`, below), and counts / list / clear / backup / restore / the web
-  counts and maintenance pages (`cli/_targets.py`). `index_path`,
-  `source_indexes` and `IndexSpec` go.
+  shows the derived record (`config_store.ConfigRecords.derived_record`;
+  `--effective`: the source with its local overrides, which is what
+  `cfgs.artifacts` holds); stderr names the source's file and the
+  `lux config set <source> indexes.<index>.<key>` that changes it, and
+  `--path` prints that file. `lux config check <source>.<index>` checks
+  the source's record. Any other action on the name, and the web
+  configuration page, say it is no record of its own and where to change
+  it (`config_store.ConfigRecords.unknown`, `derived_from`).
+* Readers open an index through `Config.index_path` /
+  `Config.artifact_path(name, file)`, which logs a stale index once per
+  process (`LazyIndexes`, as it opens it), as for any artifact. This
+  covers the reconcilers (`_init_indexes`), `place_parentheticals`
+  (through `inputs`, below), and counts / list / clear / backup / restore
+  / the web counts and maintenance pages (`cli/_targets.py`).
+* `lux artifact --source lcnaf,lcsh` makes those sources' indexes.
 * `LlmNameIndexLoader` (`yuid_personname.lmdb`) is not a source index:
-  no source configures it, and "Record edits" replaces the file with
-  `record_fixes` rows. It goes when that is done.
+  no source configures it, and the merged mapper reads its file directly
+  ([data-files.md](data-files.md)).
 
 ### When an index is stale
 
-Rob, 2026-12-11: age first, then a changed record. A newer datacache does
-not make an index stale: every harvest would then rebuild every index, and
-each costs hours.
+Age first, then a changed record. A newer datacache does not make an
+index stale: every harvest would then rebuild every index, and each costs
+hours.
 
 * **Errors:** never made; its file missing; the source not configured, or
   its datacache empty; past `errorAgeDays` when set.
 * **Warnings:** past `maxAgeDays`; the derived record's SHA-256 changed;
-  the generator class changed; a stand-in.
+  the generator class changed; a stand-in; for a load-fed index, a newer
+  complete set of load rows than the one it was made from ("Read the big
+  files once").
 * **Not stale:** the datacache has newer records. `lux artifact` lists
   this as a note ("datacache 12 days newer") and does not count it.
 
 `lux artifact --stale`, and so `lux build`'s artifacts phase, makes stale
 indexes again like any other artifact.
 
-Reconcile (Rob): an index that is missing *or out of date* (an error, or
-a warning for age or a changed record) is unusable. Without
-`--skip-missing-indexes`, reconcile refuses before any worker starts and
-lists them, each with the `lux artifact --type <name>` that makes it.
-With the flag, each is treated as not configured: that reconciler declines
-that kind of match, as `skip_missing_indexes` does today for a missing
-file. The flag keeps its name and `lux build` still forwards it; its help
-says it covers out-of-date indexes too. `missing_indexes` becomes
-`unusable_indexes`, read from the artifacts' state.
+Reconcile treats an index that is missing *or out of date* (an error, or
+a warning for age or a changed record) as unusable
+(`process/base/reconciler.unusable_indexes`, read from the artifacts'
+state). Without `--skip-missing-indexes`, reconcile refuses before any
+worker starts and lists them, each with the `lux artifact --type <name>`
+that makes it. With the flag, each is treated as not configured: that
+reconciler declines that kind of match. `lux build` forwards the flag.
 
 ### Making them in parallel
 
-Rob, 2026-12-11: essential, or wikidata takes days. LMDB has one writer,
-but the work before the write does not need to be in one process:
+LMDB has one writer, but the work before the write does not need to be in
+one process, and wikidata's index made in one would take days:
 
 * **Workers.** `lux artifact` makes the index artifacts it is asked for
   (`--type`, `--stale`, `--all`, `--source`) through a task manager,
-  `IndexManager` (`process/tasks/index_task.py`, replacing
-  `IndexLoadManager`). It uses the mp or ray engine, `--workers`, and a run
-  directory that `lux watch` and the web runs page follow. Worker *n* takes
-  slice *n* of every index being made: the datacache's
-  `iter_records_slice(n, N)`, acquired and extracted by the source's
-  hooks.
+  `IndexManager` (`process/tasks/index_task.py`). It uses the mp or ray
+  engine, `--workers`, and a run directory that `lux watch` and the web
+  runs page follow. Worker *n* takes slice *n* of every index being made:
+  the datacache's `iter_records_slice(n, N)`, acquired and extracted by
+  the source's hooks.
 * **Runs.** Each worker writes sorted runs per index, keys with
   `[recid, type]`, into the artifact's temporary directory
-  (`.tmp-<name>-*` under `<indexes_dir>/artifacts`), then `w<n>.done`.
-  This is the pattern of `storage/lmdb/runs.py`'s `RunWriter`.
+  (`.tmp-<name>-*` under `<indexes_dir>/artifacts`), then `w<n>.done`:
+  the pattern of `storage/lmdb/runs.py`'s `RunWriter`.
 * **Merge.** The driver merges each index's runs into one LMDB
   (`putmulti(append=True)`), one process per index, in parallel. The
-  runs are sorted by key, then recid, and the first is kept: the smallest
-  recid wins, as today, whatever the slicing. `ArtifactCache.set` then
+  runs are sorted by key, then recid, and the first is kept (the
+  collision rule below), whatever the slicing. `ArtifactCache.set` then
   checks the rows against `maxShrink`, moves the file in and writes the
   manifest entry.
-* **What changes as a result.** A failed run leaves the live index as it
-  was, since nothing is half written under the real name. No process holds
-  a whole index in memory. Several sources' indexes are made at once, and
-  one source's by every worker.
+* So a failed run leaves the live index as it was, since nothing is half
+  written under the real name; no process holds a whole index in memory;
+  and several sources' indexes are made at once, one source's by every
+  worker.
 * **Order.** Index artifacts that no other artifact is waiting on are made
-  first, together. Ordinary artifacts are made after them in `make_order`,
-  in process, as now; one with `inputs` waits for them.
-* `--my-worker` and `--merge-only`, as `lux export --format lmdb` has, can
-  spread one index over several machines later. The ray engine covers that
-  first.
+  first, together. Ordinary artifacts are made after them in
+  `make_order`, in process; one with `inputs` waits for them.
+* `--my-worker` does not apply to index artifacts.
+
+**Collision rule.** When two records give one key, the smallest recid
+wins, compared by its number, not as text (`index.recid_rank`: the
+letters, the number, what follows): `Q9` before `Q10`, `n79021164` before
+`n2001012345`. So the index does not depend on record order or slicing.
 
 ### Read the big files once
 
-Rob, 2026-12-11: a dump read once to load should not be read again to
-index. The wikidata and VIAF loaders already pull equivalents out of each
-line as they load it, so their index rows come from `lux load`, not from
-the datacache:
+A dump read once to load is not read again to index. The wikidata and
+VIAF loaders pull equivalents out of each line as they load it, so their
+`reconcile_id` rows come from `lux load`, not from the datacache:
 
-* **Load.** A loader that gives index rows (class attribute
-  `index_rows = ("reconcile_id",)`, say, plus a method yielding
-  `(key, recid, type)` for each line) writes them through the load task
-  as sorted runs into `<indexes_dir>/artifacts/.rows/<source>.<index>/`.
-  Each slice writes `w<n>.done`, and `rows.json` names the load run
-  (prefix, start, slices). This replaces the `temp_dir` CSVs.
-* **Index.** For such an index, `SourceIndex` only merges those rows, with
-  the same merge as the parallel build and no datacache read. When there
-  is no complete set of rows (a slice without `w<n>.done`, or no rows), it
-  is an error naming `lux load --source <source>`.
-* **Keeping the rows.** They stay until the next load replaces them, so
-  the index can be made again without reading the dump (disaster
-  recovery). `lux artifact` lists their size. They are inputs, so
-  `lux backup` takes them with the index.
-* **Collision rule.** The wikidata index keeps the smallest recid like
-  every other index (Rob, 2026-12-11); today `WdFileIndexLoader` keeps
-  the largest. `WdFileIndexLoader` and `ViafIndexLoader` reduce to the
-  loaders' row methods.
-* Mapping every record while it loads, so that every source's index came
-  from its load, is not planned: it would slow every load, and reading a
-  datacache costs far less than reading a dump.
-
-### `inputs`: artifacts an artifact reads
-
-* **The key.** A new optional key, `inputs`: names of artifacts a
-  generator reads but is not compiled from. Stores keep `artifacts`, for
-  their members. `place_parentheticals` gets
-  `"inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"]`.
-* **Checks.** `lux config check`: each input must be configured, derived
-  ones included.
-* **Order.** `make_order` makes an input before what reads it, and adds
-  what reads it after it, as it adds a member's stores (Rob, 2026-12-11,
-  agreed when it was built: making
-  `lcnaf.reconcile_label` makes `place_parentheticals` and so
-  `rule_tables` again, rather than leaving them stale until the next
-  `--stale`). `cannot_make`: an input that is an error, and cannot be
-  mended by making it here, stops it.
-* **Staleness.** An input whose files changed since the artifact that
-  reads it was made makes that artifact a warning ("input
-  lcnaf.reconcile_label made again since it was made"), as a member does
-  for a store: the entry keeps the inputs' md5s (`inputs`), so one made
-  again the same is not a change.
-* **What the generator gets.** `self.inputs`, `{name: {rel: path}}`; the
-  generator no longer calls `index_path`.
-
-### Moving the files
-
-Rob, 2026-12-11: clean over compatible. The goal is disaster recovery and
-resilience: every file a build reads has a record of how it was made, and
-can be made again.
-
-* **Old files.** Existing indexes in `<indexes_dir>/` are not read once
-  their entries lose `path`. Either make them again, or publish each as
-  it is: `lux artifact --type lcnaf.reconcile_label --from-file
-  <indexes_dir>/label_to_lcnaf.lmdb/data.mdb` (an LMDB directory's
-  `data.mdb` is a single-file LMDB as it is). A stand-in is a warning until its
-  generator makes it, so `--stale` makes it at the next build.
-  testinstall lists old index files left in `indexes_dir` to delete.
-* **Backups.** `lux backup --index` backs up the index artifacts' files
-  (lmdb-copy) with their manifest entries, and their load rows where they
-  have them. `lux restore` puts both back. A restored index is current
-  when its manifest entry matches.
-* **Docs.** rebuild.md §1.3, install.md and data-files.md §2 lose
-  `lux load-index`.
-
-### PRs
-
-One each, in this order, each with its pipeline-configs companion where a
-key changes:
-
-1. **Parallel index building.** `IndexManager` with workers, runs and a
-   merge into a temporary file moved into place, behind today's
-   `lux load-index` and today's paths. No configuration change. The two
-   collision rules are kept as they are, so the indexes do not change
-   (checked by building one both ways on test data).
-2. **Derived index artifacts.**
-   * the derived records, `SourceIndex`, files under
-     `<indexes_dir>/artifacts/`, the manifest;
-   * the staleness rules above;
-   * readers through `artifact_path`;
-   * `lux artifact` making them through `IndexManager`;
-   * `unusable_indexes` and `--skip-missing-indexes` covering out-of-date
-     indexes;
-   * counts / list / clear / backup / restore / web on the artifacts;
-   * `lux load-index` removed (`lux artifact --source lcnaf` makes a
-     source's indexes);
-   * the retired keys dropped in pipeline-configs, and the `--from-file`
-     migration documented.
-3. **`inputs`**, and `place_parentheticals` reading its two indexes
-   through it.
-4. **Index rows from the load** for wikidata and VIAF. The `temp_dir`
-   CSVs and the two index loaders' file reading go, and the wikidata
-   index moves to the smallest recid.
-5. **Docs.** rebuild.md, install.md and data-files.md; the old index
-   files' cleanup.
-
-### As built (PR 2)
-
-* `Config.derive_index_artifacts` adds the records; `Config.index_path`
-  is where an index is read from (made or not); `LazyIndexes` logs a stale
-  one once, as it opens it. `index_path`, `source_indexes`, `IndexSpec`,
-  the aliases and the legacy keys are gone, and so is `lux load-index`.
-* `lux artifact --source lcnaf,lcsh` makes those sources' indexes. The
-  index artifacts are made first, all together, through `IndexManager`
-  (`process/tasks/index_task.py`), then the other artifacts in
-  `make_order`. `--my-worker` does not apply to them (not built: the
-  merge-only half).
-* Viaf and wikidata keep reading the `temp_dir` CSVs their loads write,
-  whole in one worker (`IndexLoader.build_whole`), as before, now into one
-  file each; PR 4 replaces that.
-* `place_parentheticals` reads the two label indexes through
-  `Config.index_path` until PR 3 gives it `inputs`.
-
-### As built (PR 3)
-
-* `inputs` is read by `ArtifactCache` beside `artifacts`: `inputs(name)`,
-  `input_problems` (a refusal in `generator`, "make its inputs first"),
-  `input_versions` (the entry's `inputs`), `inputs_made_since` (the
-  warning), and `make_order` / `cannot_make` through
-  `ArtifactRecord.needed` (members, then inputs). The generator gets `self.inputs`.
-* `lux artifact` does not make a reader when an input failed ("its input
-  ... was not made"); a stand-in input makes its readers, one waiting for
-  another input not made. `lux config check`: `config_checks.ArtifactCheck.input_problems`
-  (a list of names, none twice nor itself, each configured, no cycle
-  through members and inputs); `PlaceParentheticals.record_problems`
-  wants each of its `authorities`' label indexes among its inputs.
-* The web artifact page lists an artifact's inputs (*Reads*) and the
-  artifacts reading it (*Read by*).
-* The generator's `changed` (a copied file's source) is now asked by
-  `Artifact.made_from_changed`, so "inputs" means only this key.
-* The merged source's fallback to its old global indexes, with no `pairs`
-  record, is gone (with `differentDbPath`): no `pairs` record, no pairs.
-* `lux backup --index` copies an index's file as it is, with its manifest
-  entry, and `lux restore` writes both back (`artifacts.indexes.IndexFile`).
-* `lux config show <source>.<index>` came after PR 5 (2026-12-14):
-  `config_store.ConfigRecords.derived_record`, the record `Config` derives from the
-  source's file (`--effective`: the source with its local overrides, which
-  is what `cfgs.artifacts` holds); stderr names the source's file and the
-  `lux config set <source> indexes.<index>.<key>` that changes it, and
-  `--path` prints that file. `lux config check <source>.<index>` checks
-  the source's record. Any other action on the name, and the web
-  configuration page, say it is no record of its own and where to change
-  it (`config_store.ConfigRecords.unknown`, `derived_from`).
-
-### As built (PR 4)
-
-* A loader class lists the indexes it writes in `index_rows`
+* **Load.** A loader class lists the indexes it writes in `index_rows`
   (`WdLoader`, `ViafLoader`: `("reconcile_id",)`); its `load` writes them
   through `with self.index_row_writers(slicen, maxSlice) as rows` and
   `rows.add(index, key, recid)` (`artifacts.indexes.LoadRows`). Only the
-  indexes the source configures get rows. `WdFileIndexLoader`,
-  `ViafIndexLoader` and the `temp_dir` CSVs (`wd_equivs_<n>.csv`,
-  `viaf_equivs_<n>.csv`, `viaf_sort_equivs.csv`) are gone; such a source
-  needs no `indexLoaderClass` (`config_checks.SourceCheck.index_problems` warns when
-  one is set and unused).
+  indexes the source configures get rows. Such a source needs no
+  `indexLoaderClass` (`config_checks.SourceCheck.index_problems` warns
+  when one is set and unused).
 * **A set per load run.** The rows go in
   `<indexes_dir>/artifacts/.rows/<source>.<index>/<run>/`, `<run>` the
   load's prefix's directory name (`LoadManager.new_rows_run`; a load
@@ -2046,133 +1611,104 @@ key changes:
   it (`LoadedRowSets.prune`). A load that fails leaves its set
   incomplete, and the index keeps being made from the set before.
 * **The index.** `SourceIndex` merges the newest complete set
-  (`LoadedRows.merge`, the rows kept); the manifest entry's `from` names the run
+  (`LoadedRows.merge`, the rows kept), with the same merge as the parallel
+  build and no datacache read; the manifest entry's `from` names the run
   (`rows`, `load`, `loaded`, `slices`). `IndexManager` plans it as a merge
   in the driver, with no worker. No complete set is an error naming
   `lux load --source <source>`, and one making it again cannot mend
   (`ArtifactGenerator.blockers`, read by `Artifact.cannot_make`, so
   `lux build` does not try).
-* **Stale.** A newer complete set than the entry's `from.rows` is a
+* **Reloads.** A newer complete set than the entry's `from.rows` is a
   warning ("the load X wrote newer reconcile_id rows since it was made"),
-  through the generator's `changed` (Rob, 2026-12-11).
+  through the generator's `changed`, so the index is made again: only a
+  merge, the dump not read again and no record mapped. This is the one
+  exception to "age, then record".
 * **Values.** These indexes hold the bare id (their reconcilers compare
   strings): a row with no class is written as the recid alone
   (`merge_index`).
-* **Collision rule.** The smallest recid wins, as for every index, compared
-  by its number, not as text (Rob, 2026-12-11): `Q9` before `Q10`,
-  `n79021164` before `n2001012345` (`index.recid_rank`: the letters,
-  the number, what follows). Wikidata kept the largest; VIAF already
-  compared numbers. The indexes made from the datacache compared text
-  before this, so an LC key with ids of different lengths can go to
-  another record when they are made again.
-* `lux artifact` lists the rows' run and size; `lux backup --index` takes
-  the newest complete set with the index (`<stem>.rows/<run>/`) and
-  `lux restore` puts it back, so the index can be made again without the
-  dump.
-* **Migration.** The wikidata and VIAF records lose `indexLoaderClass`,
-  so their indexes' records change (a warning, which reconcile refuses),
-  and there are no rows until each is loaded again. Until then, publish
-  the files there are as stand-ins: `lux artifact --type
-  wikidata.reconcile_id --from-file
-  <indexes_dir>/artifacts/wikidata.reconcile_id.lmdb` (and VIAF's). The
-  next load writes rows, and the next `lux artifact --stale` merges them.
+* **Keeping the rows.** They stay until the next load replaces them, so
+  the index can be made again without reading the dump (disaster
+  recovery). `lux artifact` lists the rows' run and size.
 * `lux artifact --stale` leaves an artifact making again cannot mend
-  (`cannot_make`), with a warning, so such a stand-in does not fail every
-  build's artifacts phase until the load; one that is an error still
-  fails the command, after the rest are made.
+  (`cannot_make`), with a warning, so a stand-in for a load-fed index does
+  not fail every build's artifacts phase until the next load; one that is
+  an error still fails the command, after the rest are made.
+* Mapping every record while it loads, so that every source's index came
+  from its load, would slow every load, and reading a datacache costs far
+  less than reading a dump; the other indexes are made from the
+  datacache.
 
-### As built (PR 5)
+### `inputs`: artifacts an artifact reads
 
+* **The key.** `inputs`, optional: names of artifacts a generator reads
+  but is not compiled from. Stores keep `artifacts`, for their members.
+  `place_parentheticals` has
+  `"inputs": ["lcnaf.reconcile_label", "lcsh.reconcile_label"]`.
+* **Checks.** `lux config check`
+  (`config_checks.ArtifactCheck.input_problems`): a list of names, none
+  twice nor itself, each configured (derived ones included), no cycle
+  through members and inputs. `PlaceParentheticals.record_problems` wants
+  each of its `authorities`' label indexes among its inputs.
+* **Order.** `make_order` makes an input before what reads it, and adds
+  what reads it after it, as it adds a member's stores: making
+  `lcnaf.reconcile_label` makes `place_parentheticals` and so
+  `rule_tables` again, rather than leaving them stale until the next
+  `--stale`. `ArtifactCache` reads `inputs` beside `artifacts`
+  (`inputs(name)`, `input_problems`, `input_versions`,
+  `inputs_made_since`), and `make_order` / `cannot_make` go through
+  `ArtifactRecord.needed` (members, then inputs). An input that is an
+  error, and cannot be mended by making it here, stops its reader;
+  `lux artifact` does not make a reader when an input failed ("its input
+  ... was not made"); a stand-in input makes its readers.
+* **Staleness.** An input whose files changed since the artifact that
+  reads it was made makes that artifact a warning ("input
+  lcnaf.reconcile_label made again since it was made"), as a member does
+  for a store: the entry keeps the inputs' md5s (`inputs`), so one made
+  again the same is not a change. (A copied file's changed source is a
+  different check, the generator's `changed`, asked by
+  `Artifact.made_from_changed`.)
+* **What the generator gets.** `self.inputs`, `{name: {rel: path}}`.
+* The web artifact page lists an artifact's inputs (*Reads*) and the
+  artifacts reading it (*Read by*).
+
+### Old index files, backups
+
+* **Old files.** Index files in `<indexes_dir>/` itself
+  (`label_to_*.lmdb`, `id_to_*.lmdb`, ...) are not read. Either make the
+  index again, or publish the old file as it is: `lux artifact --type
+  lcnaf.reconcile_label --from-file
+  <indexes_dir>/label_to_lcnaf.lmdb/data.mdb` (an LMDB directory's
+  `data.mdb` is a single-file LMDB as it is). A stand-in is a warning
+  until its generator makes it, so `--stale` makes it at the next build.
 * `lux testinstall` has a check, *no old index files*, after the data
   directories: a warning (never a failure) naming each old index file
-  left in `indexes_dir` (`artifacts.indexes.old_index_files`: the names
-  pipeline-configs gave them, `OLD_INDEX_FILES`: `label_to_*.lmdb`,
-  `id_to_*.lmdb`, `global_equivs.lmdb`, `global_diffs.lmdb`,
-  `yul_headings.lmdb`), its size on disk, and what to do before deleting
-  it: nothing (no index replaces it, or the one that does is made, or
-  was published from it), else the `lux artifact --from-file` command
-  that publishes it. The web *Health* page shows it as it shows every
-  check. Nothing deletes them: `indexes_dir` defaults to `data_dir`, and
-  on the build server they are the only copy until the indexes are made.
-  `yuid_personname.lmdb` is not one of them: the merged mapper still
-  reads it.
-* rebuild.md 1.3, install.md (sections 3 and 4) and data-files.md 2
-  describe the indexes as artifacts, the load rows, and the old files.
-
-### Decided since
-
-* **Reloads** (Rob, 2026-12-11): when a newer complete `lux load` has
-  written fresh index rows for a load-fed index, the index is made again
-  (stale, a warning). Making it from its rows is only a merge: the dump is
-  not read again and no record is mapped. This is the one exception to
-  "age, then record". Built in PR 4.
-
-### Open
-
-* **Default `maxAgeDays`.** 90 is a guess; the right number depends on how
-  often the big sources are reloaded.
+  left in `indexes_dir` (`artifacts.indexes.old_index_files`,
+  `OLD_INDEX_FILES`: `label_to_*.lmdb`, `id_to_*.lmdb`,
+  `global_equivs.lmdb`, `global_diffs.lmdb`, `yul_headings.lmdb`), its
+  size on disk, and what to do before deleting it: nothing (no index
+  replaces it, or the one that does is made, or was published from it),
+  else the `lux artifact --from-file` command that publishes it. The web
+  *Health* page shows it as it shows every check. Nothing deletes them:
+  `indexes_dir` defaults to `data_dir`, and on an older installation they
+  may be the only copy until the indexes are made. `yuid_personname.lmdb`
+  is not one of them: the merged mapper reads it.
+* **Backups.** `lux backup --index` copies an index's file as it is, with
+  its manifest entry, and the newest complete set of load rows where it
+  has them (`<stem>.rows/<run>/`); `lux restore` writes them back
+  (`artifacts.indexes.IndexFile`). A restored index is current when its
+  manifest entry matches, and a load-fed one can be made again without
+  the dump.
 
 ## The other files
 
-The audit of `data_dir` ([data-files.md](data-files.md), 2026-11-18) found these made outside the pipeline.
-Each is to get a generator, become a sheet tab, or move into the codebase;
-nothing is an artifact without a generator. The "Proposed" column also
-names the family each belongs to ("Applied changes").
-
-| File | Looks like | Proposed |
-|---|---|---|
-| `parenthetical_places.json` (9 KB) | label to TGN URI, hand-made | the `ParentheticalPlace` rule's table: the sheet's Parenthetical Places tab (2026-12-03), and generated since 2026-12-05 (`place_parentheticals`, with the `ParentheticalPlaceType` rule's types table); the file is no longer read |
-| `stupid_table.json` (22 KB) | YUL node to replacement URI and class, curated | entity judgments (`id` and `type`): the sheet's Replacements tab (2026-12-03); the file is no longer read |
-| `lib_okay_parts.json` (57 KB) | YUL node to count | not read since 2024-07; its loading code removed 2026-12-02 |
-| `periods_by_name.json` (700 KB) | period label to YUL node, hand-made and not good | the `PeriodComponents` rule's table (2026-12-03), copied in as the `periods_by_name` artifact (`TableFile`); since 2026-12-04 generated from the library's and LCSH's datacaches (`PeriodsByName`, "Record rules"), with equivalent pairs for periods of one span |
-| `ils-exhs.csv`, `ils-objs.csv` | ILS id to YCBA object and exhibition URIs, from YCBA, out of date | the `IdentifierLookup` rules' tables (2026-12-03): copied in as the `ils_ycba_links` artifact (`TableFile`); no mapper reads them. Downloaded since 2026-12-07 (`TableDownload`) from YCBA's S3 bucket, keyed by Alma MMS id |
-| `yul-wiki-recon.csv` (1.4 MB) | YUL node to Wikidata entity, matched by hand | in the codebase (2026-12-03): `lux_pipeline/sources/yale/library/data/`, package data; human work that cannot be made again, so preserved rather than generated. A pairs member through `yul_wiki_recon` (a `PairFile` with `from` `package:…`); the copy in `data_dir` is no longer read |
-| `unidentified_people_ulan.csv` (1.3 MB) | ULAN ids of unidentified people | entity judgments (`id: null`): the `unidentified_people_ulan` member, generated (2026-12-03, `artifacts/getty.py` `SparqlUriJudgments`: the members (`gvp:broaderPreferred`) of "Unidentified Named People and Firms", `ulan:500355043`, and of its "Unidentified Named Non-Artists", `500780113`, without those group nodes, "temporary holding for revision" (`500476273`) or Arup (`500514400`), as Rob decided; the copy in `data_dir` had 34,358 and is no longer read). Since 2026-12-14 kept in the codebase (`lux_pipeline/sources/getty/data/`, 34,356 ids) and copied in by `UriJudgments`: Getty's new endpoint has no ULAN hierarchy |
-| `lib_enhance_places.json` (14 MB) | LLM run: library place to Wikidata item, Wikipedia page, description | no longer read (2026-12-02, #434), to be done again as an artifact: the Wikidata item as pairs, the page and description as `record_fixes` rows |
-| `sameAs/matches-llm.csv` (15 MB) | LLM run | a pairs member (`llm_matches`, a `PairFile` with `maxAgeDays: null` and a note, item 9); a generator wrapping the run later |
-| `macs.nt` (DNB) | downloaded by hand | `dnb_mappings` (2026-12-03): downloaded from DNB's open data under its new name, with the GND-to-BNE mapping, a pairs member (`NtPairs`); the file in `data_dir` is no longer read |
-| `lcsh/external_links.nt` | downloaded by lcsh's `input_files` (2026-12-03) | not an artifact: a download of the LC sources (LC's own supplement, which the LC mapper chooses from); the loader reads the zip in place and loads without it, with a warning |
-| `differentFrom/aat_different_from.csv`, `tgn_…`, `ulan_…`, `quick_differents.csv` | different-from pairs | Getty ones: generated (`getty_differents`, `artifacts/getty.DistinguishedFrom`, from Getty's `gvp:aat2100_`, `tgn3001_`, `ulan1007_distinguished_from`), a member of `pairs`; the files in `data_dir` are no longer read. `quick_differents.csv` (3 pairs): in the sheet's Different From tab (2026-12-03); the file is no longer read |
-| `<source>_cycle_breaks.json` (`cycleBreakPath` on bnf, lcsh, wikidata) | | the key dropped (2026-12-03): `cycleBreakPath` and `Mapper.break_cycles` are gone. A cycle that needs breaking is a `record_fixes` row |
-| `indexes_dir/yul_headings.lmdb` | library headings | gone (2026-12-07): the library's Type records no longer include the precoordinated headings it dropped, so the LMDB, `YulIndexLoader` and `headingsPath` were removed; nothing replaces it |
-| `indexes_dir/yuid_personname.lmdb` | LLM-parsed person names by YUID | replaced by parsed person names as `record_fixes` rows keyed by a member's URI, with a rule for the fallback by name |
-| `all_aats.csv`, `all_ulans.csv`, `works-wiki-recon-old.csv`, `place-cycle-fixes.jsonl`, `results.jsonl.copy`, `populate-timestamps.txt` | | read by no pipeline code (`place-cycle-fixes.jsonl` by the untracked `merge_place_equivs.py`, `populate-timestamps.txt` by the root `populate-timestamps.py`): delete, or archive outside `data_dir` |
-
-Codebase files go in a `data/` directory beside their reader, added to
-`[tool.setuptools.package-data]` in `pyproject.toml`, and read relative to
-the module.
+Which files a build reads outside Postgres, which of them are hand-made,
+and where the content of the files no longer read lives now, is
+[data-files.md](data-files.md). Hand-made data that cannot be made again
+goes in a `data/` directory beside its reader, added to
+`[tool.setuptools.package-data]` in `pyproject.toml` and read relative to
+the module; an artifact copies it in (`PairFile`, `UriJudgments`,
+`ReplacementFile`, `TableFile` with `from` `package:<package>/<path>`).
 
 Not artifacts at all: `idmap_update_token.txt`, the change log (`changes/`),
 `metatypes.json` (each build's own state), `schema/*.json` (fetched by
 `lux initialize`), credentials.
-
-## Not in these PRs
-
-* Where `type_overrides` is applied: done separately, after item 2.
-  `Mapper.post_reconcile` used to change the type of the reconciled copy of
-  a record, which nothing stores: the assertions it fed have the same key
-  either way (Language's parent class is Type, so `make_qua` writes
-  `##quaType` for both) and merge reads the recordcache, so the overrides
-  changed nothing. (An earlier version of this note said the assertions
-  were written under `##quaLanguage`; `parent_record_types` rules that
-  out.) `Mapper.apply_type_overrides` applied them in `post_mapping` (since
-  item 8b, the entity judgments do),
-  before the recordcache write, by the record's own URI or an equivalent,
-  and `post_reconcile` does nothing. That also types LCSH's language
-  headings (madsrdf:Topic, mapped as Type) as languages, by their own id
-  or the Wikidata item LC links them to; AAT and Wikidata records were
-  already typed by their own mappers, and merge prefers Language over Type
-  when a cluster mixes them.
-* ~~The web UI artifacts page.~~ Done: `/artifacts` (docs/web.md).
-* ~~`lux build` running `lux artifact --stale` as a first step.~~ Done: the
-  build's `artifacts` phase, before `reconcile`, which also makes the
-  sheet every build (`--type google_sheets`). The step
-  is not given `--force` (`lux artifact`'s would also replace a file that
-  shrank past its `maxShrink`); when it fails, the build checks the
-  artifacts again and stops only on one still an error.
-* **To come back to:** one record both generated and downloaded, so an
-  artifact is generated on the build machine, published, and downloaded by
-  every other installation ("Later: generated in one place, downloaded
-  everywhere else"). Needs a place to publish to first; until then a record
-  is one or the other.
-* `rsync` downloads for an artifact that is a directory.

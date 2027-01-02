@@ -1,5 +1,5 @@
 """An update's cascade: the merged records no longer reachable, deleted
-(docs/incremental-update-spec.md, "Step 5"; docs/incremental.md, "The
+(docs/update.md, "The cascade step"; docs/incremental.md, "The
 orphan rule").
 
 `CascadeStep` works on the reference graph (`storage/qlever/refgraph.ReferenceGraph`)

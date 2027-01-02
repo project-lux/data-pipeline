@@ -10,7 +10,7 @@ test runs it, and it is not kept up to date as the rest changes.
 
 The stores that kept maps and caches in Redis. The identity map and the
 reference queues moved to Postgres in 2026 (why, and what it gained:
-`docs/idmap-migration.md`), then the last map, the record of failed fetches
+`docs/idmap-storage.md`), then the last map, the record of failed fetches
 (`networkmap`). Redis was taken out of the pipeline on 2026-12-22; the last
 commit with it in place is `c94081eb`.
 

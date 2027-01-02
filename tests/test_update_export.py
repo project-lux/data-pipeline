@@ -1,5 +1,5 @@
-"""`lux update`'s export (docs/incremental-update-spec.md, "Step 6";
-docs/update.md, "The export files"): `ExportStep` on the W00
+"""`lux update`'s export (docs/update.md, "The export step" and
+"The export files"): `ExportStep` on the W00
 installation with a ``marklogic`` results record (the real MlMapper) and
 merged records seeded as merge writes them. The six files in
 ``<exports_dir>/updates/`` with the run's label; the JSONL the MarkLogic

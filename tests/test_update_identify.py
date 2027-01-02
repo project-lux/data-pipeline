@@ -1,4 +1,4 @@
-"""`lux update`'s identify step (docs/incremental-update-spec.md, "Step 3"):
+"""`lux update`'s identify step (docs/update.md, "The identify step"):
 `IdentityResolver.apply_incremental` through `IdentifyStep.apply`, every
 invariant against the memory `IdMap` and against the Postgres-shaped fake
 of tests/test_identity_streaming.py. The idmap is written through

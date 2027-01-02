@@ -176,7 +176,7 @@ def test_a_key_written_twice_folds_to_the_last_version():
 
 
 def test_the_document_still_crosses_once_per_row():
-    """The §3.1 property has to survive batching."""
+    """Each document is sent once (``SET col = EXCLUDED.col``), batched or not."""
     c = cache()
     c.defer_commits(every=500, batch=4)
     for i in range(4):

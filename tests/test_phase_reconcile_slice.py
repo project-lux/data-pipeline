@@ -298,7 +298,7 @@ def test_recids_are_acquired_without_a_row(harness):
 
 @pytest.mark.parametrize("fresh", [False, True])
 def test_fresh_maps_without_looking_in_the_recordcache(harness, monkeypatch, fresh):
-    """After a clear the main loop's lookups can only miss (backlog §4.4);
+    """After a clear the main loop's lookups can only miss (`--fresh`);
     the references pass is not the main loop and is not told."""
     h = harness
     monkeypatch.setattr(Acquirer, "looked", [])

@@ -112,7 +112,7 @@ def test_a_sort_is_recorded_as_nested_inside_its_step():
     """split_stages() treats a dotted name as a child of its prefix. A sort
     recorded under a name that does not start with its enclosing step's would
     be summed alongside it -- the double-count that made a phase report -53%
-    unattributed (see §3.6)."""
+    unattributed (see `split_stages`, process/utils/timing.py)."""
     from lux_pipeline.process.utils.timing import split_stages
 
     r = resolver()

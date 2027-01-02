@@ -28,7 +28,7 @@ this pipeline does, which is unusual in three ways that matter:
     from PoolManager, plus one shared by the idmap and the two reference
     maps. It is four on a server whose `synchronous_commit` is `on`, because
     the reference queues then need a session of their own to turn it off
-    (performance-backlog.md §3.7). The server is read to tell which
+    (`asyncCommit`, docs/idmap-storage.md). The server is read to tell which
     applies. max_connections is a correctness requirement, not a tuning knob.
 *   **Point lookups plus one big filtered scan per worker.** The workers
     already saturate the box, so per-query parallelism on top makes things
@@ -36,12 +36,12 @@ this pipeline does, which is unusual in three ways that matter:
 *   **The identity map is the working set.** Merge is read-bound on it --
     12.2% iowait and 58.9% of active statements in `IO/DataFileRead` when
     `shared_buffers` was 25% of RAM and the idmap was slightly larger than
-    that (performance-backlog.md §2.2). So shared_buffers here is sized from
+    that (performance.md §2.2). So shared_buffers here is sized from
     the measured idmap, not from the usual fraction.
 
 Sizes are anchored on measurement rather than formula: the 128 GB development
-box in docs/idmap-migration.md, and the 72 GiB / 36 vCPU build server whose
-`top` and `pg_stat_activity` samples are in docs/performance-backlog.md.
+box in docs/idmap-storage.md, and the 72 GiB / 36 vCPU build server whose
+`top` and `pg_stat_activity` samples are in docs/performance.md.
 """
 
 import datetime
@@ -219,7 +219,7 @@ class Server:
         # The identity map is the random-access working set that merge is
         # read-bound on, so shared_buffers is sized from its measured size
         # rather than from a fraction of RAM -- see Tuning.shared_buffers and
-        # docs/performance-backlog.md §2.2. {table: bytes}, each the heap,
+        # docs/performance.md §2.2. {table: bytes}, each the heap,
         # every index on it and any toast (pg_total_relation_size), which is
         # the whole of what has to stay resident.
         self.idmap_rels = idmap_rels or {}
@@ -425,7 +425,7 @@ class Tuning:
         in `IO/DataFileRead` while 35 GB of the machine sat unused. Reconcile,
         which the earlier round of tuning measured, does not look like this at
         all -- it is latency-bound at 1.5% iowait, which is why 25% survived as
-        long as it did (docs/performance-backlog.md §2.1 vs §2.2).
+        long as it did (docs/performance.md §2.1 vs §2.2).
 
         So: 1.75x the idmap's total size. The headroom is not slack. Merge
         streams the whole of `ils_record_cache` through a cursor while writing
@@ -453,11 +453,11 @@ class Tuning:
             return floor_, (
                 "25% of RAM -- a FLOOR, not the sized answer. This workload is "
                 "read-bound on the identity map and 25% was measured too small on "
-                "the build box (performance-backlog.md §2.2), but the idmap could "
+                "the build box (performance.md §2.2), but the idmap could "
                 "not be measured here, so there is nothing to size against. Re-run "
                 "against the built database before trusting this number. An LMDB "
                 "read tier in front of postgres was measured slower than simply "
-                "sizing this (docs/idmap-migration.md)")
+                "sizing this (docs/idmap-storage.md)")
 
         target = round_to(idmap_bytes * 7 // 4, GB)
         value = clamp(target, floor_, ceiling)
@@ -467,11 +467,11 @@ class Tuning:
                f"({pg_bytes(floor_gb(ram // 4))}). Merge is read-bound on the "
                f"idmap: at 25% it ran at 12.2% iowait with 58.9% of active "
                f"statements in IO/DataFileRead, while a third of the machine sat "
-               f"free (performance-backlog.md §2.2). The headroom absorbs merge "
+               f"free (performance.md §2.2). The headroom absorbs merge "
                f"streaming the record caches past it; postgres rings-buffers those "
                f"sequential scans, so the extra pool goes to the random probes that "
                f"were stalling. An LMDB read tier in front of postgres was measured "
-               f"slower than simply sizing this (docs/idmap-migration.md)")
+               f"slower than simply sizing this (docs/idmap-storage.md)")
         if value == ceiling and target > ceiling:
             why += (f". CAPPED at half of RAM -- the idmap wants "
                     f"{pg_bytes(target)}, which this machine cannot give it "
@@ -558,7 +558,7 @@ class Tuning:
         ]
 
     def observability(self):
-        """The open questions in the backlog need these."""
+        """What measuring a build needs switched on (PERF-2.1 in docs/reviews/to-do-2027-01-02/performance.md)."""
         # if the library is loaded its GUCs are in pg_settings; if it is not, they
         # do not exist and ALTER SYSTEM rejects them. With no server to ask, assume
         # the worse case -- deferring a statement that would have worked costs a
@@ -576,7 +576,7 @@ class Tuning:
             Rec("track_io_timing", "on",
                 "turns pg_stat_statements into something that can answer 'is this "
                 "waiting on IO or on CPU' -- the open question in "
-                "docs/performance-backlog.md", quote=True),
+                "docs/performance.md", quote=True),
             Rec("log_lock_waits", "on",
                 "one line per lock wait over deadlock_timeout; the batched writes "
                 "and the reference queue both depend on locks staying brief",
@@ -698,7 +698,7 @@ class Tuning:
         missing = bool(srv) and not srv.idmap_rels
         idx = live_idx or self.assumed_idmap_indexes()
         out("\n-- Merge is read-bound on the identity map, and these are cheaper")
-        out("-- than the shared_buffers increase above (performance-backlog.md")
+        out("-- than the shared_buffers increase above (performance.md")
         out("-- §2.2 gives them in this order because that is the order of cost).")
 
         out("\n-- 1. REINDEX. Free, and the indexes are bloated: identify used to")

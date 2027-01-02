@@ -6,8 +6,7 @@ laptop with a local instance). It reads what the console reads -- the
 workers' status and log files, the configuration files -- through the
 same functions the `lux` commands print from, and it runs commands as
 `lux` processes of their own, exactly as a shell would. Nothing it shows
-is kept anywhere but in the installation's own files. (The plan it was
-built from is in `webui_docs/`.)
+is kept anywhere but in the installation's own files.
 
 ## A first session
 

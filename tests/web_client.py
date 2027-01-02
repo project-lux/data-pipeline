@@ -1,9 +1,9 @@
-"""The web UI's test harness (webui_docs/06). Not a test module.
+"""The web UI's test harness (docs/web.md). Not a test module.
 
-    client, state = make_client(tmp_path, monkeypatch)            # the W00 installation, seeded
+    client, state = make_client(tmp_path, monkeypatch)            # the test installation, seeded
     client, state = make_client(tmp_path, monkeypatch, root=None) # no installation at all
 
-The application is built over the database-free installation (W00), with
+The application is built over the database-free installation (`webui_fixtures.make_installation`), with
 ``LUX_BASEPATH`` pointing at it; Postgres is never reached (the probe
 `lux testinstall` uses is stubbed to answer). `csrf(client)` is the token
 every POST needs.
