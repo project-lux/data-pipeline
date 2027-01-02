@@ -16,9 +16,11 @@ idmap whether it is or not, needs ``--force`` (the idmap: a map
 restores only into the class that wrote it (back up with ``--portable`` to
 move a store between backends); a subsidiary idmap is refused. The idmap
 is restored only from a backup an idmap backup upload signed
-(`IdmapBackupUploader.verify_backup`, its key in ``~/.lux/keys``): a wrong
-signature is always refused, and an unsigned backup (one ``lux backup``
-made, or one from before backups were signed) needs ``--allow-unsigned``.
+(`IdmapBackupUploader.verify_backup`, with the key of the machine that made
+it, ``~/.lux/keys/<upload>.<alias>.key``): a wrong signature is always
+refused; an unsigned backup (one ``lux backup`` made), and a signed one whose
+key this machine does not have, need ``--allow-unsigned`` (the second still
+has its files checked against the signature).
 Refuses while a ``lux`` build is running (``--force``). Restoring the
 idmap does not touch ``idmap_update_token.txt``.
 """

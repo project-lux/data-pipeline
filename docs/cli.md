@@ -686,7 +686,7 @@ succeeds.
 | `--remove` | With `--type wikidata_ids`: also make the plan's removals (left out and counted otherwise). |
 | `--limit N` | With `--type wikidata_ids`: make only the plan's first N edits, whole items. |
 | `--dry-run` | With `--type wikidata_ids`: read each item and decide each row as a send would, but log in to nothing and post nothing; the edits it would make are the rows marked `would` in the run's `w<n>.edits`. |
-| `--allow-unsigned` | With `--type wikidata_ids`: send a plan that is not signed (one published before plans were signed). A wrongly signed plan is never sent ([wikidata-ids.md](wikidata-ids.md)). |
+| `--allow-unsigned` | With `--type wikidata_ids`: send a plan that is not signed (one published before plans were signed), or one signed with a key this machine does not have (its files still checked against the signature). A wrongly signed plan is never sent ([wikidata-ids.md](wikidata-ids.md)). |
 | `--force` | Run an upload that reads what a build writes even though a build looks to be running. |
 
 ### lux build
@@ -1143,10 +1143,12 @@ anything is touched. A non-empty store, and the idmap always, need
 a copy of its file: one backed up with `--portable` before 2026-12-22 is
 refused, before anything is touched, and has to be made again (`lux
 artifact`). The idmap is restored only from a backup an idmap backup upload
-signed (`signature.json`, checked with the upload's key in
-`~/.lux/keys/<upload>.key`): one that has changed since, or was signed with
-another key, is always refused; an unsigned one (a `lux backup`, or one made
-before backups were signed) needs `--allow-unsigned`. The update token is not
+signed (`signature.json`, checked with the key it names, the signing
+machine's, in `~/.lux/keys/<upload>.<alias>.key`): one that has changed
+since, or whose signature is wrong, is always refused; an unsigned one (a
+`lux backup`) needs `--allow-unsigned`, and so does a signed one whose key
+this machine does not have (its files are still checked against the
+signature). The update token is not
 touched.
 
 | Option | Meaning |
@@ -1157,7 +1159,7 @@ touched.
 | `--map NAMES` | Maps, or `all`. |
 | `--index SOURCES` | Index artifacts, or `all`. |
 | `--force` | Replace stores that are not empty; required for the idmap. |
-| `--allow-unsigned` | Restore the idmap from a backup no idmap backup upload signed. A wrong signature is refused whatever this says. |
+| `--allow-unsigned` | Restore the idmap from a backup no idmap backup upload signed, or one signed with a key this machine does not have (its files still checked against the signature). A wrong signature is refused whatever this says. |
 
 ### lux pg-maintain
 

@@ -51,7 +51,7 @@ configuration records or the repository.
 | QLever access token | `<refgraph_dir>/access_token` and the Qleverfile, both 0600, made by `lux initialize` for a local graph | the local `qlever-server` | 0600 files | `qlever-server -a <token>` shows in `ps`; logged as `***`; a URL parameter on every update |
 | AWS credentials | boto3's chain, or the profile `LUX_AWS_PROFILE` names | S3 | `~/.aws` or the instance role | the method only, at info |
 | Wikidata bot password | `~/.lux/wikidata-bot.json` | `www.wikidata.org/w/api.php`, in a POST body | refused unless private (`check_private`) | no |
-| Upload signing keys | `~/.lux/keys/<upload>.key`, 0600 | nowhere: an HMAC over what is uploaded | made by the signing machine, copied by hand to those that check | no |
+| Upload signing keys | `~/.lux/keys/<upload>.key` (idmap backups: `<upload>.<machine alias>.key`), 0600 | nowhere: an HMAC over what is uploaded | made by the signing machine, copied by hand to those that check | no |
 | Google OAuth client, user token, service-account key | `~/.lux/google-*.json`; `LUX_GOOGLE_SERVICE_ACCOUNT` | Google OAuth, Sheets v4 (read-only scope) | each refused unless private (`check_private`) | the account's email, at info |
 | Web UI token | `lux serve --token`, `LUX_WEB_TOKEN` | the browser | none when absent on loopback | in `ps`; `?token=` in URLs and the access log; handed to every run the web starts |
 | Machine alias, idmap update token, hostname | the `.env`, the idmap | the S3 pointer `latest-<map>.json` | not secrets: the alias is all that tells machines apart | in the pointer |

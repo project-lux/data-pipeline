@@ -324,13 +324,24 @@ class UploadSignature:
 
     @classmethod
     def verify(cls, directory, token, required, keys, allow_unsigned=False, exact=False,
-               what=None):
+               what=None, aliased=False):
         """Raise ``RuntimeError`` unless `directory` is signed by one of
         `keys` (upload names: `BaseUploader.record_names`) as it is, for
         `token`, its signature covering each of `required` (file names);
         with `exact`, refused too when a file is there that the signature
-        does not list. With no signature, `allow_unsigned` lets it
-        through, at a warning. The key's name, or None when unsigned."""
+        does not list. With `aliased`, a key named ``<one of keys>.<a
+        machine's alias>`` is accepted too (`IdmapBackupUploader.key_name`):
+        the signature names the key it was made with, so a check reads the
+        key of the machine that signed.
+
+        `allow_unsigned` lets through, at a warning, a directory with no
+        signature, and one signed with an accepted key this machine does
+        not have: then every file is still checked against what the
+        signature lists (its digest, the directory's name, the token), but
+        not who signed it, so a lost key cannot make what it signed unusable.
+        A wrong signature, or one made with a key not accepted here, is
+        refused whatever the flag. The key's name, or None when the
+        signer was not checked."""
         what = what or directory
         name = os.path.basename(os.path.abspath(directory))
         path = os.path.join(directory, SIGNATURE)
@@ -352,7 +363,7 @@ class UploadSignature:
         if sig.get("version") != cls.VERSION:
             raise RuntimeError(f"{what}: {SIGNATURE} is not a signature this code reads "
                                f"(version {sig.get('version')!r}, not {cls.VERSION})")
-        if signer not in keys:
+        if not cls.accepts(signer, keys, aliased):
             accepted = " or ".join(map(repr, sorted(keys)))
             raise RuntimeError(f"{what} is signed with the key {signer!r}, and "
                                + (f"only {accepted} is accepted here" if accepted else
@@ -361,11 +372,19 @@ class UploadSignature:
             signature = cls(signer)
         except ValueError as e:
             raise RuntimeError(f"{what}: {e}") from None
-        key = signature.key()
-        expected = signature.mac(key, sig.get("directory"), sig.get("token"), files)
-        if not (cls.MAC.fullmatch(mac) and hmac.compare_digest(mac, expected)):
-            raise RuntimeError(f"{what}: the signature is wrong (made with another key, or "
-                               f"{SIGNATURE} changed): it is not used")
+        if not cls.MAC.fullmatch(mac):
+            raise RuntimeError(f"{what}: {SIGNATURE} is not a signature")
+        keyless = not os.path.exists(signature.path)
+        if keyless and not allow_unsigned:
+            raise RuntimeError(f"{what} is signed with the key {signer!r}, and there is no "
+                               f"signing key {signature.path} here: copy it from the machine that "
+                               f"signed (chmod 600), or --allow-unsigned takes it with only its "
+                               f"files checked against the signature")
+        if not keyless:
+            expected = signature.mac(signature.key(), sig.get("directory"), sig.get("token"), files)
+            if not hmac.compare_digest(mac, expected):
+                raise RuntimeError(f"{what}: the signature is wrong (made with another key, or "
+                                   f"{SIGNATURE} changed): it is not used")
         if sig.get("directory") != name:
             raise RuntimeError(f"{what}: signed as the directory {sig.get('directory')!r}, and "
                                f"this one is {name!r}: a signed directory keeps the name it was "
@@ -386,7 +405,27 @@ class UploadSignature:
             if extra:
                 raise RuntimeError(f"{what}: {', '.join(extra)} is there and was not signed: "
                                    f"it is not used")
+        if keyless:
+            logger.warning(f"{what} is signed with the key {signer!r}, which this machine does not "
+                           f"have ({signature.path}): its files are the ones the signature lists, "
+                           f"but who signed it is not checked; going on, as --allow-unsigned says")
+            return None
         return signer
+
+    @classmethod
+    def accepts(cls, signer, keys, aliased=False):
+        """Whether a signature made with the key `signer` is accepted by a
+        check that takes `keys`: one of them, or with `aliased` one of
+        them, a dot and a machine's alias (no further dot)."""
+        if signer in keys:
+            return True
+        if not aliased:
+            return False
+        for k in keys:
+            rest = signer[len(k) + 1:] if signer.startswith(k + ".") else ""
+            if rest and "." not in rest and cls.NAME.fullmatch(rest):
+                return True
+        return False
 
 
 class BaseUploader(Sliced):
@@ -743,13 +782,25 @@ class IdmapBackupUploader(BaseUploader):
     table since (a counter, a TRUNCATE, a restore) makes it stale, and so
     does no pointer at all.
 
-    Each backup is signed (`UploadSignature`, with this record's key,
-    ``~/.lux/keys/<name>.key``, made the first time): ``signature.json``
-    beside the manifest covers every file and the update token, and
-    ``lux restore`` checks it (`verify_backup`) before it replaces the
-    idmap. The key never goes where the backups do."""
+    Each backup is signed (`UploadSignature`) with this record's key on
+    this machine, ``~/.lux/keys/<name>.<machine>.key`` (`key_name`; made
+    the first time): ``signature.json`` beside the manifest covers every
+    file and the update token and names the key, and ``lux restore``
+    checks it (`verify_backup`) before it replaces the idmap, with the key
+    of the machine that made the backup. The key never goes where the
+    backups do."""
 
     optional_keys = {"map": None, "keep": 2}
+
+    def key_name(self):
+        """The name of the key this machine signs its backups with: the
+        record's, a dot and this machine's alias (`machine_alias`,
+        ``LUX_MACHINE_ALIAS``), so each machine has its own key and a
+        restore on another machine reads the one named by the backup's
+        signature (``idmap_backup.prod.key`` beside ``idmap_backup.dev.key``).
+        The record's name alone on a machine with no alias."""
+        alias = getattr(self.configs, "machine_alias", None)
+        return f"{self.name}.{alias}" if alias else self.name
 
     @classmethod
     def record_problems(cls, record):
@@ -799,7 +850,7 @@ class IdmapBackupUploader(BaseUploader):
         if why:
             raise ValueError(f"upload {self.name}: {why}")
         # the key first: a backup it cannot sign is not made
-        signer = UploadSignature(self.name)
+        signer = UploadSignature(self.key_name())
         signer.key(make=True)
         marker = idmap.change_marker()
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -853,12 +904,12 @@ class IdmapBackupUploader(BaseUploader):
         token = backup.manifest.get("update_token")
         if os.path.exists(os.path.join(out, SIGNATURE)):
             UploadSignature.verify(out, token, (MANIFEST, *entries[0].get("files", ())),
-                                   keys={self.name}, what=f"upload {self.name}: {out}")
+                                   keys={self.key_name()}, what=f"upload {self.name}: {out}")
         else:
             logger.warning(f"upload {self.name}: {out} was made before backups were signed: "
                            f"signing it now (a backup is signed only so: check it is one this "
                            f"machine made)")
-            UploadSignature(self.name).sign(out, token)
+            UploadSignature(self.key_name()).sign(out, token)
         now = json.loads(json.dumps(self.open_idmap().change_marker()))
         if now != backup.manifest["change_marker"]:
             logger.warning(f"upload {self.name}: {name} has changed since {os.path.basename(out)} "
@@ -926,15 +977,17 @@ class IdmapBackupUploader(BaseUploader):
     def verify_backup(cls, cfgs, backup, entry, allow_unsigned=False):
         """Raise ``RuntimeError`` unless `backup` (a `Backup`) is signed,
         as it is, by an upload record of this class (`record_names`: one
-        disabled here too, as on a machine that does not back up) with its
-        key here, its signature covering the manifest and `entry`'s files;
-        an unsigned one passes, at a warning, only with `allow_unsigned`.
-        What ``lux restore`` asks before it replaces the idmap."""
+        disabled here too, as on a machine that does not back up) on any
+        machine (`key_name`), with that key here, its signature covering the
+        manifest and `entry`'s files. With `allow_unsigned`, an unsigned
+        one passes at a warning, and so does one whose key is not here,
+        its files still checked (`UploadSignature.verify`). What ``lux
+        restore`` asks before it replaces the idmap."""
         from lux_pipeline.process.backup import MANIFEST
         return UploadSignature.verify(
             backup.directory, backup.manifest.get("update_token"),
             (MANIFEST, *entry.get("files", ())), keys=cls.record_names(cfgs),
-            allow_unsigned=allow_unsigned, what=f"the backup {backup.directory}")
+            allow_unsigned=allow_unsigned, what=f"the backup {backup.directory}", aliased=True)
 
     def current(self):
         latest = self.unchanged_since

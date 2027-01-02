@@ -54,22 +54,19 @@ change there; the harvester site is a one-word change, now.
 
 **Size.** 1 line + the test. pipeline-configs: no change.
 
-### SEC1 (remainder). Idmap backups are signed; the bucket policy is recorded
+### SEC1 (remainder). Local backups, the backup key's safe copy, the bucket policy, signed plans
 
 - **Ids:** `SEC1` (assessment security; finding WD-1), its part 2
-- **Status:** Approved by Rob (2026-12-25, SEC1 "with signing added": "The same signing covers the idmap backup (with its own key, which never goes on the VM)"). Written on branch `signed-backups` (commits `9d3439f7` "SEC1 part 2: idmap backups are signed, and restore checks the signature" and `ecf01c51` "SEC1 part 2 review fixes: backup keys, restore refusals, the recipe"), pushed, no PR opened; it was to be opened after #710, which is merged. Four questions from its reviews are awaiting Rob's decision (below).
+- **Status:** The signing of idmap backups is done (PR: the `signed-idmap-backups` branch, with Rob's answers of 2027-01-02 to questions 3 and 4 below: `--allow-unsigned` takes a signed backup whose key is lost, files still checked, never a wrong signature; each machine's key is named with its alias). What is left awaits Rob's decisions, as below.
 - **Priority:** 1
-- **Source says it needs:** #710 merged (met). Open the PR from current `main` (the branch was built on #710's branch: port or rebase, do not stack).
+- **Source says it needs:** nothing in the code for the questions; the bucket policy and the signed plan are operations.
 
 Part 1 (plans: row validation, the pointer checks, signed plans) is done in #710. What is left:
 
-**The signing of idmap backups** (from Rob's approval). An HMAC-SHA256 over every file's SHA-256, the directory's name and the update token goes in a signature file beside the backup's manifest (`UploadSignature`, `process/base/uploader.py`, as the plans use). The key is one per upload record at `~/.lux/keys/<upload>.key` (0600), made by the signing side (the build server). An unsigned backup is refused at restore unless `--allow-unsigned` is given; a wrong signature is always refused. The idmap backup key never goes on the Wikidata VM.
 
 **Questions awaiting Rob's decision** (from the reviews of `signed-backups`):
 1. **Signing local backups.** Restoring the idmap refuses unsigned backups, and plain `lux backup --map idmap` is unsigned, so a restore of one needs `--allow-unsigned`. Should `lux backup` sign idmap entries with the `idmap_backup` key when one exists? (Recommend yes.)
-2. **Where the backup key is kept off the build server.** `~/.lux/keys/idmap_backup.key` is made on the build server by its first signed backup; without a copy elsewhere (not the Wikidata VM, not the bucket) a disaster restore can only use `--allow-unsigned`. Where?
-3. **Restore without the key.** A signed backup with no key on the machine is refused even with `--allow-unsigned`: the disaster case if the key copy is lost. Either (a) keep refusing and say in the message and `docs/rebuild.md` that the key is required for a signed backup, or (b) let `--allow-unsigned` also pass a signature that cannot be checked (never a wrong one). Recommend (b): the flag already means "I accept an unverified backup", and a lost key must not make the idmap unrestorable.
-4. **The same key name on every machine.** Each machine makes its own `idmap_backup.key`, so a production backup cannot be checked on databox_dev without replacing dev's key. Options: key named per record and machine alias (`idmap_backup.<machine>.key`), or document copying production's key in. Recommend per machine alias: restore then picks the key named by the backup's machine.
+2. **Where the backup key is kept off the build server.** `~/.lux/keys/idmap_backup.<alias>.key` is made on the build server by its first signed backup; without a copy elsewhere (not the Wikidata VM, not the bucket) a disaster restore can only use `--allow-unsigned`. Where?
 
 **The bucket policy** (SEC1 decision 2, outside the repository, "the real control"): a bucket policy that lets only the production role write `wikidata/prod/` (and the idmap backup prefix). `docs/wikidata-ids.md` assumes one and (since #710) says so; nothing records that it exists. Recommend: Rob confirms the policy exists and the doc names it.
 
