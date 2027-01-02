@@ -1338,7 +1338,7 @@ zero diff.
 
 ## BUG42. Wikidata `guess_type`: the doubled votes
 
-> Approved by Rob, 2027-01-01 (see `bugs.md` BUG42): remove the duplicates. Step 1's count goes in the PR. State: approved; not implemented.
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG42): remove the duplicates. Step 1's count goes in the PR. State: PR #746 open.
 
 **After.** The count. **Waits on.** Rob.
 
@@ -1366,7 +1366,7 @@ diff for a source whose references reach those items.
 
 ## BUG43. WoF: the dead duplicate-point loop
 
-> Approved by Rob, 2027-01-01 (see `bugs.md` BUG43): (b). The loop is already gone (BUG21, #742); the removal goes in `simplify_ring`. State: approved; not implemented.
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG43): (b). The loop is already gone (BUG21, #742); the removal goes in `simplify_ring`. State: PR #747 open.
 
 **After.** BUG13 merged. Not done if BUG21 is approved (it deletes the
 loop). **Waits on.** (a) delete or (b) apply.

@@ -1370,7 +1370,7 @@ fetched where refused today. Count: not known; the refusal is silent.
 
 ### BUG42. Wikidata `guess_type`: two properties are counted twice (priority 3, SUSPECTED accidental)
 
-> **Approved** (Rob, 2027-01-01): remove the duplicates (not the recommendation, which was to keep them). State: approved; not implemented.
+> **Approved** (Rob, 2027-01-01): remove the duplicates (not the recommendation, which was to keep them). State: PR #746 open.
 
 **Now.** `sources/wikidata/mapper.py:239-248`: the Place signal list has
 `"P2046"` at `:239` and `:243`, and `"P1566"` at `:240` and `:248`. Each
@@ -1394,7 +1394,7 @@ today. The structure fragment's M7 keeps them as they are.
 
 ### BUG43. WoF: the duplicate-point removal does nothing (priority 3)
 
-> **Approved** (Rob, 2027-01-01): (b), smaller, cleaner polygons (not the recommendation). BUG21 (#742) had already deleted the dead loop, so the removal goes into `WofMapper.simplify_ring`, which every ring passes through. State: approved; not implemented.
+> **Approved** (Rob, 2027-01-01): (b), smaller, cleaner polygons (not the recommendation). BUG21 (#742) had already deleted the dead loop, so the removal goes into `WofMapper.simplify_ring`, which every ring passes through. State: PR #747 open.
 
 **Now.** `sources/wof/mapper.py:216-224`:
 
