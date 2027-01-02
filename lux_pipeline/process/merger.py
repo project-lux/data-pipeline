@@ -504,78 +504,119 @@ class RecordMerger(object):
                     rec["broader"].append(i)
                     ids.add(i["id"])
 
+    # GeoJSON geometry types `shape` reads from a bare geometry
+    GEOJSON_GEOMETRIES = ("Point", "MultiPoint", "LineString", "MultiLineString",
+                          "Polygon", "MultiPolygon", "GeometryCollection")
+
+    def _parse_shapes(self, rec, a, b):
+        """`a` and `b` (two `defined_by` values) as shapely geometries, one
+        entry each: None for a value that does not parse."""
+        return [self._parse_shape(rec, x) for x in (a, b)]
+
+    def _parse_shape(self, rec, x):
+        if x.startswith("{") and x.endswith("}"):
+            geo = json.loads(x)
+            if "type" in geo and geo["type"] == "FeatureCollection" and "features" in geo:
+                ftrs = geo["features"]
+                if len(ftrs) == 1:
+                    ftr = ftrs[0]
+                else:
+                    # Multiple features in the collection?
+                    logger.warning(f"Found multiple features: {ftrs}")
+                    ftr = ftrs[0]
+                return shape(ftr["geometry"])
+            if geo.get("type") == "Feature" and geo.get("geometry"):
+                return shape(geo["geometry"])
+            if geo.get("type") in self.GEOJSON_GEOMETRIES:
+                return shape(geo)
+        elif x.startswith(("POINT", "POLYGON", "MULTIPOLYGON")):
+            try:
+                return wkt.loads(x)
+            except:
+                event("merges", f"Invalid WKT in {rec['id']}: {x}",
+                      level=logging.ERROR, failure="invalid_wkt",
+                      uri=rec.get("id"), value=_short(x))
+                return None
+        logger.warning(f"Unknown place.defined_by value: {x}")
+        return None
+
+    @staticmethod
+    def _shape_kind(geom):
+        """"point", "area" (a Polygon or MultiPolygon), or None."""
+        if geom.geom_type == "Point":
+            return "point"
+        if geom.geom_type in ("Polygon", "MultiPolygon"):
+            return "area"
+        return None
+
+    @staticmethod
+    def _polygons(geom):
+        return list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
+
+    def _vertex_count(self, geom):
+        """The vertices of an area's outer rings, in all its parts."""
+        return sum(len(p.exterior.coords) for p in self._polygons(geom))
+
+    def _first_coord(self, geom):
+        if geom.geom_type == "Point":
+            return geom.coords[0]
+        return self._polygons(geom)[0].exterior.coords[0]
+
+    def _pick_geometry(self, rec, shapes):
+        """Set `rec`'s `defined_by` to the better of `shapes` (its own and
+        the merged record's): one that parses, an area over a point, the
+        area with more vertices, else the more precise first coordinate."""
+        awkt = shapes[0].wkt if shapes[0] else None
+        bwkt = shapes[1].wkt if shapes[1] else None
+
+        if not shapes[0] and bwkt is not None:
+            # replace with parseable!
+            rec["defined_by"] = bwkt
+            return
+        if awkt is not None and bwkt is None:
+            rec["defined_by"] = awkt
+            return
+        if awkt is None and bwkt is None:
+            # uhh oh oh...
+            del rec["defined_by"]
+            return
+
+        akind, bkind = self._shape_kind(shapes[0]), self._shape_kind(shapes[1])
+        if akind == "point" and bkind == "area":
+            # replace a point with an area
+            rec["defined_by"] = bwkt
+        elif akind == "area" and bkind == "area":
+            if self._vertex_count(shapes[1]) > self._vertex_count(shapes[0]):
+                # polygon rather than box
+                rec["defined_by"] = bwkt
+            else:
+                # Check precision of coords?
+                p1a = self._first_coord(shapes[0])
+                p1b = self._first_coord(shapes[1])
+                # assuming that the non decimal is the same, just compare str len
+                if len(str(p1b[0])) > len(str(p1a[0])) or len(str(p1b[1])) > len(str(p1a[1])):
+                    rec["defined_by"] = bwkt
+        elif akind == "point" and bkind == "point":
+            p1a = self._first_coord(shapes[0])
+            p1b = self._first_coord(shapes[1])
+            if len(str(p1b[0])) > len(str(p1a[0])) or len(str(p1b[1])) > len(str(p1a[1])):
+                rec["defined_by"] = bwkt
+        elif akind == "area" and bkind == "point":
+            # Nope
+            pass
+        else:
+            event("merges", f"Failed to compare {awkt} and {bwkt}",
+                  level=logging.ERROR, failure="geometry_compare",
+                  uri=rec.get("id"), values=[_short(awkt), _short(bwkt)])
+
     def merge_place(self, rec, merge, msource, skip):
         if "defined_by" in merge and not "defined_by" in skip:
-            # Different shapes: keep the more useful one (one that parses, a
-            # polygon over a point, the more detailed polygon)
+            # Different shapes: keep the more useful one (one that parses, an
+            # area over a point, the more detailed area)
             if rec["defined_by"] != merge["defined_by"]:
-                a = rec["defined_by"].strip()
-                b = merge["defined_by"].strip()
-                shapes = []
-                for x in [a, b]:
-                    if x.startswith("{") and x.endswith("}"):
-                        geo = json.loads(x)
-                        if "type" in geo and geo["type"] == "FeatureCollection" and "features" in geo:
-                            ftrs = geo["features"]
-                            if len(ftrs) == 1:
-                                ftr = ftrs[0]
-                            else:
-                                # Multiple features in the collection?
-                                logger.warning(f"Found multiple features: {ftrs}")
-                                ftr = ftrs[0]
-                            shapes.append(shape(ftr["geometry"]))
-                    elif x.startswith("POINT") or x.startswith("POLYGON"):
-                        try:
-                            shapes.append(wkt.loads(x))
-                        except:
-                            event("merges", f"Invalid WKT in {rec['id']}: {x}",
-                                  level=logging.ERROR, failure="invalid_wkt",
-                                  uri=rec.get("id"), value=_short(x))
-                            shapes.append(None)
-                    else:
-                        logger.warning(f"Unknown place.defined_by value: {x}")
-                        shapes.append(None)
-
-                awkt = shapes[0].wkt if shapes[0] else None
-                bwkt = shapes[1].wkt if shapes[1] else None
-
-                if not shapes[0] and bwkt is not None:
-                    # replace with parseable!
-                    rec["defined_by"] = bwkt
-                elif awkt is not None and bwkt is None:
-                    rec["defined_by"] = awkt
-                elif awkt is None and bwkt is None:
-                    # uhh oh oh...
-                    del rec["defined_by"]
-                elif awkt.startswith("POINT") and bwkt.startswith("POLYGON"):
-                    # replace a point with a polygon
-                    rec["defined_by"] = bwkt
-                elif awkt.startswith("POLYGON") and bwkt.startswith("POLYGON"):
-                    lena = len(shapes[0].exterior.coords)
-                    lenb = len(shapes[1].exterior.coords)
-                    if lenb > lena:
-                        # polygon rather than box
-                        rec["defined_by"] = bwkt
-                    else:
-                        # Check precision of coords?
-                        p1a = shapes[0].exterior.coords[0]
-                        p1b = shapes[1].exterior.coords[0]
-                        # assuming that the non decimal is the same, just compare str len
-                        if len(str(p1b[0])) > len(str(p1a[0])) or len(str(p1b[1])) > len(str(p1a[1])):
-                            rec["defined_by"] = bwkt
-
-                elif awkt.startswith("POINT") and bwkt.startswith("POINT"):
-                    p1a = shapes[0].coords[0]
-                    p1b = shapes[1].coords[0]
-                    if len(str(p1b[0])) > len(str(p1a[0])) or len(str(p1b[1])) > len(str(p1a[1])):
-                        rec["defined_by"] = bwkt
-                elif awkt.startswith("POLYGON") and bwkt.startswith("POINT"):
-                    # Nope
-                    pass
-                else:
-                    event("merges", f"Failed to compare {awkt} and {bwkt}",
-                          level=logging.ERROR, failure="geometry_compare",
-                          uri=rec.get("id"), values=[_short(awkt), _short(bwkt)])
+                shapes = self._parse_shapes(rec, rec["defined_by"].strip(),
+                                            merge["defined_by"].strip())
+                self._pick_geometry(rec, shapes)
 
         for rp in ["part_of", "approximated_by"]:
             if rp in merge and not rp in skip:
