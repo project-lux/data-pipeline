@@ -894,7 +894,8 @@ class LuxIdUploader(LuxIdPlans):
 
     def check_plan(self, summary):
         """Raise ``RuntimeError`` unless the plan was made here, from this
-        idmap as it is now."""
+        idmap as it is now, on the machine whose plans are published
+        (`check_published_machine`)."""
         machine = getattr(self.configs, "machine_alias", None)
         if summary.get("machine") != machine:
             raise RuntimeError(f"the plan was made on {summary.get('machine')!r}, and this is "
@@ -907,6 +908,27 @@ class LuxIdUploader(LuxIdPlans):
             raise RuntimeError(f"the plan was made at update token {summary.get('token')}, and "
                                f"the idmap is at {token} now: a build has run since, so make a "
                                f"new plan")
+        self.check_published_machine(summary)
+
+    def check_published_machine(self, summary):
+        """Raise ``RuntimeError`` unless the latest plan published in
+        ``plans`` was made on the machine `summary`'s plan was: a machine
+        that names its own map canonical, and has the bot's credentials,
+        still cannot send its own plan. The first send ever, with nothing
+        published to compare with, is refused too. No ``--force``."""
+        try:
+            latest = self.latest()
+        except ValueError as e:
+            raise RuntimeError(f"{e}: --file compares the plan's machine with the latest "
+                               f"published plan's, so the record needs plans") from None
+        if not latest:
+            raise RuntimeError(f"no plan has been published to compare with in "
+                               f"{self.plans_url()}: publish one (lux upload --type "
+                               f"wikidata_ids_plan) before sending with --file")
+        if summary.get("machine") != latest.get("machine"):
+            raise RuntimeError(f"the plan was made on {summary.get('machine')!r}, and the latest "
+                               f"plan published in {self.plans_url()} on "
+                               f"{latest.get('machine')!r}: only that machine's plans are sent")
 
     def uploads_from(self, path):
         """A plan on the machine that made it (`check_plan`), whole

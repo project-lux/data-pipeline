@@ -257,6 +257,13 @@ machine, from another idmap, or before the last build (the idmap's update
 token has changed since: make a new plan), and one that is not signed
 (`--allow-unsigned` sends it anyway).
 
+A `--file` send also reads `latest-plan.json` in `plans` and refuses a plan
+made on another machine than the latest published plan was, with no
+`--force`: a machine that sets `LUX_CANONICAL_IDMAP` to its own map and has
+the bot's credentials still cannot send its own YUIDs. With no plan
+published yet there is nothing to compare with, and it refuses: publish one
+first.
+
 ## The sending machine
 
 A small machine of its own, which runs while production sleeps:
