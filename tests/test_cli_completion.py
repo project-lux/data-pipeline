@@ -188,6 +188,36 @@ def test_env_names_from_the_home_lux_directory(complete, tmp_path):
     assert answers[:2] == ["default", "dev"]
 
 
+@needs_bash
+def test_names_and_env_files_are_never_expanded(script, tmp_path):
+    """A name from the configuration (a file's name) is offered as it is:
+    neither evaluated (``$(...)``) nor globbed, here or in an --env name.
+    `names()` already drops such names; the script must not depend on it."""
+    bin_dir, work, home = tmp_path / "bin", tmp_path / "work", tmp_path / "home"
+    for d in (bin_dir, work, home / ".lux"):
+        d.mkdir(parents=True)
+    (work / "dump.jsonl").write_text("")
+    (home / ".lux" / "$(>ENVMARK).env").write_text("")
+    fake = bin_dir / "lux"
+    fake.write_text("#!/bin/sh\nprintf '%s\\n' aat '$(>MARKER)' '*'\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    driver = ('source "$1"; COMP_LINE=$2; COMP_POINT=${#2}; _lux; '
+              'printf "%s\\n" "${COMPREPLY[@]}"; [[ $- == *f* ]] && echo GLOBBING-LEFT-OFF; true')
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(home),
+           "COMP_WORDBREAKS": " \t\n\"'><=;|&(:"}
+
+    def run(line):
+        out = subprocess.run([BASH, "-c", driver, "bash", str(script), line], cwd=work, env=env,
+                             capture_output=True, text=True, check=True)
+        return [a for a in out.stdout.split("\n") if a]
+
+    answers = run("lux reconcile --source ")
+    assert "aat" in answers and "$(>MARKER)" in answers and "*" in answers
+    assert "dump.jsonl" not in answers and "GLOBBING-LEFT-OFF" not in answers
+    assert "$(>ENVMARK)" in run("lux --env ")
+    assert not (work / "MARKER").exists() and not (work / "ENVMARK").exists()
+
+
 # --- the names ------------------------------------------------------------------------
 
 
@@ -201,6 +231,16 @@ def test_names_of_each_kind(tmp_path):
     assert "languages" in completion.names(cfgs, "artifacts")
     with pytest.raises(ValueError):
         completion.names(cfgs, "nothing")
+
+
+def test_names_a_key_cannot_have_are_left_out(tmp_path):
+    cfgs = make_configs(tmp_path)
+    for odd in ("$(touch x)", "a b", "*", "-x", ""):
+        cfgs.artifacts[odd] = {"type": "artifact"}
+    cfgs.artifacts["fine_name-1.0"] = {"type": "artifact"}
+    got = completion.names(cfgs, "artifacts")
+    assert "fine_name-1.0" in got
+    assert not {"$(touch x)", "a b", "*", "-x", ""} & set(got)
 
 
 def test_lux_completion_names_reads_the_configuration(monkeypatch, tmp_path, capsys):
