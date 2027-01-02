@@ -58,6 +58,9 @@ class WikidataApi:
     # gives up; and says it is still waiting this often. Waiting costs
     # nothing, and a run that sits it out needs nobody to start it again
     LAG_WAIT = 6 * 3600
+    # the longest one ``Retry-After`` is obeyed for: a larger one (a header
+    # gone wrong, or not Wikidata's) waits this long, then asks again
+    MAX_WAIT = 3600
     LAG_NOTE = 600
 
     def __init__(self, url=API, user_agent=USER_AGENT, per_minute=PER_MINUTE):
@@ -96,7 +99,7 @@ class WikidataApi:
                 error = js["error"] if isinstance(js, dict) else {}
                 why = f"answered {resp.status_code}: {resp.text[:200]}"
                 asked = resp.headers.get("Retry-After", "")
-                wait = max(wait, int(asked)) if asked.isdigit() else wait
+                wait = min(max(wait, int(asked)), self.MAX_WAIT) if asked.isdigit() else wait
             except (requests.RequestException, ValueError) as e:
                 why = f"{type(e).__name__}: {e}"
             if error.get("code") == "no-such-entity":
@@ -179,7 +182,7 @@ class WikidataApi:
                 lagged = self._lagged(error, asked, lagged)
                 continue
             wait = 5 * 2 ** (attempt - 1)
-            wait = max(wait, int(asked)) if asked.isdigit() else wait
+            wait = min(max(wait, int(asked)), self.MAX_WAIT) if asked.isdigit() else wait
             again = resp.status_code in (429, 503) or code in self.AGAIN
             why = (f"{code}: {error.get('info')}" if error
                    else f"answered {resp.status_code}: {resp.text[:200]}")
@@ -193,10 +196,10 @@ class WikidataApi:
 
     def _lagged(self, error, asked, lagged):
         """Wait out one ``maxlag`` answer, as long as ``Retry-After``
-        says (5 seconds if it does not); `lagged` is the seconds waited so
+        says (5 seconds if it does not; `MAX_WAIT` at most); `lagged` is the seconds waited so
         far, returned with this wait added. Said once when it starts and
         every `LAG_NOTE` after, not at every wait."""
-        wait = max(int(asked), 1) if asked.isdigit() else 5
+        wait = min(max(int(asked), 1), self.MAX_WAIT) if asked.isdigit() else 5
         now = time.monotonic()
         if lagged == 0:
             if self._lag_said is None or now - self._lag_said >= self.LAG_NOTE:

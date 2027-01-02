@@ -376,3 +376,25 @@ def test_an_hour_of_lag_stops_the_run(no_sleep, monkeypatch, tmp_path):
         send(transfer(stub, tmp_path), [("Q1", "add", "", A, "new"), ("Q2", "add", "", B, "new")],
              tmp_path)
     assert len(stub.edits) == 1
+
+
+def test_retry_after_has_a_ceiling(no_sleep, monkeypatch):
+    huge = {"Retry-After": "99999999"}
+    api = api_with(Answer({"error": {"code": "ratelimited", "info": "slow down"}}, headers=huge),
+                   Answer({"success": 1}))
+    assert api.post({"action": "x"}) == {"success": 1}
+    assert max(no_sleep) == WikidataApi.MAX_WAIT == 3600
+    no_sleep.clear()
+    api = api_with(Answer({}, status=429, headers=huge), Answer({"entities": {}}))
+    assert api.ask({"action": "wbgetentities"}) == {"entities": {}}
+    assert max(no_sleep) == WikidataApi.MAX_WAIT
+    no_sleep.clear()
+    api = api_with(Answer({"error": {"code": "maxlag", "info": "lagged"}}, headers=huge),
+                   Answer({"success": 1}))
+    assert api.post({"action": "x"}) == {"success": 1}
+    assert max(no_sleep) == WikidataApi.MAX_WAIT
+    # below the ceiling, as it says
+    no_sleep.clear()
+    api = api_with(Answer({}, status=429, headers={"Retry-After": "120"}), Answer({"x": 1}))
+    api.ask({"action": "query"})
+    assert max(no_sleep) == 120
