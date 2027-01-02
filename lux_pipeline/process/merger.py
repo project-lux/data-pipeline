@@ -1132,7 +1132,7 @@ class RecordMerger(object):
         alternateType = {
             "id": alternateName,
             "type": "Type",
-            "_label": "Sort Name",
+            "_label": "Alternate Name",
             "equivalent": [
                 {
                     "id": "http://vocab.getty.edu/aat/300264273",
