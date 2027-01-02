@@ -341,6 +341,19 @@ def test_the_token_is_made_once_and_private(tmp_path):
     assert ReferenceGraph(configs(tmp_path)).token() == token
 
 
+def test_reading_the_token_never_makes_one(tmp_path):
+    g = ReferenceGraph(configs(tmp_path))
+    assert g.read_token() is None and not Path(g.token_path()).exists()
+    token = g.token()
+    assert g.read_token() == token
+
+
+@pytest.mark.parametrize("url, local", [("http://localhost:7019", True), ("http://127.0.0.1:9", True),
+                                        ("http://[::1]:7019", True), ("https://qlever.example.org", False)])
+def test_a_server_on_this_machine_is_local(tmp_path, url, local):
+    assert ReferenceGraph(configs(tmp_path, url)).is_local() is local
+
+
 # --- building and running (a fake qlever) ---------------------------------------------------------
 
 
@@ -424,6 +437,22 @@ def test_build_writes_the_qleverfile_runs_qlever_index_and_records_it(tmp_path, 
         ["export_merged_recordcache_refs_0.nt.gz", "export_merged_recordcache_refs_1.nt.gz"]
     assert built["files"][0]["size"] == 1 and built["built_at"]
     assert g.stale() is None
+
+
+def test_the_token_qlever_echoes_is_not_logged(tmp_path, monkeypatch, caplog):
+    """qlever-control prints the server's command line, ``-a <token>``."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / "qlever"
+    exe.write_text('#!/bin/sh\necho "qlever-server -i lux_refgraph -p 7123 -a $(cat access_token)"\n')
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    g = ReferenceGraph(configs(tmp_path, "http://localhost:7123"))
+    token = g.token()
+    with caplog.at_level("INFO", logger="lux_pipeline"):
+        assert g._run("start") == 0
+    assert "qlever: qlever-server -i lux_refgraph -p 7123 -a ***" in caplog.text
+    assert token not in caplog.text
 
 
 def test_build_failures(tmp_path, qlever, monkeypatch):

@@ -156,17 +156,35 @@ class QleverStorage:
     def path(self, name):
         return os.path.join(self.directory, name)
 
+    # the names a server on this machine is reached by (`is_local`)
+    LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+    def is_local(self):
+        """Whether the server is on this machine (its URL's host is a
+        loopback name): its access token is this installation's to make
+        (`lux initialize`); another's is its operator's, only read here."""
+        return (urlparse(self.url).hostname or "localhost") in self.LOCAL_HOSTS
+
+    def token_path(self):
+        return self.path(TOKEN_FILE)
+
+    def read_token(self):
+        """The access token in ``<dir>/access_token``, or None when there is
+        none yet: read, never made."""
+        try:
+            with open(self.token_path()) as fh:
+                return fh.read().strip() or None
+        except FileNotFoundError:
+            return None
+
     def token(self):
         """The access token updates carry, generated into
-        ``<dir>/access_token`` (0600) the first time it is asked for."""
-        fn = self.path(TOKEN_FILE)
-        try:
-            with open(fn) as fh:
-                token = fh.read().strip()
-            if token:
-                return token
-        except FileNotFoundError:
-            pass
+        ``<dir>/access_token`` (0600) the first time it is asked for
+        (``lux initialize`` asks for a local server's up front)."""
+        token = self.read_token()
+        if token:
+            return token
+        fn = self.token_path()
         os.makedirs(self.directory, exist_ok=True)
         token = secrets.token_urlsafe(24)
         write_private(fn, token + "\n")
@@ -345,7 +363,9 @@ class QleverStorage:
 
     def _run(self, *args):
         """Run ``qlever <args>`` in the directory, each line of its output
-        logged at info as it comes; its exit status."""
+        logged at info as it comes, the access token in it as ``***``
+        (qlever-control echoes the server's command line, ``-a <token>``);
+        its exit status."""
         exe = self.qlever()
         if exe is None:
             raise QleverError(self._no_qlever())
@@ -354,8 +374,11 @@ class QleverStorage:
         proc = subprocess.Popen([exe, *args], cwd=self.directory, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 text=True, errors="replace")
+        token = self.read_token()
         for line in proc.stdout:
             line = _ANSI.sub("", line).rstrip()
+            if token:
+                line = line.replace(token, "***")
             if line:
                 logger.info(f"qlever: {line}")
         return proc.wait()

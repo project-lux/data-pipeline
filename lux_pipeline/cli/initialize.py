@@ -798,6 +798,26 @@ class Installation:
             f"({type(idmap).__name__}, {len(idmap):,} entries)")
         return True
 
+    def ensure_refgraph_token(self):
+        """The local reference graph's access token (`ReferenceGraph`,
+        ``<refgraph_dir>/access_token``, 0600), made now rather than at its
+        first build; kept when there is one. A graph served from another
+        machine (``LUX_REFGRAPH_URL``) has its operator's token: none is
+        made, the line says where it goes. Returns the path."""
+        from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
+        graph = ReferenceGraph(self.cfgs)
+        path = graph.token_path()
+        if not graph.is_local():
+            state = "there" if graph.read_token() else "not there yet"
+            self.out(f"  reference graph: {graph.url} is not on this machine: its operator's "
+                     f"access token goes in {path} ({state})")
+        elif graph.read_token():
+            self.out(f"  reference graph: access token kept in {path}")
+        else:
+            graph.token()
+            self.out(f"  reference graph: access token written to {path}")
+        return path
+
     def ensure_completion(self):
         """Bash completion (`completion`): ``~/.lux/lux.bash`` written when
         the installation's .env is in ``~/.lux`` and there is no script
@@ -875,6 +895,10 @@ class Installation:
             except Exception as e:
                 out(f"  database: FAILED: {type(e).__name__}: {e}")
                 self.problems.append("the database")
+        try:
+            self.ensure_refgraph_token()
+        except Exception as e:
+            out(f"  reference graph: FAILED: {type(e).__name__}: {e}")
         out("Next:")
         if self.problems:
             out(f"  start or configure {' and '.join(self.problems)} (the cache defaults and the map "

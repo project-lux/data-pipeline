@@ -558,7 +558,8 @@ Lifecycle: `input_files` (`REFS_FILE`), `write_qleverfile` (0600, `SERVER_SETTIN
 (removes `lux_refgraph.update-triples`, `qlever index --overwrite-existing` logged, `built.json`),
 `start` (`--persist-updates`: updates are lost without it), `stop`, `running` (the port), `stale`,
 `status`, `check` (`[(level, message)]`); the token is `<refgraph_dir>/access_token`, 0600, never
-configuration; nothing runs `qlever` or opens the idmap until asked. `lux refgraph
+configuration (`token` makes it on first use, `read_token` only reads; `lux initialize` makes a local
+server's, `is_local`; `_run` logs `qlever`'s output with the token as `***`); nothing runs `qlever` or opens the idmap until asked. `lux refgraph
 build|start|stop|status|check [--json]` (`needs_configs = False`; build refuses while building,
 restarts a running server, confirms in the web UI); testinstall's *reference graph* check (not
 required)

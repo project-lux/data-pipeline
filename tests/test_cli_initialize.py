@@ -168,6 +168,35 @@ def test_unreachable_services_are_reported_not_fatal(tmp_path, monkeypatch, caps
     assert "start or configure postgres (" in out
 
 
+def test_the_local_reference_graphs_token_is_made_up_front(tmp_path, capsys):
+    """SEC8: lux initialize makes <refgraph_dir>/access_token (0600) for a
+    reference graph on this machine, and keeps it on a rerun."""
+    import stat
+    from lux_pipeline.storage.qlever.refgraph import ReferenceGraph
+    root = tmp_path / "inst"
+    bp = init([str(root)])
+    path = Path(ReferenceGraph(Config(basepath=str(bp))).token_path())
+    token = path.read_text().strip()
+    assert len(token) >= 24 and stat.S_IMODE(path.stat().st_mode) == 0o600
+    out = capsys.readouterr().out
+    assert f"reference graph: access token written to {path}" in out and token not in out
+    init([str(root)])
+    assert path.read_text().strip() == token
+    assert f"reference graph: access token kept in {path}" in capsys.readouterr().out
+
+
+def test_another_machines_reference_graph_gets_no_token_made(tmp_path, capsys):
+    root = tmp_path / "inst"
+    root.mkdir()
+    (root / ".env").write_text("LUX_REFGRAPH_URL=https://qlever.example.org:7019\n")
+    (root / ".env").chmod(0o600)
+    init([str(root)])
+    out = capsys.readouterr().out
+    assert ("reference graph: https://qlever.example.org:7019 is not on this machine: its "
+            "operator's access token goes in") in out and "(not there yet)" in out
+    assert not list(root.rglob("access_token"))
+
+
 class RecordingIdmap(dict):
     pass
 

@@ -35,7 +35,13 @@ Machine settings, in the `.env` (`env.template`):
 
 The access token updates need is generated once into
 `<refgraph_dir>/access_token` (mode 0600) and written into the Qleverfile
-(also 0600); it is never in the configuration.
+(also 0600); it is never in the configuration. `lux initialize` makes it
+for a graph on this machine (a `LUX_REFGRAPH_URL` on `localhost`,
+`127.0.0.1` or `::1`); a graph on another machine has its operator's
+token, which goes in that file and is only read. The output of `qlever`
+that lux logs has the token as `***`, but the running `qlever-server`
+has it in its arguments: anyone with an account on the machine sees it in
+`ps`.
 
 ## Commands
 
