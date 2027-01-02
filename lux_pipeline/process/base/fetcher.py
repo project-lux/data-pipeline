@@ -2,11 +2,14 @@ import logging
 import requests
 import ujson as json
 
+from lux_pipeline.process.base.component import Component
+
 logger = logging.getLogger("lux_pipeline")
 
-class Fetcher(object):
+class Fetcher(Component):
 
     def __init__(self, config):
+        super().__init__(config)
         self.name = config['name']
         self.fetch_uri = config['fetch']
         self.headers = config.get('fetch_headers', {'Accept-Encoding': 'gzip,deflate'})

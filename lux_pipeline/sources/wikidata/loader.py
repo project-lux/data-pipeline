@@ -15,9 +15,8 @@ class WdLoader(WdFetcher, WdConfigManager, Loader):
     index_rows = ("reconcile_id",)
 
     def __init__(self, config):
-        WdConfigManager.__init__(self, config)
-        WdFetcher.__init__(self, config)
-        Loader.__init__(self, config)
+        # Loader's, WdConfigManager's, then Fetcher's (the reverse of the MRO)
+        super().__init__(config)
         self._modified = None
 
     def post_process_json(self, js, identifier):

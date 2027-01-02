@@ -4,6 +4,7 @@ import re
 from cromulent import model, vocab
 from lxml import etree
 
+from lux_pipeline.process.base.component import Component
 from lux_pipeline.log import event
 from lux_pipeline.artifacts.stores import entity_judgments, record_fixes, rule_tables
 from lux_pipeline.process.utils import safe_xml
@@ -18,11 +19,12 @@ model.Set._all_properties["members_exemplified_by"] = mebInfo
 model.Group._all_properties["members_exemplified_by"] = mebInfo
 
 
-class Mapper(object):
+class Mapper(Component):
     # the XPath of the root element of an XML record (parse_xml)
     XML_ROOT = None
 
     def __init__(self, config):
+        super().__init__(config)
         self.factory = model.factory
         self.factory.auto_assign_id = False
         self.factory.validate_properties = False
