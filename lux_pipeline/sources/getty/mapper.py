@@ -119,9 +119,11 @@ class GettyMapper(Mapper):
         if "language" in js:
             lang = js["language"][0]["_label"]
             if type(lang) == list:
+                # the first short code, as for a name
                 for l in lang:
                     if len(l) < 4:
                         lang = l
+                        break
             if len(lang) > 2:
                 ll = lang[:2]
             else:

@@ -113,3 +113,28 @@ def test_a_record_with_no_name_maps_to_nothing(cls, name_, data, rectype):
 def test_a_record_with_a_name_maps(cls, name_, rectype):
     rec = mapped(cls, name_, {"type": rectype, "identified_by": [name("Oxford", "en")]}, rectype)
     assert rec["_label"] == "Oxford"
+
+
+# --- BUG49: a statement's language is the first short code, as a name's -------
+
+def _lang_of(part):
+    lang = getattr(part, "language", None)
+    return lang[0]._label if isinstance(lang, list) and lang else getattr(lang, "_label", lang)
+
+
+def statement(lang):
+    return {"type": "LinguisticObject", "content": "A note.", "language": [{"_label": lang}]}
+
+
+@pytest.mark.parametrize("label", [["fr", "en"], ["fre", "eng"], ["French", "fr", "en"]])
+def test_a_statement_and_a_name_take_the_same_short_code(label):
+    m = mapper(AatMapper, "aat")
+    st = m.process_getty_statement(statement(label))
+    nm = m.process_getty_name(name("Chose", label, pref=False))
+    assert _lang_of(st) == _lang_of(nm) == _lang_of(m.process_getty_statement(statement("fr")))
+
+
+def test_a_statement_with_a_string_label_is_as_before():
+    m = mapper(AatMapper, "aat")
+    assert _lang_of(m.process_getty_statement(statement("en"))) == \
+        _lang_of(m.process_getty_name(name("Thing", "en", pref=False)))
