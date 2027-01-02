@@ -178,7 +178,7 @@ class GettyMapper(Mapper):
                             not hasattr(top, "_label")
                             and isinstance(nm, vocab.PrimaryName)
                             and hasattr(nm, "language")
-                            and nm.language[0].id == self.process_langs["en"]
+                            and nm.language[0].id == self.process_langs["en"].id
                         ):
                             top._label = nm.content
 
@@ -197,7 +197,7 @@ class GettyMapper(Mapper):
                             if coords[-1] == "]":
                                 coords = coords[:-1]
                             lng, lat = coords.split(",")
-                        top.defined_by = f"POINT ( {lng} {lat} )"
+                            top.defined_by = f"POINT ( {lng} {lat} )"
 
             if hasattr(top, "identified_by"):
                 if not hasattr(top, "_label"):
@@ -326,7 +326,7 @@ class AatMapper(GettyMapper):
             return None
 
         # broader only for real types
-        if rectype in ["Type", "Material", "Language", "Currency", "MeasurementUnit"]:
+        if topcls.__name__ in ["Type", "Material", "Language", "Currency", "MeasurementUnit"]:
             brdrs = rec.get("part_of", [])
             if type(brdrs) != list:
                 brdrs = [brdrs]
@@ -382,7 +382,9 @@ class UlanMapper(GettyMapper):
             return None
         top = topcls(ident=myid)
 
-        self.do_common(rec, top)
+        if not self.do_common(rec, top):
+            # no name: as AatMapper
+            return None
 
         if "classified_as" in rec:
             # gender, profession, nationality
@@ -513,7 +515,9 @@ class TgnMapper(GettyMapper):
             topcls = getattr(model, rectype)
         top = topcls(ident=myid)
 
-        self.do_common(rec, top)
+        if not self.do_common(rec, top):
+            # no name: as AatMapper
+            return None
         if "classified_as" in rec:
             for cx in rec["classified_as"]:
                 cxid = cx.get("id", "")

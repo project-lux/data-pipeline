@@ -56,10 +56,11 @@ class GettyFetcher(Fetcher):
                     old = self.make_fetch_uri(identifier)
                     self.networkmap[old] = newid
                     return res
+                # a 200 that is not a replacement list: nothing to map
+                return None
             else:
                 self.networkmap[newurl] = resp.status_code
                 return None
-            return {"data": result, "identifier": identifier, "source": self.name}
         else:
             if did := result["data"].get("id", None):
                 if "data.getty.edu" in did:
