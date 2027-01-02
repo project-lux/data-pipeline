@@ -9,11 +9,43 @@ import logging
 from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
-from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death, get_wikidata_qid
+from lux_pipeline.process.utils.mapper_utils import make_datetime, test_birth_death
 from lux_pipeline.process.utils import safe_xml
 import re
 
+import requests
+
 logger = logging.getLogger("lux_pipeline")
+
+
+def get_wikidata_qid(wikipedia_url):
+    """
+    Given a Wikipedia URL, this function uses Wikidata sitelinks to retrieve the corresponding Wikidata QID.
+
+    Args:
+        wikipedia_url (str): The full URL of a Wikipedia page (e.g., "http://en.wikipedia.org/wiki/Addison_Mizner")
+
+    Returns:
+        str or None: The Wikidata QID (e.g., "Q466693") if found, otherwise None.
+    """
+    try:
+        title = wikipedia_url.rstrip("/").split("/")[-1]
+
+        endpoint = "https://www.wikidata.org/w/api.php"
+        params = {"action": "wbgetentities", "sites": "enwiki", "titles": title, "format": "json"}
+
+        response = requests.get(endpoint, params=params)
+        data = response.json()
+
+        entities = data.get("entities", {})
+        for qid, entity in entities.items():
+            if qid != "-1":  # if page is not found, the key will be "-1"
+                return qid
+    except Exception as e:
+        logger.warning(f"Error getting wikidata ID for {wikipedia_url!r}: {e}")
+
+    return None
+
 
 class FastMapper(Mapper):
     """FAST's MARCXML (``{"xml": ...}``, as FastLoader stores it) to Linked
