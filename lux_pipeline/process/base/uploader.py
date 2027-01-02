@@ -450,9 +450,11 @@ class BaseUploader(Sliced):
                     records[k] = reader.effective(k)
                 except (OSError, ValueError) as e:      # ConfigError is a ValueError
                     logger.warning(f"upload record {k} (disabled) cannot be read: {e}")
+        from lux_pipeline.process.utils.objects import roots_of
+        roots = roots_of(cfgs)
         names = set()
         for k, rec in records.items():
-            klass, _ = uploader_class(rec) if isinstance(rec, dict) else (None, None)
+            klass, _ = uploader_class(rec, roots) if isinstance(rec, dict) else (None, None)
             if klass is not None and issubclass(klass, cls):
                 names.add(rec.get("name", k))
         return names

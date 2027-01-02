@@ -155,7 +155,7 @@ def test_a_listed_root_works_wherever_a_class_path_is_read(tmp_path, parts):
     from lux_pipeline.artifacts.rules.base import rule_class, table_rules
     from lux_pipeline.cli.upload import reads_build
     from lux_pipeline.config_checks import ArtifactCheck
-    from lux_pipeline.process.base.uploader import uploader_class
+    from lux_pipeline.process.base.uploader import FileUploader, uploader_class
     from lux_pipeline.process.utils.objects import roots_of
     cfgs = parts_configs(tmp_path, parts, [parts.split(".")[0]])
     roots = roots_of(cfgs)
@@ -163,6 +163,7 @@ def test_a_listed_root_works_wherever_a_class_path_is_read(tmp_path, parts):
     assert rule_class(cfgs.rules["r1"], roots)[0].__name__ == "MyRule"
     assert [c.__name__ for c in table_rules(cfgs).values()] == ["MyRule"]
     assert uploader_class(cfgs.uploads["u1"], roots)[0].__name__ == "MyUploader"
+    assert "u1" in FileUploader.record_names(cfgs)
     assert reads_build(cfgs, "u1") is True
     assert source_loader_class(aat, roots).__name__ == "RowsLoader"
     assert load_fed(aat, "reconcile_id", roots) and not load_fed(aat, "reconcile_label", roots)
