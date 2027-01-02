@@ -54,9 +54,13 @@ OAI-PMH endpoint, whichever protocol the source uses.
 """
 
 import datetime
+import functools
+import ipaddress
 import logging
 import os
+import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import requests
 import ujson as json
@@ -155,8 +159,83 @@ class HarvestChanges(object):
 # Protocols: how to walk a feed
 
 
+@functools.lru_cache(maxsize=1)
+def _public_suffixes():
+    """The Public Suffix List (``publicsuffixlist``: the list ships in the
+    package, nothing is fetched), read once a process."""
+    from publicsuffixlist import PublicSuffixList
+    return PublicSuffixList()
+
+
+def site_of(url):
+    """What a feed's URLs must share to belong to it: the registrable
+    domain of `url`'s host (``example.co.uk`` for ``as.example.co.uk``, by
+    the Public Suffix List, so never a bare ``co.uk``), or the host itself
+    for an IP address or a name with no registrable domain (``localhost``).
+    None for a URL that is not http(s) or has no host."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").rstrip(".").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    return _public_suffixes().privatesuffix(host) or host
+
+
 class HarvestProtocol:
-    """Walk a feed and yield ``(change, identifier, record, changeTime)``."""
+    """Walk a feed and yield ``(change, identifier, record, changeTime)``.
+
+    A walk stays on its feed's site (`site_of`): the pages a collection
+    names, and the records its items name when they are fetched from the
+    feed's own URIs, must share the collection URL's registrable domain (an
+    organisation's ``as.example.org`` may name ``data.example.org``); one
+    that does not ends the walk, or is skipped for a record. Requests give
+    up after `CONNECT_TIMEOUT` seconds to connect and `READ_TIMEOUT` with no
+    answer (a page may take a while: the server sorts a large table, or is
+    under load); a collection or page that times out is asked again
+    `RETRIES` times, after `RETRY_WAIT` seconds each."""
+
+    CONNECT_TIMEOUT = 10
+    READ_TIMEOUT = {"collection": 120, "page": 120, "pmh": 120, "item": 30, "record": 30}
+    RETRIES = 2
+    RETRY_WAIT = (10, 30)
+
+    def timeout(self, typ):
+        """``(connect, read)`` seconds for a request of kind `typ`."""
+        return (self.CONNECT_TIMEOUT, self.READ_TIMEOUT.get(typ, self.READ_TIMEOUT["page"]))
+
+    def get(self, uri, typ):
+        """``session.get(uri)`` with `typ`'s timeout; a collection, page or
+        PMH list that times out or cannot connect is asked again `RETRIES`
+        times. Raises what the last attempt raised."""
+        tries = 1 if typ in ("item", "record") else 1 + self.RETRIES
+        for attempt in range(tries):
+            try:
+                return self.session.get(uri, timeout=self.timeout(typ))
+            except (requests.Timeout, requests.ConnectionError) as e:
+                if attempt + 1 >= tries:
+                    raise
+                wait = self.RETRY_WAIT[min(attempt, len(self.RETRY_WAIT) - 1)]
+                logger.warning(f"{self.prefix}: {typ} {uri}: {e}; asking again in {wait}s")
+                time.sleep(wait)
+
+    def on_site(self, url, origin, what):
+        """Whether `url` belongs to the feed at `origin` (`site_of`); logs an
+        error naming both when it does not. A feed not on http(s) (a
+        directory: `file_feed`) keeps its own rule, so anything is on it here."""
+        home = site_of(origin)
+        if home is None:
+            return True
+        if site_of(url) == home:
+            return True
+        logger.error(f"{self.prefix}: {what} {url} is not on the site of {origin}; not fetched")
+        return False
 
     def __init__(self, config):
         self.config = config
@@ -173,6 +252,8 @@ class HarvestProtocol:
         self.progress = null_progress
         self.total = 0
         self.page = None
+        # the collection (or PMH endpoint) the walk is on: its site bounds it
+        self.origin = None
         self.datacache = None
         self.page_cache = None
         configs = config.get("all_configs")
@@ -194,7 +275,7 @@ class HarvestProtocol:
     def fetch_json(self, uri, typ):
         # generically useful fallback
         try:
-            resp = self.session.get(uri)
+            resp = self.get(uri, typ)
         except Exception as e:
             logger.error(f"Failed to get anything from {typ} at {uri}: {e}")
             return {}
@@ -228,6 +309,8 @@ class HarvestProtocol:
         self.fetcher = self.config.get("fetcher") or self.fetcher or self.default_fetcher()
         if self.fetcher is not None:
             self.fetcher.enabled = True
+            # a record from a harvest: as long as `READ_TIMEOUT` allows
+            self.fetcher.timeout = self.timeout("record")
         self.seen = {}
         self.deleted = {}
         self.total = 0
@@ -269,7 +352,7 @@ class PmhProtocol(HarvestProtocol):
             return f"{self.endpoint}?verb={verb}&resumptionToken={token}"
 
     def fetch_pmh(self, uri):
-        resp = self.session.get(uri)
+        resp = self.get(uri, "pmh")
         dom = safe_xml.XML(resp.text.encode("utf-8"))
         return dom
 
@@ -346,6 +429,9 @@ class ASProtocol(HarvestProtocol):
     def fetch_page(self):
         # fetch page in self.page
         logger.debug(f"{self.page}")
+        if self.origin and not self.on_site(self.page, self.origin, "page"):
+            self.page = None
+            return []
         if self.cache_okay and self.page_cache is not None and self.page in self.page_cache:
             rec = self.page_cache[self.page]
             page = rec["data"]
@@ -463,6 +549,8 @@ class ASProtocol(HarvestProtocol):
                     continue
 
             if self.fetcher is None:
+                if self.origin and not self.on_site(uri, self.origin, "record"):
+                    continue
                 try:
                     itjs = self.fetch_json(uri, "item")
                 except Exception:
@@ -483,6 +571,7 @@ class ASProtocol(HarvestProtocol):
         coll = collection.rsplit("/", 1)[-1]
         self.progress(description=f"{self.prefix}/{coll}")
         logger.info(f"{collection}")
+        self.origin = collection
         if not self.page:
             self.fetch_collection(collection)
         while self.page:
@@ -512,6 +601,7 @@ class ASProtocol(HarvestProtocol):
         self.set_page_cache()
         collection = self.collections[self.collection_index]
         logger.info(f"{collection}")
+        self.origin = collection
         coll = self.fetch_collection(collection)
         # assume that pages are integers between first and last
         ns, first = coll["first"]["id"].rsplit("/", 1)

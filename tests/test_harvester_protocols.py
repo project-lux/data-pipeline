@@ -767,7 +767,8 @@ def test_count_lines(tmp_path):
 
 
 def test_as_set_endpoint_walks_only_that_collection_ignoring_start_page():
-    other = "https://other.org/as/collection.json"
+    # a sibling host of the pages (as.example.org; pages on example.org): one site
+    other = "https://as.example.org/as/collection.json"
     proto = make_as(start_page="https://example.org/as/page/1")
     proto.set_endpoint(other)
     assert proto.collections == [other]
@@ -799,3 +800,125 @@ def test_driver_set_endpoint_reaches_the_protocol(caplog):
 def test_a_protocol_without_a_feed_url_says_so():
     with pytest.raises(NotImplementedError, match="cannot take a feed URL"):
         HarvestProtocol({"name": "x"}).set_endpoint("https://x.org")
+
+
+# --- staying on the feed's site, timeouts (SEC6) ------------------------------
+
+
+@pytest.mark.parametrize("url,site", [
+    ("https://as.example.co.uk/stream", "example.co.uk"),
+    ("http://data.example.co.uk/x/1", "example.co.uk"),
+    ("https://other.co.uk/x", "other.co.uk"),
+    ("https://co.uk/x", "co.uk"),
+    ("https://data.getty.edu/a", "getty.edu"),
+    ("https://vocab.getty.edu/a", "getty.edu"),
+    ("http://169.254.169.254/latest/meta-data/", "169.254.169.254"),
+    ("http://localhost:8080/x", "localhost"),
+    ("https://EXAMPLE.org./x", "example.org"),
+    ("ftp://example.org/x", None),
+    ("file:///etc/passwd", None),
+    ("not a url", None),
+])
+def test_site_of_is_the_registrable_domain(url, site):
+    assert harvester_mod.site_of(url) == site
+
+
+class TimedSession(FakeSession):
+    """A FakeSession that records each request's timeout, and raises
+    `fail[uri]` exceptions (one per call) before answering."""
+
+    def __init__(self, pages, fail=None):
+        super().__init__(pages)
+        self.timeouts = {}
+        self.fail = {k: list(v) for k, v in (fail or {}).items()}
+
+    def get(self, uri, **kw):
+        self.timeouts.setdefault(uri, kw.get("timeout"))
+        if self.fail.get(uri):
+            self.requested.append(uri)
+            raise self.fail[uri].pop(0)
+        return super().get(uri, **kw)
+
+
+def test_a_page_on_another_site_is_not_fetched_and_ends_the_walk(caplog):
+    pages = as_pages()
+    pages[COLL] = {"id": COLL, "first": {"id": P1}, "last": {"id": "https://example.co.uk/page/9"}}
+    proto = make_as(pages)
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        assert list(proto.crawl()) == []
+    assert proto.session.requested == [COLL]
+    assert "not on the site of" in caplog.text
+
+
+def test_a_prev_link_off_the_site_is_not_followed(caplog):
+    pages = as_pages()
+    pages[P2] = dict(pages[P2], prev={"id": "http://169.254.169.254/latest/meta-data/"})
+    proto = make_as(pages)
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        got = [ident for _, ident, _, _ in proto.crawl()]
+    assert got == ["c", "b", "a"]
+    assert not any("169.254" in u for u in proto.session.requested)
+
+
+def test_a_sibling_host_of_the_same_organisation_is_followed():
+    data = "https://data.example.org/stream/page/1"
+    pages = as_pages()
+    pages[P2] = dict(pages[P2], prev={"id": data})
+    pages[data] = pages.pop(P1)
+    proto = make_as(pages)
+    assert [ident for _, ident, _, _ in proto.crawl()] == ["c", "b", "a", "d"]
+    assert data in proto.session.requested
+
+
+def test_a_record_the_feed_names_on_another_site_is_skipped(caplog):
+    pages = as_pages()
+    pages[P2] = dict(pages[P2], orderedItems=[
+        {"type": "Update", "endTime": T4, "object": {"id": "https://evil.example.net/x"}},
+        item("Update", T3, "a")])
+    proto = make_as(pages, namespace="")   # no namespace: records come from the feed's URIs
+    pages["https://example.org/data/a"] = record("a")
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        got = [ident for _, ident, _, _ in proto.crawl()]
+    assert "https://example.org/data/a" in got
+    assert "https://evil.example.net/x" not in proto.session.requested
+    assert "not on the site of" in caplog.text
+
+
+def test_requests_carry_their_timeouts_and_records_get_thirty_seconds():
+    proto = make_as()
+    proto.session = TimedSession(as_pages())
+    list(proto.crawl())
+    assert proto.session.timeouts[COLL] == (10, 120)
+    assert proto.session.timeouts[P2] == (10, 120)
+    assert proto.fetcher.timeout == (10, 30)
+    assert proto.session.timeouts[f"{NS}a"] == (10, 30)
+
+
+def test_a_page_that_times_out_is_asked_again(monkeypatch):
+    import requests
+    waits = []
+    monkeypatch.setattr(harvester_mod.time, "sleep", waits.append)
+    proto = make_as()
+    proto.session = TimedSession(as_pages(), fail={P2: [requests.Timeout("slow"), requests.Timeout("slow")]})
+    assert [ident for _, ident, _, _ in proto.crawl()] == ["c", "b", "a", "d"]
+    assert waits == [10, 30]
+
+
+def test_a_page_that_never_answers_ends_the_walk(monkeypatch, caplog):
+    import requests
+    monkeypatch.setattr(harvester_mod.time, "sleep", lambda s: None)
+    proto = make_as()
+    proto.session = TimedSession(as_pages(), fail={P2: [requests.Timeout("slow")] * 3})
+    with caplog.at_level(logging.ERROR, logger="lux_pipeline"):
+        assert list(proto.crawl()) == []
+    assert proto.session.requested.count(P2) == 3
+    assert P1 not in proto.session.requested
+
+
+def test_pmh_requests_carry_the_page_timeout():
+    endpoint = "https://pmh.example.org/oai"
+    uri = f"{endpoint}?verb=ListIdentifiers&metadataPrefix=lido"
+    proto = PmhProtocol(make_config(activitystreams=None, pmhEndpoint=endpoint, pmhMetadataPrefix="lido"))
+    proto.session = TimedSession({uri: pmh_page([])})
+    proto.fetch_pmh(uri)
+    assert proto.session.timeouts[uri] == (10, 120)
