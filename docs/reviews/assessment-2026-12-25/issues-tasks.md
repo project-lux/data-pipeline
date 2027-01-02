@@ -752,6 +752,8 @@ size after a remap.
 
 ## IS11a. `super()` where a class has one base (#60) (move)
 
+> **Approved** (Rob, 2027-01-01). State: PR #754 open.
+
 **After.** No open PR touching the source mappers. Waits on IS11.
 
 **Files and symbols.** Every hit of
@@ -778,6 +780,8 @@ component; run the whole suite. Replace `X.__init__(self, config)` with
 **Size.** About 45 one-line changes in about 35 files; two hours.
 
 ## IS11b. Cooperative `__init__`s (#60) (BASE CLASS; not recommended)
+
+> **Approved** (Rob, 2027-01-01). State: PR #755 open (made alongside IS11a, not after it: the two PRs do not conflict).
 
 **After.** IS11a merged. Only if Rob chooses it over leaving the four
 classes.

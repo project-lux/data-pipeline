@@ -223,6 +223,12 @@ Bug items decided on 2026-12-26 (each marked at its heading in `bugs.md`):
 | **BUG51** | approved (2027-01-01) | PR #753 open |
 | **BUG52** | approved (2027-01-01) | PR #753 open |
 
+Issue items decided (each marked at its heading in `issues.md`):
+
+| Item | Decision | State |
+|---|---|---|
+| **IS11** | both IS11a and IS11b, `super()` everywhere (2027-01-01; not the recommendation to leave the four classes) | PRs #754 (IS11a), #755 (IS11b) open |
+
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
 Every item that follows one of the four begins its task with "read that

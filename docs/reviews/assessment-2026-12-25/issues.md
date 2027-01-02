@@ -1119,6 +1119,8 @@ path is BUG7 in the bugs fragment.
 
 ### IS11. `super()` instead of explicit parent calls (#60) (priority 3)
 
+> **Approved** (Rob, 2027-01-01): both, `super()` everywhere (IS11b done, not the recommendation to leave the four classes). State: PRs #754 (IS11a) and #755 (IS11b) open.
+
 **Now.** 196 `super()` calls. By my count 47 explicit calls remain (the
 report says 48): 44 `X.__init__(self, config)`, and `cli/upload.py:229`
 `BaseHandler.process(self, args, rest)`, `sources/lc/mapper.py:117`
