@@ -1,12 +1,13 @@
 import logging
+from lux_pipeline.log import event
 from .base import EQUIVALENT_URIS, WdConfigManager, property_uri
+from .fetcher import WdFetcher
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
 from shapely.geometry import Polygon
 import datetime
 import math
-import re
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -52,7 +53,7 @@ class WdMapper(Mapper, WdConfigManager):
     def fix_identifier(self, identifier):
         """``q123``, as some records write it, is item Q123: no fetch,
         index or other record's link finds it in lower case."""
-        return identifier.upper() if re.fullmatch("q[0-9]+", identifier) else identifier
+        return WdFetcher.canonical_identifier(identifier)
 
     def clean_date(self, date):
         if type(date) == list:
@@ -628,8 +629,7 @@ class WdMapper(Mapper, WdConfigManager):
                 break
 
         # Part of + located in the administrative territorial entity
-        broader = data.get("P361", [])
-        broader.extend(data.get("P131", []))
+        broader = list(data.get("P361", [])) + list(data.get("P131", []))
         # otherwise country
         if not broader:
             broader = data.get("P17", [])
@@ -957,7 +957,6 @@ class WdMapper(Mapper, WdConfigManager):
         self.process_imageref(data, top)
 
     def process_event(self, data, top):
-        self.process_imageref(data, top)
         self.process_activity(data, top)
 
         participant = data.get("P710", [])
@@ -975,9 +974,11 @@ class WdMapper(Mapper, WdConfigManager):
                 top.part_of = model.Event(ident=self.expand_uri(b))
 
     def process_period(self, data, top):
-        self.process_imageref(data, top)
         self.process_activity(data, top)
-        self.process_period_record(data)
+        # The Period classification process_period_record gives a unit's
+        # record (its timespan-from-the-name rule is not for Wikidata, whose
+        # dates are P580 and P582)
+        top.classified_as = model.Type(ident="http://vocab.getty.edu/aat/300081446", label="Period")
 
         broader = data.get("P361", [])
         if broader:
@@ -1054,7 +1055,11 @@ class WdMapper(Mapper, WdConfigManager):
             self.process_equivalents(data, top)
             self.process_website(data, top)
             typ = rectype.lower()
-            fn = getattr(self, f"process_{typ}")
+            fn = getattr(self, f"process_{typ}", None)
+            if fn is None:
+                event("maps", f"wikidata {record['identifier']}: no handler for class {rectype}",
+                      failure="no_class_handler", rectype=rectype)
+                return None
             fn(data, top)
 
         data = model.factory.toJSON(top)

@@ -1,5 +1,6 @@
 
 import logging
+import re
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,15 +16,24 @@ class WdFetcher(Fetcher):
     # the client of Wikidata's API, made when first asked for
     api = None
 
+    @staticmethod
+    def canonical_identifier(identifier):
+        """``q123``, as some records write it, is item Q123: the fetcher,
+        its validation and the mapper's ``fix_identifier`` all take it so."""
+        return identifier.upper() if re.fullmatch("q[0-9]+", identifier) else identifier
+
     def validate_identifier(self, identifier):
+        identifier = self.canonical_identifier(identifier)
         if not identifier.startswith('Q') or not len(identifier) >= 2 or not identifier[1:].isdigit():
             return False
         return True
 
     def make_fetch_uri(self, identifier):
-        if identifier.startswith('q'):
-            identifier = "Q" + identifier[1:]
-        return Fetcher.make_fetch_uri(self, identifier)
+        return Fetcher.make_fetch_uri(self, self.canonical_identifier(identifier))
+
+    def fetch(self, identifier):
+        # the record is the item's, kept under Q123 (as for a redirect)
+        return Fetcher.fetch(self, self.canonical_identifier(identifier))
 
     def fetch_many(self, identifiers):
         """Yield ``(identifier, record, modified)`` for each of `identifiers`,
