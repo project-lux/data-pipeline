@@ -4,6 +4,7 @@ The bucket here is a fake boto3 client over a dict, so no network and no
 credentials; boto3 itself is only needed by `make_client`."""
 
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -145,6 +146,32 @@ def test_a_prefix_is_its_objects_below_it():
     [(rel, key, size, mtime)] = S3Transfer.listing(c, "s3://lux/sources/tgn/export_tgn_datacache_0.jsonl.gz")
     assert (rel, key, size, mtime) == ("export_tgn_datacache_0.jsonl.gz",
                                        "sources/tgn/export_tgn_datacache_0.jsonl.gz", 50, T2.timestamp())
+
+
+@pytest.mark.parametrize("rel, problem", [
+    ("a/b", None), ("x.jsonl.gz", None), ("a.b/c..d", None),
+    ("a/../b", "goes up a directory"), ("../x", "goes up a directory"), ("/abs", "is absolute"),
+    ("a//b", "empty segment"), ("a\\b", "backslash"), ("a\x00b", "NUL"), ("", "not a path"),
+])
+def test_a_path_below_a_directory_stays_below_it(rel, problem):
+    from lux_pipeline.process.network.base import Transfer
+    found = Transfer.path_problem(rel)
+    assert (found is None) if problem is None else (problem in found)
+
+
+@pytest.mark.parametrize("key", ["sources/aat/sub/../../x", "sources/aat/../../../home/lux/x",
+                                 "sources/aat//etc/x", "sources/aat/a\\..\\b"])
+def test_a_key_that_would_leave_the_directory_stops_the_download(tmp_path, key):
+    buckets = bucket()
+    buckets["lux"][key] = (b"evil", T1)
+    c = FakeS3(buckets)
+    with pytest.raises(ValueError, match="would be written outside the download's directory"):
+        S3Transfer.listing(c, "s3://lux/sources/aat/")
+    dest = tmp_path / "top" / "aat"
+    with pytest.raises(ValueError, match=re.escape(repr(key))):
+        S3Transfer(c).download({"source": "s3://lux/sources/aat/"}, str(dest), Recorder(), "aat")
+    # nothing copied, inside or out
+    assert c.fetched == [] and not any(p.is_file() for p in tmp_path.rglob("*"))
 
 
 def test_a_copy_fills_the_bar_and_a_second_run_fetches_nothing(tmp_path):
