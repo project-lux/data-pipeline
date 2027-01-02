@@ -1442,6 +1442,8 @@ this item is closed by it.
 
 ### BUG45. `get_wikidata_qid`: a live API call inside mapping (priority 3; dormant)
 
+> **Approved** (Rob, 2027-01-01): moved now (M27's recommendation, not this item's). State: PR #748 open.
+
 **Duplicate of M27 (structure fragment); not implemented separately.** M27 recommends moving the function now; this item recommends leaving it. Rob chooses once, at M27.
 
 **Now.** `process/utils/mapper_utils.py:82-108`: a bare `requests.get` to
@@ -1482,6 +1484,8 @@ longer hold and are not items: see "Looked at and not proposed".
 
 ### BUG46. `lux validate --strict` counts records with no schema as "invalid" (priority 3; carried from code-problems-2026-12-09, outstanding CP-9)
 
+> **Approved** (Rob, 2027-01-01): approved. State: PR #749 open.
+
 **Now.** `cli/validate.py:65-67`:
 
 ```python
@@ -1513,6 +1517,8 @@ greps the message for "invalid record" would miss a no-schema-only failure
 **Decision.** Yes or no. Recommend yes: five lines and a test.
 
 ### BUG47. GeoNames and VIAF record totals are numbers in the code (priority 3)
+
+> **Approved** (Rob, 2027-01-01): done on its own (not the recommendation to fold it into D1/M22). State: PR #750 open.
 
 **Now.** `sources/geonames/loader.py:86`, in `GnLoader.__init__`:
 
@@ -1550,6 +1556,8 @@ VIAF decision in any case.
 
 ### BUG48. `validate_timespans` logs a WARNING per record (priority 3)
 
+> **Approved** (Rob, 2027-01-01): approved, as M28 (field `problem`, as every `dates` event). State: PR #751 open.
+
 **Duplicate of M28 (structure fragment); not implemented separately.**
 
 **Now.** `process/utils/mapper_utils.py:147-149`:
@@ -1578,6 +1586,8 @@ classes to `time_rectype`, so their timespans start being validated) would
 change records and would be a bug item of its own; it is not proposed.
 
 ### BUG49. Getty: the statement's language is the last short code, the name's the first (priority 3, SUSPECTED on data)
+
+> **Approved** (Rob, 2027-01-01): approved; the count waits on databox_dev. State: PR #752, with BUG50 open.
 
 **Now.** `sources/getty/mapper.py:119-124`, for a statement:
 
@@ -1616,6 +1626,8 @@ keep two loops apart.
 
 ### BUG50. Getty: `broader` is appended to the row's own `part_of` list (priority 3)
 
+> **Approved** (Rob, 2027-01-01): approved. State: PR #752, with BUG49 open.
+
 **Now.** `sources/getty/mapper.py:330-336` (`AatMapper.transform`) and
 `:530-536` (`TgnMapper.transform`):
 
@@ -1651,6 +1663,8 @@ diff.
 
 ### BUG51. BnF: a Person's gender is read from the whole document (priority 3, SUSPECTED on data)
 
+> **Approved** (Rob, 2027-01-01): approved. State: PR #753, with BUG52 open.
+
 **Now.** `sources/bnf/mapper.py:95`, in `handle_person`:
 
 ```python
@@ -1681,6 +1695,8 @@ diff of the bnf mapping sample; expected zero.
 which names this line.
 
 ### BUG52. BnF: `transform` returns None for XML that does not parse, with no event (priority 3)
+
+> **Approved** (Rob, 2027-01-01): approved. State: PR #753, with BUG51 open.
 
 **Now.** `sources/bnf/mapper.py:221-230`:
 

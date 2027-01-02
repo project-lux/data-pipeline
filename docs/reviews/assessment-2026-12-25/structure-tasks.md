@@ -1857,6 +1857,8 @@ about CSVs.
 
 ## M27. `get_wikidata_qid` out of `mapper_utils`
 
+> Approved by Rob, 2027-01-01 (at BUG45): move. State: PR #748 open.
+
 **After.** None. Rob's answer (move, or delete with `fast`).
 
 **Files and symbols.** `process/utils/mapper_utils.py`: `get_wikidata_qid`.
@@ -1878,6 +1880,8 @@ that mapper, body unchanged; drop the `requests` import from
 **Size.** 15 minutes.
 
 ## M28. `validate_timespans`: an event, not a warning per record
+
+> Approved by Rob, 2027-01-01 (at BUG48). State: PR #751 open.
 
 **After.** None. Rob's answer.
 

@@ -1869,6 +1869,8 @@ fragment's IN1, which proposes exactly that.
 
 ### M27. `mapper_utils.get_wikidata_qid` (priority 3)
 
+> **Approved** (Rob, 2027-01-01, at BUG45): move now. State: PR #748 open.
+
 **Now.** `process/utils/mapper_utils.py:82-108`: a function that calls the
 Wikipedia API with a bare `requests.get` and no timeout. Its only caller is
 `sources/fast/mapper.py:126`; `fast` has no record in pipeline-configs.
@@ -1892,6 +1894,8 @@ is decided"; BUG45 is marked the duplicate, and Rob's one answer here
 settles both. SEC19 (security) leaves the function for the same decision.
 
 ### M28. `validate_timespans` warns once per record (priority 3)
+
+> **Approved** (Rob, 2027-01-01, at BUG48). State: PR #751 open.
 
 **Now.** `process/utils/mapper_utils.py:147-149`: for a record whose class
 is not in `time_rectype`, `logger.warning(f"Couldn't find timespan paths

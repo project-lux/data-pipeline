@@ -214,6 +214,14 @@ Bug items decided on 2026-12-26 (each marked at its heading in `bugs.md`):
 | **BUG42** | remove the duplicates (2027-01-01) | approved; not implemented |
 | **BUG43** | (b): repeated points dropped, in `simplify_ring` (2027-01-01) | approved; not implemented |
 | **BUG44** | approved (2027-01-01); already done by BUG21 (#742) | done |
+| **BUG45** | moved (2027-01-01) | PR #748 open |
+| **BUG46** | approved (2027-01-01) | PR #749 open |
+| **BUG47** | done on its own (2027-01-01) | PR #750 open |
+| **BUG48** | as M28 (2027-01-01) | PR #751 open |
+| **BUG49** | approved (2027-01-01) | PR #752 open |
+| **BUG50** | approved (2027-01-01) | PR #752 open |
+| **BUG51** | approved (2027-01-01) | PR #753 open |
+| **BUG52** | approved (2027-01-01) | PR #753 open |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 

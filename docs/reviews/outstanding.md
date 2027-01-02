@@ -268,7 +268,7 @@ as another, or a pointer to an assessment item, say so in the last column.
 | DUP-3.4 | Which sources does a name select | move | not started | n/a | nothing (Opus writes, Fable reviews) |
 | DUP-3.7 | Command metadata: what #698 left | move | partly done | yes | nothing |
 | CP-22 | `CommandHandler.process`: the `except NotImplementedError` fallback, with a `print` | fix | not started | no | nothing |
-| CP-9 | `lux validate --strict` counts records with no schema as "invalid" | fix | not started | no | Rob's yes to BUG46 |
+| CP-9 | `lux validate --strict` counts records with no schema as "invalid" | fix | PR #749 open (BUG46 approved 2027-01-01) | no | remove when #749 merges |
 | CA-2.38 | Retired script names in `lux export`'s usage text | docs | partly done | n/a | Rob, for the unlisted files |
 | DEV-11 | `lux config set --local` refuses while any load runs | fix | not started | no | Rob: which rule |
 | DEV-25 | A run killed outright is reported by every command for ever | fix | not started | no | nothing |

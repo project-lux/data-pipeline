@@ -1418,6 +1418,8 @@ the diff is `defined_by` on polygons with consecutive equal points.
 
 ## BUG45. `get_wikidata_qid`
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG45). State: PR #748 open.
+
 A duplicate of the structure fragment's M27, which has the task; nothing
 is implemented under this number. For reference, the move takes the function from
 `process/utils/mapper_utils.py` into `sources/fast/mapper.py` unchanged;
@@ -1432,6 +1434,8 @@ Lines are from `origin/main` at `2dba8fb9`. BUG46 to BUG53 change no record
 that maps today, or are not to be started; each says which.
 
 ## BUG46. `lux validate --strict`: the message names both counts
+
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG46). State: PR #749 open.
 
 **After.** None.
 
@@ -1461,6 +1465,8 @@ CP-9 from `docs/reviews/outstanding.md`.
 
 ## BUG47. GeoNames and VIAF totals: not to be done alone
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG47). State: PR #750 open.
+
 **After.** Not started: the recommendation is "don't" as its own PR. Folded
 into STRUCT-D1 (`docs/reviews/outstanding.md`) or M22 when either edits these
 constructors; VIAF's half waits on the VIAF decision.
@@ -1489,10 +1495,14 @@ PR).
 
 ## BUG48. `validate_timespans`: no task here
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG48). State: PR #751 open.
+
 A duplicate of the structure fragment's M28. Do M28's task. Nothing is
 implemented under this number.
 
 ## BUG49. Getty: the statement's language is the first short code
+
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG49). State: PR #752, with BUG50 open.
 
 **After.** BUG32 merged (same file, number order); before the structure
 fragment's M10. Rob's answer after the count.
@@ -1526,6 +1536,8 @@ diff is `language` on the statements step 1 counted, nothing else.
 
 ## BUG50. Getty: `transform` does not change its row's `part_of`
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG50). State: PR #752, with BUG49 open.
+
 **After.** BUG49 merged or refused (same file).
 
 **Files and symbols.** `sources/getty/mapper.py`: `AatMapper.transform`
@@ -1551,6 +1563,8 @@ two sites. Nothing after either reads `rec["part_of"]`.
 **Size.** 2 lines + tests.
 
 ## BUG51. BnF: the gender of this person
+
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG51). State: PR #753, with BUG52 open.
 
 **After.** BUG18 merged (same method). Before the structure fragment's
 M12.
@@ -1581,6 +1595,8 @@ diff; list any record whose gender changes.
 **Size.** 1 line + tests.
 
 ## BUG52. BnF: an event for XML that does not parse
+
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG52). State: PR #753, with BUG51 open.
 
 **After.** BUG51 merged (same file).
 
