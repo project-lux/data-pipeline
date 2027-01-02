@@ -1,6 +1,5 @@
 import logging
 from lux_pipeline.process.base.fetcher import Fetcher
-import requests
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -14,7 +13,7 @@ class ViafFetcher(Fetcher):
         url = self.make_fetch_uri(identifier)
         try:
             logger.debug(f"Fetching {url}")
-            resp = self.session.get(url, allow_redirects=False)
+            resp = self.client.get(url, allow_redirects=False)
         except:
             # Failed to open network, resolve DNS, or similar
             logger.error(f"Failed to get response from {url}")

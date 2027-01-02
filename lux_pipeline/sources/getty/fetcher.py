@@ -1,6 +1,5 @@
 import logging
 from lux_pipeline.process.base.fetcher import Fetcher
-import requests
 import ujson as json
 
 logger = logging.getLogger("lux_pipeline")
@@ -37,7 +36,7 @@ class GettyFetcher(Fetcher):
 
             try:
                 logger.debug(f"Fetching {newurl}")
-                resp = self.session.get(newurl)
+                resp = self.client.get(newurl)
             except Exception as e:
                 self.networkmap[newurl] = 0
                 logger.error(e)

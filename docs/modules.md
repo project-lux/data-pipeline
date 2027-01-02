@@ -836,7 +836,8 @@ uploader which go where; a transfer is how one moves.
   the downloader's `chosen` reaches the download's `run.json`. A key whose
   path below the prefix fails `path_problem` stops the listing, so the
   download, with a ValueError naming it: nothing is copied.
-- `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (pace shared
+- `wikidata.py`: `WikidataApi`, the one client of Wikidata's API (an
+  `HttpClient` with a session, its `ask` the client's `retrying`; pace shared
   by its threads, `Retry-After` up to `MAX_WAIT` (an hour) an answer, `entities`; `login` with a bot password,
   `post` asking again only when nothing was done, a `maxlag` answer waited out
   as `Retry-After` says for up to `LAG_WAIT` (six hours) without counting as an
@@ -853,11 +854,13 @@ a file still arriving over HTTP or S3.
 
 The clients ask; they move no files:
 
-- `http.py` `HttpClient`: every request to a web server that is not a
-  source's own fetcher or feed walk. It owns `USER_AGENT`, a default timeout
+- `http.py` `HttpClient`: every request to a web server (a test checks that
+  nothing else calls `requests` itself). It owns `USER_AGENT`, a default timeout
   (`(10, 60)`), `verify`, and `retrying(ask, what, errors, wait_for)`:
-  `attempts` in all, `pause` seconds doubling, or longer when `wait_for`
-  says (a `Retry-After`). `get`/`post` are one request; one request's
+  `attempts` in all, `pause` seconds doubling (or `pause` a sequence of
+  waits, its last repeated), or longer when `wait_for` says (a
+  `Retry-After`); `TRANSIENT` is what a request raises that is worth
+  asking again (a timeout, no connection). `get`/`post` are one request; one request's
   `headers` are added to the client's and its `timeout` replaces it.
   `session=True` keeps one `requests.Session`; without it each request is
   `requests.get`/`post` itself, which is what tests stub. `HttpTransfer`
@@ -871,9 +874,27 @@ The clients ask; they move no files:
   `refused` and `malformed`, which `QleverClient` overrides. `tsv_iri` and
   `tsv_literal` read a TSV cell.
 
-Still to move onto `HttpClient`: `Fetcher` and `HarvestProtocol` (their own
-sessions), and a few bare `requests.get` calls in sources
-(`docs/duplication-2026-12-23.md`, 3.2).
+A `Fetcher` and a `HarvestProtocol` each hold a client with a session
+(`client`; `session` is the client's, and may be given: a harvester gives
+its default fetcher its own, and tests give a stand-in). A fetcher's client
+carries the source's `fetch_headers` and `Fetcher.user_agent` (None: ours;
+`WmFetcher`'s is a browser's). `Fetcher.fetch` keeps its 5 second timeout
+(a harvest's fetcher is given the walk's record timeout); a request with
+none of its own (the fallbacks in the BnF, DNB, Getty and VIAF fetchers)
+has the client's `(10, 60)`. A feed walk's requests go through
+`HarvestProtocol.get`: `(CONNECT_TIMEOUT, READ_TIMEOUT[kind])` (10 s to
+connect; 120 s for a collection, page or PMH list, 30 s for an item or
+record), and a collection, page or list that raises one of `TRANSIENT` is
+asked again `RETRIES` times after the `RETRY_WAIT` seconds (10, then 30),
+by the protocol client's `retrying`. Whether a URL belongs to the feed
+(`site_of`, `on_site`: the collection's registrable domain) is the walk's
+rule, checked before a page or record is asked for. Before the client, a
+fetcher and a feed walk sent the `requests` library's own `User-Agent`,
+which Wikimedia's sites, ORCID and VIAF refuse (403).
+
+Not yet done: the fetchers of BnF, DNB, Getty and VIAF each rewrite
+`Fetcher.fetch`'s request and status handling; splitting the base into
+hooks they override is the rest of this work.
 
 ## `process/base/uploader.py`, `process/tasks/upload_task.py`, `cli/upload.py`
 

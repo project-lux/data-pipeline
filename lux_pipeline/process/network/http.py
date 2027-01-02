@@ -58,13 +58,18 @@ logger = logging.getLogger("lux_pipeline")
 # who we say we are
 USER_AGENT = "lux-pipeline/0.1 (+https://github.com/project-lux/data-pipeline)"
 
+# what a request raises that may well be answered if asked again: it could
+# not connect, or the answer did not come in time
+TRANSIENT = (requests.Timeout, requests.ConnectionError)
+
 
 class HttpClient:
     """Requests with one set of settings: `headers` beside the
     ``User-Agent`` (`user_agent`), `timeout` (seconds, or ``(connect,
     read)``), `verify` (whether certificates are checked), and for
     `retrying`, `attempts` in all with `pause` seconds before the second,
-    doubling. A setting left out is the class's. With `session`, one
+    doubling (or `pause` a sequence: the seconds before each attempt after
+    the first, its last repeated). A setting left out is the class's. With `session`, one
     `requests.Session` carries every request."""
 
     user_agent = USER_AGENT
@@ -105,7 +110,7 @@ class HttpClient:
     def retrying(self, ask, what, errors=(requests.RequestException,), wait_for=None):
         """``ask()``'s answer. When it raises one of `errors` it is asked
         again, `attempts` times in all, after `pause` seconds doubling each
-        time (or the seconds ``wait_for(error)`` gives, when more: a
+        time, or the next of a sequence of pauses (or the seconds ``wait_for(error)`` gives, when more: a
         server's ``Retry-After``); the last error is raised. `what` names
         what is being asked in the warning."""
         for attempt in range(1, self.attempts + 1):
@@ -114,12 +119,16 @@ class HttpClient:
             except errors as e:
                 if attempt == self.attempts:
                     raise
-                wait = self.pause * 2 ** (attempt - 1)
+                if isinstance(self.pause, (tuple, list)):
+                    wait = self.pause[min(attempt, len(self.pause)) - 1]
+                else:
+                    wait = self.pause * 2 ** (attempt - 1)
                 if wait_for is not None:
                     wait = max(wait, wait_for(e) or 0)
                 logger.warning(f"{what}: {e}; asking again in {wait}s "
                                f"({attempt} of {self.attempts})")
                 time.sleep(wait)
+
 
 DECOMPRESS = ("bz2", "gz")
 

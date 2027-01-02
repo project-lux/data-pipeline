@@ -8,7 +8,6 @@ import re
 import zipfile
 from urllib.parse import urljoin
 
-from lux_pipeline.process.network.http import USER_AGENT
 from lux_pipeline.process.base.harvester import HarvestProtocol, OwnFeedHarvester
 from lux_pipeline.process.utils import marc
 
@@ -37,13 +36,12 @@ class JapanProtocol(HarvestProtocol):
     def __init__(self, config):
         super().__init__(config)
         self.page_url = self.PAGE
-        self.session.headers["User-Agent"] = USER_AGENT
 
     def set_endpoint(self, url):
         self.page_url = url
 
     def get(self, url):
-        resp = self.session.get(url, timeout=(10, 120))
+        resp = self.client.get(url, timeout=(10, 120))
         resp.raise_for_status()
         return resp
 

@@ -230,3 +230,119 @@ def test_tsv_cells():
     assert tsv_iri(" <http://x/1> ") == "http://x/1" and tsv_iri('"x"') is None
     assert tsv_literal('"a\\tb"@en') == "a\tb" and tsv_literal("<http://x>") is None
     assert tsv_literal('"1"^^<http://www.w3.org/2001/XMLSchema#integer>') == "1"
+
+
+# --- who asks through the client ----------------------------------------------------------------
+
+def test_nothing_else_calls_requests_itself():
+    """A request made with `requests` directly has no User-Agent of ours,
+    and often no timeout: everything asks through `HttpClient`."""
+    import re
+    from pathlib import Path
+    import lux_pipeline.config as config_module
+    root = Path(config_module.__file__).parent
+    # an unconfigured source, and a module's own demonstration
+    known = {"sources/artic/mapper.py", "process/utils/xpath_ops.py"}
+    direct = re.compile(r"\brequests\.(get|post|put|head|request|Session)\(")
+    found = {str(p.relative_to(root)) for p in root.rglob("*.py")
+             if direct.search(p.read_text()) and p.relative_to(root).parts[0] != "web"}
+    assert found - known == {"process/network/http.py"}
+
+
+def fetcher_config(**kw):
+    return {"name": "src", "fetch": "https://x.org/{identifier}.json",
+            "all_configs": SimpleNamespace(allow_network=True), **kw}
+
+
+class OneSession:
+    def __init__(self, answer=None):
+        self.headers, self.calls, self.answer = {}, [], answer
+
+    def get(self, url, **kw):
+        self.calls.append((url, kw))
+        return self.answer
+
+
+def test_a_fetcher_asks_through_a_client_that_says_who_it_is():
+    from lux_pipeline.process.base.fetcher import Fetcher
+    from lux_pipeline.sources.wikimedia.fetcher import WmFetcher
+    f = Fetcher(fetcher_config())
+    assert f.session is f.client.session
+    assert f.session.headers["User-Agent"] == USER_AGENT
+    assert f.session.headers["Accept-Encoding"] == "gzip,deflate"
+    f = Fetcher(fetcher_config(fetch_headers={"Accept": "application/ld+json"}))
+    assert f.session.headers["Accept"] == "application/ld+json"
+    wm = WmFetcher(fetcher_config())
+    assert wm.session.headers["User-Agent"].startswith("Mozilla/5.0") and wm.enabled is False
+
+
+def test_a_fetch_keeps_its_own_timeout_and_a_session_given_is_used():
+    from lux_pipeline.process.base.fetcher import Fetcher
+    f = Fetcher(fetcher_config())
+    f.session = OneSession(SimpleNamespace(status_code=200, text='{"a": 1}',
+                                           headers={"content-type": "application/json"}))
+    assert f.fetch("7") == {"data": {"a": 1}, "source": "src", "identifier": "7"}
+    assert f.session.calls == [("https://x.org/7.json",
+                                {"allow_redirects": True, "timeout": 5, "verify": True})]
+
+
+def test_a_feed_and_its_records_share_one_session():
+    from lux_pipeline.process.base.harvester import ASProtocol
+    proto = ASProtocol({"name": "src", "namespace": "https://x.org/",
+                        "all_configs": SimpleNamespace(allow_network=True)})
+    assert proto.session.headers["User-Agent"] == USER_AGENT
+    assert proto.default_fetcher().session is proto.session
+    proto.session = OneSession(SimpleNamespace(text='{"type": "OrderedCollection"}'))
+    assert proto.fetch_json("https://x.org/feed", "collection") == {"type": "OrderedCollection"}
+    # a collection's timeout is the feed walk's (SEC6), not the client's default
+    assert proto.session.calls == [("https://x.org/feed", {"verify": True, "timeout": (10, 120)})]
+
+
+def test_a_sequence_of_pauses_is_waited_in_turn_its_last_repeated(monkeypatch):
+    waits = []
+    monkeypatch.setattr(network_http.time, "sleep", waits.append)
+    client = HttpClient(attempts=4, pause=(10, 30))
+    tries = []
+
+    def ask():
+        tries.append(1)
+        raise requests.Timeout("slow")
+    with pytest.raises(requests.Timeout):
+        client.retrying(ask, "a page")
+    assert len(tries) == 4 and waits == [10, 30, 30]
+
+
+def test_a_feed_page_is_asked_again_through_the_client_and_stays_on_its_site(monkeypatch, caplog):
+    """SEC6's guards hold through the client: a page that times out is
+    asked again with the page timeout and the walk's waits; a page on
+    another site is never asked for."""
+    from lux_pipeline.process.base.harvester import ASProtocol
+    waits = []
+    monkeypatch.setattr(network_http.time, "sleep", waits.append)
+    proto = ASProtocol({"name": "src", "namespace": "https://x.org/",
+                        "all_configs": SimpleNamespace(allow_network=True)})
+
+    class Slow(OneSession):
+        def __init__(self):
+            super().__init__(SimpleNamespace(text='{"type": "OrderedCollection"}'))
+            self.fail = [requests.Timeout("slow"), requests.ConnectionError("down")]
+
+        def get(self, url, **kw):
+            self.calls.append((url, kw))
+            if self.fail:
+                raise self.fail.pop(0)
+            return self.answer
+    proto.session = Slow()
+    with caplog.at_level(logging.WARNING, logger="lux_pipeline"):
+        assert proto.get("https://x.org/feed", "page").text == '{"type": "OrderedCollection"}'
+    assert [kw["timeout"] for _, kw in proto.session.calls] == [(10, 120)] * 3
+    assert waits == [10, 30] and "asking again in 10s" in caplog.text
+    # a record is asked once
+    proto.session = Slow()
+    with pytest.raises(requests.Timeout):
+        proto.get("https://x.org/data/1", "record")
+    assert len(proto.session.calls) == 1
+    # off the feed's site: refused before any request
+    proto.origin = "https://x.org/feed"
+    assert proto.on_site("https://evil.example.net/p", proto.origin, "page") is False
+    assert proto.on_site("https://data.x.org/p", proto.origin, "page") is True
