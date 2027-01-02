@@ -129,6 +129,14 @@ def test_from_env_reads_only_what_is_set():
         {"port": 5433}
 
 
+def test_from_env_strips_a_value_but_not_a_secret():
+    """SEC15 review (R15-a): a password's spaces are part of it; any other
+    value is stripped, and a blank one is not set."""
+    env = {"LUX_PG_PASSWORD": " pw x ", "LUX_PG_USER": " lux ", "LUX_PG_PORT": " 5433 "}
+    assert Setting.from_env(POSTGRES_SETTINGS, env) == {"password": " pw x ", "user": "lux", "port": 5433}
+    assert Setting.from_env(POSTGRES_SETTINGS, {"LUX_PG_PASSWORD": "   "}) == {}
+
+
 def test_the_identity_map_name(tmp_path, monkeypatch):
     root = installation(tmp_path)
     monkeypatch.setenv("LUX_IDMAP_NAME", "idmap_sam")

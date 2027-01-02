@@ -3,6 +3,7 @@ copies, the .env, the checkout mode, and the step-by-step checks."""
 
 import json
 import os
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -126,7 +127,8 @@ def test_samples_layout_config_and_dotenv(tmp_path, capsys):
     user = os.getenv("USER")
     assert f"postgres: OK: PostgreSQL 16 at local socket, database {user}, user {user}" in out
     caches = json.load(open(cc / "caches.json"))
-    assert (caches["user"], caches["password"], caches["dbname"]) == (user, "", user)
+    # the sample's PASSWORD placeholder is taken out: no password in a record
+    assert (caches["user"], caches["dbname"]) == (user, user) and "password" not in caches
     assert "database: skipped (rerun with --create-db to create 'lux')" in out
     assert sorted(p.name for p in (root / base["data_dir"] / "schema").iterdir()) == sorted(
         ["core.json", "digital.json", "group.json", "image.json", "object.json", "person.json",
@@ -991,7 +993,9 @@ def test_a_later_install_is_named_for_its_directory(tmp_path, monkeypatch, capsy
     first = init([str(tmp_path / "first")], home=True)
     second = init([str(tmp_path / "lux data")], home=True)
     named = lux_dir() / "lux-data.env"
-    assert named.read_text() == f"LUX_BASEPATH={second}\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
+    # a path with a space is quoted (`EnvFile.quote`), and reads back as it is
+    assert named.read_text() == f"LUX_BASEPATH='{second}'\nLUX_GOOGLE_SHEET_ID=\nLUX_MACHINE_ALIAS=build_box\n"
+    assert EnvFile(named).basepath == str(second)
     assert (lux_dir() / "default.env").read_text().startswith(f"LUX_BASEPATH={first}\n")
     out = capsys.readouterr().out
     assert "this one is ~/.lux/lux-data.env: lux --env lux-data" in out
@@ -1294,3 +1298,153 @@ def test_a_completion_script_that_cannot_be_written_stops_nothing(tmp_path, caps
     assert "  bash completion: not written: PermissionError: read-only" in out
     assert next_steps(out)[-1] == ("  lux completion > ~/.lux/lux.bash   # Tab completion for lux: "
                                    "source it from ~/.bashrc")
+
+
+def test_a_password_goes_to_the_dotenv_never_a_record(tmp_path, capsys, db_setup):
+    """SEC15: setting up the database with a password writes it to the
+    installation's .env (0600), and the cache defaults record keeps none:
+    one an operator put in caches.json is moved there."""
+    root = tmp_path / "inst"
+    init([str(root)])
+    cc = root / "config_cache" / "caches.json"
+    rec = json.load(open(cc))
+    rec["password"] = "s3cret"
+    cc.write_text(json.dumps(rec))
+    capsys.readouterr()
+    init([str(root), "--create-db"])
+    out = capsys.readouterr().out
+    caches = json.load(open(cc))
+    assert caches["dbname"] == "lux" and "password" not in caches
+    env = root / ".env"
+    assert "LUX_PG_PASSWORD=s3cret" in env.read_text().splitlines()
+    assert (env.stat().st_mode & 0o777) == 0o600
+    assert ".env -> LUX_PG_PASSWORD (not in caches.json)" in out and "s3cret" not in out
+    # and lux reads it from there
+    assert Config(basepath=str(root)).defaults["cache"].get("password") == "s3cret"
+
+
+@pytest.mark.parametrize("value", ["p #ss", "p#ss", "it's", "'quoted'", '"dq"', "trail ", " lead",
+                                   "back\\slash\\'", "$HOME", "a=b", "plain-1.x/y:z@h", ""])
+def test_a_value_set_reads_back_as_it_was(tmp_path, value):
+    """SEC15 review: EnvFile.set writes a value python-dotenv (`values`)
+    reads back identically: a space before #, quotes, a trailing space."""
+    env = EnvFile(tmp_path / ".env")
+    env.write("LUX_BASEPATH=/x\n")
+    env.set({"LUX_PG_PASSWORD": value}, replace=True)
+    assert env.values == {"LUX_BASEPATH": "/x", "LUX_PG_PASSWORD": value}
+
+
+@pytest.mark.parametrize("value", ["two\nlines", "cr\rhere", "${HOME}x", "a'${X}'", "vt\x0bhere",
+                                   "ls\u2028here", "nel\x85", "end\x0c"])
+def test_a_value_a_dotenv_cannot_hold_is_refused(tmp_path, value):
+    """A line break (the rest read as variables of its own) and ``${`` (expanded
+    by python-dotenv, quoted or not) are refused, the file left as it was."""
+    env = EnvFile(tmp_path / ".env")
+    env.write("LUX_BASEPATH=/x\n")
+    with pytest.raises(ValueError, match="cannot be written to a .env"):
+        env.set({"LUX_LOG_DIR": "l", "LUX_PG_PASSWORD": value}, replace=True)
+    assert (tmp_path / ".env").read_text() == "LUX_BASEPATH=/x\n"
+
+
+def test_a_dotenv_is_utf_8_whatever_the_locale(tmp_path):
+    """SEC15 review (R15-d): the .env is written and read as UTF-8, which
+    python-dotenv reads, under a locale whose encoding is not."""
+    path = tmp_path / ".env"
+    script = ("import sys; from pathlib import Path; from lux_pipeline.environment import EnvFile; "
+              "env = EnvFile(Path(sys.argv[1])); env.write('LUX_BASEPATH=/x\\n'); "
+              "env.set({'LUX_PG_PASSWORD': 'p\\u00e9 \\u65e5x'}); env.set({'LUX_LOG_DIR': 'l'}); "
+              "print(env.values['LUX_PG_PASSWORD'] == 'p\\u00e9 \\u65e5x')")
+    environ = {**os.environ, "LC_ALL": "en_US.ISO8859-1", "LANG": "en_US.ISO8859-1",
+               "PYTHONUTF8": "0", "PYTHONPATH": os.pathsep.join(sys.path)}
+    environ.pop("PYTHONIOENCODING", None)
+    done = subprocess.run([sys.executable, "-c", script, str(path)], env=environ,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "True"
+    assert EnvFile(path).values["LUX_PG_PASSWORD"] == "p\u00e9 \u65e5x"
+    assert "LUX_PG_PASSWORD='p\u00e9 \u65e5x'" in path.read_bytes().decode("utf-8").splitlines()
+
+
+def test_a_new_dotenvs_basepath_reads_back_as_it_was(tmp_path, capsys):
+    """SEC15 review (R15-e): the LUX_BASEPATH of a new .env is written
+    through `EnvFile.quote`, so a base path with " #" in it survives."""
+    root = tmp_path / "an #inst"
+    init([str(root)])
+    assert EnvFile(root / ".env").basepath == str(root)
+
+
+def with_recorded_password(root, password):
+    cc = root / "config_cache" / "caches.json"
+    rec = json.load(open(cc))
+    rec["password"] = password
+    cc.write_text(json.dumps(rec))
+    return cc
+
+
+def test_a_password_with_special_characters_reaches_the_dotenv_intact(tmp_path, capsys, db_setup):
+    root = tmp_path / "inst"
+    init([str(root)])
+    cc = with_recorded_password(root, "p #s's ")
+    init([str(root), "--create-db"])
+    assert "password" not in json.load(open(cc))
+    assert EnvFile(root / ".env").values["LUX_PG_PASSWORD"] == "p #s's "
+    assert Config(basepath=str(root)).defaults["cache"]["password"] == "p #s's "
+
+
+@pytest.mark.parametrize("password", [" pw x ", "pw\t", "  lead"])
+def test_a_password_with_outer_spaces_reaches_the_connection_settings_intact(tmp_path, capsys,
+                                                                            db_setup, password):
+    """SEC15 review (R15-a): the password moved to the .env is the one the
+    connection gets: `Setting.from_env` does not strip a secret."""
+    root = tmp_path / "inst"
+    init([str(root)])
+    with_recorded_password(root, password)
+    init([str(root), "--create-db"])
+    assert EnvFile(root / ".env").values["LUX_PG_PASSWORD"] == password
+    assert Config(basepath=str(root)).defaults["cache"]["password"] == password
+
+
+def test_a_password_the_dotenv_cannot_hold_leaves_the_record_alone(tmp_path, capsys, db_setup):
+    root = tmp_path / "inst"
+    init([str(root)])
+    cc = with_recorded_password(root, "a${B}c")
+    before = cc.read_text()
+    capsys.readouterr()
+    init([str(root), "--create-db"])
+    out = capsys.readouterr().out
+    assert "database: not configured (LUX_PG_PASSWORD): a value with '${' cannot be written" in out
+    assert cc.read_text() == before
+    assert "LUX_PG_PASSWORD" not in EnvFile(root / ".env").values
+
+
+def test_a_dotenv_that_cannot_be_written_leaves_the_record_alone(tmp_path, capsys, db_setup,
+                                                                monkeypatch):
+    """The .env is written first: when it fails, the record still has the
+    password (it is never in neither)."""
+    root = tmp_path / "inst"
+    init([str(root)])
+    cc = with_recorded_password(root, "s3cret")
+    before = cc.read_text()
+
+    def refuse(self, text):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(EnvFile, "write", refuse)
+    capsys.readouterr()
+    init([str(root), "--create-db"])
+    assert "database: FAILED: PermissionError: read-only" in capsys.readouterr().out
+    assert cc.read_text() == before
+
+
+def test_a_password_in_the_record_is_moved_on_a_rerun(tmp_path, capsys, db_setup):
+    """Not only when the record is pointed at a new database: a rerun of an
+    installation already set up moves one an operator wrote there since."""
+    root = tmp_path / "inst"
+    init([str(root), "--create-db"])
+    cc = with_recorded_password(root, "s3cret")
+    capsys.readouterr()
+    init([str(root), "--create-db"])
+    out = capsys.readouterr().out
+    caches = json.load(open(cc))
+    assert "password" not in caches and caches["dbname"] == "lux"
+    assert EnvFile(root / ".env").values["LUX_PG_PASSWORD"] == "s3cret"
+    assert "-> LUX_PG_PASSWORD (not in caches.json)" in out
