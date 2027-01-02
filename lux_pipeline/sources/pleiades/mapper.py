@@ -1,3 +1,4 @@
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
 import re
@@ -203,12 +204,13 @@ class PleiadesMapper(Mapper):
 
     def transform(self, record, rectype, reference=False):
         if not rectype:
-            rectype = self.guess_type(record)
+            rectype = self.guess_type(record["data"]).__name__
         if rectype == "Place":
             return self.parse_place(record)
         elif rectype == "Type":
-            # NOTE: there is no parse_concept yet (parse_types is not wired
-            # in), so place types are not mapped
-            return self.parse_concept(record)
+            # place types are not mapped yet (parse_types is not wired in)
+            event("maps", f"pleiades {record['identifier']}: place types are not mapped",
+                  failure="pleiades_types_unmapped", rectype=rectype)
+            return None
         else:
             return None
