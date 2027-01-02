@@ -1,5 +1,5 @@
 """An update's identify: apply its assertions to the live idmap
-(docs/incremental-update-spec.md, "Step 3").
+(docs/update.md, "The identify step").
 
 `IdentifyStep` reads the assertion logs the update's reconcile wrote in
 its work directory (``P/work/assertions-*.tsv``) and the deleted members

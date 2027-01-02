@@ -581,7 +581,7 @@ def test_mapping_stores_are_the_stores_mapping_applies():
 ])
 def test_reconcile_is_fresh_after_this_builds_clear(tmp_path, monkeypatch, argv, fresh):
     """The clear phase emptied the recordcaches of the sources reconcile
-    reads, so its lookups there could only miss (backlog §4.4); a build
+    reads, so its lookups there could only miss (`--fresh`); a build
     without it, or picking up after one, keeps them."""
     monkeypatch.chdir(tmp_path)
     hdlr = make(tmp_path)

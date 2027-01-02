@@ -1,4 +1,4 @@
-"""`lux update`'s merge (docs/incremental-update-spec.md, "Step 4"):
+"""`lux update`'s merge (docs/update.md, "The merge step"):
 `MergeStep` (the clusters to build again and their base records,
 ``to_merge.txt`` and the work directory's ``reference_uris.txt``), and
 `lux merge --work-dir` building them with the real `merge_slice` on the

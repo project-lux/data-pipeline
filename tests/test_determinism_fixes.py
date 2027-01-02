@@ -5,8 +5,8 @@ processing order, set/dict iteration order, or unordered shared state --
 or where records were silently lost. All tests are pure-function level:
 stub configs and dict-backed stores, no redis/postgres.
 
-See docs/determinism-audit.md for the full findings list, including the
-items flagged but not yet fixed.
+Each test says its defect. The rules are in docs/codebase.md, "Determinism";
+what is still open is in docs/reviews/outstanding.md (BCR-1, DET-1, DET-3).
 """
 
 import json

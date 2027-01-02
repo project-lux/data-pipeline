@@ -1,4 +1,4 @@
-"""`lux update`'s reconcile (docs/incremental-update-spec.md, "Step 2"):
+"""`lux update`'s reconcile (docs/update.md, "The steps"):
 `lux reconcile --work-dir` and `reconcile_slice(work_dir=)`. The changed
 records are mapped again from the datacache, the references they lead to
 are fetched and reconciled, and every file goes to the update's work

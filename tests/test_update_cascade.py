@@ -1,4 +1,4 @@
-"""`lux update`'s cascade (docs/incremental-update-spec.md, "Step 5"):
+"""`lux update`'s cascade (docs/update.md, "The cascade step"):
 `cascade` against the fake SPARQL server of tests/test_refgraph.py, on the
 scenarios docs/incremental.md lists, each as a graph shape asserting
 exactly what is deleted; insertion before removal; a rerun after a failure

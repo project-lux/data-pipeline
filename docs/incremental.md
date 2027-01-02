@@ -1,8 +1,9 @@
 # Incremental updates
 
 How a day's changes from the source systems become changes to the
-published dataset without a full build. Approved 2026-12-21; this
-document is the design the PRs implement, and it is updated as they land.
+published dataset without a full build. Approved 2026-12-21 and built:
+this document is the design, and [update.md](update.md) describes the
+command as it is.
 
 Full builds stay: `lux build --clear` remains the way to take a changed
 mapper, store or configuration through every record, and a periodic
@@ -94,9 +95,8 @@ moves it to `changes/done/`.
 ## An update run: `lux update`
 
 A stepped run like `lux build`, every step a run directory under the
-update's prefix. [update.md](update.md) describes the command as it is
-now (steps 1 to 3); [incremental-update-spec.md](incremental-update-spec.md)
-is the contract its PRs are written against.
+update's prefix. [update.md](update.md) describes each step as it is
+built.
 
 1. **Change set.** Take every source's change log. Creates and updates
    of internal records are the records to rebuild. Deletes are resolved
@@ -143,6 +143,11 @@ again, and every step recomputes from the stores rather than from the
 previous attempt.
 
 ## What version 1 does not do
+
+Each of these, and the Activity Stream of an update's changes that this
+design also asked for, is an entry of
+[reviews/outstanding.md](reviews/outstanding.md): `INCS-V2`, `INC-2`,
+`INC-1`, and `INCS-7` with its churn measurement `INCS-7a`.
 
 - **No cluster splits and no re-reconciling of existing records.** An
   update that withdraws an equivalence leaves the two members in one
@@ -241,46 +246,6 @@ To add a pattern: write the file, run `python -m pytest
 tests/test_update_patterns.py -k <name>`. When the code is wrong, leave
 the expectation as it should be and say why in `xfail` (the update) or
 `oracle_xfail` (the full build).
-
-## Publishing the changes: an Activity Stream
-
-Decided 2026-12-21. Once updates run, LUX publishes what each one changed
-as an Activity Stream, so downstream consumers stay in sync without
-re-harvesting the dataset. The update already knows the facts: `Create`
-for a built YUID identify minted, `Update` for every other built YUID,
-`Delete` for every YUID the cascade removed; a `Delete` of a YUID that was
-absorbed into another cluster names the surviving record, so the identity
-can be followed, and the survivor is an `Update`. The stream has the shape
-the Yale units publish to us (a paged `OrderedCollection`), so our own
-`ASHarvester` reads it, as static files under `<exports_dir>/activity-stream/`
-that an upload record pushes to S3; the export step appends a page per
-update.
-
-A full build is the open question: it re-derives every record, and
-nothing records which changed. If an unchanged record hashes the same
-across two builds, the export phase can write a hash per record and the
-driver merge-join it against the previous build's file, minutes of work,
-and the build's own creates, updates and deletes go into the stream.
-Otherwise a build publishes one full-refresh activity and only updates
-publish real activities. A churn measurement over two consecutive builds'
-MarkLogic exports on databox_dev decides which (the spec, "Step 7").
-
-## Order of work
-
-0. Spike on databox_dev: the graph from the existing merged cache,
-   QLever index time and size, query and update latency, feed volumes.
-1. `lux export --type refs` and this document.
-2. `ReferenceGraph`, a QLever store record, `lux refgraph`.
-3. The change log.
-4. `lux update` in three parts: changed-record reconcile and
-   incremental identify; affected-cluster merge and the cascade; the
-   patch export (done: PRs #563, #565, #568).
-5. The file-backed harvester and the synthetic patterns with their
-   oracle (above; PR #567).
-6. The churn measurement over two full builds' exports (the spec, 7a).
-7. The Activity Stream: the writer, the export step's page per update,
-   the upload record; the full-build half as the measurement decides.
-
 
 ## Spike results (databox_dev, 2026-12-21)
 

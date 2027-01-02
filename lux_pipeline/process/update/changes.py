@@ -1,5 +1,5 @@
 """An update's change set: `lux update`'s first step (docs/incremental.md,
-docs/incremental-update-spec.md "Step 1").
+docs/update.md "The steps").
 
 `ChangesStep` takes every internal source's change log
 (`process/change_log.py`, `ChangeLog.take`, with the files an earlier

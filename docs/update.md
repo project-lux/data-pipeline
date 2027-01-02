@@ -2,10 +2,11 @@
 
 `lux update` applies what `lux harvest` logged since the last build to the
 built dataset, without a full build. The design is
-[incremental.md](incremental.md); the contract the code is written
-against is [incremental-update-spec.md](incremental-update-spec.md). This
-page describes the command as it is now: all six steps work (PRs 5a, 5b
-and 5c).
+[incremental.md](incremental.md). This page describes the command as it
+is now, step by step: all six steps work (PRs 5a, 5b and 5c). What the
+design asked for and is not built (an Activity Stream of the changes,
+cluster splits) is in [reviews/outstanding.md](reviews/outstanding.md),
+`INCS-7`, `INCS-7a` and `INCS-V2`.
 
 ```
 lux update                                 # every step, in order

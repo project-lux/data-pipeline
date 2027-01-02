@@ -223,7 +223,7 @@ def reconcile_slice(cfgs, idmap, networkmap, to_do, my_slice=-1, max_slice=-1,
     (`DistanceLog`; None: counted only). `fresh` (``--fresh``) says the
     sources' recordcaches were cleared for this run: each record is mapped
     from its datacache row without first looking for it in the recordcache,
-    a lookup that could only miss (performance-backlog §4.4). The
+    a lookup that could only miss. The
     references pass still looks: there the recordcache is what makes it
     fast. `work_dir` (an update's ``P/work``, `lux update`) is where the
     assertion log and the metatypes slice go instead of ``temp_dir``, so a

@@ -1,4 +1,4 @@
-"""`lux update`'s changes step (docs/incremental-update-spec.md, "Step 1"):
+"""`lux update`'s changes step (docs/update.md, "The steps"):
 taking the change logs, folding them per record, resolving the deleted
 records against the idmap, and what it writes in the update's work
 directory."""

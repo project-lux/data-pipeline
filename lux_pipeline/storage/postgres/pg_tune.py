@@ -28,7 +28,7 @@ this pipeline does, which is unusual in three ways that matter:
     from PoolManager, plus one shared by the idmap and the two reference
     maps. It is four on a server whose `synchronous_commit` is `on`, because
     the reference queues then need a session of their own to turn it off
-    (performance-backlog.md §3.7). The server is read to tell which
+    (`asyncCommit`, docs/idmap-migration.md). The server is read to tell which
     applies. max_connections is a correctness requirement, not a tuning knob.
 *   **Point lookups plus one big filtered scan per worker.** The workers
     already saturate the box, so per-query parallelism on top makes things
@@ -558,7 +558,7 @@ class Tuning:
         ]
 
     def observability(self):
-        """The open questions in the backlog need these."""
+        """What measuring a build needs switched on (outstanding PERF-2.1)."""
         # if the library is loaded its GUCs are in pg_settings; if it is not, they
         # do not exist and ALTER SYSTEM rejects them. With no server to ask, assume
         # the worse case -- deferring a statement that would have worked costs a

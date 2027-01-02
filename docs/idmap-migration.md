@@ -13,9 +13,7 @@ and the scripts below that read them (`compare-idmap.py`, `idmap-survey.py`,
 `old/README.md`. What follows is as it was written.
 
 This is the runbook, the reasoning, and the measurements, including the ideas
-that were tried and discarded. Redis is now down to one map that is genuinely
-used (`networkmap`) plus several that are dead or ignorable — see "What is left
-in Redis".
+that were tried and discarded.
 
 ## Why
 
@@ -422,26 +420,6 @@ cursor open for the whole phase while streaming its slice of record ids, so
 roughly one connection per worker is legitimately in a transaction at all
 times. It is worth watching only because it blocks DDL — `clear()`, a table
 rewrite — not because it is itself a problem.
-
-## What is left in Redis
-
-| db | map | state |
-|---|---|---|
-| 0 | idmap | migrated |
-| 3 / 4 | all_refs / done_refs | migrated |
-| 8 | record_refs | dead: never instantiated, 0 keys |
-| 5, 6, 10 | test idmaps | ignorable |
-| 9 | redis cache backend | unused: no config references it |
-| 7 | redirects | never read by this repo, but holds ~7k old-YUID → new-YUID pairs that look like retired-URI redirects for the public site. Find its owner before flushing. |
-| 2 | **networkmap** | the only real port left |
-
-`networkmap` is the HTTP fetch cache: URL → status or redirect target, with a
-7-day TTL on errors (`NETWORK_ERROR_TTL`). Four source fetchers read it
-ungated — bnf, dnb, getty, oclc — so it is genuinely used. But the *base*
-fetcher's read is behind `use_networkmap`, which is `False` and set to `True`
-nowhere, while its writes are unconditional. So most of the 6.3M entries are
-written by fetchers that never read them. Decide that before porting: it is the
-difference between migrating millions of rows and a few hundred thousand.
 
 ## Cost model, if you are changing the backend
 

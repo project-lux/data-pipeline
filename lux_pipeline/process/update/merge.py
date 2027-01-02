@@ -1,5 +1,5 @@
 """An update's merge: which clusters to build again, and how `lux merge`
-builds them (docs/incremental-update-spec.md, "Step 4").
+builds them (docs/update.md, "The merge step").
 
 `MergeStep` works out the affected clusters from what the earlier steps
 left in the work directory ``P/work`` and the live idmap:

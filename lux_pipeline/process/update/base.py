@@ -1,5 +1,5 @@
-"""What the steps of an update have in common, `UpdateStep` (docs/update.md,
-docs/incremental-update-spec.md).
+"""What the steps of an update have in common, `UpdateStep`
+(docs/update.md).
 
 The steps are `ChangesStep`, `IdentifyStep`, `MergeStep`, `CascadeStep` and
 `ExportStep`, a module each; `steps.STEPS` lists them. Reconcile is `lux

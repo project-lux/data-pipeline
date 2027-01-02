@@ -1,11 +1,12 @@
 # AI results as artifacts
 
-Status: the core (step 1 of "Building it") is built, in
-`lux_pipeline/artifacts/ai.py`, and the first processor, `links` into
-`pairs` (step 2), in `lux_pipeline/artifacts/ai_links.py`, and class
-overrides into `entity_judgments` (step 3), in
-`lux_pipeline/artifacts/ai_classes.py`. Designed on
-2026-12-15 with Rob's reviews.
+Status: the core is built, in `lux_pipeline/artifacts/ai.py`, and the
+first processor, `links` into `pairs`, in
+`lux_pipeline/artifacts/ai_links.py`, and class overrides into
+`entity_judgments`, in `lux_pipeline/artifacts/ai_classes.py` ("What is
+built", below). Designed on 2026-12-15 with Rob's reviews. The processors
+not yet built and the questions still open are in
+[reviews/outstanding.md](reviews/outstanding.md), `AIA-B3` to `AIA-O4`.
 
 AI processing runs outside the pipeline, in chai-engine
 (`../llm/chai-engine`). This plan is for how its output comes into the
@@ -510,11 +511,9 @@ several times larger. The embedding model is in the task's name (C2):
 Error rows (`was_successful: false`), replaced rows and rejected rows
 are not left out: they are simply not current, and not counted.
 
-## Building it
+## What is built
 
-One PR each:
-
-1. **The core** (built):
+1. **The core**:
    * `AiResults`: the full pull from `lux_results`, versions and the
      schema checked, the LMDB written;
    * the update (replacements, retractions, rejections) and `changed()`
@@ -530,11 +529,10 @@ One PR each:
    database holding `matches-llm.csv` as `links` rows (79,791 rows:
    79,727 values for 20,616 records in 1.9 s; the 64 left out are LCSH
    subjects, LCSH not being configured in the test installation).
-   The frozen final dump (decided item 9) is not read yet.
-2. **The first processor** (built): `links` into `pairs`
+2. **The first processor**: `links` into `pairs`
    (`lux_pipeline.artifacts.ai_links.Links`). This retires
-   `matches-llm.csv`, which a new machine does not have (install note
-   #27): pipeline-configs' `llm_matches` (a `PairFile`) is replaced by
+   `matches-llm.csv`, a file made outside the pipeline that a new machine
+   does not have: pipeline-configs' `llm_matches` (a `PairFile`) is replaced by
    `ai_links`, a member of `pairs` in its place.
    * A value is `{"relation": "sameAs" | "differentFrom", "other": URI}`,
      optionally `"confidence"`, a share from 0 to 1; other keys (labels)
@@ -570,7 +568,7 @@ One PR each:
    `--read`, compiles to exactly the pairs `llm_matches` compiled to
    (39,365 pairs; the 54 rows whose subject is in no configured source
    are left out by `ai_links` instead of by the store).
-3. **Class overrides** (built): `class_override` into `entity_judgments`
+3. **Class overrides**: `class_override` into `entity_judgments`
    (`lux_pipeline.artifacts.ai_classes.ClassOverride`). No chai workflow
    writes this task yet, so pipeline-configs has no record for it; one is
    added (an `AiResults` record with this `processorClass`, listed in
@@ -584,35 +582,10 @@ One PR each:
    * `was` is required: it is the judgment's `replaces`, so the class
      changes the record and its references only while the record is
      still the class the model saw. A record its source has retyped
-     since is left alone (a partial answer to "Records that change
-     after the model saw them", below).
+     since is left alone (a partial answer to the open question of
+     records that change after the model saw them).
    * One value per record: of several current ones, the newest at or
      above `minConfidence` (shared with `links`: `ai.at_confidence`,
      `min_confidence_problems`); one whose `class` is its `was` gives
      nothing.
    * Each judgment's origin is `{artifact, id}`, shown by `lux show`.
-4. Further processors as the uses arrive: name parts and the sort name,
-   descriptive additions, vectors.
-
-## Still open
-
-1. **Merged-record tasks:** a biography written from everything LUX
-   knows is about the merged record. Its subject would be one member's
-   URI (the lowest internal), applied in the merged mapper as `merged`
-   fix rows are. Agree when the first such task appears.
-2. **How a record shows AI-made content** (an `assigned_by`, a
-   "machine-generated" classification, or both), and whether the UI
-   shows it. Decided (Rob): when a use needs attribution, it is part of
-   the task's value, not chai's metadata, and as general as the use
-   needs (`"attributed_to": "Gemini"`, not the exact model version).
-   C2 and C3 cover it: a value with attribution is that task version's
-   shape.
-3. **Records that change after the model saw them** (Rob: needs
-   thought at build time and in the existing caches, not only here).
-   With `input_hash` not kept, LUX cannot tell a value made from an older
-   version of the record. The same question stands for every derived
-   thing keyed by a record: the sheet's fixes and pairs, the entity
-   judgments, the record caches. To be settled for all of them together.
-4. **Pull size:** whether a full pull is fast enough at millions of
-   rows. The update reads only what is new, so a full pull happens once
-   per record change. If even that is too slow, a Parquet export to S3.

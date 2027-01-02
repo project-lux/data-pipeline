@@ -3,8 +3,11 @@
 Status: the framework, `getty_replacement_uris`, `type_overrides` and
 item 3 (downloads, linked sources, warning and error levels, decided on
 2026-12-01) of "The first artifacts" are implemented, and item 6
-(`APPEND`); items 4 and 5 are planned, and items 7 to 11 ("Applied
-changes: judgments, edits, rules and pairs", decided 2026-12-02).
+(`APPEND`), and so are items 4 and 5 and items 7 to 11 ("Applied
+changes: judgments, edits, rules and pairs", decided 2026-12-02). What this
+design asked for and is not built (publishing, directory downloads, the
+members still to come) is in [reviews/outstanding.md](reviews/outstanding.md),
+`ARTDOC-1` to `ARTDOC-9`.
 
 ## Why
 
@@ -196,27 +199,6 @@ now (`lux config check` says so, and `Download` refuses) until an artifact needs
 `macs.nt` (DNB; now `dnb_mappings`, made 2026-12-03), downloaded by hand,
 becomes a downloaded artifact ("The other files"). `lcsh/external_links.nt` is
 a download of the lcsh source instead (2026-12-03).
-
-### Later: generated in one place, downloaded everywhere else
-
-The end state, to come back to once there is somewhere to publish to: one
-record says both how to generate an artifact and where its published copy
-is downloaded from. The build machine generates it and publishes the files
-with their manifest entry; every other installation (a laptop, a test
-instance, a new build machine) downloads the published copy instead of
-running the generator, so it needs no SPARQL endpoint, Google credentials
-or source data. Until then a record is one or the other. Open when we come
-back to it:
-
-* where artifacts are published (an S3 bucket, a GitHub release, an HTTP
-  directory) and which command publishes (`lux artifact --publish`?);
-* how an installation chooses: a base configuration key saying generate or
-  download, or download whenever the generator cannot run here (a missing
-  source, no credentials);
-* the published manifest entry goes with the files, so a downloading
-  installation gets the md5s to check against and the publisher's
-  `generated_at`: its age is the published copy's, not the download's, and
-  `record_sha256` says whether the publisher's record matches this one.
 
 ## Sources an artifact needs
 
@@ -553,8 +535,8 @@ Also:
   `ConfigError`s for an unknown generator key and an overlapping `files`
   entry.
 * The web UI's config page shows the records with no change (it lists every
-  store). An artifacts page (list, check, "make again" through the runner) is
-  a later, separate PR.
+  store). The artifacts page (list, check, "make again" through the runner) is
+  `/artifacts` (docs/web.md).
 * `lux backup`: unchanged for now. Artifacts can be made again, and the
   manifest says how.
 
@@ -2107,11 +2089,6 @@ key changes:
   not read again and no record is mapped. This is the one exception to
   "age, then record". Built in PR 4.
 
-### Open
-
-* **Default `maxAgeDays`.** 90 is a guess; the right number depends on how
-  often the big sources are reloaded.
-
 ## The other files
 
 The audit of `data_dir` ([data-files.md](data-files.md), 2026-11-18) found these made outside the pipeline.
@@ -2170,9 +2147,3 @@ Not artifacts at all: `idmap_update_token.txt`, the change log (`changes/`),
   is not given `--force` (`lux artifact`'s would also replace a file that
   shrank past its `maxShrink`); when it fails, the build checks the
   artifacts again and stops only on one still an error.
-* **To come back to:** one record both generated and downloaded, so an
-  artifact is generated on the build machine, published, and downloaded by
-  every other installation ("Later: generated in one place, downloaded
-  everywhere else"). Needs a place to publish to first; until then a record
-  is one or the other.
-* `rsync` downloads for an artifact that is a directory.

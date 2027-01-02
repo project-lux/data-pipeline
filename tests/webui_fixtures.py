@@ -13,8 +13,8 @@ puts a few records in its caches and idmap, and `use_installation` points
 `lux_pipeline.runtime` at it for code that calls ``get_configs()``.
 
 The records are written here, in code. Never copy them from
-``docs/sample_config`` (out of date: classes that no longer exist, no
-``idmap_name``) or from ``config_cache/`` (the build machine's files,
+``docs/sample_config`` (out of date: it has drifted from the live
+configuration; docs/reviews/outstanding.md, SAMPLE-1) or from ``config_cache/`` (the build machine's files,
 untracked).
 """
 
