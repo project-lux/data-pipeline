@@ -34,7 +34,7 @@ class GbifMapper(Mapper):
 
         uri = f"{self.namespace}{data['key']}"
         top = model.Type(ident=uri)
-        rank = data['rank'].lower()
+        rank = (data.get('rank') or '').lower()
 
         names = []
 
@@ -47,6 +47,8 @@ class GbifMapper(Mapper):
         if not names and rank and rank in data and data[rank]:
             names.append(data[rank])
 
+        if not names:
+            return None
         top._label = names[0]
         top.identified_by = vocab.PrimaryName(content=names[0])
         for n in names[1:]:
@@ -58,39 +60,50 @@ class GbifMapper(Mapper):
         if rank in self.rank_types:
             top.classified_as = model.Type(ident=self.rank_types[rank])
 
+        # descriptions and species profiles: added by GBIFFetcher
         if "description" in data and data['description']:
             for d in data['description']:
-                desc = d['description']
-                lo = model.LinguisticObject(content=desc)
+                desc = d.get('description')
+                if not desc:
+                    continue
+                lo = vocab.Description(content=desc)
                 #front end doesn't render AAs here--do something else with this info?
-                if 'source' in d:
+                if d.get('source'):
                     source = d['source']
                     aa = model.AttributeAssignment()
                     aa.referred_to_by = model.LinguisticObject(content=source)
                     lo.assigned_by = aa
-                dlang = d.get('language', '')
+                # no language is no language: process_langs has an entry
+                # for "" (Serbo-Croatian's notation), and GBIF gives ""
+                # for most descriptions
+                dlang = d.get('language') or ''
                 if len(dlang) == 3:
                     dlang = self.lang_three_to_two.get(dlang, None)
-                lang = self.process_langs.get(dlang, None)
+                lang = self.process_langs.get(dlang, None) if dlang else None
                 if lang is not None:
                     lo.language = lang
                 top.referred_to_by = lo
 
         if "altids" in data and data['altids']:
+            seen = set()
             for a in data['altids']:
-                altid = a['sourceTaxonKey']
-                altname = vocab.AlternateName(content=altid)
+                altid = a.get('sourceTaxonKey')
+                if altid is None or (str(altid), a.get('source')) in seen:
+                    continue
+                seen.add((str(altid), a.get('source')))
+                # the taxon's key in another checklist: an identifier, not a name
+                ident = model.Identifier(content=str(altid))
                 #same as descriptions: AAs not handled here. 
                 #would be better to add classifications, but...not all in wikidata     
-                if 'source' in a:
+                if a.get('source'):
                     source = a['source']
                     if source in self.altid_types:
-                        altname.classified_as = model.Type(ident=self.altid_types[source])
+                        ident.classified_as = model.Type(ident=self.altid_types[source])
                     else:
                         aa = model.AttributeAssignment()
                         aa.referred_to_by = model.LinguisticObject(content=source)
-                        altname.assigned_by = aa
-                top.identified_by = altname
+                        ident.assigned_by = aa
+                top.identified_by = ident
 
         data = model.factory.toJSON(top)
         return {'data': data, 'identifier': record['identifier'], 'source': 'gbif'}
