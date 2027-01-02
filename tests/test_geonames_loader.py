@@ -256,3 +256,11 @@ def test_the_mapper_passes_a_loaded_place_through():
     mapper = object.__new__(GnMapper)
     out = mapper.transform({"identifier": "4839366", "data": data}, "Place")
     assert out == {"identifier": "4839366", "data": data, "source": "geonames"}
+
+
+# --- BUG47: the record's totalRecords wins --------------------------------------
+
+def test_the_records_total_wins_over_the_default(tmp_path):
+    cfg = {"name": "geonames", "namespace": NS, "datacache": DictCache()}
+    assert GnLoader({**cfg, "totalRecords": 13000000}).total == 13000000
+    assert GnLoader(cfg).total == GnLoader.DEFAULT_TOTAL == 12363290
