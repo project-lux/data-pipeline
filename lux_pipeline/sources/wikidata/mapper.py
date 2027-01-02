@@ -14,8 +14,8 @@ logger = logging.getLogger("lux_pipeline")
 
 class WdMapper(Mapper, WdConfigManager):
     def __init__(self, config):
-        WdConfigManager.__init__(self, config)
-        Mapper.__init__(self, config)
+        # WdConfigManager's, then Mapper's (the reverse of the MRO)
+        super().__init__(config)
         self.acquirer = None
         self.precision_map = {11: "D", 12: "h", 13: "m", 14: "s", 10: "M", 9: "Y"}
         self.process_all_langs = False

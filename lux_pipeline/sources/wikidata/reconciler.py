@@ -8,8 +8,8 @@ logger = logging.getLogger("lux_pipeline")
 class WdReconciler(LmdbReconciler, WdConfigManager):
 
     def __init__(self, config):
-        WdConfigManager.__init__(self, config)
-        LmdbReconciler.__init__(self, config)
+        # WdConfigManager's, Reconciler's, then LmdbReconciler's (the reverse of the MRO)
+        super().__init__(config)
         self.ext_hash = dict(NAMESPACE_PREFIXES)
 
     def should_reconcile(self, rec, reconcileType="all"):

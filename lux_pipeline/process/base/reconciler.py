@@ -3,6 +3,7 @@ from lux_pipeline.process.utils.mapper_utils import get_year_from_timespan
 from lux_pipeline.storage.lmdb.index import open_index
 from lux_pipeline.process.utils.objects import resolve_object, roots_of
 from lux_pipeline.config_schema import INDEXES, Index
+from lux_pipeline.process.base.component import Component
 import re
 import time
 
@@ -10,8 +11,9 @@ logger = logging.getLogger("lux_pipeline")
 
 
 # Abstract class definition, useless without actual data
-class Reconciler(object):
+class Reconciler(Component):
     def __init__(self, config):
+        super().__init__(config)
         self.config = config
         self.namespace = config["namespace"]
         self.configs = config["all_configs"]

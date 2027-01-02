@@ -3,6 +3,7 @@
 
 import logging
 import re
+from lux_pipeline.process.base.component import Component
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -158,8 +159,9 @@ def property_uri(prop, value, recid=None):
     return None
 
 
-class WdConfigManager(object):
+class WdConfigManager(Component):
     def __init__(self, config):
+        super().__init__(config)
         self.config = config
         self.configs = config["all_configs"]
         self.property_to_source = {}

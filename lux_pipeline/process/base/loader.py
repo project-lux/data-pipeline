@@ -130,6 +130,7 @@ import ujson as json
 from lxml import etree
 from lux_pipeline.process.utils import marc, safe_xml
 
+from lux_pipeline.process.base.component import Component
 from lux_pipeline.progress import Sliced, null_progress
 from lux_pipeline.process.utils.io import (JSON_EXTENSIONS, count_lines, is_ignored_name,
                                           matches_any, open_compressed, strip_compression)
@@ -212,7 +213,7 @@ class LmdbPointer(Pointer):
         return self.info[1]
 
 
-class Loader(Sliced):
+class Loader(Sliced, Component):
     # a subclass may add container step names of its own: list them here
     # and register their iterate_* functions in step_functions (see
     # sources/dnb/loader.py for one)
@@ -225,6 +226,7 @@ class Loader(Sliced):
     rows_run = None
 
     def __init__(self, config):
+        super().__init__(config)
         self.config = config
         self.in_url = config.get("remoteDumpFile", "")
         self.in_path = config.get("dumpFilePath", "")
