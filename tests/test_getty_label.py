@@ -3,6 +3,7 @@ English preferred name is the label, empty coordinates keep the Place,
 AAT's `broader` follows the class, and a record with no name maps to
 nothing in all three."""
 
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -138,3 +139,32 @@ def test_a_statement_with_a_string_label_is_as_before():
     m = mapper(AatMapper, "aat")
     assert _lang_of(m.process_getty_statement(statement("en"))) == \
         _lang_of(m.process_getty_name(name("Thing", "en", pref=False)))
+
+
+# --- BUG50: transform leaves its row's part_of alone --------------------------
+
+
+def tgn_place():
+    return {"type": "Place", "identified_by": [name("Oxford", "en")],
+            "part_of": [{"id": "http://vocab.getty.edu/tgn/7002445", "_label": "England"}],
+            "broader": [{"id": "http://vocab.getty.edu/tgn/7008591", "_label": "Oxfordshire"}]}
+
+
+def aat_term():
+    t = term()
+    t["broader"] = [{"id": "http://vocab.getty.edu/aat/300037681", "_label": "furniture"}]
+    return t
+
+
+@pytest.mark.parametrize("cls,name_,data,rectype", [
+    (AatMapper, "aat", aat_term(), "Type"),
+    (TgnMapper, "tgn", tgn_place(), "Place"),
+])
+def test_transform_leaves_the_row_as_it_was_and_maps_the_same_twice(cls, name_, data, rectype):
+    m = mapper(cls, name_)
+    r = row(name_, data)
+    before = copy.deepcopy(r)
+    first = m.transform(r, rectype)["data"]
+    assert r == before
+    second = m.transform(r, rectype)["data"]
+    assert first == second
