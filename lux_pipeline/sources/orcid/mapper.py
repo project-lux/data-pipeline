@@ -130,7 +130,8 @@ class OrcidMapper(Mapper):
         name = self.get_text(rec, "./person:person/person:name/personal-details:credit-name")
 
         if name is None:
-            name = f"{firstname} {famname}".strip()
+            # a missing part is left out, not written "None"
+            name = " ".join(p for p in (firstname, famname) if p)
         if not name:
             # I don't think this is possible... but maybe you can set all names private?
             return None
