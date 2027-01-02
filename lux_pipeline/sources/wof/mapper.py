@@ -1,7 +1,7 @@
 import logging
 from lux_pipeline.process.base.mapper import Mapper
 from cromulent import model, vocab
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 import json
 import numpy as np
 
@@ -51,6 +51,11 @@ def ramerdouglas(line, dist):
     return [tuple(pts[i]) for i in recurse(0, len(line) - 1)]
 
 
+def is_ring(coords):
+    """Whether `coords` is a list of [x, y] points (integers or floats)."""
+    return len(coords[0]) == 2 and isinstance(coords[0][0], (int, float))
+
+
 class WofMapper(Mapper):
     def __init__(self, config):
         Mapper.__init__(self, config)
@@ -65,6 +70,39 @@ class WofMapper(Mapper):
 
     def guess_type(self, data):
         return model.Place
+
+    def simplify_ring(self, ring):
+        """`ring`, a list of [x, y] points, simplified to at most about 600
+        points when it has more than 350, its coordinates rounded to five
+        places; None when it is so small as to be a point."""
+        if len(ring) > 350:
+            factor = 500 / (len(ring) * 10)
+            while True:
+                try:
+                    nring = ramerdouglas(ring, factor)
+                except:
+                    return None
+                if len(nring) < 100:
+                    factor /= 2
+                elif len(nring) > 600:
+                    factor *= 2
+                else:
+                    ring = nring
+                    break
+        elif len(ring) == 1:
+            # a point: this will fall out at the area stage anyway
+            logger.debug(f"point? {ring}")
+            return None
+        try:
+            rounded = [[round(x[0], 5), round(x[1], 5)] for x in ring]
+        except:
+            logger.warning(f"FAILED: {ring}")
+            raise
+        p = Polygon(rounded)
+        if p.area * 1000 < 5:
+            # Polygon is so small as to be a point
+            return None
+        return rounded
 
     def transform(self, record, rectype, reference=False):
         rec = record["data"]
@@ -156,81 +194,45 @@ class WofMapper(Mapper):
         if "geom:latitude" in props and not point:
             point = [props["geom:longitude"], props["geom:latitude"]]
         if "mps:latitude" in props and not point:
-            point = [props["mps:longitude"], props["lbl:latitude"]]
+            point = [props["mps:longitude"], props["mps:latitude"]]
 
         geom = rec["geometry"]
         t = geom["type"]
         coords = geom["coordinates"]
-        if t == "MultiPolygon":
+        parts = []
+        if t == "MultiPolygon" and len(coords) > 1:
+            # A real multipolygon: each part's outer ring (its holes left
+            # out), those too small to be more than a point, and any with
+            # fewer than three points (no ring at all), dropped. A polygon
+            # with holes is still its bounding box, as before.
+            for poly in coords:
+                if poly and poly[0] and is_ring(poly[0]) and len(poly[0]) >= 3:
+                    ring = self.simplify_ring(poly[0])
+                    if ring:
+                        parts.append(ring)
+            coords = parts[:1] if len(parts) == 1 else []
+        elif t == "MultiPolygon":
             # Many of these are actually just Polygons
             # No need for geojson/shapely
             while len(coords) == 1:
                 coords = coords[0]
-            if len(coords[0]) != 2 or type(coords[0][0]) != float:
-                # A real multipolygon :( Just use bounding box for now
+            if not is_ring(coords):
                 coords = []
             else:
                 t = "Polygon"
         elif t == "Polygon":
             while len(coords) == 1:
                 coords = coords[0]
-            if len(coords[0]) != 2 or type(coords[0][0]) != float:
+            if not is_ring(coords):
                 coords = []
         else:
             coords = []
 
-        if coords:
-            if len(coords) > 350:
-                factor = 500 / (len(coords) * 10)
-                while True:
-                    try:
-                        ncoords = ramerdouglas(coords, factor)
-                    except:
-                        coords = []
-                        break
-                    if len(ncoords) < 100:
-                        factor /= 2
-                    elif len(ncoords) > 600:
-                        factor *= 2
-                    else:
-                        coords = ncoords
-                        break
-                coords = [coords]
-            else:
-                if len(coords) != 1:
-                    coords = [coords]
+        if coords and not parts:
+            ring = self.simplify_ring(coords)
+            coords = [ring] if ring else []
 
-            # somehow can be a point?
-            if len(coords) == 1 and len(coords[0]) == 2 and type(coords[0][1]) == float:
-                # This will fall out at the area stage anyway
-                logger.debug(f"point? {coords}")
-                logger.debug(f"From: {geom['coordinates']}")
-                coords = []
-
-            if coords:
-                try:
-                    rounded = [[round(x[0], 5), round(x[1], 5)] for x in coords[0]]
-                except:
-                    logger.warning(f"FAILED: {coords}")
-                    raise
-                remove_idx = []
-                for x in range(len(coords) - 1):
-                    if coords[x] == coords[x + 1]:
-                        # drat
-                        remove_idx.append(x)
-                if remove_idx:
-                    remove_idx.reverse()
-                    for idx in remove_idx:
-                        coords.pop(idx)
-
-                p = Polygon(rounded)
-                if p.area * 1000 < 5:
-                    # Polygon is so small as to be a point
-                    coords = []
-                else:
-                    coords = [rounded]
-
-        if not coords and bbox:
+        if not coords and len(parts) < 2 and bbox:
             # Make a polygon from the bounding box; a degenerate (zero-width)
             # box is dropped
             coords = [
@@ -251,10 +253,12 @@ class WofMapper(Mapper):
             else:
                 coords = [rounded]
 
-        if coords:
+        if len(parts) > 1:
+            top.defined_by = MultiPolygon([Polygon(p) for p in parts]).wkt
+        elif coords:
             p = Polygon(coords[0])
             top.defined_by = p.wkt
-        else:
+        elif point:
             top.defined_by = f"POINT ({point[0]} {point[1]} )"
 
         data = model.factory.toJSON(top)
