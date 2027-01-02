@@ -78,12 +78,15 @@ def open_dump(path):
 class GnLoader(Loader):
     ZIP_TYPE = "zip/lines/tabtext"
     TEXT_TYPE = "lines/tabtext"
+    # the progress bar's total when the record sets no totalRecords (a 2025 count)
+    DEFAULT_TOTAL = 12363290
 
     def __init__(self, config):
         Loader.__init__(self, config)
         self.namespace = config['namespace']
         self.child_parent = {}
-        self.total = 12363290
+        if self.total <= 0:
+            self.total = self.DEFAULT_TOTAL
 
     def prepare(self, my_slice=-1, max_slice=-1, load_type="records", max_records=-1,
                 progress=null_progress, path=None, path_type=None):

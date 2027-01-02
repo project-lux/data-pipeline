@@ -43,11 +43,13 @@ class ViafLoader(Loader):
     # the identifier index (a source's identifier -> its VIAF cluster) is
     # written as the dump is loaded
     index_rows = ("reconcile_id",)
+    # the progress bar's total when the record sets no totalRecords (a 2025 count)
+    DEFAULT_TOTAL = 14000000
 
     def __init__(self, config):
         Loader.__init__(self, config)
         if self.total <= 0:
-            self.total = 14000000
+            self.total = self.DEFAULT_TOTAL
 
     def wikidata(self):
         """The wikidata source's configuration, or None (the mapper's)."""

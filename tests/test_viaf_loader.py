@@ -183,3 +183,11 @@ def test_a_load_with_wikidata_in_the_same_run_is_refused(tmp_path, clear):
 def test_a_load_without_wikidata_in_the_run_and_its_datacache_loaded_passes(tmp_path):
     make_loader(tmp_path, {"wikidata": wikidata()}).check(
         "records", sources=("ror", "viaf"), clear=True)
+
+
+# --- BUG47: the record's totalRecords wins --------------------------------------
+
+def test_the_records_total_wins_over_the_default(tmp_path):
+    cfg = {"name": "viaf", "datacache": Cache()}
+    assert ViafLoader({**cfg, "totalRecords": 15000000}).total == 15000000
+    assert ViafLoader(cfg).total == ViafLoader.DEFAULT_TOTAL == 14000000
