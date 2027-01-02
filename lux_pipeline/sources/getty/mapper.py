@@ -119,9 +119,11 @@ class GettyMapper(Mapper):
         if "language" in js:
             lang = js["language"][0]["_label"]
             if type(lang) == list:
+                # the first short code, as for a name
                 for l in lang:
                     if len(l) < 4:
                         lang = l
+                        break
             if len(lang) > 2:
                 ll = lang[:2]
             else:
@@ -333,7 +335,8 @@ class AatMapper(GettyMapper):
             brdrs2 = rec.get("broader", [])
             if type(brdrs2) != list:
                 brdrs2 = [brdrs2]
-            brdrs.extend(brdrs2)
+            # a new list: the row's own part_of is left as it is
+            brdrs = list(brdrs) + list(brdrs2)
             for br in brdrs:
                 if type(br) == str:
                     br = {"id": br, "_label": ""}
@@ -537,7 +540,8 @@ class TgnMapper(GettyMapper):
             brdrs2 = rec.get("broader", [])
             if type(brdrs2) != list:
                 brdrs2 = [brdrs2]
-            brdrs.extend(brdrs2)
+            # a new list: the row's own part_of is left as it is
+            brdrs = list(brdrs) + list(brdrs2)
 
             has_300449152 = False
             for br in brdrs:
