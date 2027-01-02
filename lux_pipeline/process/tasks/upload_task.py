@@ -46,7 +46,7 @@ class UploadManager(TaskManager):
     def prepare_single(self, name):
         uploader = make_uploader(self.configs, name, params={
             k: getattr(self.args, k, None)
-            for k in ("remove_unlinked", "remove", "limit", "allow_unsigned")})
+            for k in ("remove_unlinked", "remove", "limit", "allow_unsigned", "dry_run")})
         existing = getattr(self.args, "file", None)
         if uploader.needs_review and not existing:
             self.to_review += [(name, u) for u in uploader.get_uploads()]

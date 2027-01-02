@@ -929,7 +929,10 @@ uploader which go where; a transfer is how one moves.
   read again `BATCH` at a time and only what is still to be made made
   (`decide`: done, skipped or edit, against the revision read), a line a row
   to `log_path`; credentials `~/.lux/wikidata-bot.json`, 0600; `STOP` codes
-  (a refused login, a block, six hours of lag) end the run.
+  (a refused login, a block, six hours of lag) end the run. `dry_run`: read
+  with a client that never logged in (`reader`), decide the same, post
+  nothing; an edit it would make is `would` in the log (the item's values
+  changed as it would change them), tallied in `DRY_TALLY`.
 
 Each module's docstring describes its entry keys. `.part` (`base.PART`) marks
 a file still arriving over HTTP or S3.
@@ -1533,7 +1536,9 @@ option), then `check_files` and the pointer's token; one that fails is removed, 
 moved to `fetched/<plan>/` and pruned to `KEEP_FETCHED` (2, never the one just fetched:
 `prune_plans(current=)`); `sent` is the mark `finish` puts in `sender.json` (every upload arrived,
 no `--limit`, still the latest; `--remove` needs a mark made with it; never a file in the plan's
-directory). `--file` (`uploads_from`, the planning machine): `check_plan` (this
+directory; never after `--dry-run`, the `dry_run` option, whose `check_writable` logs in to
+nothing and whose uploads go to the transfer's `dry_run`). `--file` (`uploads_from`, the planning
+machine): `check_plan` (this
 machine, this idmap, the idmap's update token unchanged), `check_files` and `check_signature`. `uploads_of`: the rows by
 item, removals only with `--remove`, the first `--limit` edits as whole items, in uploads of
 `ITEMS_PER_UPLOAD` items, each naming its published plan; `process` sends nothing once the pointer

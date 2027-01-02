@@ -679,9 +679,12 @@ class LuxIdUploader(LuxIdPlans):
     (`uploads_from`: this machine, this idmap, its token unchanged, signed). Either
     way its removals are left out but with ``--remove``, ``--limit N``
     sends its first N edits, and ``perMinute`` (60) is every request the
-    workers make, shared between them."""
+    workers make, shared between them. ``--dry-run`` reads each item and
+    decides as a send would, logs in to nothing and posts nothing: the
+    edits it would make are the rows marked ``would`` in the run's
+    ``w<n>.edits``, and the plan is not marked sent."""
 
-    options = ("remove", "limit", "allow_unsigned")
+    options = ("remove", "limit", "allow_unsigned", "dry_run")
     dest_prefix = WIKIDATA
     optional_keys = {"perMinute": 60, "plans": None}
 
@@ -880,10 +883,21 @@ class LuxIdUploader(LuxIdPlans):
             return None
         return sent
 
+    def check_writable(self):
+        """A dry run logs in to nothing: None."""
+        if self.params.get("dry_run"):
+            return None
+        return super().check_writable()
+
     def finish(self, uploads):
         """Once every upload of a published plan has arrived, and it is
         still the latest, mark it sent (`sent`). Not after ``--limit``,
-        which sends only part of it."""
+        which sends only part of it, nor after ``--dry-run``."""
+        if self.params.get("dry_run"):
+            where = f" in {self.run_prefix}" if self.run_prefix else ""
+            logger.info(f"upload {self.name}: a dry run: nothing was sent; the edits it would "
+                        f"make are the rows marked 'would' in w<n>.edits{where}")
+            return
         plans = {u.get("plan") for u in uploads}
         if (self.fetched is None or self.params.get("limit") or len(plans) != 1
                 or None in plans):
@@ -1006,4 +1020,5 @@ class LuxIdUploader(LuxIdPlans):
         return self._wikidata.upload(
             upload["src"], upload["dest"], self.progress, upload["label"], rows=upload["rows"],
             prop=LUX_ID_PROPERTY, summaries=self.SUMMARIES, kind=WikidataItem.class_of,
-            per_minute=self.per_minute(), log_path=log, tally=self.tally)
+            per_minute=self.per_minute(), log_path=log, tally=self.tally,
+            dry_run=bool(self.params.get("dry_run")))

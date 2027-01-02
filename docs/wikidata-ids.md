@@ -227,6 +227,12 @@ and `edit` rights.
 
 * `--limit N` makes only the first N edits, whole items: a small run to
   look at on Wikidata before the rest.
+* `--dry-run` rehearses the send against Wikidata as it is now: it fetches
+  and checks the plan as a send does, reads each item and decides each row
+  the same way, but logs in to nothing and posts nothing. Each row is a
+  line of the run's `w<n>.edits` as in a send, an edit it would make marked
+  `would` with the statement it would change; the plan is not marked sent.
+  It reads at the bot's pace (`perMinute`).
 * The plan's removals are left out, and counted, unless `--remove`.
 * `perMinute` (60) is every request the workers make, reads and edits,
   shared between them: run it with `--max-workers 1`.

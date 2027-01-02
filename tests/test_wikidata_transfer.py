@@ -236,6 +236,40 @@ def test_each_rows_outcome_is_tallied_even_when_an_edit_fails(tmp_path):
                      "edits failed": 1}
 
 
+def test_a_dry_run_reads_and_decides_but_logs_in_to_nothing_and_edits_nothing(tmp_path):
+    api = Api(Q2=[(B, "normal")], Q3=[(C, "normal")], Q5=[(A, "normal")],
+              Q6=[(B, "normal"), (K, "normal")])
+    api.deleted.add("Q4")
+    t = transfer(api, tmp_path)
+    t.connect = lambda per_minute=None: pytest.fail("a dry run logs in to nothing")
+    api.edit = lambda params: pytest.fail("a dry run edits nothing")
+    tally = {}
+    rows = [("Q1", "add", "", A, "new"), ("Q2", "replace", B, A, "dead"),
+            ("Q3", "remove", C, "", "dead"), ("Q4", "add", "", B, "new"),
+            ("Q5", "add", "", A, "new"),
+            # one item's rows follow each other, as if the first were made
+            ("Q6", "remove", B, "", "other_record"), ("Q6", "replace", K, A, "dead"),
+            ("Q6", "add", "", A, "new")]
+    made, log = send(t, rows, tmp_path, tally=tally, dry_run=True)
+    assert made == (0, 0)
+    assert [line[4:] for line in log] == [
+        ("would", ""), ("would", f"Q2${B}"), ("would", f"Q3${C}"), ("skipped", "deleted"),
+        ("done", "there already"), ("would", f"Q6${B}"), ("would", f"Q6${K}"),
+        ("done", "there already")]
+    assert tally == {"edits it would make": 5, "edits done already": 2, "rows skipped": 1}
+    assert (values(api, "Q2"), values(api, "Q3"), values(api, "Q6")) == ({B}, {C}, {B, K})
+
+
+def test_a_dry_run_reads_with_a_client_that_never_logged_in(tmp_path, monkeypatch):
+    t = WikidataTransfer(credentials=str(tmp_path / "none.json"))
+    api = Api(Q1=[])
+    made = []
+    monkeypatch.setattr(wikidata, "WikidataApi",
+                        lambda url, agent, per_minute: made.append(per_minute) or api)
+    send(t, [("Q1", "add", "", A, "new")], tmp_path, dry_run=True)
+    assert made == [30] and t.api is api and not api.edits
+
+
 @pytest.mark.parametrize("code", ["assertbotfailed", "badtoken", "blocked"])
 def test_a_login_that_will_not_do_stops_at_once(tmp_path, code):
     api = Api()
