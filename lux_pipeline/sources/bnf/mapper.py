@@ -93,7 +93,8 @@ class BnfXmlMapper(Mapper):
             if notes:
                 top.referred_to_by = vocab.Description(content=notes)
 
-        gender = me.xpath('//foaf:gender/text()',namespaces=nss)
+        # this person's own, not the first in the document
+        gender = me.xpath('./foaf:gender/text()',namespaces=nss)
         if len(gender) >= 1:
             gender = self.to_plain_string(gender[0])
         if gender:
