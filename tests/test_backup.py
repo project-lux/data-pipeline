@@ -30,6 +30,7 @@ from lux_pipeline.storage.idmap.filesystem import FsMap
 from lux_pipeline.storage.idmap.memory import IdMap as MemIdMap
 from lux_pipeline.storage.portable import dumps, read_jsonl
 from lux_pipeline.storage.postgres.base import LineReader, PostgresStorage, copy_text
+from sql_text import sql_text
 
 LUX = "https://lux.collections.yale.edu/data/"
 
@@ -63,6 +64,9 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params=None):
+        if not isinstance(sql, str):
+            self.conn.composed.append(sql)
+            sql = sql_text(sql)
         self.conn.begin()
         self.conn.log.append(sql.split()[0] if "pg_" in sql else sql)
         table = params[0] if params else None
@@ -107,6 +111,7 @@ class FakeConn:
         self.indexes = indexes or {}
         self.loaded = {}
         self.log = []
+        self.composed = []        # the statements handed to execute as psycopg2.sql compositions
         self.in_transaction = False
         self._autocommit = True
         self.session = None
@@ -239,6 +244,22 @@ def test_restore_into_a_scratch_table(tmp_path, pg):
     entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
     restore(fake_idmap(pg, table="scratch"), str(tmp_path), entry)
     assert pg.loaded == {"scratch": IDMAP_TABLES["idmap"], "scratch_yuid": IDMAP_TABLES["idmap_yuid"]}
+
+
+def test_restore_composes_catalogue_names_as_identifiers(tmp_path, pg):
+    """A constraint's or an index's name, read from pg_constraint and
+    pg_class, is composed as an identifier, never spliced into the text."""
+    entry = backup(fake_idmap(pg), "map", "idmap", str(tmp_path))
+    pg.constraints["idmap"] = [('odd"pkey', "PRIMARY KEY (uri)")]
+    pg.indexes["idmap"] = [('odd"idx', "CREATE INDEX x ON public.idmap USING btree (yuid, uri)")]
+    pg.log.clear()
+    restore(fake_idmap(pg), str(tmp_path), entry)
+    log = [s for s in pg.log if s != "SELECT"]
+    assert 'DROP INDEX "odd""idx"' in log
+    assert 'ALTER TABLE idmap DROP CONSTRAINT "odd""pkey"' in log
+    assert 'ALTER TABLE idmap ADD CONSTRAINT "odd""pkey" PRIMARY KEY (uri)' in log
+    # every drop and re-add: idmap's index and constraint, idmap_yuid's constraint
+    assert len(pg.composed) == 5
 
 
 def test_restore_refuses_a_table_missing_a_backed_up_column(tmp_path, pg):

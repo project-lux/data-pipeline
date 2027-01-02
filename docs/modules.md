@@ -1258,7 +1258,8 @@ operating-system user, as libpq would; `of(cfgs)` is that over `PostgresStorage.
 `describe()` (`host:port` or `local socket`, database, user: the dashboard's line), `connect(dbname=None,
 timeout=5)` (None: no `connect_timeout`, as `pg_tune.Server.inspect` connects), `version_of(cur)`,
 `probe()` (testinstall, initialize), `database_status(name)` and `create_database(name)` (initialize;
-each tries the configured database, then `postgres`). Nothing here is a store: no table, no pool
+each tries the configured database, then `postgres`; the name composed with `psycopg2.sql.Identifier`,
+after `lux initialize` refused one `StoreName.problem` rejects). Nothing here is a store: no table, no pool
 
 ## `storage/lmdb/distribution.py`
 

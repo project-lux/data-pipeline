@@ -196,6 +196,29 @@ def test_create_db_configures_the_database_and_an_empty_idmap(tmp_path, monkeypa
     assert "idmap: map_idmap.json" not in out          # the sample already names the Postgres store
 
 
+@pytest.mark.parametrize("name", ['a"b', "a b", "Lux", "x; drop table y"])
+def test_dbname_is_refused_before_anything_connects(tmp_path, monkeypatch, name):
+    """--dbname is a plain Postgres name (`StoreName`), checked before the
+    installation is touched."""
+    monkeypatch.setattr(initialize, "Installation",
+                        lambda *a, **kw: pytest.fail("the installation was started"))
+    args = Namespace(command="initialize")
+    handler = initialize.CommandHandler(None)
+    handler.parse_args(args, [str(tmp_path / "inst"), "--dbname", name])
+    with pytest.raises(ValueError, match=r"--dbname .* cannot name a Postgres"):
+        handler.process(args, [])
+
+
+def test_a_typed_database_name_is_refused_before_its_status_is_asked(tmp_path, monkeypatch, capsys,
+                                                                    db_setup):
+    monkeypatch.setattr(PostgresServer, "database_status",
+                        lambda self, name, timeout=5: pytest.fail(f"asked about {name!r}"))
+    init([str(tmp_path / "a")], keyboard=Keyboard(['a"b']))
+    out = capsys.readouterr().out
+    assert "database: FAILED: ValueError: the database name 'a\"b' cannot name a Postgres" in out
+    assert db_setup == []
+
+
 def test_prompt_is_asked_at_a_tty_and_a_no_skips(tmp_path, monkeypatch, capsys, db_setup):
     keyboard = Keyboard(["", "n"])
     root = tmp_path / "a"

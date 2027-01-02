@@ -9,11 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from psycopg2 import sql
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lux_pipeline.storage.postgres import pg_tune, server as server_module
 from lux_pipeline.storage.postgres.server import PostgresServer
+from sql_text import sql_text
 
 USER = os.getenv("USER")
 
@@ -30,6 +32,8 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params=None):
+        self.conn.statements.append(sql)
+        sql = sql_text(sql)
         self.conn.executed.append((sql, params))
         self.row = self.conn.answer(sql, params)
 
@@ -47,6 +51,7 @@ class FakeConnection:
     def __init__(self, kw, answers):
         self.kw, self.answers = kw, answers
         self.executed, self.closed, self.autocommit = [], False, False
+        self.statements = []      # as handed to execute: a string or a psycopg2.sql composition
 
     def answer(self, sql, params):
         for start, row in self.answers.items():
@@ -138,6 +143,17 @@ def test_create_database_runs_in_autocommit(connect):
     conn = connect.made[0]
     assert conn.autocommit and conn.closed
     assert conn.executed == [('CREATE DATABASE "newdb"', None)]
+
+
+@pytest.mark.parametrize("name, text", [("lux_test", 'CREATE DATABASE "lux_test"'),
+                                        ('a"b', 'CREATE DATABASE "a""b"'),
+                                        ("a b", 'CREATE DATABASE "a b"')])
+def test_create_database_composes_the_name_as_an_identifier(connect, name, text):
+    s = PostgresServer.from_cache_defaults({"dbname": "lux"})
+    s.create_database(name)
+    conn = connect.made[0]
+    assert conn.statements == [sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name))]
+    assert conn.executed == [(text, None)]
 
 
 def test_pg_tune_reads_the_server_through_it(connect, monkeypatch):

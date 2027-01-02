@@ -1504,7 +1504,7 @@ no one is at the keyboard.
 | `--clone [URL]` | Clone this configuration repository (default project-lux/pipeline-configs). |
 | `--samples` | Install the sample configuration instead. |
 | `--no-schemas` | Do not fetch the JSON schemas. |
-| `--dbname NAME` | The Postgres database to create or adopt (default `lux`). |
+| `--dbname NAME` | The Postgres database to create or adopt (default `lux`); lower case letters, digits and `_` (a typed name too), else refused. |
 | `--create-db` | Create the database and idmap without asking. |
 | `--no-create-db` | Never offer to create the database. |
 | `--home-dotenv` | Put the `.env` in `~/.lux` without asking. |
@@ -1541,7 +1541,7 @@ after the restart, `pg-tune-2-after-restart.sql` and
 | `--io-path DIR` | Where to probe (default the data directory). |
 | `--all` | Print settings that are already right too. |
 | `--no-db` | Do not connect; size from the machine alone. |
-| `--idmap-table T` | The idmap's table, whose size sizes `shared_buffers` (default from its map record). |
+| `--idmap-table T` | The idmap's table, whose size sizes `shared_buffers` (default from its map record); a plain Postgres name (lower case letters, digits, `_`), else refused. |
 | `--sql DIR` | Also write the statements as SQL files and print how to run them. |
 
 ### lux guess-dump-type
