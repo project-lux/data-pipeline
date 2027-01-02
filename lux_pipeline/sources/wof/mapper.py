@@ -74,7 +74,9 @@ class WofMapper(Mapper):
     def simplify_ring(self, ring):
         """`ring`, a list of [x, y] points, simplified to at most about 600
         points when it has more than 350, its coordinates rounded to five
-        places; None when it is so small as to be a point."""
+        places and a point equal to the one before it dropped; None when it
+        is so small as to be a point, or too few points are left for a
+        polygon."""
         if len(ring) > 350:
             factor = 500 / (len(ring) * 10)
             while True:
@@ -98,6 +100,12 @@ class WofMapper(Mapper):
         except:
             logger.warning(f"FAILED: {ring}")
             raise
+        # repeated points (in the source, or made so by the rounding) add
+        # nothing to the shape
+        rounded = [pt for i, pt in enumerate(rounded) if i == 0 or pt != rounded[i - 1]]
+        if len(rounded) < 4:
+            # three distinct points and the closing one make the smallest ring
+            return None
         p = Polygon(rounded)
         if p.area * 1000 < 5:
             # Polygon is so small as to be a point

@@ -117,3 +117,34 @@ def test_a_part_with_two_points_is_dropped_not_the_record(wof):
                     "coordinates": [[square(0, 0)], [square(5, 5)], [[[9.0, 9.0], [9.5, 9.5]]]]})
     got = wkt.loads(defined_by(wof, feat))
     assert got.geom_type == "MultiPolygon" and len(got.geoms) == 2
+
+
+# --- BUG43: repeated points -------------------------------------------------------
+
+def test_a_repeated_point_is_dropped_from_the_polygon(wof):
+    ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 0.0]]
+    assert defined_by(wof, feature({"type": "Polygon", "coordinates": [ring]})) == \
+        "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_points_made_equal_by_the_rounding_are_dropped(wof):
+    ring = [[0.0, 0.0], [1.0, 0.0], [1.000001, 0.000002], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]
+    assert defined_by(wof, feature({"type": "Polygon", "coordinates": [ring]})) == \
+        "POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"
+
+
+def test_a_repeated_point_is_dropped_from_each_multipolygon_part(wof):
+    a = square(0, 0)
+    a.insert(1, list(a[0]))
+    b = square(10, 10)
+    b.insert(3, list(b[2]))
+    geom = wkt.loads(defined_by(wof, feature({"type": "MultiPolygon", "coordinates": [[a], [b]]})))
+    assert geom.geom_type == "MultiPolygon"
+    assert [len(p.exterior.coords) for p in geom.geoms] == [5, 5]
+
+
+def test_a_ring_left_with_too_few_points_falls_back_as_too_small(wof):
+    # a sliver whose points round to two: too small, so the bounding box
+    ring = [[0.0, 0.0], [1.0, 0.0], [1.000001, 0.0], [0.0, 0.000001], [0.0, 0.0]]
+    feat = feature({"type": "Polygon", "coordinates": [ring]}, **{"geom:bbox": "0,0,2,2"})
+    assert defined_by(wof, feat) == "POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))"
