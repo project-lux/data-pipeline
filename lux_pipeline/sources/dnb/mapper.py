@@ -69,14 +69,13 @@ class DnbMapper(Mapper):
         active = None
         if "periodOfActivity" in rec:
             doa = rec["periodOfActivity"]
-            if "-" in doa[1:]:
-                # can split into range. Otherwise, what to do with '1800'?
-                try:
-                    bs, es = doa.split("-")
-                except:
-                    # multiple -s??
-                    # print(doa)
-                    pass
+            if type(doa) == list:
+                doa = doa[0] if doa else ""
+            parts = doa.split("-") if type(doa) == str and "-" in doa[1:] else []
+            if len(parts) == 2:
+                # a range: begin and end. Otherwise ('1800', or several
+                # -s), what to do?
+                bs, es = parts
                 try:
                     b, be = make_datetime(bs)
                 except:
@@ -400,14 +399,15 @@ class DnbMapper(Mapper):
             dep = rec["depiction"]
             if type(dep) != list:
                 dep = [dep]
+            name = getattr(top, "_label", "")
             for d in dep:
                 # Image is actually in @id
                 jpg = d["@id"]
                 jpg = jpg.replace(" ", "_")
                 if "%20" in jpg:
                     jpg = jpg.replace("%20", "_")
-                do = vocab.DigitalImage(label=f"Digital Image of {pn}")
-                vi = model.VisualItem(label=f"Appearance of {pn}")
+                do = vocab.DigitalImage(label=f"Digital Image of {name}")
+                vi = model.VisualItem(label=f"Appearance of {name}")
                 do.access_point = model.DigitalObject(ident=jpg)
                 vi.digitally_shown_by = do
                 top.representation = vi
