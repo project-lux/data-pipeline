@@ -35,10 +35,12 @@ import re
 import shutil
 from urllib.parse import urlsplit
 
+from lux_pipeline.process.network.http import USER_AGENT
+from lux_pipeline.process.network.sparql import tsv_literal
 from lux_pipeline.process.network.wikidata import API, WikidataApi, WikidataApiError
 from lux_pipeline.sources.wikidata.base import EQUIVALENT_URIS, PREF_MAP, property_uri
 
-from .base import USER_AGENT, ArtifactError, ArtifactGenerator, tsv_literal
+from .base import ArtifactError, ArtifactGenerator
 from .pairs import SparqlPairs
 
 logger = logging.getLogger("lux_pipeline")

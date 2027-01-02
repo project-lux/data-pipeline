@@ -17,12 +17,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from lux_pipeline.artifacts import base
 from lux_pipeline.artifacts.wikidata import BotEdits
 from lux_pipeline.config_checks import UploadCheck
 from lux_pipeline.process.base import uploader as base_uploader
 from lux_pipeline.process.base.uploader import NothingDue
 from lux_pipeline.process.network.base import Transfer
+from lux_pipeline.process.network.sparql import SparqlClient
 from lux_pipeline.process.utils.io import md5_file
 from lux_pipeline.sources.wikidata import uploader as wd_uploader
 from lux_pipeline.sources.wikidata.uploader import LuxIdPlanner, LuxIdUploader, WikidataItem
@@ -263,7 +263,7 @@ RANK = "<http://wikiba.se/ontology#{}Rank>"
 
 
 def answers(statements, merged=()):
-    def tsv(endpoint, query, path, **kw):
+    def tsv(client, query, path, **kw):
         with open(path, "w") as fh:
             if "owl:sameAs" in query:
                 fh.write("?from\t?to\n")
@@ -328,7 +328,7 @@ def test_a_stale_snapshot_is_made_again_first(cfgs, idmap, caplog):
 
 
 def test_a_plan(cfgs, idmap, monkeypatch):
-    monkeypatch.setattr(base, "sparql_tsv", answers(
+    monkeypatch.setattr(SparqlClient, "tsv", answers(
         [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B), ("Q7", A, "Deprecated")],
         merged=[("Q4", "Q40")]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}}, maxChange=0.9)
@@ -351,7 +351,7 @@ def test_a_plan(cfgs, idmap, monkeypatch):
 @pytest.mark.parametrize("remove", [False, True])
 def test_a_plan_counts_the_unlinked(cfgs, idmap, monkeypatch, remove):
     lost = lux(7)                               # a record with no Wikidata item
-    monkeypatch.setattr(base, "sparql_tsv", answers(
+    monkeypatch.setattr(SparqlClient, "tsv", answers(
         [("Q1", A), ("Q2", A), ("Q3", B), ("Q4", C), ("Q9", lost)]))
     edited(cfgs, ("Q9", "wbcreateclaim-create", lost), ("Q1", "wbcreateclaim-create", A))
     u = uploader(cfgs, idmap, published=(A, B, C, lost))
@@ -366,7 +366,7 @@ def test_a_plan_counts_the_unlinked(cfgs, idmap, monkeypatch, remove):
 
 def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
     # B was uploaded to Q3; a person moved it to Q8
-    monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
+    monkeypatch.setattr(SparqlClient, "tsv", answers([("Q1", A), ("Q2", A), ("Q4", C), ("Q8", B)]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}, "Q3": {B}})
     assert rows(out / "review.tsv") == [LuxIdPlanner.REVIEW_COLS,
                     ("Q1", "shared_record", A, A, "Q2", "Q2"),
@@ -378,7 +378,7 @@ def test_review_says_where_a_corrected_id_went(cfgs, idmap, monkeypatch):
 
 def test_items_merged_on_wikidata_show_two_records_of_one_class(cfgs, idmap, monkeypatch):
     # Q3 (record B) was merged into Q1 (record A): A and B are one person
-    monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q4", C)],
+    monkeypatch.setattr(SparqlClient, "tsv", answers([("Q1", A), ("Q2", A), ("Q4", C)],
                                                    merged=[("Q3", "Q1")]))
     out = planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q4": {C}}, maxChange=0.5)
     assert rows(out / "review.tsv")[1][:4] == ("Q1", "same_class", A, f"{A} {B}")
@@ -386,7 +386,7 @@ def test_items_merged_on_wikidata_show_two_records_of_one_class(cfgs, idmap, mon
 
 
 def test_an_answer_cut_short_is_no_plan(cfgs, idmap, monkeypatch):
-    monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A)]))
+    monkeypatch.setattr(SparqlClient, "tsv", answers([("Q1", A)]))
     with pytest.raises(RuntimeError, match="incomplete"):
         planned(cfgs, idmap, {"Q1": {A}, "Q2": {A}, "Q3": {B}})
     assert not list(Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.*"))
@@ -425,7 +425,7 @@ def test_a_lux_id_is_one_of_luxs_slugs_and_a_uuid(cfgs, idmap):
 
 
 def test_a_malformed_value_is_reported_and_nothing_put_beside_it(cfgs, idmap, monkeypatch):
-    monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q2", A), ("Q3", B + "m"),
+    monkeypatch.setattr(SparqlClient, "tsv", answers([("Q1", A), ("Q2", A), ("Q3", B + "m"),
                                                      ("Q4", C)]))
     out = planned(cfgs, idmap, {"Q1": {A}})
     assert rows(out / "review.tsv")[3:] == [("Q3", "malformed", B + "m", B, "", "")]
@@ -440,7 +440,7 @@ def test_it_refuses_elsewhere_before_anything(cfgs):
 
 
 def test_a_plan_over_the_limit_is_written_and_refused(cfgs, idmap, monkeypatch):
-    monkeypatch.setattr(base, "sparql_tsv", answers([("Q1", A), ("Q3", GONE)]))
+    monkeypatch.setattr(SparqlClient, "tsv", answers([("Q1", A), ("Q3", GONE)]))
     with pytest.raises(RuntimeError, match="50%"):
         planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}})
     (made,) = Path(cfgs.data_dir).glob("wikidata_ids/plan-*/plan.json")
@@ -612,7 +612,7 @@ def bucket(tmp_path, monkeypatch):
 
 def a_plan(cfgs, idmap, monkeypatch, **record):
     """A plan of an add (Q2... held: A is shared), a replace, a remove."""
-    monkeypatch.setattr(base, "sparql_tsv", answers(
+    monkeypatch.setattr(SparqlClient, "tsv", answers(
         [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B)], merged=[("Q4", "Q40")]))
     return planned(cfgs, idmap, {"Q1": {A}, "Q3": {GONE}, "Q4": {GONE}, "Q30": {B}},
                    maxChange=0.9, **record)
@@ -620,7 +620,7 @@ def a_plan(cfgs, idmap, monkeypatch, **record):
 
 def publish(cfgs, idmap, monkeypatch):
     """A plan made and published as `lux upload` does; its upload."""
-    monkeypatch.setattr(base, "sparql_tsv", answers(
+    monkeypatch.setattr(SparqlClient, "tsv", answers(
         [("Q1", A), ("Q3", GONE), ("Q40", GONE), ("Q30", B)], merged=[("Q4", "Q40")]))
     edited(cfgs, *((q, "wbcreateclaim-create", v) for q, v in
                    (("Q1", A), ("Q3", GONE), ("Q4", GONE), ("Q30", B))))

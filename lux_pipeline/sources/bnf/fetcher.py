@@ -1,6 +1,5 @@
 
 import logging
-import requests
 from lux_pipeline.process.base.fetcher import Fetcher
 
 logger = logging.getLogger("lux_pipeline")
@@ -17,7 +16,7 @@ class BnfXmlFetcher(Fetcher):
         url = self.make_fetch_uri(identifier)
 
         try:
-            resp = requests.get(url, headers=self.headers, timeout=self.timeout)
+            resp = self.client.get(url, timeout=self.timeout)
         except:
             return None
         if resp.history:
@@ -30,7 +29,7 @@ class BnfXmlFetcher(Fetcher):
             return None
 
         try:
-            resp = requests.get(url, headers=self.headers, 
+            resp = self.client.get(url,
                 allow_redirects=self.allow_redirects, timeout=self.timeout)
         except:
             # Failed to open network, resolve DNS, or similar
@@ -70,7 +69,7 @@ class BnfFetcher(Fetcher):
         if not url:
             return None
         try:
-            resp = requests.get(url)
+            resp = self.client.get(url)
         except:
             return None
         if resp.history:
@@ -84,7 +83,7 @@ class BnfFetcher(Fetcher):
 
         try:
             logger.debug(f"Fetching {url}")
-            resp = requests.get(url, headers=self.headers, 
+            resp = self.client.get(url,
                 allow_redirects=self.allow_redirects, timeout=self.timeout)
         except:
             # Failed to open network, resolve DNS, or similar

@@ -280,11 +280,11 @@ class Session:
     def __init__(self, *answers):
         self.answers, self.asked, self.headers = list(answers), [], {}
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, **kw):
         self.asked.append(("GET", params))
         return self.answers.pop(0)
 
-    def post(self, url, data=None, timeout=None):
+    def post(self, url, data=None, timeout=None, **kw):
         self.asked.append(("POST", data))
         return self.answers.pop(0)
 

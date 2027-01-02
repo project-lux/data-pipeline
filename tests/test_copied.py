@@ -123,7 +123,7 @@ def test_the_getty_fetcher_no_longer_refuses_ids():
 # --- asked of a SPARQL endpoint: artifacts/getty.SparqlUriJudgments -----------------------------
 
 
-from lux_pipeline.artifacts import base as artifact_base
+from lux_pipeline.process.network import http as network_http
 from lux_pipeline.artifacts.getty import ENDPOINT, SparqlUriJudgments
 
 QUERY = ("PREFIX gvp: <http://vocab.getty.edu/ontology#> SELECT ?uri WHERE "
@@ -144,11 +144,11 @@ def answers(monkeypatch, bindings, status=200):
             self.status_code = status
             self.text = json.dumps({"head": {"vars": ["uri"]}, "results": {"bindings": bindings}})
 
-    def get(url, params=None, timeout=None, headers=None):
+    def get(url, params=None, timeout=None, headers=None, verify=True):
         seen.append((url, params["query"]))
         return Answer()
-    monkeypatch.setattr(artifact_base.requests, "get", get)
-    monkeypatch.setattr(artifact_base.time, "sleep", lambda s: None)
+    monkeypatch.setattr(network_http.requests, "get", get)
+    monkeypatch.setattr(network_http.time, "sleep", lambda s: None)
     return seen
 
 
