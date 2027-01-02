@@ -34,9 +34,10 @@ was made, failed and left, and what is still stale. Drawn with Rich
 
 Making one refuses while a build runs (mappers read these files as they
 start), and refuses to replace a file whose row count drops by more than
-its ``maxShrink``; ``--force`` overrides both. Listing and checking never
-refuse. A compiled store (``"artifacts": [members]``) is made after its
-members, and making a member makes the stores compiled from it again.
+its ``maxShrink`` (or grows by more than its ``maxGrowth``, when it has
+one); ``--force`` overrides both. Listing and checking never refuse. A
+compiled store (``"artifacts": [members]``) is made after its members,
+and making a member makes the stores compiled from it again.
 Needs no database, except to check the datacaches of the sources an
 artifact names in ``sources``.
 
@@ -69,7 +70,7 @@ import json
 import logging
 import os
 
-from lux_pipeline.artifacts.base import ArtifactError, ShrinkError
+from lux_pipeline.artifacts.base import ArtifactError, GrowthError, ShrinkError
 from lux_pipeline.log import send_driver_log_to
 from lux_pipeline.progress import Runs
 
@@ -114,7 +115,7 @@ class CommandHandler(BaseHandler):
                              "exit 1 on a mismatch")
         ap.add_argument("--force", action="store_true",
                         help="Make them even while a build runs, or when a file shrinks "
-                             "by more than its maxShrink")
+                             "by more than its maxShrink or grows by more than its maxGrowth")
         ap.add_argument("--json", action="store_true", help="--list and --check as JSON")
         ap.add_argument("--from-file", dest="from_file", action="append", metavar="[FILE=]PATH",
                         help="Publish this existing file as the --type artifact's file FILE "
@@ -381,8 +382,10 @@ class CommandHandler(BaseHandler):
             except Exception as e:
                 logger.error(f"artifact {name} not made: {type(e).__name__}: {e}")
                 failed.append(name)
-                do = (f"check why it shrank; if that is right: lux artifact --type {name} --force"
-                      if isinstance(e, ShrinkError) else None)
+                why = ("shrank" if isinstance(e, ShrinkError)
+                       else "grew" if isinstance(e, GrowthError) else None)
+                do = (f"check why it {why}; if that is right: lux artifact --type {name} --force"
+                      if why else None)
                 self.record_results([Result.failed(name, f"{type(e).__name__}: {e}", do)])
             else:
                 self.record_results([Result.made(cache, name)])

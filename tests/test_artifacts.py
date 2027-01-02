@@ -536,6 +536,13 @@ def test_record_problems(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("growth, ok", [(0, True), (0.25, True), (3, True), (-0.1, False),
+                                        (True, False), ("0.5", False)])
+def test_max_growth_is_a_share_not_below_nothing(tmp_path, growth, ok):
+    found = problems(tmp_path, "lines", lines_record(maxGrowth=growth))
+    assert (not any("maxGrowth should be a share" in p for p in found)) is ok
+
+
 def test_a_needed_source_missing_is_an_error(tmp_path):
     rec = lines_record(generatorClass="artifact_fixtures.FromWikidata")
     assert problems(tmp_path, "lines", rec) == [

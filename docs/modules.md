@@ -640,7 +640,7 @@ optional `artifacts_dir`, default `<data_dir>/artifacts`; an `.lmdb` file is und
 again removes a copy left in `artifacts_dir`), `sources` (each configured and its datacache not
 empty, `latest()`, before it is made; handed to the generator as `self.sources`; the class's
 `needs_sources` is the default), `maxAgeDays` (a warning), `errorAgeDays` (an error), `maxShrink`
-(default 0.5) and the generator's own keys, all written out in the record. One record both generated
+(default 0.5), `maxGrowth` (no default: no limit) and the generator's own keys, all written out in the record. One record both generated
 and downloaded (publishing) is deferred. `artifacts/base.py` `ArtifactGenerator` (`required_keys`,
 `optional_keys` {key: default}, `needs_sources`; `generate(out_dir)` returns `{file: rows}`; reads
 public services or files, never a datacache unless the record names `sources`), `ArtifactError`.
@@ -691,7 +691,7 @@ it / ✗ a step first, with that step under it, and after making ends with a sum
 The steps are data: `Artifact.stale_step` (`(level, why, do)`), `cannot_make_steps` /
 `ArtifactCache.source_step` / a generator's `blocker_steps` (`[(why, do)]`; `cannot_make`, `source_problems`,
 `blockers` are the text, `base.said`), a status row's `do` and `blocked` (`[{why, do, via}]`); a
-shrink past `maxShrink` is `ShrinkError`; `lux list --artifacts`; testinstall's last check. Compiled
+shrink past `maxShrink` is `ShrinkError`, growth past `maxGrowth` `GrowthError`; `lux list --artifacts`; testinstall's last check. Compiled
 stores (docs/artifacts.md, "Applied changes"): a record's `artifacts` lists its members in order; a
 member's generator gives `judgments` / `fix_rows` / `table_rows` / `pairs(files)`, through a mixin
 where generators of different bases give the same kind (`copied.GivesTables`: `table_problems`,
@@ -1186,7 +1186,8 @@ A URI, B replace with (URI, `none`, blank), C class, bad rows in the manifest's 
 `parenthetical_places.json`: the Parenthetical Places tab, A the text in a place name's parentheses,
 B the place URI, the `parenthetical_places` rule table through `SheetArtifact.table_rows`; a record
 listing only some `SHEET_FILES` keeps only those tabs), a tab missing keeping the previous file;
-`made_from()` says which spreadsheet; the files are the `google_sheets` artifact (`ARTIFACT`;
+`made_from()` says which spreadsheet (and `SheetArtifact.diff` adds `diff`: each file's rows added and
+removed against the published one, `row_set`, logged per tab); the files are the `google_sheets` artifact (`ARTIFACT`;
 `artifacts/sheets.py` `SheetArtifact`, the sheet is `LUX_GOOGLE_SHEET_ID` (`Config.google_sheet_id`,
 a machine setting in `config_schema.SETTINGS`, never in the public configuration) else
 `<data_dir>/google_sheet_id.txt` with a warning; read as the service account whose key file

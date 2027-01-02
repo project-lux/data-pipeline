@@ -212,3 +212,16 @@ def test_a_shrink_says_force_replaces_it(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "ShrinkError" in out
     assert "→ check why it shrank; if that is right: lux artifact --type lines --force" in out
+
+
+def test_growth_says_force_replaces_it(tmp_path, monkeypatch, capsys):
+    root = install(tmp_path, record(rows=10, maxGrowth=0.5))
+    use_installation(monkeypatch, root)
+    assert entry.run(["artifact", "--no-ui", "--type", "lines"]) == 0
+    (root / "config_cache" / "lines.json").write_text(json.dumps(record(rows=16, maxGrowth=0.5)))
+    runtime.reset_configs()         # read the record again
+    capsys.readouterr()
+    assert entry.run(["artifact", "--no-ui", "--type", "lines"]) == 1
+    out = capsys.readouterr().out
+    assert "GrowthError" in out
+    assert "→ check why it grew; if that is right: lux artifact --type lines --force" in out

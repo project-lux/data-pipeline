@@ -38,7 +38,7 @@ from lux_pipeline.process.utils.checkout import code_version
 from lux_pipeline.process.utils.io import Replacing, md5_file, write_json
 
 from .artifact import ERROR, WARNING, Artifact, now_utc
-from .base import ArtifactError, ShrinkError
+from .base import ArtifactError, GrowthError, ShrinkError
 from .record import ArtifactRecord
 
 logger = logging.getLogger("lux_pipeline")
@@ -343,12 +343,14 @@ class ArtifactCache:
             made_from=None, left_out=None, stand_in=False, md5s=None, inputs=None):
         """Publish `files`, ``{relative path: (path written, row count or
         None)}``, as artifact `name`: check them (every file the record
-        lists, and no row count down by more than its ``maxShrink`` unless
-        `force`), move each into place and update the artifact's manifest
-        entry. A store's `members` (`Artifact.member_versions`) go into the
-        entry as ``artifacts``, and the `inputs` it read
-        (`Artifact.input_versions`) as
-        ``inputs``; `made_from` (what the generator read, when the run
+        lists, and no row count down by more than its ``maxShrink``, nor up
+        by more than its ``maxGrowth`` when it has one, unless `force`;
+        a file the entry has no row count for is not judged, a file that
+        had 0 rows is judged as from 1), move each into place and update
+        the artifact's manifest entry. A store's `members`
+        (`Artifact.member_versions`) go into the entry as ``artifacts``, and
+        the `inputs` it read (`Artifact.input_versions`) as ``inputs``;
+        `made_from` (what the generator read, when the run
         chose it: the sheet, or a file instead) as ``from``; `left_out`
         (what the generator read and did not use, and why) as ``left_out``
         (the first `LEFT_OUT_KEPT`, with ``left_out_count`` when there were
@@ -375,6 +377,8 @@ class ArtifactCache:
         old = {f.get("path"): f for f in (self.entries().get(name) or {}).get("files", [])}
         shrink = rec.get("maxShrink")
         shrink = DEFAULT_MAX_SHRINK if shrink is None else shrink
+        # no default: a file may grow as it likes unless its record says
+        growth = rec.get("maxGrowth")
         for rel in want:
             rows = files[rel][1]
             before = old.get(rel, {}).get("rows")
@@ -382,6 +386,13 @@ class ArtifactCache:
                 raise ShrinkError(
                     f"artifact {name}: {rel} has {rows:,} rows, down from {before:,}, more than "
                     f"its maxShrink of {shrink:.0%}; --force replaces it anyway")
+            # a file published empty is judged as if it had one row, so any
+            # real growth from it needs --force; a file never published is not
+            if (not force and growth is not None and rows is not None and before is not None
+                    and rows > max(before, 1) * (1 + growth)):
+                raise GrowthError(
+                    f"artifact {name}: {rel} has {rows:,} rows, up from {before:,}, more than "
+                    f"its maxGrowth of {growth:.0%}; --force replaces it anyway")
 
         md5s = md5s or {}
         described = [{"path": rel, "size": os.path.getsize(files[rel][0]),

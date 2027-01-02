@@ -65,3 +65,5 @@ def test_the_records_defaults_and_map_size():
     rec = INDEX["reconcile_label"].record({**SOURCE, "mapSizeExponent": 34}, entry)
     assert (rec["mapExponent"], rec["errorAgeDays"], rec["maxShrink"]) == (36, 365, 0.1)
     assert "maxAgeDays" not in rec
+    assert "maxGrowth" not in rec
+    assert INDEX["reconcile_label"].record(SOURCE, {"maxGrowth": 0.3})["maxGrowth"] == 0.3
