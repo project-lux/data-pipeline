@@ -201,7 +201,7 @@ Five live fetch templates were plain http. `RecordCheck.url_problems` now warns 
 ### SEC1 (part 2). Idmap backups are signed, and restore checks the signature
 
 - **Ids:** `SEC1` (assessment security; finding WD-1), its part 2
-- **Done:** the `signed-idmap-backups` PR (2027-01-02)
+- **Done:** PR #759 (2027-01-02)
 - **Remaining:** local `lux backup` signing, the key's safe copy, the bucket policy and the switch to signed plans: `SEC1 (remainder)` in `../to-do-2027-01-02/security.md`.
 
 `IdmapBackupUploader` signs each backup (`UploadSignature`): an HMAC-SHA256 over every file's SHA-256, the directory's name and the update token. The key is the machine's own, `~/.lux/keys/idmap_backup.<alias>.key`, so a restore elsewhere reads the key the signature names. `lux restore` checks the signature before it replaces the idmap. A wrong signature is always refused. An unsigned backup, and a signed one whose key is lost, need `--allow-unsigned`; the second still has its files checked against the signature. These are Rob's answers to Q15 and Q16 (2027-01-02).

@@ -57,7 +57,7 @@ change there; the harvester site is a one-word change, now.
 ### SEC1 (remainder). Local backups, the backup key's safe copy, the bucket policy, signed plans
 
 - **Ids:** `SEC1` (assessment security; finding WD-1), its part 2
-- **Status:** The signing of idmap backups is done (PR: the `signed-idmap-backups` branch, with Rob's answers of 2027-01-02 to questions 3 and 4 below: `--allow-unsigned` takes a signed backup whose key is lost, files still checked, never a wrong signature; each machine's key is named with its alias). What is left awaits Rob's decisions, as below.
+- **Status:** The signing of idmap backups is done (#759, with Rob's answers of 2027-01-02 to questions 3 and 4 below: `--allow-unsigned` takes a signed backup whose key is lost, files still checked, never a wrong signature; each machine's key is named with its alias). What is left awaits Rob's decisions, as below.
 - **Priority:** 1
 - **Source says it needs:** nothing in the code for the questions; the bucket policy and the signed plan are operations.
 
