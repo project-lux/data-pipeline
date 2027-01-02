@@ -79,7 +79,9 @@ IDS_DB = b"ids"
 LEFT_OUT_KEPT = 1000
 # why a row is left out (docs/ai-artifacts.md, "Rows LUX leaves out")
 REASONS = ("subject_is_yuid", "subject_not_a_record", "subject_not_canonical", "version",
-           "empty", "schema")
+           "empty", "schema",
+           # a processor's own (`AiProcessor.value_problem`: the links' sameAs ``other``)
+           "other_not_a_record", "other_not_canonical")
 # rows written to the file in one transaction
 BATCH = 20000
 # how long `changed` waits for chai before saying nothing
@@ -441,6 +443,9 @@ class AiResults(ArtifactGenerator):
                 e = errors[0]
                 at = "/".join(str(p) for p in e.absolute_path)
                 return ("schema", f"{at + ': ' if at else ''}{e.message[:200]}")
+        proc = self.processor()
+        if proc is not None:
+            return proc.value_problem(value)
         return None
 
     def _leave_out(self, state, row, reason, why):
@@ -492,7 +497,9 @@ class AiResults(ArtifactGenerator):
         self.left_out = stats.pop("left_out_rows")
         self.made_from = {"chai": None if dump else self.setting, "task": self.task,
                           "versions": self.versions, "why_full": why_full, **stats}
-        return {rel: stats["subjects"]}
+        # its rows: the values (for links, one pair each), not the records
+        # they are of, so maxGrowth and maxShrink judge what a pull adds
+        return {rel: stats["values"]}
 
     def full_pull(self, path, source, dump=None):
         """Write every current row of the task `source` (a `ChaiSource`, or
@@ -793,6 +800,13 @@ class AiProcessor:
         """What ``lux config check`` should say of the processor's own keys."""
         return []
 
+    def value_problem(self, value):
+        """``(reason, why)`` when one value, valid by the schema, is still
+        not to be used: the row is left out where it is pulled
+        (`AiResults.problem`), counted under `reason` (one of `REASONS`),
+        not dropped later when a store is compiled. Default: None."""
+        return None
+
     def combine(self, subject, values):
         """What to use for `subject` from its current values (``[{"id",
         "value"}]``, in the order chai made them). Default: all of them."""
@@ -837,6 +851,8 @@ def min_confidence_problems(record):
     floor = record.get("minConfidence")
     if floor is not None and (isinstance(floor, bool) or not isinstance(floor, (int, float))):
         return [f"minConfidence {floor!r}: a number"]
+    if floor is not None and not 0 <= floor <= 1:
+        return [f"minConfidence {floor!r}: a share, 0 to 1"]
     return []
 
 

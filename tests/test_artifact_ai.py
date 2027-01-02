@@ -124,8 +124,8 @@ def chai(monkeypatch):
     LOGGER.handlers[:], LOGGER.level = saved
 
 
-def install(tmp_path, *records):
-    root = make_installation(tmp_path, sources=("ils", "lcnaf", "aat"))
+def install(tmp_path, *records, extra=None):
+    root = make_installation(tmp_path, sources=("ils", "lcnaf", "aat"), extra=extra)
     for rec in records or (record(),):
         (root / "config_cache" / f"{rec['name']}.json").write_text(json.dumps(rec, indent=2))
     return make_configs(root)
@@ -180,7 +180,7 @@ def test_a_full_pull_keeps_each_subjects_current_values_in_the_order_chai_made_t
     assert made["pull"] == "full" and made["why_full"] == "never made"
     assert (made["subjects"], made["values"], made["left_out"]) == (2, 4, {})
     assert made["chai"] == "LUX_CHAI_DSN" and made["clock"] == at(20).isoformat()
-    assert entry["files"][0]["rows"] == 2
+    assert entry["files"][0]["rows"] == 4         # its values, not its subjects
     assert "left_out" not in entry
 
 
@@ -518,11 +518,121 @@ def test_links_combine_by_confidence_and_once_per_relation_and_record():
     assert [v["id"] for v in Links({"name": "x"}, None).combine("s", values)] == ["1", "2", "3", "5"]
 
 
+def test_a_same_as_to_no_canonical_record_is_left_out_where_it_is_pulled(tmp_path, chai):
+    a = ILS + "a"
+    kept = chai.add(a, link(NAF + "n1"), 1)
+    chai.add(a, link("https://id.loc.gov/authorities/names/n2"), 2)        # not canonical
+    chai.add(a, link("http://example.org/x"), 3)                           # no source's
+    chai.add(a, link("https://lux.collections.yale.edu/data/person/x"), 4)  # LUX's own
+    unchecked = chai.add(a, link("http://example.org/y", "differentFrom"), 5)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record()))
+
+    entry = cache.artifact("ai_links").make()
+
+    assert entry["from"]["left_out"] == {"other_not_canonical": 1, "other_not_a_record": 2}
+    problems = [r["problem"] for r in entry["left_out"]]
+    assert ("other_not_canonical: https://id.loc.gov/authorities/names/n2 is not canonical: "
+            "http://id.loc.gov/authorities/names/n2") in problems
+    assert held(cache) == {a: [kept, unchecked]}
+    # an update leaves one out the same way
+    chai.add(a, link(NAF + "n3.html"), 20)
+    chai.clock = at(30)
+    entry = cache.artifact("ai_links").make()
+    assert entry["from"]["left_out"]["other_not_canonical"] == 2 and held(cache) == {a: [kept, unchecked]}
+
+
+# fragments as pipeline-configs lists them: canonicalize keeps a URI with
+# one anywhere in it, though no source is configured for it
+EXTERNAL = {"base": {"other_external_matches": ["orcid.org", "viaf.org/viaf/", "isni.org/isni"]}}
+
+
+@pytest.mark.parametrize("other", ["http://example.org/x?orcid.org", "http://viaf.org/viaf/123",
+                                   "https://isni.org/isni/0000000121032683"])
+def test_a_same_as_needs_a_configured_source_not_only_a_known_fragment(tmp_path, chai, other):
+    a = ILS + "a"
+    kept = chai.add(a, link(NAF + "n1"), 1)
+    chai.add(a, link(other), 2)
+    chai.clock = at(10)
+    cfgs = install(tmp_path, links_record(), extra=EXTERNAL)
+    assert cfgs.canonicalize(other) == other            # what let it through before
+    cache = ArtifactCache(cfgs)
+
+    entry = cache.artifact("ai_links").make()
+
+    assert entry["from"]["left_out"] == {"other_not_a_record": 1}
+    assert entry["left_out"][0]["problem"] == (
+        f"other_not_a_record: {other} is in no configured source's namespace")
+    assert held(cache) == {a: [kept]}
+
+
+def test_a_value_that_is_not_an_object_is_left_out_under_a_records_own_schema(tmp_path, chai):
+    from lux_pipeline.artifacts.ai_links import Links
+    assert Links({"name": "ai_links"}, None).value_problem("sameAs") == (
+        "schema", "str, not an object")
+    chai.add(ILS + "a", NAF + "n1", 1)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record(valueSchema={"type": "string"})))
+    assert cache.artifact("ai_links").make()["from"]["left_out"] == {"schema": 1}
+
+
+@pytest.mark.parametrize("confidence, kept", [(0, True), (0.5, True), (1, True), (75, False),
+                                              (-0.1, False)])
+def test_a_confidence_is_a_share(tmp_path, chai, confidence, kept):
+    chai.add(ILS + "a", {**link(NAF + "n1"), "confidence": confidence}, 1)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record()))
+    left_out = cache.artifact("ai_links").make()["from"]["left_out"]
+    assert left_out == ({} if kept else {"schema": 1})
+
+
+def test_max_growth_counts_an_ai_artifacts_pairs_not_its_subjects(tmp_path, chai):
+    from lux_pipeline.artifacts import base
+    if not hasattr(base, "GrowthError"):
+        pytest.skip("maxGrowth comes with #723")
+    a, b = ILS + "a", ILS + "b"
+    chai.add(a, link(NAF + "n1"), 1)
+    chai.add(b, link(NAF + "n2"), 2)
+    chai.clock = at(10)
+    cache = ArtifactCache(install(tmp_path, links_record(maxGrowth=0.5)))
+    assert cache.artifact("ai_links").make()["files"][0]["rows"] == 2
+    before = held(cache)
+    # two more pairs for the same two subjects: 4 rows, up from 2
+    chai.add(a, link(NAF + "n3"), 20)
+    chai.add(b, link(NAF + "n4"), 21)
+    chai.clock = at(30)
+    with pytest.raises(base.GrowthError, match="ai_links.lmdb has 4 rows, up from 2"):
+        cache.artifact("ai_links").make()
+    assert held(cache) == before
+    assert cache.artifact("ai_links").make(force=True)["files"][0]["rows"] == 4
+
+
+def test_canonical_links_give_the_same_pairs_and_the_floor_still_applies(tmp_path, chai):
+    a, b = ILS + "a", ILS + "b"
+    one = chai.add(a, {**link(NAF + "n1"), "confidence": 0.9}, 1)
+    low = chai.add(a, {**link(NAF + "n2"), "confidence": 0.7}, 2)
+    unsure = chai.add(b, link(NAF + "n3"), 3)
+    diff = chai.add(b, link(ILS + "c", "differentFrom"), 4)
+    chai.clock = at(10)
+    for floor, want in ((None, [one, low, unsure, diff]), (0.8, [one, unsure, diff])):
+        cache = ArtifactCache(install(tmp_path / str(floor), links_record(minConfidence=floor)))
+        entry = cache.artifact("ai_links").make()
+        assert not entry["from"]["left_out"]
+        gen = cache.artifact("ai_links").build_generator()
+        pairs = list(gen.pairs({"ai_links.lmdb": cache.artifact("ai_links").path()}))
+        assert [p[3]["id"] for p in pairs] == want
+
+
 def test_links_record_checks(tmp_path, chai):
     from lux_pipeline.artifacts.ai_links import Links
     cfgs = install(tmp_path, links_record(minConfidence=0.7))
     assert ArtifactCheck("ai_links", cfgs.artifacts["ai_links"], cfgs).own_problems() == []
     assert Links.record_problems({"minConfidence": "high"}) == ["minConfidence 'high': a number"]
+    # a share: a floor on a 0-100 scale is an error, not a floor nothing reaches
+    assert Links.record_problems({"minConfidence": 75}) == ["minConfidence 75: a share, 0 to 1"]
+    assert Links.record_problems({"minConfidence": -0.5}) == [
+        "minConfidence -0.5: a share, 0 to 1"]
+    assert Links.record_problems({"minConfidence": 1}) == []
     assert AiResults.record_problems(links_record(minConfidence=True)) == [
         "minConfidence True: a number"]
     # without a processor naming it, minConfidence is a typo
