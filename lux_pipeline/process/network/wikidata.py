@@ -12,8 +12,6 @@ a login that has lapsed stops it rather than editing anonymously.
 
 import json
 import logging
-import os
-import stat
 import threading
 import time
 
@@ -21,7 +19,7 @@ import requests
 
 from lux_pipeline.process.base.downloader import USER_AGENT
 from lux_pipeline.process.network.base import Transfer
-from lux_pipeline.process.utils.io import lux_home_file
+from lux_pipeline.process.utils.io import check_private, lux_home_file
 
 logger = logging.getLogger("lux_pipeline")
 
@@ -273,11 +271,9 @@ class WikidataTransfer(Transfer):
         how = (f"put the bot password (Special:BotPasswords) in {path} as "
                f'{{"username": "<account>@<name>", "password": "..."}}, then chmod 600 {path}')
         try:
-            mode = os.stat(path).st_mode
+            check_private(path)
         except FileNotFoundError:
             raise RuntimeError(f"no Wikidata credentials: {how}") from None
-        if mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise RuntimeError(f"{path} can be read by others: chmod 600 {path}")
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
