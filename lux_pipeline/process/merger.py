@@ -1,7 +1,7 @@
 import collections
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import ujson as json
 from shapely import wkt
@@ -930,6 +930,42 @@ class RecordMerger(object):
                     # NameError on an empty list) instead of the record's list
                     rec["dimension"].append(dm)
 
+    TIMESTAMP = "%Y-%m-%dT%H:%M:%S"
+    # the width, in seconds, of a record's timespan without both ends or
+    # with an end that does not parse: 100,000 days
+    UNMEASURED_WIDTH = 100000 * 86400
+
+    def _timespan_width(self, begin, end):
+        """``end - begin`` in seconds (a number, so deep time is measured:
+        a timedelta stops at 999,999,999 days), or None if either does not
+        parse (a number, year 0000, a five-digit AD year).
+
+        Two AD timestamps are subtracted exactly, as before: a reversed AD
+        span has a negative width, as it had. When either end is BC
+        (``-0500-01-01T00:00:00``) its year counts back from year 1 in
+        average years of 365.2425 days, the rest of the date read in a leap
+        year, so a BC and an AD span of the same nominal length differ by
+        hours; ``-0001`` is the year before ``0001`` (no year zero, so a
+        span across the era is a year short). Such a span that is reversed
+        is None: it is never narrower than another."""
+        try:
+            b, e = begin.removesuffix("Z"), end.removesuffix("Z")
+            if not b.startswith("-") and not e.startswith("-"):
+                return (datetime.strptime(e, self.TIMESTAMP)
+                        - datetime.strptime(b, self.TIMESTAMP)).total_seconds()
+            width = self._signed_seconds(e) - self._signed_seconds(b)
+        except Exception:
+            return None
+        return width if width >= 0 else None
+
+    def _signed_seconds(self, value):
+        """Seconds from 0001-01-01T00:00:00 to `value`, negative for BC."""
+        if not value.startswith("-"):
+            return (datetime.strptime(value, self.TIMESTAMP) - datetime(1, 1, 1)).total_seconds()
+        year, rest = value[1:].split("-", 1)
+        within = datetime.strptime(f"0004-{rest}", self.TIMESTAMP) - datetime(4, 1, 1)
+        return -int(year) * 365.2425 * 86400 + within.total_seconds()
+
     def merge_activity(self, rec, merge, msource, skip):
         # part_of, timespan, took_place_at, caused_by, influenced_by, carried_out_by,
         # used_specific_object, part
@@ -972,43 +1008,18 @@ class RecordMerger(object):
                         done = True
                         break
             if not done:
-                # Use most specific dates
-                # FIXME:  Convert to AD dates and then recalculate the distance?
-
+                # Use most specific dates: each side's width, from signed
+                # years, so a BC timespan is measured as an AD one is
                 if rb and re:
-                    if rb[-1] == "Z":
-                        rb = rb[:-1]
-                    if rb[0] == "-":
-                        rb = rb[1:]
-                        rb_bc = True
-                    if re[-1] == "Z":
-                        re = re[:-1]
-                    if re[0] == "-":
-                        re = re[1:]
-                        re_bc = True
-                    try:
-                        rbt = datetime.strptime(rb, "%Y-%m-%dT%H:%M:%S")
-                        if re[-1] == "Z":
-                            re = re[:-1]
-                        ret = datetime.strptime(re, "%Y-%m-%dT%H:%M:%S")
-                        rdelta = ret - rbt
-                    except Exception:
-                        rdelta = timedelta(100000)
+                    rdelta = self._timespan_width(rb, re)
+                    if rdelta is None:
+                        rdelta = self.UNMEASURED_WIDTH
                 else:
                     logger.warning(f"Record's timespan: {rts}")
-                    rdelta = timedelta(100000)
+                    rdelta = self.UNMEASURED_WIDTH
 
                 if mb and me:
-                    if mb[-1] == "Z":
-                        mb = mb[:-1]
-                    if me[-1] == "Z":
-                        me = me[:-1]
-                    try:
-                        mbt = datetime.strptime(mb, "%Y-%m-%dT%H:%M:%S")
-                        met = datetime.strptime(me, "%Y-%m-%dT%H:%M:%S")
-                        mdelta = met - mbt
-                    except Exception:
-                        mdelta = None
+                    mdelta = self._timespan_width(mb, me)
                 else:
                     mdelta = None
 
