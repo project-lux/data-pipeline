@@ -964,6 +964,16 @@ class Loader(Sliced):
         as the record's ``record_time``. None is the time of loading."""
         return record.get("record_time")
 
+    def check(self, load_type, sources=(), clear=False):
+        """Raise ValueError, saying why, when this source cannot be loaded
+        (`load_type`) in this run: the load manager asks every selected
+        loader in the driver, before ``--clear`` empties anything and
+        before any worker starts. `sources` are the names of every source
+        the run loads (this one among them) and `clear` whether ``--clear``
+        empties their datacaches first: a source that reads another's
+        datacache as it loads refuses a run that also loads that one.
+        Nothing stops a load by default."""
+
     def index_entries(self, record):
         """``(index, key, value)`` for each row a stored record gives the
         indexes the class writes as it loads (`index_rows`); none by
@@ -1181,7 +1191,7 @@ class Loader(Sliced):
         records to read (no ``records`` entry in ``input_files``, no
         ``dumpFilePath``) but an ``export`` entry reads the export: aat,
         tgn and ulan start from a LUX export and are harvested after, so
-        ``lux load --source aat`` (or ``--source all``) loads it without
+        ``lux load --source aat`` (or any run that selects it) loads it without
         ``--type export``. Not with a `path` (``--file``)."""
         if load_type != "records" or path is not None:
             return load_type

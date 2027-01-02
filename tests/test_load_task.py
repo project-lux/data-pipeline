@@ -221,6 +221,51 @@ def test_clear_empties_datacaches_in_the_driver_before_the_workers(stub_runtime)
     assert cfgs.cache("aat").cleared == 0
 
 
+class RefusingLoader(FakeLoader):
+    def check(self, load_type, sources=(), clear=False):
+        self.calls.append(("check", load_type, sources, clear))
+        raise ValueError(f"{self.name}: not yet")
+
+
+def test_a_loader_that_refuses_stops_the_load_before_anything_is_cleared(stub_runtime):
+    ror, viaf = FakeLoader("ror"), RefusingLoader("viaf")
+    cfgs = stub_runtime(StubConfigs(ror=ror, viaf=viaf))
+    m = manager(cfgs, ["ror", "viaf"], workers=1, clear=True)
+    with pytest.raises(ValueError, match="viaf: not yet"):
+        m.process("null")
+    assert (cfgs.cache("ror").cleared, cfgs.cache("viaf").cleared) == (0, 0)
+    assert ror.calls == [] and viaf.calls == [("check", "records", ("ror", "viaf"), True)]
+
+
+def test_every_loader_is_told_the_run_s_sources_and_clear(stub_runtime):
+    seen = []
+
+    class Asked(FakeLoader):
+        def check(self, load_type, sources=(), clear=False):
+            seen.append((self.name, load_type, sources, clear))
+
+    cfgs = stub_runtime(StubConfigs(ror=Asked("ror"), viaf=Asked("viaf")))
+    manager(cfgs, ["ror", "viaf"], workers=1).check()
+    assert seen == [("ror", "records", ("ror", "viaf"), False),
+                    ("viaf", "records", ("ror", "viaf"), False)]
+
+
+def test_viaf_refuses_a_run_that_also_loads_wikidata_before_anything_is_cleared(stub_runtime):
+    # the real ViafLoader.check, in a run with wikidata and --clear
+    from lux_pipeline.sources.oclc.loader import ViafLoader
+
+    class Viaf(FakeLoader):
+        check = ViafLoader.check
+
+    wd, viaf = FakeLoader("wikidata"), Viaf("viaf")
+    cfgs = stub_runtime(StubConfigs(wikidata=wd, viaf=viaf))
+    m = manager(cfgs, ["wikidata", "viaf"], workers=1, clear=True)
+    with pytest.raises(ValueError, match="wikidata is loaded in the same run"):
+        m.process("null")
+    assert (cfgs.cache("wikidata").cleared, cfgs.cache("viaf").cleared) == (0, 0)
+    assert wd.calls == []
+
+
 def test_no_clear_by_default_and_never_from_run_single(stub_runtime):
     cfgs = stub_runtime(StubConfigs(ror=FakeLoader("ror")))
     m = manager(cfgs, ["ror"], workers=1)
