@@ -65,14 +65,35 @@ def test_entries_from_the_config():
 
 def test_the_command_line():
     spec = {"source": "rsync://m.org/dumps/x/", "include": ["*.bz2"], "exclude": ["*-meta*"],
-            "options": ["--bwlimit=20m"], "delete": True}
+            "delete": True}
     assert RsyncTransfer().command(spec, "/dumps/x") == [
         "rsync", "-rtL", "--partial", "--delay-updates", "--progress", "--out-format=%n", "--delete",
         "--include=*/", "--include=*.bz2", "--exclude=*-meta*", "--exclude=*", "--prune-empty-dirs",
-        "--bwlimit=20m", "rsync://m.org/dumps/x/", "/dumps/x/"]
+        "--", "rsync://m.org/dumps/x/", "/dumps/x/"]
     dry = RsyncTransfer().command({"source": "h::m/"}, "/d/", overwrite=False, dry_run=True)
     assert dry == ["rsync", "-rtL", "--partial", "--delay-updates", "--dry-run", "--out-format=%l %n",
-                   "--ignore-existing", "h::m/", "/d/"]
+                   "--ignore-existing", "--", "h::m/", "/d/"]
+
+
+def test_a_source_that_looks_like_an_option_is_the_source():
+    cmd = RsyncTransfer().command({"source": "-e sh"}, "/d")
+    assert cmd[-3:] == ["--", "-e sh", "/d/"]
+
+
+def test_the_live_shape_is_todays_command_plus_the_separator():
+    """wikimedia's entry (source, path, include)."""
+    spec = {"source": "rsync://dumps.example.org/commonswiki/latest/", "path": "commonswiki",
+            "include": ["commonswiki-latest-pages-articles-multistream[0-9]*.xml-p*.bz2"]}
+    assert RsyncTransfer().command(spec, "/dumps/wikimedia/commonswiki") == [
+        "rsync", "-rtL", "--partial", "--delay-updates", "--progress", "--out-format=%n",
+        "--include=*/", "--include=commonswiki-latest-pages-articles-multistream[0-9]*.xml-p*.bz2",
+        "--exclude=*", "--prune-empty-dirs",
+        "--", "rsync://dumps.example.org/commonswiki/latest/", "/dumps/wikimedia/commonswiki/"]
+
+
+def test_options_is_retired():
+    with pytest.raises(ValueError, match=r"unknown rsync keys \['options'\]"):
+        RsyncTransfer.specs({"name": "s", "rsync": {"source": "a::b/", "options": ["--bwlimit=20m"]}})
 
 
 def test_downloads_from_the_config(tmp_path):

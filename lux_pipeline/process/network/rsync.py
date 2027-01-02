@@ -8,7 +8,6 @@ copied, or brought up to date::
         "path": "commonswiki",
         "include": ["*-pages-articles*.xml*.bz2"],
         "exclude": [],
-        "options": ["--bwlimit=20m"],
         "delete": false,
         "type": "records"
     }
@@ -24,8 +23,6 @@ copied, or brought up to date::
 ``include`` / ``exclude``
     rsync patterns. With ``include``, only the files matching one are
     copied, in any subdirectory (empty directories are pruned).
-``options``
-    Further rsync arguments, as a list.
 ``delete``
     Delete files under ``path`` that the source no longer has (default
     false).
@@ -39,7 +36,10 @@ mirror's ``latest/`` directory of links into a dated one arrives as the
 files themselves; an interrupted file is resumed; and new files stay in
 rsync's ``.~tmp~`` directory until the whole transfer is done, so a
 loader never reads a file that is still arriving.
-``lux download --no-overwrite`` adds ``--ignore-existing``.
+``lux download --no-overwrite`` adds ``--ignore-existing``. No other
+rsync argument comes from the configuration (the ``options`` key was
+retired), and ``--`` ends rsync's options before the source and the
+destination, so a source starting with ``-`` is still the source.
 
 The bar's total is the size of what a dry run (``--dry-run
 --out-format``) says will be sent, and it advances with rsync's
@@ -119,8 +119,8 @@ class RsyncTransfer(Transfer):
     """A source's ``rsync`` entry, run by the `binary` rsync."""
 
     key = "rsync"
-    spec_keys = frozenset({"source", "path", "include", "exclude", "options", "delete", "type"})
-    list_keys = ("include", "exclude", "options")
+    spec_keys = frozenset({"source", "path", "include", "exclude", "delete", "type"})
+    list_keys = ("include", "exclude")
 
     BINARY = "rsync"
     BASE_OPTIONS = ("-rtL", "--partial", "--delay-updates")
@@ -149,8 +149,7 @@ class RsyncTransfer(Transfer):
         cmd += [f"--exclude={p}" for p in spec.get("exclude") or []]
         if includes:
             cmd += ["--exclude=*", "--prune-empty-dirs"]
-        cmd += list(spec.get("options") or [])
-        cmd += [spec["source"], dest.rstrip("/") + "/"]
+        cmd += ["--", spec["source"], dest.rstrip("/") + "/"]
         return cmd
 
     @staticmethod
