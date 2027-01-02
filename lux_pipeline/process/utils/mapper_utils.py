@@ -116,7 +116,9 @@ def walk_for_timespan(nodes):
 
 def validate_timespans(rec):
     if not rec["type"] in time_rectype:
-        logger.warning(f"Couldn't find timespan paths for {rec['type']} in mapper_utils")
+        # one per record of the class: an event, counted, not a log line
+        event("dates", f"Couldn't find timespan paths for {rec['type']} in mapper_utils",
+              problem="no_timespan_paths", rectype=rec["type"])
     else:
         props = time_rectype[rec["type"]]
         for p in props:

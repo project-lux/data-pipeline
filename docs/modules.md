@@ -60,7 +60,8 @@ the shared `logger`; `warn_once` (the one record of what this process has alread
 `timing_logger` (`send_timing_to`) and `LoopProgress`; the event logs: frequent
 problems each in its own file, not the run's log. `event(kind, message, level=, **fields)` for
 `EVENT_KINDS`: `dates` (`mapper_utils.make_datetime`, memoised as `_make_datetime_cached` with its
-problems so every call reports them; `walk_for_timespan`), `diffs` (identify's refused links,
+problems so every call reports them; `walk_for_timespan`; `validate_timespans`, a class with no
+timespan paths: ``no_timespan_paths``), `diffs` (identify's refused links,
 `refused_link`; `process/reconciler.py`: a reconciler's prediction refused by different-from,
 `blocked`, and two equivalents already different, `both_equivalent`; `Mapper.trash_different_from`,
 `own_id`; each with the pair's `origin` from the pairs store, `PairsStore.origin_text` /
