@@ -1338,6 +1338,8 @@ zero diff.
 
 ## BUG42. Wikidata `guess_type`: the doubled votes
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG42): remove the duplicates. Step 1's count goes in the PR. State: approved; not implemented.
+
 **After.** The count. **Waits on.** Rob.
 
 **Step 1: the count (a script, no package change).** Over the wikidata
@@ -1364,6 +1366,8 @@ diff for a source whose references reach those items.
 
 ## BUG43. WoF: the dead duplicate-point loop
 
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG43): (b). The loop is already gone (BUG21, #742); the removal goes in `simplify_ring`. State: approved; not implemented.
+
 **After.** BUG13 merged. Not done if BUG21 is approved (it deletes the
 loop). **Waits on.** (a) delete or (b) apply.
 
@@ -1387,6 +1391,8 @@ the diff is `defined_by` on polygons with consecutive equal points.
 **Size.** -9 lines, or 3 changed, + test.
 
 ## BUG44. WoF: integer coordinates
+
+> Approved by Rob, 2027-01-01 (see `bugs.md` BUG44). Done by BUG21 (#742). State: done.
 
 **After.** BUG13 merged. Not done if BUG21 is approved.
 

@@ -1370,6 +1370,8 @@ fetched where refused today. Count: not known; the refusal is silent.
 
 ### BUG42. Wikidata `guess_type`: two properties are counted twice (priority 3, SUSPECTED accidental)
 
+> **Approved** (Rob, 2027-01-01): remove the duplicates (not the recommendation, which was to keep them). State: approved; not implemented.
+
 **Now.** `sources/wikidata/mapper.py:239-248`: the Place signal list has
 `"P2046"` at `:239` and `:243`, and `"P1566"` at `:240` and `:248`. Each
 hit adds one to the class's vote (`:282-288`).
@@ -1391,6 +1393,8 @@ and keeping the duplicates, commented, unless the changed items are wrong
 today. The structure fragment's M7 keeps them as they are.
 
 ### BUG43. WoF: the duplicate-point removal does nothing (priority 3)
+
+> **Approved** (Rob, 2027-01-01): (b), smaller, cleaner polygons (not the recommendation). BUG21 (#742) had already deleted the dead loop, so the removal goes into `WofMapper.simplify_ring`, which every ring passes through. State: approved; not implemented.
 
 **Now.** `sources/wof/mapper.py:216-224`:
 
@@ -1418,6 +1422,8 @@ diff.
 map.
 
 ### BUG44. WoF: integer coordinates read as "not a polygon" (priority 3, SUSPECTED on data)
+
+> **Approved** (Rob, 2027-01-01). Already done by BUG21 (#742): `is_ring` tests `isinstance(..., (int, float))`, and `test_a_polygon_in_integers_is_a_polygon` pins it. State: done (#742).
 
 **Now.** `sources/wof/mapper.py:169, 177`: `type(coords[0][0]) != float`.
 

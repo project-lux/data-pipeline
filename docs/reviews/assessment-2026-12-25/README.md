@@ -211,6 +211,9 @@ Bug items decided on 2026-12-26 (each marked at its heading in `bugs.md`):
 | **BUG39** | approved, after the explanation | approved; not implemented |
 | **BUG40** | approved | approved; not implemented |
 | **BUG41** | accept them | approved; not implemented |
+| **BUG42** | remove the duplicates (2027-01-01) | approved; not implemented |
+| **BUG43** | (b): repeated points dropped, in `simplify_ring` (2027-01-01) | approved; not implemented |
+| **BUG44** | approved (2027-01-01); already done by BUG21 (#742) | done |
 
 Rob's rule from 2026-12-25: further approvals are marked here and implemented only when Rob says.
 
