@@ -19,7 +19,7 @@ class RorMapper(Mapper):
     }
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
     def guess_type(self, data):
         # every ROR record is an organisation

@@ -15,7 +15,7 @@ class DnbFetcher(Fetcher):
     def fetch(self, identifier):
         if not self.enabled:
             return None
-        result = Fetcher.fetch(self, identifier)
+        result = super().fetch(identifier)
         if not result:
             # try the d-nb.info version
             newurl = f"https://d-nb.info/gnd/{identifier}/about/lds.jsonld"

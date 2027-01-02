@@ -14,7 +14,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class DnbMapper(Mapper):
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.male = "https://d-nb.info/standards/vocab/gnd/gender#male"
         self.female = "https://d-nb.info/standards/vocab/gnd/gender#female"
         # DNB's subject mappings (GND to LCSH, RAMEAU and BNE; the old

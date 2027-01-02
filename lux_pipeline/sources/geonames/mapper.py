@@ -12,7 +12,7 @@ logger = logging.getLogger("lux_pipeline")
 class GnMapper(Mapper):
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.namespaces = {
             "gn":"http://www.geonames.org/ontology#", 
             "rdf":"http://www.w3.org/1999/02/22-rdf-syntax-ns#",

@@ -5,7 +5,7 @@ from cromulent import model, vocab
 class GbifMapper(Mapper):
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.rank_types = {
             "kingdom": "http://www.wikidata.org/entity/Q36732",
             "phylum": "http://www.wikidata.org/entity/Q38348",

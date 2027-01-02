@@ -11,7 +11,7 @@ import os
 class EthanLoader(Loader):
 
     def __init__(self, config):
-        Loader.__init__(self, config)
+        super().__init__(config)
 
     def get_identifier_json(self, js):
         # the identifier: the id with the Virginia images namespace removed

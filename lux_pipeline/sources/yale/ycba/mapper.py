@@ -10,7 +10,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class YcbaMapper(UnitMapper):
     def __init__(self, config):
-        UnitMapper.__init__(self, config)
+        super().__init__(config)
         self.datacache = self.configs.internal["ycba"]["datacache"]
 
     def should_merge_into(self, base, to_merge):

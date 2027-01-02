@@ -8,7 +8,7 @@ logger = logging.getLogger("lux_pipeline")
 
 class GettyFetcher(Fetcher):
     def __init__(self, config):
-        Fetcher.__init__(self, config)
+        super().__init__(config)
         # references to replaced ids are renamed at mapping time by the
         # getty_replacement_uris judgments; the isReplacedBy fallback in
         # fetch() still follows a replacement for an id it is asked for
@@ -26,7 +26,7 @@ class GettyFetcher(Fetcher):
             logger.warning(f"Getty fetcher got bad identifier: {identifier}")
             return None
 
-        result = Fetcher.fetch(self, identifier)
+        result = super().fetch(identifier)
 
         if not result:
             # Try and fetch original from vocab.getty.edu
@@ -52,7 +52,7 @@ class GettyFetcher(Fetcher):
                     except:
                         logger.debug("got nuttin")
                         return None
-                    res = Fetcher.fetch(self, newid)
+                    res = super().fetch(newid)
                     old = self.make_fetch_uri(identifier)
                     self.networkmap[old] = newid
                     return res

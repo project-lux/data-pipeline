@@ -18,7 +18,7 @@ class BnfXmlMapper(Mapper):
     XML_ROOT = "/rdf:RDF"
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
         self.nss = {
             "bio":"http://vocab.org/bio/0.1/",
             "bnf-onto":"http://data.bnf.fr/ontology/bnf-onto/",

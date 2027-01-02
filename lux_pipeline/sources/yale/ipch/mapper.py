@@ -3,7 +3,7 @@ from lux_pipeline.process.base.mapper import Mapper
 class IpchMapper(Mapper):
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
     def should_merge_into(self, base, to_merge):
         return True

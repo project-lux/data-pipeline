@@ -82,7 +82,7 @@ class GnLoader(Loader):
     DEFAULT_TOTAL = 12363290
 
     def __init__(self, config):
-        Loader.__init__(self, config)
+        super().__init__(config)
         self.namespace = config['namespace']
         self.child_parent = {}
         if self.total <= 0:

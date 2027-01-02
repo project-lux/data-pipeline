@@ -3,7 +3,7 @@ from lux_pipeline.process.base.reconciler import LmdbReconciler
 
 class LcshReconciler(LmdbReconciler):
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if "data" in rec:
             rec = rec["data"]
@@ -32,7 +32,7 @@ class LcshReconciler(LmdbReconciler):
 
 class LcnafReconciler(LmdbReconciler):
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if "data" in rec:
             rec = rec["data"]

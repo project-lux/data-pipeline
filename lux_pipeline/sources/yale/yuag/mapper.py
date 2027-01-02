@@ -5,7 +5,7 @@ import ujson as json
 class YuagMapper(UnitMapper):
 
     def transform(self, rec, rectype=None, reference=False):
-        rec = UnitMapper.transform(self, rec, rectype)
+        rec = super().transform(rec, rectype)
 
         primaryNameJson = {"id": "http://vocab.getty.edu/aat/300404670",
             "type": "Type",

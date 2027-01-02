@@ -41,7 +41,7 @@ class AatReconciler(LmdbReconciler):
         return vals
 
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if "data" in rec:
             rec = rec["data"]
@@ -68,7 +68,7 @@ class AatReconciler(LmdbReconciler):
 
 class UlanReconciler(LmdbReconciler):
     def should_reconcile(self, rec, reconcileType="all"):
-        if not LmdbReconciler.should_reconcile(self, rec, reconcileType):
+        if not super().should_reconcile(rec, reconcileType):
             return False
         if "data" in rec:
             rec = rec["data"]

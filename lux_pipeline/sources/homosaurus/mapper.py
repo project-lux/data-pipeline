@@ -6,7 +6,7 @@ from cromulent import model, vocab
 class HomosaurusMapper(Mapper):
 
     def __init__(self, config):
-        Mapper.__init__(self, config)
+        super().__init__(config)
 
     def transform(self, record, rectype=None, reference=False):
         # All should be Type

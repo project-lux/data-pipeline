@@ -29,11 +29,11 @@ class WdFetcher(Fetcher):
         return True
 
     def make_fetch_uri(self, identifier):
-        return Fetcher.make_fetch_uri(self, self.canonical_identifier(identifier))
+        return super().make_fetch_uri(self.canonical_identifier(identifier))
 
     def fetch(self, identifier):
         # the record is the item's, kept under Q123 (as for a redirect)
-        return Fetcher.fetch(self, self.canonical_identifier(identifier))
+        return super().fetch(self.canonical_identifier(identifier))
 
     def fetch_many(self, identifiers):
         """Yield ``(identifier, record, modified)`` for each of `identifiers`,
