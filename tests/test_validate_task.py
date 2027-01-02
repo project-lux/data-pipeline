@@ -241,6 +241,31 @@ def test_command_strict_fails_on_invalid(tmp_path, monkeypatch):
                 monkeypatch, source="ypm")
 
 
+def _summary(**counts):
+    return {"sources": {name: {"records": 10, "invalid": i, "errors": i, "unvalidatable": u}
+                        for name, (i, u) in counts.items()}, "kinds": [], "report_dir": "/r"}
+
+
+@pytest.mark.parametrize("counts, message", [
+    ({"a": (0, 3)}, "3 with no schema"),
+    ({"a": (2, 0)}, "2 invalid record(s)"),
+    ({"a": (2, 3)}, "2 invalid record(s), 3 with no schema"),
+    ({"a": (1, 0), "b": (1, 2000)}, "2 invalid record(s), 2,000 with no schema"),
+    ({"a": (0, 0)}, None),
+])
+def test_strict_names_each_count(counts, message):
+    assert cli.strict_failure(_summary(**counts)) == message
+
+
+def test_strict_fails_on_no_schema_alone(tmp_path, monkeypatch):
+    cfgs = Configs(tmp_path)
+    monkeypatch.setattr(cli.ValidateManager, "summary", lambda self: _summary(a=(0, 3)))
+    with pytest.raises(RuntimeError) as e:
+        run_command(cfgs, ["--strict"], tmp_path, monkeypatch, source="ypm")
+    assert str(e.value) == "3 with no schema"
+    run_command(cfgs, [], tmp_path, monkeypatch, source="ypm")
+
+
 def test_summary_without_errors():
     lines = cli.summary_lines({"sources": {"ycba/recordcache": {
         "records": 3, "invalid": 0, "errors": 0, "unvalidatable": 0}}, "kinds": [],

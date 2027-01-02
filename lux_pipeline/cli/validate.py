@@ -62,10 +62,24 @@ class CommandHandler(CH):
         for line in summary_lines(s):
             # the summary is the command's result
             print(line)
-        invalid = sum(c["invalid"] + c["unvalidatable"] for c in s["sources"].values())
-        if invalid and getattr(args, "strict", False):
-            raise RuntimeError(f"{invalid:,} invalid record(s)")
+        failure = strict_failure(s)
+        if failure and getattr(args, "strict", False):
+            raise RuntimeError(failure)
         return manager
+
+
+def strict_failure(s):
+    """What makes ``--strict`` fail, in the summary table's two columns
+    ("invalid record(s)", "with no schema"), each left out when zero; None
+    when both are."""
+    invalid = sum(c["invalid"] for c in s["sources"].values())
+    no_schema = sum(c["unvalidatable"] for c in s["sources"].values())
+    parts = []
+    if invalid:
+        parts.append(f"{invalid:,} invalid record(s)")
+    if no_schema:
+        parts.append(f"{no_schema:,} with no schema")
+    return ", ".join(parts) or None
 
 
 def summary_lines(s, top=TOP_KINDS):
