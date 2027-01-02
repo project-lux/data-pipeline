@@ -227,7 +227,8 @@ that stops short leaves the rest in every identifier, so `canonicalize` writes r
 `…//x` that never meet the records; a warning when the mapper has its own `fix_identifier`)),
 `ArtifactCheck`, `RuleCheck`, `UploadCheck` (each ends with the named class's own
 `record_problems`), `MapCheck`, `SystemCheck`, `GlobalsCheck`. A new type of record adds its class
-to `CHECKS`. `ConfigRecords(cfgs)` finds records across the stores: `stores`, `cache`, `find` (the
+to `CHECKS`. Every type warns of a `fetch`, `remoteDumpFile` or `input_files` url over plain
+http (`RecordCheck.url_problems`). `ConfigRecords(cfgs)` finds records across the stores: `stores`, `cache`, `find` (the
 cache the record Config uses is in), `locations`, `rows`, `unknown` (a derived index's name says which source's `indexes` block
 it comes from); `derived_from` / `derived_record` are a source's index as a record (`lux config show
 aat.reconcile_label`, `--effective` from the source as read here; `check` on the name checks the

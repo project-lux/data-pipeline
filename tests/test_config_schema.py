@@ -130,3 +130,24 @@ def test_each_type_of_record_has_a_check():
     assert [p.split(":")[0] for p in other.problems()] == ["storeClass"]
     # globals' values are terms, one of them a rank called Class
     assert checks.check_for("globals", {"type": "globals", "rankClass": "no.such.Thing"}).problems() == []
+
+
+def test_a_url_over_http_is_a_warning():
+    from lux_pipeline import config_checks as checks
+    data = {"type": "external", "name": "x",
+            "fetch": "http://id.loc.gov/authorities/{identifier}.json",
+            "remoteDumpFile": "HTTP://example.org/dump.zip",
+            "input_files": {"records": [{"url": "https://example.org/a.gz", "path": "a.gz"},
+                                        {"url": "http://example.org/b.gz", "path": "b.gz"}]}}
+    found = [p for p in checks.RecordCheck("x", data).problems() if "is http" in p]
+    assert found == [
+        "warning: fetch http://id.loc.gov/authorities/{identifier}.json is http: fetch it over https",
+        "warning: remoteDumpFile HTTP://example.org/dump.zip is http: fetch it over https",
+        "warning: input_files.records[1].url http://example.org/b.gz is http: fetch it over https"]
+    # every type of record has it, and https, a bare template or none is no problem
+    rule = checks.check_for("r", {"type": "rule", "name": "r", "fetch": "http://a/{identifier}"})
+    assert any(p.startswith("warning: fetch http://a/") for p in rule.problems())
+    for fetch in ("https://id.loc.gov/{identifier}", "{identifier}", "", None):
+        assert not [p for p in checks.RecordCheck("x", {"fetch": fetch}).problems() if "is http" in p]
+    # a warning does not stop a write
+    assert all(p.startswith("warning:") for p in found)

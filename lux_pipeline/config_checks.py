@@ -5,7 +5,8 @@ hold. What a schema cannot say is checked here, by a class per type of
 record: `SourceCheck` (its indexes, its ``matches``, its Wikidata
 properties), `ArtifactCheck`, `RuleCheck`, `UploadCheck`, `MapCheck`,
 `SystemCheck` (base and system) and, for any other type, `RecordCheck`,
-which every one of them extends::
+which every one of them extends (its classes import; a url fetched over
+plain http is a warning)::
 
     check_for("aat", data, cfgs).problems()     # [] or sentences
 
@@ -37,7 +38,7 @@ class RecordCheck:
 
     def problems(self):
         """Everything found, as sentences."""
-        return self.class_problems() + self.own_problems()
+        return self.class_problems() + self.url_problems() + self.own_problems()
 
     def own_problems(self):
         """What the checks of this type of record find."""
@@ -61,6 +62,21 @@ class RecordCheck:
             if error:
                 problems.append(f"{k}: {error}")
         return problems
+
+    def url_problems(self):
+        """A ``fetch`` template, ``remoteDumpFile`` or ``input_files`` url
+        over plain http is a warning: what comes back is read as data, and
+        http lets anyone on the way change it."""
+        urls = [(k, self.data.get(k)) for k in ("fetch", "remoteDumpFile")]
+        files = self.data.get("input_files")
+        if isinstance(files, dict):
+            for which, entries in files.items():
+                for i, entry in enumerate(entries if isinstance(entries, list) else []):
+                    if isinstance(entry, dict):
+                        urls.append((f"input_files.{which}[{i}].url", entry.get("url")))
+        return [f"warning: {k} {url} is http: fetch it over https"
+                for k, url in urls
+                if isinstance(url, str) and url.lower().startswith("http://")]
 
     # --- what more than one type checks
 
