@@ -1,3 +1,4 @@
+from lux_pipeline.log import event
 from lux_pipeline.process.base.mapper import Mapper
 from lux_pipeline.process.utils.mapper_utils import make_datetime
 from cromulent import model, vocab
@@ -224,15 +225,22 @@ class BnfXmlMapper(Mapper):
 
     def transform(self, record, rectype=None, reference=False):
         nss = self.nss
+        ident = record.get('identifier')
         try:
-            data = record['data']
-            ident = record['identifier']
-            xml = data['xml']
+            xml = record['data']['xml']
+        except (KeyError, TypeError) as e:
+            event("maps", f"bnf {ident}: no xml in the datacache row", failure="no_xml",
+                  error=f"{type(e).__name__}: {e}", outcome="record dropped")
+            return None
+        try:
             rec = self.parse_xml(xml)
-            if rec is None:
-                return rec
         except Exception as e:
-            return None 
+            event("maps", f"bnf {ident}: could not parse xml: {e}", failure="unparseable_xml",
+                  error=f"{type(e).__name__}: {e}", outcome="record dropped")
+            return None
+        if rec is None:
+            # no root of the mapper's kind: a redirection, likely; not a failure
+            return rec
 
         guess, rectype = self.guess_type(rec, ident)
         if not guess and not rectype:
