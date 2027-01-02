@@ -121,3 +121,12 @@ def test_a_lower_case_id_is_fetched_and_kept_as_the_item(fetcher, monkeypatch):
                         {"data": {}, "source": self.name, "identifier": ident})
     assert fetcher.fetch("q42")["identifier"] == "Q42"
     assert asked == ["Q42"]
+
+
+# --- BUG42: one vote per property in guess_type -------------------------------
+
+def test_each_place_property_is_one_vote(wd):
+    # no usable P31; area and a GeoNames id (Place: 2 votes, was 4) against
+    # birth, death and sex (Person: 3)
+    data = row(label="Someone", P2046=["12"], P1566=["3"], P569=["1900"], P570=["1950"], P21=["Q6581097"])
+    assert wd.guess_type(data).__name__ == "Person"
