@@ -120,8 +120,8 @@ the `kill` that stops it; its output goes to `<prefix>/stdout.log`.
 * If we lose the identifier map, we have a big problem: every YUID, and so
   every published URI, is in it and nowhere else.
 * `lux backup --map idmap` copies it (and `lux backup --all` every cache,
-  map and index) to `backup_dir`; `lux restore <dir> --map idmap --force`
-  puts it back. Check the free space first. That copy is on the same
+  map and index) to `backup_dir`; `lux restore <dir> --map idmap --force
+  --allow-unsigned` puts it back (it is not signed: see below). Check the free space first. That copy is on the same
   machine, so it is not enough on its own: see "Backing up the idmap".
 
 #### Backing up the idmap
@@ -153,6 +153,15 @@ through the upload record `idmap_backup` (pipeline-configs
   leaves the backup in `<backup_dir>/offsite/idmap_backup/`, and `lux
   upload --type idmap_backup --file <that directory>` sends it as it is
   rather than making another.
+* **Signed.** Each backup is signed with the machine's own key for the
+  upload record, `~/.lux/keys/idmap_backup.<alias>.key` (`LUX_MACHINE_ALIAS`;
+  `idmap_backup.key` on a machine with no alias), made, 0600, by its first
+  backup on the machine: `signature.json`, sent just before the manifest,
+  names the key and holds the SHA-256 of every file, the directory's name
+  and the update token, and an HMAC-SHA256 of them. Keep a copy of the key
+  somewhere safe off the machine, but never in the bucket nor on the
+  Wikidata sender. A backup whose key cannot be read is not made; `--file`
+  checks the signature of what it sends.
 * **Before every build.** `lux build` refuses to start (`--force` builds
   anyway) when no upload backs up the idmap, when this machine cannot write
   to the bucket, or when the idmap has changed since its latest backup.
@@ -163,14 +172,24 @@ through the upload record `idmap_backup` (pipeline-configs
   crash). So after `lux restore ... --map idmap` or
   `lux pg-maintain --expire-yuids`, both of which say so, run
   `lux upload --type idmap_backup`.
-* **Restoring from the bucket.** Copy a backup's directory down (for
+* **Restoring from the bucket.** Copy a backup's directory down into a
+  directory of the backup's own name (`<map>-<UTC time>`, which
+  `latest-idmap.json` names for the latest): the signature covers the
+  directory's name, so under any other name the restore is refused. For
   example `aws s3 sync s3://yale-lux-data/backup/<alias>/idmap/<backup>/
-  <dir>/`; `latest-idmap.json` names the latest), then
-  `lux restore <dir> --map idmap --force`.
+  /restore/<backup>/`. Put the key of the machine that made it at the
+  same path, `~/.lux/keys/idmap_backup.<that alias>.key` (chmod 600, in
+  `~/.lux/keys/`, chmod 700), beside this machine's own, then
+  `lux restore /restore/<backup> --map idmap --force`. It checks the
+  signature first and restores nothing if a file has changed or the
+  signature is wrong. An unsigned backup (a local `lux backup`) needs
+  `--allow-unsigned`; so does a signed one whose key is lost, which is then
+  restored with every file checked against the signature but not who
+  signed it.
 * A development machine sharing the configuration backs up under its own
   alias. One that should not back up at all disables the record locally:
   `lux config set idmap_backup disabled true --local` (its builds then need
-  `--force`).
+  `--force`; it still restores a signed backup, with the key copied there).
 
 ### 1.6. Regenerate sameAs / differentFrom tables as needed
 
